@@ -1,6 +1,12 @@
+<div align="center">
+
+<img src="docs/assets/logo.svg" alt="JARQA Studio logosu" width="96" height="96">
+
 # JARQA Studio
 
 [English](README.md) · **Türkçe**
+
+</div>
 
 Sohbetle yönetilen, yerel çalışan bir QA çalışma alanı. Görevi doğal dille yazarsınız; uzman ajanlar planlar, gerçek tarayıcı ve HTTP ile test koşar, sonucu kanıtla doğrular ve raporlar. Test hükmünü model değil, sunucunun deterministik doğrulaması verir.
 

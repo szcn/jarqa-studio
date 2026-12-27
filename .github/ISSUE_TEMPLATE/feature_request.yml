@@ -1,0 +1,24 @@
+name: Feature request
+description: Suggest an idea or an improvement
+labels: ['enhancement']
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the testing situation, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behaviour
+    validations:
+      required: true
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Product rules
+      options:
+        - label: The idea keeps the invariant rules in docs/PRODUCT.md (no fake runs, no verdict without evidence, external writes need approval).
+          required: true

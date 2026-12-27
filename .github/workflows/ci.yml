@@ -1,0 +1,43 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Node 26
+    runs-on: ${{ matrix.os }}
+    # macOS is the supported platform and must pass. Linux runs for information only: the
+    # suite has not been verified there yet, so a failure does not fail the workflow.
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            experimental: false
+          - os: ubuntu-latest
+            experimental: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: Install
+        run: ./pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: ./pnpm typecheck
+      - name: Lint
+        run: ./pnpm lint
+      - name: Unit and integration tests
+        run: ./pnpm test

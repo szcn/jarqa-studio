@@ -1,0 +1,62 @@
+name: Bug report
+description: Something does not work as documented
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. **Do not paste secrets, tokens, test-account passwords, Jira content or report evidence from a real system.**
+        Security issues go through *Security → Report a vulnerability*, not here.
+  - type: input
+    id: version
+    attributes:
+      label: JARQA Studio version or commit
+      description: '`git rev-parse --short HEAD` or the version in `package.json`'
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: OS, Node.js and Claude Code versions
+      placeholder: 'macOS 26.2, Node 26.1, Claude Code 2.1.355'
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Chat / Skill Mode
+        - Test run / browser / HTTP
+        - Verdict / report
+        - Skills / agents
+        - Jira
+        - Knowledge base (Hindsight)
+        - Mobile
+        - MCP server
+        - Install / build
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: If you can, reproduce it against the bundled Pazar target app (`./pnpm target-app`).
+      placeholder: |
+        1. ./pnpm dev
+        2. In Skill Mode, ask: "..."
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (redacted)
+      render: text

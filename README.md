@@ -1,16 +1,21 @@
 <div align="center">
 
+<img src="docs/assets/logo-animated.svg" alt="JARQA Studio logo" width="96" height="96">
+
 # JARQA Studio
 
 ### Describe the test in plain words. Get a verdict backed by evidence, not by the model's say-so.
 
 A local, chat-driven QA workspace. Specialist agents plan the test, drive a real browser and real HTTP, collect evidence, and write the report — while a deterministic verifier on the server decides pass or fail.
 
+[![ci](https://github.com/szcn/jarqa-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/szcn/jarqa-studio/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node 26+](https://img.shields.io/badge/node-26%2B-339933.svg?logo=node.js&logoColor=white)](package.json)
 [![Powered by Claude Code](https://img.shields.io/badge/Claude%20Code-powered-D97757.svg)](#requirements)
 [![Runs locally](https://img.shields.io/badge/runs-locally-34f5a4.svg)](#privacy-and-safety)
 [![MCP server](https://img.shields.io/badge/MCP-server-6E56CF.svg)](apps/mcp/README.md)
+
+**English** · [Türkçe](README.tr.md)
 
 </div>
 
