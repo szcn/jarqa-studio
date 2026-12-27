@@ -1,0 +1,218 @@
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  ConfigError,
+  DEFAULT_MAX_CONCURRENT_EXECUTORS,
+  DEFAULT_MAX_LIVE_RUNS_PER_CONVERSATION,
+  DEFAULT_MAX_TEST_RUNS,
+  isLoopbackHost,
+  loadConfig,
+} from '../src/config.ts';
+import { REPO_ROOT } from '../src/paths.ts';
+
+describe('config', () => {
+  it('applies defaults and resolves paths against the repo root', () => {
+    const config = loadConfig({});
+    expect(config).toEqual({
+      host: '127.0.0.1',
+      port: 8901,
+      dataDir: path.join(REPO_ROOT, 'storage'),
+      logLevel: 'info',
+      webDist: path.join(REPO_ROOT, 'apps', 'web', 'dist'),
+      libraryDir: path.join(REPO_ROOT, 'library'),
+      allowRemote: false,
+      allowedHosts: [],
+      maxAgentRuns: 4,
+      mcpWithGuards: false,
+      frameEventsPerSecond: 5,
+      // K-330: skill mode is the default; guards come back with STUDIO_GUARDS=on.
+      guards: 'off',
+      // K-352: a skill-mode question waits ten minutes for its answer inside the call.
+      askWaitMs: 600_000,
+      externalToolMs: 300_000,
+      allowedOrigins: ['http://127.0.0.1:8900', 'http://localhost:8900'],
+      jiraTestMode: false,
+      jiraGatewayBase: 'https://api.atlassian.com',
+      knowledge: {
+        enabled: false,
+        url: null,
+        timeoutMs: 10_000,
+        roots: [path.join(os.homedir(), 'studio-kb')],
+        dumpRoots: [],
+        bankPrefix: 'jqs',
+        concurrency: 1,
+        maxDocsPerRun: 50,
+        chunkChars: 12_000,
+        retainTimeoutMs: 600_000,
+        profileProbe: 'docker',
+        gitRoots: [],
+        codegen: { url: 'http://127.0.0.1:11434', model: 'gemma3:12b', timeoutMs: 600_000 },
+        // K-317: code may go through Claude; Claude (subscription, sonnet) writes code documents.
+        codeExternal: true,
+        codeGenerator: { backend: 'claude', claudeModel: 'sonnet', claudeExcerptChars: 120_000 },
+        // FAZ 7.4 (K-227): the gateway's limits and the K-222 guard switch.
+        gateway: {
+          recallTimeoutMs: 30_000,
+          recallParallel: 1,
+          reflectTimeoutMs: 120_000,
+          attachedBanks: [],
+          queryBudget: 8,
+          cacheTtlMs: 600_000,
+          stripLocalCodeBlocks: true,
+          codeSource: { mode: 'studio', kbBanks: [], codeBanks: [] },
+        },
+      },
+      execution: {
+        webPort: 8900,
+        maxTestRuns: DEFAULT_MAX_TEST_RUNS,
+        maxConcurrentExecutors: DEFAULT_MAX_CONCURRENT_EXECUTORS,
+        maxLiveRunsPerConversation: DEFAULT_MAX_LIVE_RUNS_PER_CONVERSATION,
+        runRetentionDays: 30,
+        evidenceMaxBytes: 5 * 1024 * 1024 * 1024,
+        runHoldLimitMs: 120 * 60 * 1000,
+      },
+    });
+  });
+
+  it('resolves relative paths against the repo root, not cwd, and keeps absolute paths', () => {
+    expect(loadConfig({ STUDIO_DATA_DIR: 'var/data' }).dataDir).toBe(
+      path.join(REPO_ROOT, 'var', 'data'),
+    );
+    expect(loadConfig({ STUDIO_DATA_DIR: '/abs/data' }).dataDir).toBe('/abs/data');
+    expect(loadConfig({ STUDIO_WEB_DIST: '/abs/dist' }).webDist).toBe('/abs/dist');
+  });
+
+  it('treats empty values as unset', () => {
+    expect(loadConfig({ STUDIO_PORT: '', STUDIO_HOST: ' ' }).port).toBe(8901);
+  });
+
+  it('rejects invalid values with a readable message naming the variable', () => {
+    expect(() => loadConfig({ STUDIO_PORT: 'abc' })).toThrow(ConfigError);
+    expect(() => loadConfig({ STUDIO_PORT: '70000' })).toThrow(/STUDIO_PORT/);
+    expect(() => loadConfig({ STUDIO_LOG_LEVEL: 'loud' })).toThrow(/STUDIO_LOG_LEVEL/);
+    expect(() => loadConfig({ STUDIO_ALLOW_REMOTE: 'maybe' })).toThrow(/STUDIO_ALLOW_REMOTE/);
+  });
+
+  it('refuses non-loopback hosts unless STUDIO_ALLOW_REMOTE=1', () => {
+    expect(() => loadConfig({ STUDIO_HOST: '0.0.0.0' })).toThrow(/STUDIO_ALLOW_REMOTE=1/);
+    expect(() => loadConfig({ STUDIO_HOST: '192.168.1.5' })).toThrow(ConfigError);
+    const config = loadConfig({
+      STUDIO_HOST: '0.0.0.0',
+      STUDIO_ALLOW_REMOTE: '1',
+      STUDIO_ALLOWED_HOSTS: 'studio.lan, 192.168.1.5',
+    });
+    expect(config.allowedHosts).toEqual(['studio.lan', '192.168.1.5']);
+    expect(config.host).toBe('0.0.0.0');
+    expect(config.allowRemote).toBe(true);
+  });
+
+  it('derives the allowed browser origins from the web port unless they are given exactly', () => {
+    expect(loadConfig({ STUDIO_WEB_PORT: '5173' }).allowedOrigins).toEqual([
+      'http://127.0.0.1:5173',
+      'http://localhost:5173',
+    ]);
+    expect(
+      loadConfig({
+        STUDIO_WEB_PORT: '5173',
+        STUDIO_ALLOWED_ORIGINS: ' http://localhost:3000 , https://studio.example ',
+      }).allowedOrigins,
+    ).toEqual(['http://localhost:3000', 'https://studio.example']);
+    for (const bad of [
+      'localhost:3000',
+      'http://localhost:3000/',
+      'http://a/b',
+      '*',
+      'file:///x',
+    ]) {
+      expect(() => loadConfig({ STUDIO_ALLOWED_ORIGINS: bad })).toThrow(/STUDIO_ALLOWED_ORIGINS/);
+    }
+  });
+
+  it('reads the execution ceilings', () => {
+    expect(
+      loadConfig({
+        STUDIO_WEB_PORT: '5173',
+        STUDIO_MAX_TEST_RUNS: '4',
+        STUDIO_MAX_CONCURRENT_EXECUTORS: '3',
+        STUDIO_MAX_LIVE_RUNS_PER_CONVERSATION: '6',
+        STUDIO_RUN_RETENTION_DAYS: '7',
+        STUDIO_EVIDENCE_MAX_BYTES: '1048576',
+        STUDIO_RUN_HOLD_LIMIT_MINUTES: '30',
+      }).execution,
+    ).toEqual({
+      webPort: 5173,
+      maxTestRuns: 4,
+      maxConcurrentExecutors: 3,
+      // FAZ 8 (K-259): never more than the server-wide ceiling.
+      maxLiveRunsPerConversation: 4,
+      runRetentionDays: 7,
+      evidenceMaxBytes: 1048576,
+      runHoldLimitMs: 30 * 60 * 1000,
+    });
+    expect(() => loadConfig({ STUDIO_MAX_TEST_RUNS: '0' })).toThrow(/STUDIO_MAX_TEST_RUNS/);
+    expect(() => loadConfig({ STUDIO_MAX_LIVE_RUNS_PER_CONVERSATION: '9' })).toThrow(
+      /STUDIO_MAX_LIVE_RUNS_PER_CONVERSATION/,
+    );
+    expect(() => loadConfig({ STUDIO_MAX_CONCURRENT_EXECUTORS: '0' })).toThrow(
+      /STUDIO_MAX_CONCURRENT_EXECUTORS/,
+    );
+    expect(() => loadConfig({ STUDIO_RUN_HOLD_LIMIT_MINUTES: '0' })).toThrow(
+      /STUDIO_RUN_HOLD_LIMIT_MINUTES/,
+    );
+  });
+
+  it('Jira gateway base: the real gateway, or a loopback mock only in Jira test mode', () => {
+    expect(loadConfig({}).jiraGatewayBase).toBe('https://api.atlassian.com');
+    expect(
+      loadConfig({
+        STUDIO_JIRA_TEST_MODE: '1',
+        STUDIO_JIRA_GATEWAY_BASE: 'http://127.0.0.1:8906',
+      }).jiraGatewayBase,
+    ).toBe('http://127.0.0.1:8906');
+    for (const bad of [
+      'http://127.0.0.1:8906', // without test mode
+      'https://api.atlassian.com/',
+      'https://api.atlassian.com/ex/jira',
+      'https://evil.example.test',
+      'http://localhost:8906',
+      'https://api.atlassian.com.evil.test',
+    ])
+      expect(() => loadConfig({ STUDIO_JIRA_GATEWAY_BASE: bad }), bad).toThrow(
+        /STUDIO_JIRA_GATEWAY_BASE/,
+      );
+    expect(() =>
+      loadConfig({ STUDIO_JIRA_TEST_MODE: '1', STUDIO_JIRA_GATEWAY_BASE: 'http://127.0.0.1' }),
+    ).toThrow(/STUDIO_JIRA_GATEWAY_BASE/);
+  });
+
+  it('recognises loopback hosts', () => {
+    for (const host of ['127.0.0.1', '127.1.2.3', 'localhost', '::1', '[::1]'])
+      expect(isLoopbackHost(host)).toBe(true);
+    for (const host of ['0.0.0.0', '10.0.0.1', 'example.com', '127.0.0.1.evil.com', '::']) {
+      expect(isLoopbackHost(host)).toBe(false);
+    }
+  });
+});
+
+describe('G-05: remote mode keeps a Host allowlist', () => {
+  it('requires STUDIO_ALLOWED_HOSTS when listening on every interface', () => {
+    expect(() => loadConfig({ STUDIO_HOST: '0.0.0.0', STUDIO_ALLOW_REMOTE: '1' })).toThrow(
+      /STUDIO_ALLOWED_HOSTS/,
+    );
+    expect(() => loadConfig({ STUDIO_HOST: '::', STUDIO_ALLOW_REMOTE: '1' })).toThrow(
+      /STUDIO_ALLOWED_HOSTS/,
+    );
+    // A concrete address is its own allowlist entry.
+    expect(
+      loadConfig({ STUDIO_HOST: '192.168.1.5', STUDIO_ALLOW_REMOTE: '1' }).allowedHosts,
+    ).toEqual([]);
+  });
+
+  it('rejects entries that are not plain host names', () => {
+    for (const bad of ['http://studio.lan', 'studio.lan:8901', 'studio.lan/x', '0.0.0.0', '*'])
+      expect(() =>
+        loadConfig({ STUDIO_HOST: '0.0.0.0', STUDIO_ALLOW_REMOTE: '1', STUDIO_ALLOWED_HOSTS: bad }),
+      ).toThrow(/STUDIO_ALLOWED_HOSTS/);
+  });
+});

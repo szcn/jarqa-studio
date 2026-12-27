@@ -1,0 +1,121 @@
+# JARQA Studio
+
+[English](README.md) · **Türkçe**
+
+Sohbetle yönetilen, yerel çalışan bir QA çalışma alanı. Görevi doğal dille yazarsınız; uzman ajanlar planlar, gerçek tarayıcı ve HTTP ile test koşar, sonucu kanıtla doğrular ve raporlar. Test hükmünü model değil, sunucunun deterministik doğrulaması verir.
+
+Depo hiçbir test verisi, hesap ya da bilgi deposu içeriğiyle gelmez; ortamlarınızı, bağlantılarınızı ve verinizi siz tanımlarsınız.
+
+## Gereksinimler
+
+- Node.js 26 ya da üstü
+- macOS. Başka işletim sisteminde denenmedi.
+- Gerçek model için kurulu ve giriş yapılmış Claude Code (≥ 2.1.248). Yoksa uygulama yine açılır, Bağlantılar ekranı durumu gösterir; ileti gönderilemez.
+- Uçtan uca testler için Chromium: `./pnpm exec playwright install chromium`
+
+pnpm'i ayrıca kurmanız gerekmez: depodaki `./pnpm` betiği sabit sürümü (12.30.1) `.tools/` altına kendisi kurar.
+
+## Kurulum ve çalıştırma
+
+```sh
+./pnpm install
+./pnpm dev
+```
+
+Arayüz: <http://127.0.0.1:8900> · Sunucu: <http://127.0.0.1:8901>
+
+Tek portta, derlenmiş haliyle:
+
+```sh
+./pnpm build
+./pnpm start      # http://127.0.0.1:8901
+```
+
+Denemek için depoda iki yerel fikstür vardır: kasıtlı kusurlu hedef uygulama "Pazar" ve sahte Jira.
+
+```sh
+./pnpm target-app                    # http://127.0.0.1:8890 (TARGET_APP_PORT ile 8890–8899)
+JIRA_MOCK_PORT=8904 ./pnpm jira-mock # yalnız izinli portlarda (8902, 8903, 8904, 8919)
+```
+
+## Yapılandırma
+
+Hepsi isteğe bağlıdır; `.env.example` dosyasını `.env` olarak kopyalayıp değiştirebilirsiniz. Tablo temel ayarları sayar; ötekiler ilgili belgede ve `apps/server/src/config.ts` içinde açıklanır.
+
+| Değişken                   | Varsayılan  | Açıklama                                                                                                                                                                                                                                    |
+| -------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `STUDIO_HOST`              | `127.0.0.1` | Sunucunun bağlandığı adres. Dış adres için `STUDIO_ALLOW_REMOTE=1` gerekir.                                                                                                                                                                 |
+| `STUDIO_ALLOWED_HOSTS`     | —           | Uzak kipte (`STUDIO_ALLOW_REMOTE=1`) tarayıcının kullanabileceği ad/adresler (virgülle). Geri döngü ve `STUDIO_HOST` (joker değilse) her zaman geçer; `0.0.0.0` / `::` ile zorunludur. Başka `Host` başlığı 403 alır (DNS yeniden bağlama). |
+| `STUDIO_ALLOWED_ORIGINS`   | —           | Ek tarayıcı kökenleri (virgülle, tam köken). Boşsa geliştirme arayüzünün kökeni kabul edilir.                                                                                                                                               |
+| `STUDIO_PORT`              | `8901`      | Sunucu portu                                                                                                                                                                                                                                |
+| `STUDIO_WEB_PORT`          | `8900`      | Geliştirme arayüzü portu                                                                                                                                                                                                                    |
+| `STUDIO_DATA_DIR`          | `./storage` | Veritabanı, tanımlar, kanıt ve loglar                                                                                                                                                                                                       |
+| `STUDIO_LOG_LEVEL`         | `info`      | Log düzeyi                                                                                                                                                                                                                                  |
+| `STUDIO_KNOWLEDGE_ENABLED` | kapalı      | Bilgi deposu modülü (Hindsight; ayrı kurulur). Adres `STUDIO_KNOWLEDGE_URL` (yalnız loopback, ör. `http://127.0.0.1:8928`). API anahtarı burada kabul edilmez, yalnız işletim sistemi anahtarlığında durur. Ayrıntı: `docs/KNOWLEDGE.md`.   |
+
+Veritabanı `storage/studio.db`, loglar `storage/logs/server.log` altındadır. Sıfırlamak için sunucuyu durdurup `storage/` içeriğini silin.
+
+Sırlar (Jira belirteci, test hesabı parolası, MCP sırları) yapılandırma dosyasına yazılmaz; arayüzden girilir ve işletim sisteminin anahtarlığında durur.
+
+## İsteğe bağlı bileşenler
+
+Hiçbiri temel kullanım için gerekmez.
+
+- **Bilgi deposu (Hindsight).** Ajanların gereksinim ve alan bilgisini hatırlaması için. Hindsight ayrı kurulur; Studio onu kurmaz ve paketlemez. Depoya konan veri tümüyle size aittir: kendi kaynaklarınızı siz içe alırsınız. Ayrıntı: `docs/KNOWLEDGE.md`.
+- **Jira.** Bağlantılar ekranından kendi Jira sitenizi ve API belirtecinizi tanımlarsınız; okuma, koşuyu işe bağlama ve onaya bağlı yazma. Ayrıntı: `docs/JIRA.md`.
+- **Dış MCP sunucuları.** Bağlantılar → "Dış MCP sunucuları" ile kendi MCP sunucularınızı (ör. bir veritabanı sorgu sunucusu) ajanlara verebilirsiniz. Ayrıntı: `docs/EXECUTION.md` → "Dış MCP bağlantıları".
+- **Mobil test.** `mobile-test-expert` ajanı iOS/Android uygulamasını bir mobil otomasyon MCP sunucusu üzerinden, bu makinede açık bir simülatör ya da emülatörde sürer. Mobil MCP sunucusunu ve test uygulamasını (simülatör derlemesi ya da APK) siz sağlarsınız; depo ikisini de içermez.
+- **Uzaktan kullanım (MCP sarmalayıcı).** `apps/mcp`, Studio'nun yerel API'sini bir MCP sunucusu olarak sunar; bir MCP istemcisinden koşu başlatıp raporu okuyabilirsiniz. Belirteç ve tünel kurulumu: `apps/mcp/README.md`.
+
+## Test
+
+```sh
+./pnpm typecheck   # tip denetimi
+./pnpm lint        # ESLint
+./pnpm test        # birim + bütünleşme (Vitest)
+./pnpm test:e2e    # Playwright, betikli model, kendi portları ve geçici veri diziniyle
+./pnpm verify      # hepsi sırayla, derleme dahil
+```
+
+Bu takımlar model çağırmaz ve abonelik kotası harcamaz. Ayrıntı: `docs/TESTING.md`.
+
+## Portlar
+
+Varsayılan kurulumda her şey yalnız 127.0.0.1'e bağlanır.
+
+| Port              | Kullanım                                                           |
+| ----------------- | ------------------------------------------------------------------ |
+| 8900 / 8901       | Geliştirme arayüzü / sunucu                                        |
+| 8911 – 8914       | Uçtan uca testler (`STUDIO_E2E_PORT_BASE` ile değişir)             |
+| 8890 – 8899       | Hedef uygulama fikstürü (yalnız test)                              |
+| 8902 – 8904, 8919 | Sahte Jira fikstürü (yalnız test)                                  |
+| 8925              | MCP sarmalayıcı (`apps/mcp`, isteğe bağlı)                         |
+| 8928              | Hindsight API için belgelerde kullanılan örnek port (ayrı kurulum) |
+
+## Belgeler
+
+| Belge                   | Konu                                       |
+| ----------------------- | ------------------------------------------ |
+| `docs/PRODUCT.md`       | Ürün tanımı ve değişmez kurallar           |
+| `docs/ARCHITECTURE.md`  | Mimari                                     |
+| `docs/AGENTS.md`        | Ajan tanımı, çalışma zamanı, araç kataloğu |
+| `docs/SKILLS.md`        | Skill biçimi ve deposu                     |
+| `docs/EXECUTION.md`     | Test yürütme, kanıt, dış MCP bağlantıları  |
+| `docs/EVENTS.md`        | Olay envanteri                             |
+| `docs/REPORTS.md`       | Raporlar                                   |
+| `docs/JIRA.md`          | Jira bağlantısı                            |
+| `docs/KNOWLEDGE.md`     | Bilgi deposu (Hindsight)                   |
+| `docs/DESIGN_SYSTEM.md` | Tasarım sistemi                            |
+| `docs/TESTING.md`       | Testler                                    |
+| `apps/mcp/README.md`    | MCP sarmalayıcı                            |
+| `library/README.md`     | Yerleşik ajan ve skill ekleme kuralları    |
+
+Depoda çalışan yapay zekâ kodlama araçları için kılavuz: `CLAUDE.md`.
+
+## Deneysel özellikler
+
+- **Test hesabı edinme** (`STUDIO_ACCOUNT_ACQUISITION_FILE`): varsayılan kapalıdır ve belirli bir SQL sorgu sarmalayıcısı sözleşmesine göre yazılmıştır; kendi aracınıza uyarlamadan çalışmaz. Ayrıntı: `docs/ARCHITECTURE.md`.
+
+## Lisans
+
+MIT. Bkz. `LICENSE`.

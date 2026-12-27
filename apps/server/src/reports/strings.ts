@@ -1,0 +1,296 @@
+/**
+ * Turkish text of the report model and of the exported HTML. The server writes these (the
+ * exported file opens without the web application, so its i18n table is not involved).
+ */
+import type {
+  ComparisonClass,
+  EvidenceExportMode,
+  EvidenceType,
+  ReportCaseCategory,
+  ReportReasonCode,
+  ReportVerdict,
+  RequirementStatus,
+  RunState,
+  TestResult,
+} from '@studio/contracts';
+
+export const VERDICT_LABEL: Record<ReportVerdict, string> = {
+  in_progress: 'Koşu sürüyor',
+  passed: 'Geçti',
+  failed: 'Başarısız',
+  blocked: 'Engelli',
+  inconclusive: 'Belirsiz',
+  technical_error: 'Teknik hata',
+  cancelled: 'İptal edildi',
+  no_tests: 'Test yok',
+};
+
+export const RESULT_LABEL: Record<TestResult, string> = {
+  passed: 'Geçti',
+  failed: 'Başarısız',
+  blocked: 'Engelli',
+  skipped: 'Atlandı',
+  inconclusive: 'Belirsiz',
+  error: 'Teknik hata',
+  cancelled: 'İptal',
+};
+
+export const STATE_LABEL: Record<RunState, string> = {
+  created: 'Oluşturuldu',
+  planning: 'Planlanıyor',
+  preparing: 'Hazırlanıyor',
+  running: 'Yürütülüyor',
+  waiting_for_input: 'Yanıt bekliyor',
+  paused: 'Duraklatıldı',
+  verifying: 'Doğrulanıyor',
+  completed: 'Tamamlandı (koşu işini bitirdi)',
+  cancelled: 'Durduruldu',
+  failed: 'Koşu işini bitiremedi',
+  error: 'Altyapı arızası',
+};
+
+export const REASON_TEXT: Record<ReportReasonCode, (n: number, total: number) => string> = {
+  run_in_progress: () => 'Koşu henüz bitmedi; karar verilmedi.',
+  failed_tests: (n, total) =>
+    `${total} testten ${n} tanesinde deterministik doğrulama başarısız oldu.`,
+  run_cancelled: () => 'Koşu durduruldu; bitmemiş testler sonuç üretmedi.',
+  run_technical_end: () =>
+    'Koşu teknik nedenle bitti (sağlayıcı, tavan ya da altyapı); sonuçlar eksik olabilir.',
+  no_tests: () => 'Koşuda hiç test yok. Test olmadan "geçti" denmez.',
+  technical_error_tests: (n, total) =>
+    `${total} testten ${n} tanesi teknik hatayla bitti; ürün hakkında karar vermez.`,
+  all_passed: (n) =>
+    `${n} testin tamamı geçti; her birinin deterministik doğrulaması ve kanıtı var.`,
+  missing_required_check: (n) =>
+    `${n} test "geçti" görünüyor ama deterministik doğrulaması yok (zorunlu kontrol eksik).`,
+  insufficient_evidence: (n) =>
+    `${n} test "geçti" görünüyor ama geçen doğrulamasının kayıtlı kanıtı yok.`,
+  blocked_majority: (n, total) => `${total} testin ${n} tanesi engellendi.`,
+  not_all_passed: (n, total) =>
+    `${total} testten ${n} tanesi geçti; kalanı engelli, atlanmış ya da belirsiz.`,
+  open_tests: (n) => `${n} test kapanmadı.`,
+};
+
+export const CATEGORY_LABEL: Record<ReportCaseCategory, string> = {
+  passed: 'Geçti',
+  product_defect: 'Ürün hatası (yinelemelerde tutarlı)',
+  unverified_failure: 'Başarısız (yinelemeyle doğrulanmadı)',
+  flaky: 'Aralıklı başarısızlık',
+  test_error: 'Geri çekildi (test tanımı hatalıydı)',
+  technical: 'Teknik arıza (ürün hatası değil)',
+  blocked: 'Engelli',
+  skipped: 'Atlandı',
+  inconclusive: 'Belirsiz',
+  cancelled: 'İptal',
+  open: 'Kapanmadı',
+};
+
+export const REQUIREMENT_LABEL: Record<RequirementStatus, string> = {
+  verified: 'Doğrulandı',
+  failed: 'Başarısız',
+  executed_unverified: 'Koşuldu, doğrulanmadı',
+  planned_not_run: 'Planlandı, koşulmadı',
+  not_covered: 'Kapsanmıyor',
+};
+
+export const COMPARISON_LABEL: Record<ComparisonClass, string> = {
+  new_failure: 'Yeni hata',
+  fixed: 'Düzeldi',
+  unchanged_pass: 'Değişmedi (geçti)',
+  unchanged_fail: 'Değişmedi (başarısız)',
+  not_comparable: 'Karşılaştırılamaz',
+};
+
+export const EVIDENCE_TYPE_LABEL: Record<EvidenceType, string> = {
+  screenshot: 'Ekran görüntüsü',
+  page_snapshot: 'Sayfa anlık görüntüsü',
+  http_exchange: 'HTTP alışverişi',
+  console: 'Konsol kaydı',
+  network: 'Ağ kaydı',
+  trace: 'İz kaydı',
+  download: 'İndirilen dosya',
+  test_definition: 'Test tanımı',
+  log: 'Kayıt',
+  summary: 'Özet',
+};
+
+export const EXPORT_LABEL: Record<EvidenceExportMode, string> = {
+  embedded: 'rapora gömüldü',
+  referenced: 'yalnız üst verisi',
+  omitted_sensitive: 'hassas kanıt dışa aktarılmadı',
+  omitted_large: 'büyük kanıt dışa aktarılmadı',
+  omitted_missing: 'kanıt dosyası artık yok (saklama süresi doldu ya da silindi)',
+};
+
+export const T = {
+  reportTitle: 'Test koşusu raporu',
+  generatedAt: 'Rapor üretildi',
+  offlineNote:
+    'Bu dosya tek başına açılır: dış bağlantı, betik ve izleme içermez. Sayılar ve karar kayıtlı deterministik doğrulamalardan hesaplanmıştır; model üretimi değildir.',
+  sanitizedNote:
+    'Dışa aktarımda gizli alanlar, kimlik bilgileri, çerezler, erişim belirteçleri, iz kayıtları ve hassas ekran görüntüleri çıkarılmıştır.',
+  verdict: 'Test kararı',
+  technicalState: 'Teknik bitiş durumu',
+  technicalNote: 'Teknik durum koşunun nasıl bittiğini söyler; test kararı değildir.',
+  storedResult: 'Koşu kaydındaki sonuç',
+  verdictSourceAgent: 'Ajan kararı (skill): sonucu ajan kendisi verdi, sunucu doğrulamadı',
+  verdictSourceEngine: 'Doğrulanmış (sunucu): sonucu sunucu doğrulamalardan türetti',
+  agentNotes: 'Ajanın notu',
+  reasons: 'Kararın gerekçesi',
+  header: 'Koşu',
+  runId: 'Koşu kimliği',
+  title: 'Ad',
+  task: 'Başlangıçtaki görev',
+  mode: 'Kip',
+  modeAgent: 'Ajan yürütmesi',
+  modeReplay: 'Modelsiz yeniden koşu',
+  rerunOf: 'Kaynak koşu',
+  reruns: 'Yeniden koşular',
+  created: 'Oluşturuldu',
+  started: 'Başladı',
+  finished: 'Bitti',
+  duration: 'Süre',
+  environment: 'Ortam (koşu anında)',
+  envName: 'Ad',
+  envUrl: 'Adres',
+  envKind: 'Tür',
+  envWrites: 'Yazma izni',
+  yes: 'var',
+  no: 'yok',
+  provider: 'Model',
+  noModel: 'model kullanılmadı',
+  snapshot: 'Sürümler (koşu anındaki kayıt)',
+  snapshotRecorded: 'Koşu başında kaydedildi',
+  agents: 'Ajanlar',
+  skills: "Skill'ler",
+  defName: 'Ad',
+  defVersion: 'Sürüm',
+  defRevision: 'Revizyon',
+  defHash: 'İçerik özeti (sha256)',
+  defSource: 'Kaynak',
+  defDrift: 'Güncel tanım',
+  sourceRecorded: 'koşu anında saklandı',
+  sourceUnavailable: 'kayıt anında saklanmamıştı ve tanım artık yok',
+  driftSame: 'aynı',
+  driftChanged: 'sonradan değişti',
+  driftDeleted: 'silinmiş',
+  driftUnknown: 'karşılaştırılamaz',
+  runScoped: 'koşuya özel',
+  plan: 'Test planı',
+  planAbsent: 'Bu koşu için gönderilmiş test planı yok.',
+  planCaptured: 'Plan kaydı',
+  scope: 'Kapsam',
+  inScope: 'Kapsamda',
+  outOfScope: 'Kapsam dışı',
+  counts: 'Sayılar',
+  total: 'Toplam test',
+  open: 'Kapanmadı',
+  metrics: 'Ölçütler (pay / payda)',
+  metric: 'Ölçüt',
+  value: 'Değer',
+  whatIsCounted: 'Ne sayılıyor',
+  noRatio: 'oran yok',
+  traceability: 'Gereksinim → senaryo → doğrulama → kanıt',
+  requirement: 'Gereksinim',
+  scenario: 'Senaryo',
+  scenarios: 'Senaryolar',
+  linkedTests: 'Bağlı testler',
+  status: 'Durum',
+  coverage: 'Kapsam',
+  coverageNone: 'Kapsam yüzdesi hesaplanmadı',
+  notTestable: 'sınanamaz',
+  unlinked: 'Plana bağlanmamış testler',
+  unknownRefs: 'Planda bulunmayan başvurular',
+  scenarioExecuted: 'koşuldu',
+  scenarioNotRun: 'koşulmadı',
+  tests: 'Testler',
+  test: 'Test',
+  kind: 'Tür',
+  technique: 'Teknik',
+  result: 'Sonuç',
+  reason: 'Gerekçe',
+  expected: 'Beklenen',
+  actual: 'Gerçekleşen',
+  basis: 'Dayanak',
+  checks: 'Kontroller',
+  requiredCheckMissing: 'zorunlu kontrol (deterministik doğrulama) yok',
+  evidenceNotLinked: 'geçen doğrulamanın kayıtlı kanıtı yok',
+  evidenceNotAvailable: 'kanıt dosyası artık yok',
+  sideEffects: 'veri değiştiren adım içerir',
+  retracted: 'Geri çekildi',
+  history: 'Sonuç geçmişi',
+  firstFailure: 'İlk başarısızlık',
+  attempts: 'Yeniden doğrulama yinelemeleri',
+  attemptsNote: 'Yinelemeler ayrı test sayılmaz.',
+  noAttempts: 'Yinelenmedi',
+  steps: 'Adımlar',
+  step: 'Adım',
+  tool: 'Araç',
+  brittle: 'kırılgan bulucu',
+  stepError: 'Teknik hata',
+  assertions: 'Doğrulamalar',
+  assertion: 'Doğrulama',
+  aiJudgement: 'model değerlendirmesi (sonucu belirlemez)',
+  evidence: 'Kanıtlar',
+  size: 'Boyut',
+  failures: 'Hata ayrıntıları',
+  noFailures: 'Başarısız ya da teknik hatalı test yok.',
+  classification: 'Sınıf',
+  reproduction: 'Yeniden üretim adımları',
+  reproductionFromDefect: 'ajanın hata kaydından',
+  reproductionFromSteps: 'kayıtlı adımlardan',
+  evidenceLinks: 'Kanıt başvuruları',
+  notProductDefect: 'Bu kayıt ürün hatası DEĞİLDİR.',
+  uiSection: 'Arayüz testleri',
+  apiSection: 'API testleri',
+  mixedSection: 'Arayüz–API tutarlılığı',
+  screenshots: 'Ekran görüntüleri',
+  exchanges: 'HTTP alışverişleri (maskeli)',
+  request: 'İstek',
+  response: 'Yanıt',
+  headers: 'Başlıklar',
+  body: 'Gövde',
+  bodyTruncated: 'gövde rapor sınırında kesildi',
+  noResponse: 'Yanıt gelmedi',
+  contract: 'Sözleşme (OpenAPI / şema) farkları',
+  contractNotChecked: 'Bu koşuda sözleşme doğrulaması yapılmadı.',
+  contractNoDiff: 'Sözleşme doğrulamalarında fark bulunmadı.',
+  comparisons: 'Karşılaştırmalar',
+  uiValue: 'Arayüzdeki değer',
+  apiValue: 'API değeri',
+  warnings: 'Uyarılar',
+  agentSummary: 'Ajanın özeti (sayı ve karar kaynağı değildir)',
+  narrativeAbsent: 'Claude anlatımı bu dosyaya dahil değildir; temel rapor ondan bağımsızdır.',
+  truncated: 'Rapor sınırı aşıldı; liste kesildi.',
+  none: 'yok',
+  unknown: 'bilinmiyor',
+  exchangeUnavailable: {
+    missing: 'kanıt dosyası artık yok',
+    sensitive: 'hassas kanıt dışa aktarılmadı',
+    oversized: 'büyük kanıt dışa aktarılmadı',
+    unreadable: 'kanıt okunamadı',
+  },
+  historyCause: {
+    closed: 'Test kapandı',
+    verified: 'Yeniden doğrulandı',
+    retracted: 'Geri çekildi',
+    defect_reported: 'Hata kaydı yazıldı',
+    updated: 'Güncellendi',
+  },
+} as const;
+
+/** `2 dk 5 sn`, `850 ms`. */
+export function formatDuration(ms: number | null): string {
+  if (ms === null) return '—';
+  if (ms < 1000) return `${ms} ms`;
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds} sn`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes} dk ${seconds % 60} sn`;
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} kB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}

@@ -1,0 +1,194 @@
+@import 'tailwindcss';
+@import './tokens.css';
+@import './theme.css';
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--surface-canvas);
+    color: var(--text-body);
+    font-family: var(--font-ui);
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    overflow: hidden; /* the shell owns scrolling; the document never scrolls sideways */
+  }
+
+  /*
+   * One focus treatment for every interactive element. Components do not restyle it, they only
+   * choose the offset. Text fields draw the ring on their wrapper instead (see .field).
+   */
+  :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+  :focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--focus-ring) 32%, transparent);
+    color: var(--text-primary);
+  }
+
+  ::placeholder {
+    color: var(--text-muted);
+    opacity: 1;
+  }
+
+  button,
+  [role='button'],
+  a {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button:not(:disabled):not([aria-disabled='true']),
+  [role='tab'],
+  [role='menuitem'],
+  [role='option'] {
+    cursor: pointer;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+
+  /*
+   * Base UI hides the scrollbar of its select popup with this class and normally ships the rule
+   * in an inline <style>, which the CSP forbids (App.tsx: CSPProvider disableStyleElements).
+   */
+  .base-ui-disable-scrollbar {
+    scrollbar-width: none;
+  }
+  @supports not (scrollbar-width: none) {
+    .base-ui-disable-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 1ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 1ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  /* Wrapper for text fields: the wrapper carries border and focus ring, the control is bare. */
+  .field {
+    border: 1px solid var(--border-default);
+    background: var(--surface-panel);
+    transition:
+      border-color var(--motion-fast) var(--motion-ease),
+      background-color var(--motion-fast) var(--motion-ease);
+  }
+  .field:hover:not(:focus-within):not([data-disabled]) {
+    border-color: var(--border-strong);
+  }
+  /*
+   * Focus. Browsers treat every focused text field as :focus-visible, mouse click included,
+   * so the ring is keyed on how the user is navigating instead (lib/modality.ts): a pointer
+   * click only firms up the border, keyboard focus draws the full focus ring.
+   */
+  .field:focus-within {
+    border-color: var(--border-strong);
+  }
+  :root[data-modality='keyboard'] .field:focus-within {
+    border-color: var(--focus-ring);
+    outline: 1px solid var(--focus-ring);
+    outline-offset: 0;
+  }
+  .field[data-invalid]:not(:focus-within) {
+    border-color: var(--status-failure);
+  }
+  .field[data-disabled] {
+    background: var(--surface-canvas);
+    cursor: not-allowed;
+  }
+  .field :is(input, textarea):focus-visible {
+    outline: none;
+  }
+
+  /*
+   * Horizontal scroller that fades 24px at an edge with more content beyond it. The mask is
+   * alpha only; `data-fade-start` / `data-fade-end` are set from the scroll position.
+   */
+  .edge-fade {
+    --fade-start: 0px;
+    --fade-end: 0px;
+    mask-image: linear-gradient(
+      to right,
+      transparent 0,
+      #000 var(--fade-start),
+      #000 calc(100% - var(--fade-end)),
+      transparent 100%
+    );
+  }
+  .edge-fade[data-fade-start] {
+    --fade-start: 24px;
+  }
+  .edge-fade[data-fade-end] {
+    --fade-end: 24px;
+  }
+
+  /*
+   * Caret at the end of a reply that is still being written. It follows the last line of
+   * text; after a block that has no last line (table, code) there is none.
+   */
+  .chat-cursor,
+  .chat-streaming > .markdown:last-child > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
+  .chat-streaming > .markdown:last-child > :is(ul, ol):last-child > li:last-child::after {
+    content: '';
+    display: inline-block;
+    width: 0.4rem;
+    height: 1em;
+    margin-left: 0.2em;
+    border-radius: 1px;
+    background: var(--ai);
+    vertical-align: text-bottom;
+    animation: ds-pulse 1.1s ease-in-out infinite;
+  }
+  .chat-cursor {
+    margin-left: 0;
+  }
+}
+
+@keyframes ds-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes ds-shimmer {
+  0% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.55;
+  }
+}
+@keyframes ds-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

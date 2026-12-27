@@ -1,0 +1,90 @@
+# JARQA Studio'yu Kubernetes'te tek kopya çalıştırmak için örnek. Kendi düzeninize uyarlayın.
+# Ingress, DNS, TLS ve kurum girişi (SSO) vekili burada YOK: siz eklersiniz.
+#
+# Zorunlu olanlar:
+#   - tek kopya (SQLite): replicas 1, strategy Recreate
+#   - /data kalıcı disk
+#   - STUDIO_SECRET_KEY küme sırrından (kaybolursa bütün gizli değerler yeniden girilir)
+#   - pod'a yalnız SSO vekili ulaşabilmeli (NetworkPolicy) ya da STUDIO_PROXY_SECRET verilmeli
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jarqa-studio-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jarqa-studio
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app: jarqa-studio }
+  template:
+    metadata:
+      labels: { app: jarqa-studio }
+    spec:
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: studio
+          image: REGISTRY/jarqa-studio:TAG
+          ports:
+            - containerPort: 8901
+          env:
+            - name: STUDIO_ALLOWED_HOSTS
+              value: studio.example.com
+            # SSO vekilinin kişiyi yazdığı başlık (varsayılan x-forwarded-email).
+            - name: STUDIO_IDENTITY_HEADER
+              value: x-forwarded-email
+            - name: STUDIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: jarqa-studio, key: secret-key }
+            # İsteğe bağlı: vekilin her isteğe eklediği ortak değer (x-studio-proxy-secret).
+            # - name: STUDIO_PROXY_SECRET
+            #   valueFrom:
+            #     secretKeyRef: { name: jarqa-studio, key: proxy-secret }
+            # Şirket bilgisi (Hindsight) aynı pod'da yan kap olarak çalışıyorsa:
+            # - name: STUDIO_KNOWLEDGE_ENABLED
+            #   value: "1"
+            # - name: STUDIO_KNOWLEDGE_URL
+            #   value: http://127.0.0.1:8929
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            # Chromium paylaşımlı belleği.
+            - name: shm
+              mountPath: /dev/shm
+          readinessProbe:
+            httpGet: { path: /api/ready, port: 8901 }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /api/health, port: 8901 }
+            periodSeconds: 30
+          resources:
+            requests: { cpu: '1', memory: 2Gi }
+            limits: { memory: 8Gi }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: jarqa-studio-data
+        - name: shm
+          emptyDir: { medium: Memory, sizeLimit: 1Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jarqa-studio
+spec:
+  selector: { app: jarqa-studio }
+  ports:
+    - port: 80
+      targetPort: 8901

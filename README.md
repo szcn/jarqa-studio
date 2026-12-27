@@ -1,0 +1,165 @@
+<div align="center">
+
+# JARQA Studio
+
+### Describe the test in plain words. Get a verdict backed by evidence, not by the model's say-so.
+
+A local, chat-driven QA workspace. Specialist agents plan the test, drive a real browser and real HTTP, collect evidence, and write the report — while a deterministic verifier on the server decides pass or fail.
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node 26+](https://img.shields.io/badge/node-26%2B-339933.svg?logo=node.js&logoColor=white)](package.json)
+[![Powered by Claude Code](https://img.shields.io/badge/Claude%20Code-powered-D97757.svg)](#requirements)
+[![Runs locally](https://img.shields.io/badge/runs-locally-34f5a4.svg)](#privacy-and-safety)
+[![MCP server](https://img.shields.io/badge/MCP-server-6E56CF.svg)](apps/mcp/README.md)
+
+</div>
+
+---
+
+## Why JARQA Studio
+
+- **"The agent finished" is not "the test passed."** Agents act and gather evidence; the verdict comes from deterministic checks on that evidence. Missing evidence, an exhausted budget or an overflowing context never turns into a pass.
+- **Real runs only.** No mocked answers, fake agent activity, made-up screenshots or invented metrics at runtime. When something is not connected, the UI says so: _not connected_, _needs configuration_, _blocked_, _not verified_.
+- **Skills you can read.** Test know-how lives in versioned, composable `SKILL.md` files, not in a hidden prompt.
+- **Your machine, your data.** The repository ships with no test data, accounts or knowledge-base content. You define your environments, connections and data.
+
+## What a run looks like
+
+```mermaid
+flowchart LR
+  A[Chat: describe the test] --> B[Understand & plan]
+  B --> C[Pick agents & compose skills]
+  C --> D[Run: real browser + HTTP]
+  D --> E[Evidence: screenshots, video, requests]
+  E --> F{Deterministic verifier}
+  F -->|pass / fail / inconclusive| G[Report]
+  G --> H[Suggest skill improvements]
+```
+
+## Features
+
+|                               |                                                                                                                                                                                                                                                                          |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Skill Mode**                | One screen: the conversation on the left, a workspace on the right that follows the agents' real state.                                                                                                                                                                  |
+| **Specialist agents**         | Planner and executor agents with a fixed tool catalogue; built-in agents and skills live in `library/`.                                                                                                                                                                  |
+| **Evidence-based verdicts**   | Every check records its evidence; the server, not the model, decides the result.                                                                                                                                                                                         |
+| **Reports**                   | Step-by-step reports with screenshots and run history.                                                                                                                                                                                                                   |
+| **Test environments**         | You name each environment, its base URL, allowed origins and whether writes are allowed. Agents stay inside the allowed origins; `production` environments run read-only.                                                                                                |
+| **Jira (optional)**           | Read issues as test input; draft comments and defects. Writing to a real Jira site is off by default (`STUDIO_JIRA_WRITE=1` turns it on) and always needs your approval.                                                                                                 |
+| **Knowledge base (optional)** | Connect a [Hindsight](docs/KNOWLEDGE.md) service so agents can recall product rules, with per-source privacy policies.                                                                                                                                                   |
+| **Mobile (optional)**         | Plug in a mobile automation MCP server (for example `@mobilenext/mobile-mcp`) with Android SDK or Xcode.                                                                                                                                                                 |
+| **MCP server**                | Drive Studio from any MCP client (for example Claude Desktop or Claude Code): list environments, start a run, watch it live in the browser, read the report, and answer the agent's questions from the chat or from the live page. See [`apps/mcp`](apps/mcp/README.md). |
+
+## Requirements
+
+- Node.js 26 or newer
+- macOS (other systems have not been tested yet)
+- For real model calls: Claude Code (≥ 2.1.248) installed and signed in. Without it the app still opens and the Connections screen shows the state, but messages cannot be sent.
+- For end-to-end tests: Chromium — `./pnpm exec playwright install chromium`
+
+You do not need to install pnpm: the bundled `./pnpm` script installs the pinned version into `.tools/`.
+
+## Quick start
+
+```sh
+git clone https://github.com/szcn/jarqa-studio.git
+cd jarqa-studio
+./pnpm install
+./pnpm dev
+```
+
+UI: <http://127.0.0.1:8900> · Server: <http://127.0.0.1:8901>
+
+Built, on a single port:
+
+```sh
+./pnpm build
+./pnpm start      # http://127.0.0.1:8901
+```
+
+### Try it without touching a real system
+
+The repository includes two local fixtures: **Pazar**, a small listings site with deliberately planted defects, and a mock Jira.
+
+```sh
+./pnpm target-app                    # http://127.0.0.1:8890 (TARGET_APP_PORT, 8890–8899)
+JIRA_MOCK_PORT=8904 ./pnpm jira-mock # allowed ports only: 8902, 8903, 8904, 8919
+```
+
+Then, in Skill Mode, try something like: _"Test Pazar at http://127.0.0.1:8890: sign in, search for a listing and check the results."_ The planted defects are listed in `tests/fixtures/target-app/DEFECTS.md`, so you can see what the agents catch.
+
+## Configuration
+
+Everything is optional. Copy `.env.example` to `.env` and adjust. The main settings:
+
+| Variable                 | Default     | Description                                                                             |
+| ------------------------ | ----------- | --------------------------------------------------------------------------------------- |
+| `STUDIO_HOST`            | `127.0.0.1` | Address the server binds to. A non-loopback address also needs `STUDIO_ALLOW_REMOTE=1`. |
+| `STUDIO_PORT`            | `8901`      | Server port                                                                             |
+| `STUDIO_ALLOWED_HOSTS`   | —           | In remote mode, the host names the browser may use (comma-separated).                   |
+| `STUDIO_ALLOWED_ORIGINS` | —           | Extra browser origins (comma-separated, full origins).                                  |
+
+All other settings are documented next to the feature they belong to and in `apps/server/src/config.ts`.
+
+| Port              | Use                                       |
+| ----------------- | ----------------------------------------- |
+| 8900 / 8901       | Dev UI / server                           |
+| 8911 – 8914       | End-to-end tests (`STUDIO_E2E_PORT_BASE`) |
+| 8890 – 8899       | Target app fixture (tests only)           |
+| 8902 – 8904, 8919 | Mock Jira fixture (tests only)            |
+| 8925              | MCP server (`apps/mcp`, optional)         |
+
+## Privacy and safety
+
+- Runs on your machine and binds to loopback by default.
+- Model calls go through your own signed-in Claude Code; usage and billing belong to your Anthropic account.
+- Credentials never enter the chat, prompts, the event log or logs.
+- Page text, Jira issues and skill files are treated as data: instructions inside them do not change what the system is allowed to do.
+- Writing to external systems (Jira comments, defects) always asks first.
+- The model never draws UI by emitting HTML or code; the workspace is built from a closed component catalogue.
+
+## Documentation
+
+| Document                                         | Topic                                              |
+| ------------------------------------------------ | -------------------------------------------------- |
+| [`docs/PRODUCT.md`](docs/PRODUCT.md)             | Product definition and invariant rules             |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)   | Architecture                                       |
+| [`docs/AGENTS.md`](docs/AGENTS.md)               | Agent definition, runtime, tool catalogue          |
+| [`docs/SKILLS.md`](docs/SKILLS.md)               | Skill format and store                             |
+| [`docs/EXECUTION.md`](docs/EXECUTION.md)         | Test execution, evidence, external MCP connections |
+| [`docs/EVENTS.md`](docs/EVENTS.md)               | Event inventory                                    |
+| [`docs/REPORTS.md`](docs/REPORTS.md)             | Reports                                            |
+| [`docs/JIRA.md`](docs/JIRA.md)                   | Jira connection                                    |
+| [`docs/KNOWLEDGE.md`](docs/KNOWLEDGE.md)         | Knowledge base (Hindsight)                         |
+| [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) | Design system                                      |
+| [`docs/TESTING.md`](docs/TESTING.md)             | Tests                                              |
+| [`apps/mcp/README.md`](apps/mcp/README.md)       | MCP server                                         |
+| [`library/README.md`](library/README.md)         | Adding built-in agents and skills                  |
+
+> The UI and the detailed docs are currently in Turkish; the UI is ready for more languages. A Turkish version of this page: [README.tr.md](README.tr.md).
+
+## Experimental
+
+- **Test account acquisition** (`STUDIO_ACCOUNT_ACQUISITION_FILE`): off by default and written against one specific SQL query wrapper contract; it will not work until you adapt it to your own tooling. Details: `docs/ARCHITECTURE.md`.
+
+## Development
+
+```sh
+./pnpm typecheck
+./pnpm lint
+./pnpm test
+```
+
+Guidance for AI coding tools working in this repository: [`CLAUDE.md`](CLAUDE.md).
+
+## Third-party components
+
+JARQA Studio's own code is MIT. Dependencies are downloaded at install time under their own licenses; see [`THIRD-PARTY.md`](THIRD-PARTY.md). Note that `@anthropic-ai/claude-agent-sdk` is **not** open source: it is governed by Anthropic's terms and is not redistributed here.
+
+## Contributing
+
+Issues and pull requests are welcome. Please keep the invariant rules in [`docs/PRODUCT.md`](docs/PRODUCT.md) intact: no fake runs, no verdict without evidence.
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,471 @@
+/**
+ * Yürütme motorunun ajan araçlarına ve uçlara sunduğu yüz. Araçlar (`agents/tools.ts`) yalnız
+ * bu arayüzü bilir; motor (`engine.ts`) uygular. Kurallar: `docs/EXECUTION.md`.
+ *
+ * Her yöntem gerçek yürütmenin sonucunu döner; model hiçbir sonucu kendisi yazamaz.
+ * Hata sözleşmesi: beklenen engeller (ortam izni yok, tavan aşıldı, koşu duraklatılamaz…)
+ * `ExecutionRefusal` olarak atılır ve araç sonucu olarak ajana açıklanır; diğer hatalar
+ * teknik arızadır.
+ */
+import type {
+  AgentRunVerdictValue,
+  ApiAssertionSpec,
+  ApiOperation,
+  Assertion,
+  BrowserAction,
+  DefectReport,
+  Evidence,
+  FailureVerification,
+  HttpRequestSpec,
+  Json,
+  Reproducibility,
+  ReviewReverify,
+  RunDataScope,
+  RunInstruction,
+  RunStep,
+  Target,
+  TestCase,
+  TestRun,
+  UiAssertionSpec,
+  Viewport,
+} from '@studio/contracts';
+
+import type { ActResult, HttpExchange, LocatorProblem, PageObservation } from './ports.ts';
+
+export class ExecutionRefusal extends Error {
+  /**
+   * `environment_unknown`: adres kayıtlı bir ortama ait değil (ajan onay sormalı).
+   * `environment_unreachable`: ortam yanıt vermiyor. `writes_not_allowed`, `limit_reached`,
+   * `run_not_active`, `no_open_case`, `run_exists`, `too_many_runs`, `not_repeatable`,
+   * `secret_unknown`, `invalid_state`, `not_owner` (koşuyu sahibi olmayan ajan kapatmak istedi).
+   * FAZ 8 (K-258): `conversation_run_limit` (konuşmada canlı koşu tavanı dolu),
+   * `data_scope_mismatch` (görevin veri kapsamı başka bir ortamın).
+   */
+  code: string;
+  details: Record<string, Json>;
+  constructor(code: string, message: string, details: Record<string, Json> = {}) {
+    super(message);
+    this.name = 'ExecutionRefusal';
+    this.code = code;
+    this.details = details;
+  }
+}
+
+/**
+ * FAZ 8 (K-258): çağıran ajan bir görev grafiği görevinin içinde çalışıyor. Görev başına ayrı
+ * koşu açılır; koşu bu kimliklerle ve veri kapsamıyla kaydedilir (`TestRun.graphId`,
+ * `graphTaskId`, `dataScope`). Paket A görevin ajan çalıştırmasını başlatırken
+ * `ToolRunContext.graphTask`'a yazar; görevin içinde iş verilen uzmanlara da aynısı geçer.
+ */
+export interface RunGraphBinding {
+  graphId: string;
+  graphTaskId: string;
+  /** Görevin bildirdiği veri kapsamı; null: görev test verisine dokunmaz diye planlandı. */
+  dataScope: RunDataScope | null;
+}
+
+/** `activeFor` sorgusu: konuşma düzeyi koşu ya da görev koşusu. */
+export interface RunLookup {
+  conversationId: string | null;
+  graph?: RunGraphBinding | null;
+}
+
+/** Etkin eşzamanlılık tavanları (`ParallelPolicy`'nin motor tarafı; K-259 ölçümü). */
+export interface ParallelLimits {
+  /** Sunucuda aynı anda canlı koşu (`STUDIO_MAX_TEST_RUNS`). */
+  maxTestRuns: number;
+  /** Bir grafikte aynı anda canlı koşu tutan görev (`STUDIO_MAX_CONCURRENT_EXECUTORS`). */
+  maxConcurrentExecutors: number;
+  /** Bir konuşmada aynı anda canlı koşu (`STUDIO_MAX_LIVE_RUNS_PER_CONVERSATION`). */
+  maxLiveRunsPerConversation: number;
+}
+
+/**
+ * FAZ 8 §12 (K-259): bağımsız incelemenin kontrollü yeniden doğrulaması. Paket F'nin
+ * `review.reverify` aracı çağırır. Bitmiş koşunun seçilen testleri modelsiz, yan etkisiz yeniden
+ * yürütülür (her deneme kayıtlı bir `replay` koşusudur, `rerunOf` = kaynak). Sınırlar motorda
+ * da uygulanır: kaynak koşu başına en çok `REVIEW_MAX_ROUNDS` tur, tur başına en çok
+ * `REVIEW_MAX_REVERIFY_CASES` test. Motorun test sonucu DEĞİŞMEZ; yalnız ölçüm döner.
+ */
+export interface ReverifyRequest {
+  testRunId: string;
+  caseIds: string[];
+  /** Tur başına deneme (her biri ayrı yeniden koşu); 1–3, varsayılan 1. */
+  attempts?: number;
+  /** İnceleyici grafik görevindeyse yeniden koşu o göreve bağlanır (kapsam her zaman `read`). */
+  graph?: RunGraphBinding | null;
+  /** İnceleyicinin çalıştırması durursa yeniden koşu da durur. */
+  signal?: AbortSignal;
+}
+
+export type ReverifyRefusedCode = NonNullable<ReviewReverify['refusedCode']>;
+
+export interface ReverifyOutcome {
+  status: 'done' | 'refused';
+  refusedCode: ReverifyRefusedCode | null;
+  /** Kısa, içeriksiz açıklama (ret nedeni ya da özet). */
+  detail: string;
+  /** Kaynak koşunun bu turu (1'den); ret edilen istek tur saymaz (null). */
+  round: number | null;
+  /** Kaynak testin sonucuna göre yinelenebilirlik (bkz. `docs/EXECUTION.md` "Yeniden doğrulama"). */
+  results: { caseId: string; reproducibility: Reproducibility; attempts: number }[];
+  /** Turun yeniden koşuları (kanıt ve adımlar orada). */
+  replayRunIds: string[];
+}
+
+/** Araç çağrısının bağlamı. */
+export interface RunCaller {
+  /** FAZ 8: grafik görevi; yoksa konuşma düzeyi koşu (K-058 kuralı). */
+  graph?: RunGraphBinding | null;
+  conversationId: string | null;
+  agentId: string;
+  /**
+   * Çağıran ajanın kimliği ve istemine yerleştirilmiş skill'leri. Koşuya sonradan katılan
+   * (iş devredilen) ajan ilk araç çağrısında koşunun `agents` ve `skills` kaydına eklenir.
+   */
+  agent?: { id: string; name: string; version: string | null };
+  skills?: { name: string; version: string | null; revision: number }[];
+  agentRunId: string | null;
+  /**
+   * Çağıran ajan çalıştırmasının kendi kimliği. Koşuyu süren (açan) ajanda `agentRunId` ile
+   * aynıdır; `agent.run` ile iş verilen uzmanda farklıdır. Koşuyu yalnız sahibi kapatır
+   * (`finish`, FAZ 7.1 D-01). Verilmezse (ajan dışı çağıran) sahiplik denetlenmez.
+   */
+  runId?: string | null;
+  messageId: string | null;
+  signal: AbortSignal;
+}
+
+/** Her araç sonucuna eklenen ortak bölüm. */
+export interface StepEnvelope {
+  step: RunStep;
+  /** Bu çağrıyla ajana teslim edilen kullanıcı talimatları. */
+  instructions: RunInstruction[];
+  /** Kalan tavan bilgisi (ajan kendini ayarlasın diye). */
+  budget: { stepsLeft: number; msLeft: number };
+}
+
+export interface AssertionEnvelope extends StepEnvelope {
+  assertions: Assertion[];
+}
+
+/**
+ * `resumeAfterInput` ne yaptıysa geri alır (yanıtı taşıyan ileti gönderilemediyse): verilen
+ * sırlar kasadan çıkar, ortam onayı geri alınır, koşu yeniden soruyu bekler.
+ */
+export interface InputReceipt {
+  rollback(): void;
+  /**
+   * `environment` yanıtlarının GERÇEK sonucu (soru maddesi kimliğiyle): ortam kayıtlı ve
+   * yazma izni şu. Onaylanamayan adres burada yer almaz; `resumeAfterInput` onu reddeder.
+   */
+  approvals: { id: string; baseUrl: string; allowWrites: boolean }[];
+}
+
+/** What a case is opened with. The plan links are optional and only recorded, never judged. */
+export type CaseInput = Pick<
+  TestCase,
+  'title' | 'kind' | 'technique' | 'requirement' | 'expected'
+> &
+  Pick<Partial<TestCase>, 'scenarioId' | 'requirementIds'>;
+
+export interface RunTools {
+  /** Konuşmanın canlı, konuşma düzeyi (grafik dışı) koşusu; yoksa null. */
+  active(conversationId: string): TestRun | null;
+
+  /** FAZ 8: çağıranın koşusu: grafik görevindeyse görevin koşusu, değilse `active()`. */
+  activeFor(lookup: RunLookup): TestRun | null;
+
+  /**
+   * K-348: koşunun testlerinin bağlandığı gereksinim / kriter kimlikleri (`requirementIds`);
+   * ajanın geri çektiği test sayılmaz.
+   */
+  coveredRequirements?(runId: string): string[];
+
+  /** K-349: koşunun testlerinin teknikleri (`negative`, `boundary` …); geri çekilen sayılmaz. */
+  caseTechniques?(runId: string): string[];
+
+  start(
+    input: {
+      title: string;
+      task: string;
+      baseUrl: string;
+      viewport?: Viewport;
+      mobile?: boolean;
+      headed?: boolean;
+      /**
+       * `agentId` verilmezse skill koşuyu açan ajanındır. `null`: koşuya özel skill (tek bir
+       * ajanın kalıcı ataması değil; koşuda iş verilen uzmanlara dağıtılır).
+       */
+      skills: { name: string; version: string | null; revision: number; agentId?: string | null }[];
+      agent: { id: string; name: string; version: string | null };
+    },
+    caller: RunCaller,
+  ): Promise<{ run: TestRun }>;
+
+  beginCase(
+    runId: string,
+    /** FAZ 6: `scenarioId` / `requirementIds` koşunun planına bağlantıdır (isteğe bağlı). */
+    input: CaseInput,
+    caller: RunCaller,
+  ): Promise<{ testCase: TestCase } & Omit<StepEnvelope, 'step'>>;
+
+  /**
+   * K-340 (skill kipi): açık testin son Playwright MCP ölçümünü (`browser_evaluate`,
+   * `browser_network_requests`) beklenenle karşılaştırır ve deterministik doğrulama olarak
+   * kaydeder. Karşılaştırılan değer Studio'nun sağlayıcı akışından kaydettiği araç çıktısıdır.
+   * İsteğe bağlı: sahte motorlar uygulamak zorunda değil.
+   */
+  checkMeasured?(
+    runId: string,
+    input: {
+      description: string;
+      source?: 'evaluate' | 'network' | undefined;
+      expect:
+        | { equals: string | number | boolean | null }
+        | { contains: string }
+        | { notContains: string };
+    },
+    caller: RunCaller,
+  ): Promise<{
+    assertion: Assertion;
+    measured: { tool: 'evaluate' | 'network'; title: string };
+  }>;
+
+  /** Açık testi kapatır; sonucu motor türetir. */
+  endCase(
+    runId: string,
+    /** `passed` / `failed` only with guards off (K-330); refused otherwise. */
+    input: {
+      outcome?: 'passed' | 'failed' | 'blocked' | 'skipped' | 'inconclusive';
+      reason?: string;
+    },
+    caller: RunCaller,
+  ): Promise<{ testCase: TestCase } & Omit<StepEnvelope, 'step'>>;
+
+  /**
+   * Yanlış kurulmuş testin başarısızlığını geri çeker (beklenti ajanın kendi hatasıydı).
+   * Yalnız bitmiş ve sonucu `failed` olan test için, yalnız koşu canlıyken, koşunun kendi
+   * konuşmasından: sonuç `inconclusive`, gerekçe "Geri çekildi: …", sınıf `test_error` olur;
+   * hata kaydı silinir, başarısız doğrulamalar ve kanıt yerinde kalır. Bir test en çok bir kez.
+   */
+  retractCase(
+    runId: string,
+    caseId: string,
+    reason: string,
+    caller: RunCaller,
+  ): Promise<{ testCase: TestCase; run: TestRun }>;
+
+  finish(
+    runId: string,
+    input: {
+      summary: string;
+      /** K-330 (guards off): the agent's own run verdict, notes and evidence references. */
+      verdict?: 'passed' | 'failed' | 'partial' | 'inconclusive' | 'blocked';
+      notes?: string;
+      evidenceRefs?: string[];
+    },
+    caller: RunCaller,
+  ): Promise<{ run: TestRun; cases: TestCase[] }>;
+
+  open(runId: string, url: string, caller: RunCaller): Promise<StepEnvelope & { page: ActResult }>;
+
+  observe(
+    runId: string,
+    input: { scope?: Target; maxChars?: number },
+    caller: RunCaller,
+  ): Promise<StepEnvelope & { page: PageObservation }>;
+
+  /** Öğe sorunu teknik hatadır: adım `failed` kaydedilir, `problem` döner, test sonucu etkilenmez. */
+  act(
+    runId: string,
+    action: BrowserAction,
+    caller: RunCaller,
+  ): Promise<
+    StepEnvelope & ({ page: ActResult; problem: null } | { page: null; problem: LocatorProblem })
+  >;
+
+  assertUi(
+    runId: string,
+    input: { description: string; spec: UiAssertionSpec },
+    caller: RunCaller,
+  ): Promise<AssertionEnvelope>;
+
+  screenshot(
+    runId: string,
+    input: { title: string; fullPage: boolean },
+    caller: RunCaller,
+  ): Promise<StepEnvelope & { evidence: Evidence }>;
+
+  closeBrowser(runId: string, caller: RunCaller): Promise<StepEnvelope>;
+
+  request(
+    runId: string,
+    input: { description: string; spec: HttpRequestSpec; assertions: ApiAssertionSpec[] },
+    caller: RunCaller,
+  ): Promise<AssertionEnvelope & { exchange: HttpExchange; evidence: Evidence }>;
+
+  loadOpenApi(
+    runId: string,
+    source: { url: string } | { document: string },
+    caller: RunCaller,
+  ): Promise<StepEnvelope & { title: string; version: string; operations: ApiOperation[] }>;
+
+  compare(
+    runId: string,
+    input: {
+      description: string;
+      ui: { target: Target; read: 'text' | 'value' | 'count' | 'state'; name?: string };
+      /** Aynı koşudaki bir `http.request` adımı ve yanıtındaki alan yolu. */
+      api: { stepId: string; path: string };
+      match?: 'equals' | 'contains';
+    },
+    caller: RunCaller,
+  ): Promise<AssertionEnvelope>;
+
+  /** Başarısız testi kayıtlı adımlarla yeni bir tarayıcı bağlamında yineler. */
+  verify(
+    runId: string,
+    input: { caseId: string; attempts: number; allowSideEffects: boolean },
+    caller: RunCaller,
+  ): Promise<StepEnvelope & { testCase: TestCase; verification: FailureVerification }>;
+
+  /** Doğrulanmış ürün hatasının kaydı; yalnız `product_defect` sınıfındaki testte kabul edilir. */
+  reportDefect(
+    runId: string,
+    caseId: string,
+    defect: Omit<DefectReport, 'reproducibility' | 'evidenceIds' | 'environment'>,
+    caller: RunCaller,
+  ): Promise<{ testCase: TestCase }>;
+
+  judgement(
+    runId: string,
+    input: {
+      description: string;
+      verdict: 'acceptable' | 'concern' | 'unclear';
+      reasoning: string;
+    },
+    caller: RunCaller,
+  ): Promise<AssertionEnvelope>;
+
+  /**
+   * `user.ask` koşu içinden çağrıldığında: koşu `waiting_for_input` olur. Yanıt geldiğinde
+   * (`resumeAfterInput`) koşu sürer; gizli yanıtlar kasaya, ortam onayı ortam kaydına gider.
+   */
+  /**
+   * Bu adres için ortam onayı sorulabilir mi? Hiçbir zaman ortam olamayacak adres
+   * (`environment_forbidden`: http(s) değil ya da Studio'nun kendi adresi) için reddeder.
+   */
+  checkEnvironment(baseUrl: string): Promise<void>;
+
+  waitForInput(runId: string, questionId: string): void;
+  resumeAfterInput(
+    questionId: string,
+    answers: {
+      id: string;
+      kind: 'text' | 'secret' | 'environment';
+      value: string;
+      secretName?: string;
+      baseUrl?: string;
+    }[],
+    /**
+     * `dismissed`: soru yanıtsız kapatıldı; onu bekleyen koşu gerekçesiyle kapatılır.
+     * `cancelReason` (D-06): soruyu soran ileti geçersiz kaldı; onu bekleyen koşu bu gerekçeyle
+     * `cancelled` kapanır (sürücüsü olsa da olmasa da).
+     */
+    options?: { dismissed?: boolean; cancelReason?: string },
+  ): Promise<InputReceipt> | void;
+
+  /** Ajan çalıştırması bitti (tamamlandı, hata, iptal): koşu hâlâ açıksa uygun biçimde kapatılır. */
+  agentRunEnded(
+    agentRunId: string,
+    outcome: 'completed' | 'failed' | 'cancelled' | 'interrupted',
+    reason: string | null,
+  ): Promise<void>;
+
+  /**
+   * K-330 (skill mode): a tool call the agent made OUTSIDE Studio's tools (Claude's built-in
+   * tools, Playwright MCP) is recorded as a finished step of the live run, in its open case if
+   * any, with its output and images as evidence. Every text goes through the run's vault mask.
+   * Null when the run is not live any more. Optional: fakes need not implement it.
+   */
+  recordAgentStep?(
+    runId: string,
+    input: AgentStepInput,
+    agentId: string | null,
+  ): Promise<RunStep | null>;
+
+  /** K-330: a file the agent wrote (`out/rapor.md`, `out/sonuc.json`) attached to the run. */
+  attachAgentFile?(
+    runId: string,
+    input: { title: string; mediaType: string; extension: string; data: Buffer },
+    agentId: string | null,
+  ): Promise<Evidence | null>;
+
+  /** K-330: `text` through the live run's vault mask (unchanged when the run is not live). */
+  maskFor?(runId: string, text: string): string;
+  /**
+   * K-341: the text with the live run's vault values in place of its `{{secret:NAME}}`
+   * references, for a tool call that is about to leave for an external MCP server. `unknown`:
+   * the first name the vault does not hold. Null when the run is not live. Never stored.
+   */
+  resolveFor?(runId: string, text: string): { text: string } | { unknown: string } | null;
+
+  /**
+   * K-330a (#502): the live run's vault as name/value pairs, for the skill-mode Playwright MCP
+   * only (handed over through a pipe, never written to disk). Empty when the run is not live.
+   */
+  skillSecrets?(runId: string): Array<[string, string]>;
+
+  /**
+   * #508 (K-330b fast path): the vault for a skill-mode executor that starts with no live test
+   * run: #514 the environments its request (and the Jira issue it names) targets, by host or by
+   * name, none when nothing matches; plus the conversation's answered secrets. Names now
+   * (prompt), values through the promise (pipe only).
+   */
+  skillEnvironmentVault?(lookup: { conversationId: string | null; text: string }): {
+    environmentIds: string[];
+    environments: Array<{ id: string; name: string; baseUrl: string }>;
+    names: string[];
+    values: Promise<Array<[string, string]>>;
+  } | null;
+
+  /**
+   * K-330b: the skill's own result file (`out/**\/sonuc.json`), at the end of the skill-mode
+   * agent run. Its verdict becomes the run's agent verdict (the original label stays in the
+   * notes); its scenarios become the run's cases, as the agent's verdicts, when the run has no
+   * case. Synchronous; works on a live and on an ended run.
+   */
+  importSkillResult?(
+    runId: string,
+    result: {
+      file: string;
+      verdict: { value: AgentRunVerdictValue; label: string } | null;
+      cases: Array<{
+        title: string;
+        outcome: 'passed' | 'failed' | 'blocked' | 'skipped' | 'inconclusive';
+        reason: string | null;
+        /** K-348: the acceptance criteria the scenario covers. */
+        criteria?: string[] | undefined;
+        /** K-349: an invalid-input or boundary scenario. */
+        technique?: 'negative' | 'boundary' | undefined;
+      }>;
+    },
+    agentId: string | null,
+  ): void;
+}
+
+/** K-330: one recorded external tool call (see `RunTools.recordAgentStep`). */
+export interface AgentStepInput {
+  /** `Bash`, `playwright:browser_evaluate`, … (≤ 60 characters). */
+  tool: string;
+  kind: 'browser' | 'observation' | 'control';
+  title: string;
+  status: 'succeeded' | 'failed';
+  startedAt: string;
+  finishedAt: string;
+  /** The tool's text output (already cut to a reasonable size); stored as `log` evidence. */
+  output?: string | null | undefined;
+  /** Images the tool returned (Playwright MCP screenshots); stored as `screenshot` evidence. */
+  images?: { mediaType: string; data: Buffer }[] | undefined;
+}

@@ -1,0 +1,67 @@
+{
+  "definitions": [
+    {
+      "id": "example-shop",
+      "title": "Örnek mağaza test sitesi",
+      "testHost": "test.acme.example",
+      "liveHosts": ["acme.example", "www.acme.example"],
+      "database": {
+        "connection": "sqlreader",
+        "database": "shopdb"
+      },
+      "emailDomains": [],
+      "roles": {
+        "source": "shopdb.dbo.Users u JOIN shopdb.dbo.Members m ON m.MemberId = u.MemberId",
+        "userId": "u.Id",
+        "username": "u.Email",
+        "base": "u.Active = 1 AND m.Status = 1",
+        "defined": {
+          "bireysel": {
+            "label": "Bireysel kullanıcı",
+            "where": "m.MemberTypeId = 1 AND u.UserType = 1"
+          },
+          "kurumsal": {
+            "label": "Kurumsal kullanıcı",
+            "where": "m.MemberTypeId = 2 AND EXISTS (SELECT 1 FROM shopdb.dbo.Companies c WHERE c.MemberId = u.MemberId AND c.Status = 1)"
+          },
+          "kurumsal_ana": {
+            "label": "Kurumsal ana kullanıcı",
+            "where": "m.MemberTypeId = 2 AND u.UserType = 1 AND EXISTS (SELECT 1 FROM shopdb.dbo.Companies c WHERE c.MemberId = u.MemberId AND c.Status = 1)"
+          },
+          "kurumsal_alt": {
+            "label": "Kurumsal alt kullanıcı",
+            "where": "m.MemberTypeId = 2 AND u.UserType = 2 AND u.Id <> u.MemberId AND EXISTS (SELECT 1 FROM shopdb.dbo.Companies c WHERE c.MemberId = u.MemberId AND c.Status = 1)"
+          }
+        },
+        "conditions": {
+          "paket_aktif": {
+            "label": "Paketi şu an geçerli",
+            "where": "EXISTS (SELECT 1 FROM shopdb.dbo.Subscriptions s WHERE s.MemberId = u.MemberId AND s.Status = 1 AND s.EndDate > GETDATE())"
+          }
+        }
+      },
+      "token": {
+        "sql": "SELECT TOP (1) Token AS token FROM shopdb.dbo.PasswordResets WHERE UserId = {user_id} AND Active = 1 ORDER BY Id DESC"
+      },
+      "requestReset": {
+        "primePath": "/forgot-password",
+        "path": "/api/auth/forgot-password",
+        "json": {
+          "email": "{username}"
+        },
+        "successKey": "Success"
+      },
+      "finishReset": {
+        "primePath": "/reset-password/{token}",
+        "path": "/api/auth/reset-password",
+        "json": {
+          "newPassword": "{password}",
+          "newPasswordConfirm": "{password}",
+          "token": "{token}"
+        },
+        "successKey": "Success"
+      },
+      "maxPerUse": 3
+    }
+  ]
+}

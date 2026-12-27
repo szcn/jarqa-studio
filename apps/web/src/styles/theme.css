@@ -1,0 +1,154 @@
+/*
+ * Tailwind 4 theme mapping. Default palettes and scales are cleared so that only the
+ * semantic tokens from tokens.css are reachable from utilities.
+ */
+@theme inline {
+  /* Colours */
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --color-sunken: var(--surface-sunken);
+  --color-canvas: var(--surface-canvas);
+  --color-panel: var(--surface-panel);
+  --color-hover: var(--surface-hover);
+  --color-raised: var(--surface-raised);
+  --color-scrim: var(--surface-scrim);
+
+  --color-line: var(--border-default);
+  --color-line-subtle: var(--border-subtle);
+  --color-line-strong: var(--border-strong);
+
+  --color-fg: var(--text-primary);
+  --color-fg-body: var(--text-body);
+  --color-fg-secondary: var(--text-secondary);
+  --color-fg-muted: var(--text-muted);
+
+  --color-brand: var(--brand);
+  --color-brand-text: var(--brand-text);
+  --color-brand-fill: var(--brand-fill);
+  --color-brand-fill-hover: var(--brand-fill-hover);
+  --color-brand-fill-active: var(--brand-fill-active);
+  --color-on-brand: var(--brand-on-fill);
+  --color-brand-soft: var(--brand-soft);
+
+  --color-focus: var(--focus-ring);
+
+  --color-ai: var(--ai);
+  --color-ai-soft: var(--ai-soft);
+  --color-ai-line: var(--ai-border);
+
+  --color-running: var(--status-running);
+  --color-running-soft: var(--status-running-soft);
+  --color-success: var(--status-success);
+  --color-success-soft: var(--status-success-soft);
+  --color-warning: var(--status-warning);
+  --color-warning-soft: var(--status-warning-soft);
+  --color-failure: var(--status-failure);
+  --color-failure-soft: var(--status-failure-soft);
+  --color-neutral: var(--status-neutral);
+  --color-neutral-soft: var(--status-neutral-soft);
+
+  /* Fonts */
+  --font-*: initial;
+  --font-sans: var(--font-ui);
+  --font-mono: var(--font-machine);
+
+  /* Shadows: one recipe, popups only. */
+  --shadow-*: initial;
+  --shadow-popup: var(--elevation-popup);
+
+  /* Easing */
+  --ease-*: initial;
+  --ease-out: var(--motion-ease);
+}
+
+@theme {
+  /* Spacing: 4px grid. Use steps 0.5 1 1.5 2 3 4 5 6 8 10 12 16. */
+  --spacing: 0.25rem;
+
+  /* Type scale: seven steps, each with its line height. */
+  --text-*: initial;
+  --text-2xs: 0.6875rem; /* 11 kickers, shortcuts */
+  --text-2xs--line-height: 1rem;
+  --text-xs: 0.75rem; /* 12 meta, labels */
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.8125rem; /* 13 UI default */
+  --text-sm--line-height: 1.25rem;
+  --text-base: 0.875rem; /* 14 reading text */
+  --text-base--line-height: 1.375rem;
+  --text-md: 0.9375rem; /* 15 composer */
+  --text-md--line-height: 1.5rem;
+  --text-lg: 1.125rem; /* 18 page titles */
+  --text-lg--line-height: 1.5rem;
+  --text-xl: 1.75rem; /* 28 hero */
+  --text-xl--line-height: 2.125rem;
+
+  --font-weight-*: initial;
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  --tracking-*: initial;
+  --tracking-tight: -0.02em;
+  --tracking-normal: 0;
+  --tracking-wide: 0.06em;
+
+  /* Radius */
+  --radius-*: initial;
+  --radius-xs: 3px; /* kbd, tiny chips */
+  --radius-sm: 5px; /* controls */
+  --radius-md: 8px; /* panels, popups */
+  --radius-lg: 12px; /* composer, dialogs */
+  --radius-full: 999px;
+
+  /* Breakpoints: md = sidebar becomes a drawer below it, lg = workspace becomes a layer below it. */
+  --breakpoint-*: initial;
+  --breakpoint-sm: 40rem;
+  --breakpoint-md: 48rem;
+  --breakpoint-lg: 64rem;
+  --breakpoint-xl: 80rem;
+}
+
+/* Scales that Tailwind has no theme namespace for. */
+@utility z-sticky {
+  z-index: var(--z-sticky);
+}
+@utility z-layer {
+  z-index: var(--z-layer);
+}
+@utility z-fullscreen {
+  z-index: var(--z-fullscreen);
+}
+@utility z-overlay {
+  z-index: var(--z-overlay);
+}
+@utility z-popup {
+  z-index: var(--z-popup);
+}
+@utility z-toast {
+  z-index: var(--z-toast);
+}
+
+@utility motion-fast {
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--motion-ease);
+}
+@utility motion-base {
+  transition-duration: var(--motion-base);
+  transition-timing-function: var(--motion-ease);
+}
+@utility motion-slow {
+  transition-duration: var(--motion-slow);
+  transition-timing-function: var(--motion-ease);
+}
+
+/* Mono kicker: small machine-text label above a section. */
+@utility kicker {
+  font-family: var(--font-machine);
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}

@@ -1,0 +1,244 @@
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import type { IncomingMessage } from 'node:http';
+import path from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import { API_PREFIX } from '@studio/contracts';
+import { isLoopbackHost, isWildcardHost } from '../config.ts';
+import type { Config } from '../config.ts';
+import type { StudioContext } from '../context.ts';
+import { ForbiddenError, IdentityRequiredError } from '../errors.ts';
+import { runAs } from '../identity/actor.ts';
+import type { IdentityStore } from '../identity/store.ts';
+
+const SAFE_REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/** Inbound `x-request-id` is trusted only when it is short and log-safe. */
+export function requestIdFor(req: IncomingMessage): string {
+  const inbound = req.headers['x-request-id'];
+  return typeof inbound === 'string' && SAFE_REQUEST_ID.test(inbound) ? inbound : randomUUID();
+}
+
+const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+function isApiPath(url: string): boolean {
+  const pathname = url.split('?', 1)[0] ?? '';
+  return pathname === API_PREFIX || pathname.startsWith(`${API_PREFIX}/`);
+}
+
+/** Liveness and readiness: asked by the cluster itself, by address and without a person. */
+function isProbePath(url: string): boolean {
+  const pathname = url.split('?', 1)[0] ?? '';
+  return pathname === `${API_PREFIX}/health` || pathname === `${API_PREFIX}/ready`;
+}
+
+const sameSecret = (given: unknown, expected: string): boolean => {
+  if (typeof given !== 'string') return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+
+/**
+ * The origins a browser shows for this server itself. Other loopback ports are NOT
+ * trusted: Studio drives browsers at local apps under test, and those are foreign origins.
+ */
+export function ownOrigins(config: Config, port: number): string[] {
+  if (port === 0) return [];
+  const hosts = new Set(['127.0.0.1', 'localhost']);
+  if (isLoopbackHost(config.host)) hosts.add(config.host.replace(/^\[|\]$/g, ''));
+  return [...hosts].map((h) => new URL(`http://${h.includes(':') ? `[${h}]` : h}:${port}`).origin);
+}
+
+/**
+ * Host names (lower case, no brackets) a remote-mode request may carry besides loopback (G-05):
+ * `allowedHosts` and the bound address unless it is a wildcard.
+ */
+export function remoteHosts(config: Config): Set<string> {
+  const hosts = new Set((config.allowedHosts ?? []).map((h) => h.toLowerCase()));
+  if (!isWildcardHost(config.host)) hosts.add(config.host.toLowerCase().replace(/^\[|\]$/g, ''));
+  return hosts;
+}
+
+function hostnameOf(hostHeader: string): string | null {
+  try {
+    return new URL(`http://${hostHeader}`).hostname.replace(/^\[|\]$/g, '');
+  } catch {
+    return null;
+  }
+}
+
+/** CSP hash sources for the inline `<style>` blocks of a document. */
+export function inlineStyleHashes(html: string): string[] {
+  return [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map(
+    (match) =>
+      `'sha256-${createHash('sha256')
+        .update(match[1] ?? '', 'utf8')
+        .digest('base64')}'`,
+  );
+}
+
+/**
+ * No inline scripts and no blanket inline styles. Stylesheets come from the server itself;
+ * inline `<style>` blocks are allowed only when they are part of the built index.html (by
+ * hash, e.g. first-paint styles). Inline style ATTRIBUTES stay allowed because layout
+ * libraries set them; they cannot add rules or selectors.
+ */
+export function contentSecurityPolicy(styleHashes: string[] = []): string {
+  return [
+    "default-src 'self'",
+    "script-src 'self'",
+    ["style-src 'self'", ...styleHashes].join(' '),
+    "style-src-attr 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    // 'self' also covers the same-origin ws:// event stream (CSP3).
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+}
+
+function builtIndexHtml(webDist: string): string {
+  try {
+    return readFileSync(path.join(webDist, 'index.html'), 'utf8');
+  } catch {
+    return ''; // no web build: API only
+  }
+}
+
+/**
+ * Local-first hardening for a server without authentication:
+ *  - security headers and request id on every response;
+ *  - Host allow-list (DNS-rebinding defence) while bound to loopback;
+ *  - exact Origin allow-list on state-changing requests and WebSocket upgrades (CSRF /
+ *    CSWSH defence): the server's own origin plus `config.allowedOrigins`. A request without
+ *    Origin passes only when it carries no `Sec-Fetch-Site` either, i.e. it does not come
+ *    from a browser (curl, tests); browsers always send Origin on these requests.
+ * No CORS headers are ever sent.
+ *
+ * Every `/api` response also carries `x-studio-boot-id` and `x-studio-sequence`: the event
+ * sequence at the moment the request ARRIVED. The response body reflects at least every
+ * event up to that sequence, so a client that loaded state over REST applies stream events
+ * with a higher sequence (same boot id) and can ignore the rest.
+ */
+export function registerSecurity(
+  app: FastifyInstance,
+  ctx: StudioContext,
+  identity?: IdentityStore,
+): void {
+  const { config } = ctx;
+  const pod = config.deployment === 'pod';
+  app.decorateRequest('actor', null);
+  // Computed once: after rebuilding the web app, restart the server.
+  const csp = contentSecurityPolicy(inlineStyleHashes(builtIndexHtml(config.webDist)));
+  const remote = remoteHosts(config);
+
+  // The real port is only known once listening (STUDIO_PORT=0 picks a free one).
+  let allowedOrigins = new Set([...ownOrigins(config, config.port), ...config.allowedOrigins]);
+  app.addHook('onListen', async () => {
+    const address = app.server.address();
+    if (typeof address === 'object' && address !== null) {
+      allowedOrigins = new Set([...ownOrigins(config, address.port), ...config.allowedOrigins]);
+    }
+  });
+
+  app.addHook('onRequest', async (request, reply) => {
+    reply.header('x-request-id', request.id);
+    reply.header('x-content-type-options', 'nosniff');
+    reply.header('referrer-policy', 'no-referrer');
+    reply.header('x-frame-options', 'DENY');
+    reply.header('content-security-policy', csp);
+    reply.header('cross-origin-opener-policy', 'same-origin');
+    reply.header('cross-origin-resource-policy', 'same-origin');
+
+    if (isApiPath(request.url)) {
+      reply.header('cache-control', 'no-store');
+      reply.header('x-studio-boot-id', ctx.bootId);
+      reply.header('x-studio-sequence', ctx.bus.lastSequence);
+    }
+
+    // DNS rebinding: a foreign name pointed at Studio's address is refused, also in remote mode
+    // (G-05), where only the configured names are accepted.
+    const host = request.headers.host;
+    // K-342: the cluster's probes ask by pod address; they read two status endpoints only.
+    const probe = pod && request.method === 'GET' && isProbePath(request.url);
+    if (host !== undefined && !probe) {
+      const hostname = hostnameOf(host);
+      if (
+        hostname === null ||
+        !(isLoopbackHost(hostname) || (config.allowRemote && remote.has(hostname)))
+      )
+        throw new ForbiddenError('Host not allowed');
+    }
+
+    const isUpgrade = typeof request.headers.upgrade === 'string';
+    if (isUpgrade) {
+      // An upgrade that is answered over plain HTTP (refused, 404, ...) leaves a socket the
+      // HTTP server no longer manages; close it so it cannot linger or stall shutdown.
+      const socket = request.raw.socket;
+      reply.header('connection', 'close');
+      reply.raw.once('finish', () => socket.destroySoon());
+    }
+    if (isUpgrade || UNSAFE_METHODS.has(request.method)) {
+      const origin = request.headers.origin;
+      if (origin === undefined) {
+        if (request.headers['sec-fetch-site'] !== undefined)
+          throw new ForbiddenError('Origin not allowed');
+      } else {
+        // Behind a TLS-terminating ingress the browser's origin is https on the same host.
+        const sameOriginRemote =
+          config.allowRemote &&
+          host !== undefined &&
+          (origin === `http://${host}` || origin === `https://${host}`);
+        if (!allowedOrigins.has(origin) && !sameOriginRemote)
+          throw new ForbiddenError('Origin not allowed');
+      }
+    }
+
+    // Clients often send `content-type: application/json` on body-less DELETEs; do not
+    // fail those with an "empty JSON body" error.
+    const length = request.headers['content-length'];
+    if (
+      request.method === 'DELETE' &&
+      (length === undefined || length === '0') &&
+      !request.headers['transfer-encoding']
+    ) {
+      delete request.raw.headers['content-type'];
+    }
+  });
+
+  // K-342 (pod): every API request and event stream is somebody's. The person comes from the
+  // sign-in proxy's header; without it (or without the proxy's shared secret, when one is set)
+  // nothing but the probes and the static page is served. The rest of the request, and the work
+  // it starts, runs on that person's behalf.
+  if (pod)
+    app.addHook('onRequest', (request, _reply, done) => {
+      const isUpgrade = typeof request.headers.upgrade === 'string';
+      // Decided on the ROUTE that will answer (its pattern), not on the raw URL: however a path
+      // is spelled, a request that reaches an API route needs a person. What matches no route
+      // gets the static page or a 404 and carries no data.
+      const route = request.routeOptions.url ?? '';
+      const api = route === API_PREFIX || route.startsWith(`${API_PREFIX}/`);
+      // The skill-mode helper routes are called from inside the pod by a run's own scripts;
+      // each proves itself with its run's token instead of a person.
+      if (
+        !(api || isUpgrade) ||
+        isProbePath(route) ||
+        route.startsWith(`${API_PREFIX}/skill-mode/`)
+      )
+        return done();
+      if (
+        config.proxySecret !== undefined &&
+        !sameSecret(request.headers['x-studio-proxy-secret'], config.proxySecret)
+      )
+        return done(new IdentityRequiredError());
+      const header = request.headers[config.identityHeader ?? 'x-forwarded-email'];
+      const actor = typeof header === 'string' && identity ? identity.resolve(header) : null;
+      if (actor === null) return done(new IdentityRequiredError());
+      request.actor = actor;
+      runAs(actor, done);
+    });
+}

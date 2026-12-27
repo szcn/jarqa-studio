@@ -1,0 +1,26 @@
+/**
+ * K-342 (FAZ 10, pod): the person a request comes from. Routes read `request.actor`; code far
+ * from a request (a provider resolving whose Claude account to use for work that belongs to no
+ * conversation) may ask `currentActor()`, which follows the request's asynchronous work.
+ * Locally there is no actor.
+ */
+import { AsyncLocalStorage } from 'node:async_hooks';
+
+export interface Actor {
+  id: string;
+  name: string;
+}
+
+const storage = new AsyncLocalStorage<Actor>();
+
+export const currentActor = (): Actor | null => storage.getStore() ?? null;
+
+/** Runs `next` (and everything it starts) on behalf of `actor`. */
+export const runAs = <T>(actor: Actor, next: () => T): T => storage.run(actor, next);
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    /** The signed-in person (pod); null locally and on the health endpoints. */
+    actor: Actor | null;
+  }
+}

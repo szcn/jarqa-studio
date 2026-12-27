@@ -1,0 +1,17 @@
+# Kap imajına girmeyenler: bağımlılıklar yeniden kurulur, yerel veri ve sırlar asla kopyalanmaz.
+**/node_modules
+.tools
+**/dist
+storage
+.env
+.env.*
+*.log
+test-results
+playwright-report
+coverage
+review-out
+.git
+.claude
+docs/review
+tests
+apps/server/test

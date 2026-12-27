@@ -1,0 +1,15 @@
+node_modules/
+.tools/
+dist/
+storage/*
+!storage/.gitkeep
+.env
+.env.*
+!.env.example
+*.log
+test-results/
+playwright-report/
+coverage/
+.DS_Store
+*.tsbuildinfo
+review-out/

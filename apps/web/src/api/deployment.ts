@@ -1,0 +1,47 @@
+import {
+  ClaudeAccountStatus,
+  DeploymentFacts,
+  type SaveClaudeAccountRequest,
+} from '@studio/contracts';
+import { createApiClient, type ApiClientOptions } from './client';
+
+/**
+ * FAZ 10 (K-342): the deployment facts and the viewer's own Claude account.
+ *
+ * `GET /api/me` tells the UI whether it runs locally or in a pod, who is signed in, whether a
+ * personal token is required, and which local-only capabilities exist. The token itself is never
+ * read back — only its status. In the `local` deployment the three account endpoints answer 404
+ * (there is no personal account); the UI hides that section when `provider.tokenRequired` is false.
+ */
+export type DeploymentApi = ReturnType<typeof createDeploymentApi>;
+
+const ACCOUNT_PATH = '/api/me/claude-account';
+
+export function createDeploymentApi(options: ApiClientOptions = {}) {
+  const request = createApiClient(options).request;
+  const requestEmpty = createApiClient(options).requestEmpty;
+
+  return {
+    /** The install and the signed-in person. In a pod, an unauthenticated request answers 401. */
+    me: () => request(DeploymentFacts, '/api/me'),
+
+    /** The viewer's Claude account status (never the token). */
+    claudeAccount: () => request(ClaudeAccountStatus, ACCOUNT_PATH),
+
+    /**
+     * Saves (or replaces) the `claude setup-token` token. The token is validated for shape only,
+     * not sent to Claude. A rejected shape answers 400 `validation_failed` with
+     * `details[0] = { path: 'body.token' | 'body.expiresAt', message: 'api_key' | 'malformed' | 'expired' }`.
+     */
+    saveClaudeAccount: (body: SaveClaudeAccountRequest) =>
+      request(ClaudeAccountStatus, ACCOUNT_PATH, {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
+
+    /** Removes the saved token. 204. */
+    removeClaudeAccount: () => requestEmpty(ACCOUNT_PATH, { method: 'DELETE' }),
+  };
+}
+
+export const deploymentApi = createDeploymentApi();

@@ -1,0 +1,97 @@
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router';
+import { act, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ApiClientError } from '../../api/client';
+import { queryClient } from '../../api/queries';
+import { runKeys } from '../../api/runQueries';
+import { t } from '../../i18n';
+import { finishedRun, testRun, testRunDetail } from '../../test/runs';
+import { TestRunPart } from './TestRunPart';
+
+/*
+ * The connection is not up in these tests, so nothing is fetched: each test puts into the
+ * cache what the server would have answered.
+ */
+async function mount(runId = 'run-1') {
+  const root = createRootRoute();
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({
+        getParentRoute: () => root,
+        path: '/',
+        component: () => <TestRunPart part={{ type: 'test_run', testRunId: runId }} />,
+      }),
+      createRoute({ getParentRoute: () => root, path: '/runs/$runId' }),
+    ]),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  });
+  await act(async () => {
+    render(<RouterProvider router={router} />);
+    await router.load();
+  });
+  return screen.getByTestId('test-run');
+}
+
+afterEach(() => queryClient.clear());
+
+describe('test run part', () => {
+  it('shows a working run with its lifecycle, no result, and the way to its screen', async () => {
+    queryClient.setQueryData(
+      runKeys.detail('run-1'),
+      testRunDetail({ run: testRun('run-1', { title: 'Giriş testleri', state: 'running' }) }),
+    );
+    const card = await mount();
+    expect(card.getAttribute('data-state')).toBe('running');
+    expect(card.getAttribute('data-result')).toBe('none');
+    expect(within(card).getByTestId('test-run-title').textContent).toBe('Giriş testleri');
+    expect(within(card).getByTestId('run-state').textContent).toBe(t('run.state.running'));
+    // A run that works has no result, and none is implied.
+    expect(within(card).getByTestId('run-result').textContent).toBe(t('run.result.none'));
+    const open = within(card).getByTestId('test-run-open');
+    expect(open.getAttribute('href')).toBe('/runs/run-1');
+    expect(open.getAttribute('aria-label')).toBe(
+      t('chat.parts.testRun.openNamed', { title: 'Giriş testleri' }),
+    );
+    // The accessible name starts with what the link shows (WCAG 2.5.3).
+    expect(open.getAttribute('aria-label')!.startsWith(open.textContent!)).toBe(true);
+  });
+
+  it('keeps lifecycle and result apart for a finished run', async () => {
+    queryClient.setQueryData(
+      runKeys.detail('run-1'),
+      testRunDetail({ run: finishedRun('run-1', 'failed') }),
+    );
+    const card = await mount();
+    expect(card.getAttribute('data-state')).toBe('completed');
+    expect(card.getAttribute('data-result')).toBe('failed');
+    expect(within(card).getByTestId('run-state').textContent).toBe(t('run.state.completed'));
+    expect(within(card).getByTestId('run-result').textContent).toBe(t('run.result.failed'));
+  });
+
+  it('says so when the run no longer exists, and offers no link to it', async () => {
+    const query = queryClient.getQueryCache().build(queryClient, {
+      queryKey: runKeys.detail('run-1'),
+    });
+    query.setState({
+      status: 'error',
+      fetchStatus: 'idle',
+      error: new ApiClientError('api', 'yok', {
+        status: 404,
+        code: 'not_found',
+        serverCode: 'not_found',
+      }),
+    });
+    const card = await mount();
+    expect(within(card).getByTestId('test-run-error').textContent).toBe(
+      t('chat.parts.testRun.missing'),
+    );
+    expect(within(card).queryByTestId('test-run-open')).toBeNull();
+    expect(within(card).queryByTestId('run-result')).toBeNull();
+  });
+});

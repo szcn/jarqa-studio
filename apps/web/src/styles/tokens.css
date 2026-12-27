@@ -1,0 +1,118 @@
+/*
+ * JARQA Studio design tokens.
+ *
+ * Layer 1 (this file): semantic CSS custom properties. Components never use raw hex values.
+ * Layer 2 (theme.css): maps these onto Tailwind 4 utilities via @theme.
+ *
+ * Only the dark theme ships in Phase 1. Every name is semantic (surface / text / border /
+ * status / ai / brand / focus), so a light theme is a second block of the same names under
+ * :root[data-theme='light'] and nothing else changes.
+ *
+ * Contrast figures are WCAG 2.x ratios computed against the surface noted in the comment.
+ */
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Surfaces: separation comes from 1px borders, never from shadows. */
+  --surface-sunken: #0c0e12; /* wells: code blocks, workspace gutter */
+  --surface-canvas: #0f1115; /* page */
+  --surface-panel: #15171c; /* sidebar, panels, inputs */
+  --surface-hover: #1a1d23; /* hovered row / control */
+  --surface-raised: #1c1f25; /* popups, pressed control, active nav */
+  --surface-scrim: rgb(6 7 9 / 0.66); /* dialog / drawer backdrop */
+
+  /* Borders */
+  --border-subtle: #22252b;
+  --border-default: #2a2d34;
+  --border-strong: #3a3e46;
+
+  /* Text. Muted is the floor: 5.15:1 on raised, 5.90:1 on canvas. */
+  --text-primary: #eceef2;
+  --text-body: #c3c7cf;
+  --text-secondary: #a3a7b0; /* 6.85:1 on raised */
+  --text-muted: #8b909a; /* also disabled text: the state is carried by fill and cursor */
+
+  /*
+   * Brand. #F2404F is the identity colour for non-text marks (logo tile, active indicator).
+   * White on it is only 3.74:1, so filled controls use the darker --brand-fill (white text
+   * 5.12:1, hover 5.66:1, pressed 6.27:1). As text, #F2404F is 4.42:1 on raised, so brand
+   * coloured text uses --brand-text (5.33:1 on raised, 5.56:1 on --brand-soft).
+   */
+  --brand: #f2404f;
+  --brand-text: #f5606d;
+  --brand-fill: #cf2d3f;
+  --brand-fill-hover: #c4283a;
+  --brand-fill-active: #b8243a;
+  --brand-on-fill: #ffffff;
+  --brand-ink: #14060a; /* glyph drawn on the #F2404F mark (5.3:1) */
+  --brand-soft: #2a1519;
+
+  /* Focus has its own hue. It is not the error colour and not the brand colour. */
+  --focus-ring: #8fb0ff; /* 7.72:1 on raised, 8.84:1 on canvas */
+
+  /* AI affordances only. Never decorative. */
+  --ai: #a78bfa; /* 6.07:1 on raised */
+  --ai-soft: #1d1933;
+  --ai-border: #3a2f5c;
+
+  /* Status: always paired with a label, never colour alone. */
+  --status-running: #6cb4ee;
+  --status-running-soft: #132536;
+  --status-success: #4cc38a;
+  --status-success-soft: #12291f;
+  --status-warning: #e8ad55;
+  --status-warning-soft: #2e2412;
+  --status-failure: #ff7482;
+  --status-failure-soft: #33181d;
+  --status-neutral: #a3a7b0;
+  --status-neutral-soft: #23262c;
+
+  /*
+   * Syntax highlighting (chat/Markdown.css). Aliases of colours above, so every pairing on
+   * --surface-sunken keeps a known contrast and a theme retunes code colours in one place.
+   */
+  --syntax-comment: var(--text-muted);
+  --syntax-keyword: var(--status-running);
+  --syntax-string: var(--status-success);
+  --syntax-literal: var(--status-warning);
+  --syntax-name: var(--text-primary);
+  --syntax-added: var(--status-success);
+  --syntax-added-soft: var(--status-success-soft);
+  --syntax-removed: var(--status-failure);
+  --syntax-removed-soft: var(--status-failure-soft);
+
+  /* Elevation is a border recipe; the single shadow is reserved for floating popups. */
+  --elevation-popup: 0 8px 24px rgb(0 0 0 / 0.4);
+}
+
+:root {
+  /* Type families (self-hosted variable fonts, see main.tsx). */
+  --font-ui: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-machine: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  /* Motion: three durations, one curve. Zeroed under prefers-reduced-motion (base.css). */
+  --motion-fast: 120ms;
+  --motion-base: 160ms;
+  --motion-slow: 200ms;
+  --motion-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Z-index scale: the only stacking values allowed in the app. */
+  --z-base: 0;
+  --z-sticky: 10;
+  --z-layer: 20; /* workspace layer on narrow screens */
+  --z-fullscreen: 30; /* fullscreen workspace panel */
+  --z-overlay: 40; /* dialog / drawer */
+  --z-popup: 50; /* menu, select, tooltip */
+  --z-toast: 60;
+
+  /* Layout dimensions */
+  --layout-topbar-h: 48px;
+  --layout-sidebar-w: 224px;
+  --layout-sidebar-w-collapsed: 52px;
+  --layout-content-w: 720px; /* reading / composer column */
+  --layout-page-w: 880px; /* settings-like pages */
+  --layout-rail-w: 40px; /* collapsed workspace rail */
+  --layout-control-h: 32px;
+  --layout-control-h-sm: 28px;
+}

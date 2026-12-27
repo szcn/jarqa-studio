@@ -1,0 +1,93 @@
+/**
+ * Text for the development-only pages (/dev/*). Kept out of the app dictionary so that none of
+ * it ships in a production build: this module is only reachable from DEV-gated code.
+ */
+export const devMessages = {
+  navGroup: 'Geliştirici',
+  navDesignSystem: 'Tasarım sistemi',
+  navWorkspace: 'Çalışma alanı örnekleri',
+  badge: 'yalnız geliştirme',
+  navTag: 'geliştirme',
+  designSystemTitle: 'Tasarım sistemi',
+  designSystemBody:
+    'Belirteçler ve bileşenler, bütün durumlarıyla. Bu sayfa üretim derlemesinde yer almaz.',
+  workspaceTitle: 'Çalışma alanı örnekleri',
+  workspaceBody:
+    "Yeniden boyutlandırmayı, daraltmayı, sekmeleri ve tam ekranı denemek için örnek paneller açar. Paneller ürün verisi içermez; her biri kendi boş durumunu gösterir. Buradaki düzen yalnız bu sayfada, bellekte tutulur: Skill Mode'daki çalışma alanına ve sunucuya yazılmaz. Bu sayfa üretim derlemesinde yer almaz.",
+  loadFixtures: 'Örnek panelleri aç',
+  clearPanels: 'Panelleri kapat',
+  addPanel: 'Panel ekle',
+  addPanelLabel: 'Eklenecek panel türü',
+  panelLimit: 'Panel sınırına ulaşıldı ({max}).',
+  layoutState: 'Düzen durumu',
+  layoutScope: 'eşitlenmez',
+  sectionColors: 'Renkler',
+  sectionType: 'Yazı ölçeği',
+  sectionShape: 'Köşe, boşluk, hareket',
+  sectionButtons: 'Button · IconButton',
+  sectionFields: 'Input · Textarea · Select',
+  sectionOverlays: 'Menu · Tooltip · Dialog · Drawer · Toast',
+  sectionStatus: 'Badge · StatusIndicator · Kbd',
+  sectionContainers: 'Panel · Tabs · ResizablePanel',
+  sectionStates: 'EmptyState · ErrorState · Skeleton · CodeBlock',
+  contrastOn: '{ratio}:1 · {surface}',
+  sampleLabel: 'Etiket',
+  sampleHint: 'Yardım metni alanın altında durur.',
+  sampleError: 'Bu alan zorunlu.',
+  samplePlaceholder: 'Yer tutucu',
+  sampleText: 'Hızlı kahverengi tilki tembel köpeğin üzerinden atlar. ÇĞİÖŞÜ çğıöşü 0123456789',
+  openDialog: 'Dialog aç',
+  openDrawer: 'Drawer aç',
+  openMenu: 'Menü',
+  showToast: 'Toast göster',
+  showErrorToast: 'Hata toast',
+  tooltipSample: 'Tooltip içeriği',
+  dialogTitle: 'Örnek dialog',
+  dialogBody: 'Odak dialog içinde kalır; Esc ile kapanır ve odak açan düğmeye döner.',
+  drawerTitle: 'Örnek drawer',
+  drawerBody: 'Dar ekranda gezinme menüsü bu bileşenle açılır.',
+  confirm: 'Onayla',
+  toastTitle: 'Örnek bildirim',
+  toastBody: 'Bu bildirim gösterim sayfasından tetiklendi.',
+  menuRename: 'Yeniden adlandır',
+  menuDuplicate: 'Çoğalt',
+  menuDelete: 'Sil',
+  stateDefault: 'Varsayılan',
+  stateDisabled: 'Devre dışı',
+  stateLoading: 'Yükleniyor',
+  statePrimary: 'Birincil',
+  stateSecondary: 'İkincil',
+  stateGhost: 'Hayalet',
+  stateDanger: 'Tehlikeli',
+  stateSmall: 'Küçük',
+  tabOne: 'Birinci',
+  tabTwo: 'İkinci',
+  tabThree: 'Devre dışı',
+  tabOneBody: 'Birinci sekmenin içeriği.',
+  tabTwoBody: 'İkinci sekmenin içeriği.',
+  paneLeft: 'Sol bölme',
+  paneRight: 'Sağ bölme',
+  panelTitle: 'Panel başlığı',
+  panelBody: 'Panel yüzeyi 1 piksel kenarlıkla ayrılır; gölge kullanılmaz.',
+  emptyTitle: 'Boş durum başlığı',
+  emptyBody: 'Neyin neden boş olduğunu ve ne zaman dolacağını bir iki cümleyle söyler.',
+  errorTitle: 'Hata durumu başlığı',
+  errorBody: 'Ne olduğunu ve kullanıcının ne yapabileceğini söyler.',
+  toneNeutral: 'Nötr',
+  toneRunning: 'Çalışıyor',
+  toneSuccess: 'Başarılı',
+  toneWarning: 'Uyarı',
+  toneFailure: 'Başarısız',
+  toneAi: 'Yapay zekâ',
+  toneBrand: 'Marka',
+} as const;
+
+export type DevMessageKey = keyof typeof devMessages;
+
+export function d(key: DevMessageKey, params?: Record<string, string | number>): string {
+  const message: string = devMessages[key];
+  if (!params) return message;
+  return message.replace(/\{(\w+)\}/g, (match, name: string) =>
+    name in params ? String(params[name]) : match,
+  );
+}

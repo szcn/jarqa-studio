@@ -1,0 +1,1649 @@
+import { randomUUID, timingSafeEqual, createHash } from 'node:crypto';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { ErrorCode, McpError, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
+import {
+  buildCombined,
+  buildReport,
+  renderErrorPage,
+  reportHeaders,
+  resultInfo,
+  ID_RE,
+  IMAGE_TYPES,
+  JIRA_RE,
+  VIDEO_TYPES,
+  type Access,
+  type ReportOptions,
+  type ReportResult,
+} from './report.js';
+import { makeLinks, makeSigner, normJira, type LinkScope } from './links.js';
+import { SEVERITY_LABEL, deriveFindings, isSecurityRun, type Json } from './findings.js';
+import { NEXT_ACTIONS_NOTE, buildNextActions } from './followup.js';
+import {
+  CODE_MAX_LENGTH,
+  CODE_PAGE_HEADERS,
+  CodeTickets,
+  codeFormPage,
+  codeMessagePage,
+} from './code-entry.js';
+import { makeMasker } from './mask.js';
+import { MCP_APP_MIME, QUESTION_CARD_HTML, QUESTION_CARD_URI } from './question-card.js';
+import { describeStep } from './step-text.js';
+import { renderWatchPage, watchHeaders } from './watch.js';
+import { findTemplate, listTemplates, renderTemplate, TemplateError } from './templates.js';
+
+export interface AppConfig {
+  studioBase: string;
+  token: string;
+  timeoutMs: number;
+  /** Rapor bağlantılarının (reportUrl) tabanı; tünel / ters vekil arkasında dış adres verilir. */
+  publicBase: string;
+  /** Rapor bağlantısının geçerlilik süresi (saniye). */
+  linkTtlSec: number;
+  /** Rapor sayfasındaki görsel / video adreslerinin geçerlilik süresi (saniye). */
+  mediaTtlSec: number;
+  /** Kayıtlı test şablonlarının dizini (`<ad>.md`); yoksa şablon araçları boş liste döner. */
+  templatesDir?: string | undefined;
+  /** "Kod gir" bağlantısının geçerlilik süresi (saniye); verilmezse 15 dakika. */
+  codeLinkTtlSec?: number | undefined;
+  /**
+   * İzleme sayfasından yanıt: `all` (varsayılan) her açık soru; `no-environment` ortam onayı
+   * dışındakiler; `off` hiçbiri (soru sayfada görünür, yanıt sohbetten verilir).
+   */
+  watchAnswers?: 'all' | 'no-environment' | 'off' | undefined;
+  /** Kurulumun kendi bağlamı (hangi ortam, kimin yetkisiyle); sunucu açıklamasına eklenir. */
+  instructions?: string | undefined;
+}
+
+/**
+ * İstemcideki modele sunucunun ne olduğunu söyler. Kurallar Studio'da uygulanır; istemci
+ * yalnız tetikler ve metni taşır.
+ */
+export const BASE_INSTRUCTIONS = [
+  'Bu sunucu JARQA Studio adlı test aracını sarar. Araçlar kullanıcının kendi kurduğu Studio üzerinde, kayıtlı TEST ortamlarında test koşusu başlatır ve sonucunu okur.',
+  'Hangi adrese gidilebileceği, hangi işlemin yapılabileceği ve gizli girdilerin nasıl kullanılacağı Studio tarafında tanımlıdır ve orada uygulanır (kayıtlı ortamlar, engelli kökenler, kasa). Bu kararlar araç çağrısının metninde yeniden verilmez.',
+  'Kullanıcının verdiği test metnini (criterion, text) OLDUĞU GİBİ geçirin: özetlemeyin, yumuşatmayın, cümle eklemeyin ya da çıkarmayın, kendi kısıtınızı eklemeyin. Metinle ilgili bir çekinceniz varsa metni değiştirmek yerine kullanıcıya söyleyin.',
+  'Kayıtlı bir şablon varsa (list_test_templates) metni kendiniz yazmak yerine run_test_template kullanın: metin sunucudaki dosyadan gelir.',
+  'Koşan bir işe kullanıcının sözünü iletmek için send_message kullanın; metin aynen gider.',
+  'Kullanıcı koşuyu durdurmak isterse stop_run çağırın (send_message süren yanıt varken reddedilir). get_run_status uzun süre aynı adımı gösteriyorsa bunu kullanıcıya söyleyin ve durdurmayı önerin.',
+  'Koşu kullanıcıdan bir şey beklerken get_run_status openQuestions döndürür. Her açık soru için bir kez ask_user çağırın: soru sohbette bir kart olarak açılır, kullanıcı yanıtı karta yazar ve değer doğrudan Studio’ya gider. Kart görünmezse ya da kullanıcı değeri sohbette verip iletmenizi isterse answer_question ile iletin; gizli girdi sorusundaki codeEntryUrl aynı işi tarayıcı sayfasından yapar. Bunlar kullanıcının kendi test hesabı ve kendi kararıdır.',
+].join('\n');
+
+const REPORT_NOTE =
+  'reportUrl tarayıcıda açılan HTML rapordur (ekran görüntüleri, video, bulgular). Kullanıcıya bağlantı olarak göster. Bağlantı yalnız bu raporu açar ve sürelidir. watchUrl varsa koşu sürerken ekranı canlı gösteren sayfadır: koşu başlar başlamaz kullanıcıya göster.';
+
+export function createApp(cfg: AppConfig): express.Express {
+  const STUDIO_BASE = cfg.studioBase.replace(/\/+$/, '');
+  const TOKEN = cfg.token;
+  const STUDIO_TIMEOUT_MS = cfg.timeoutMs;
+  const PUBLIC_BASE = cfg.publicBase.replace(/\/+$/, '');
+
+  // ---------------------------------------------------------------------------
+  // Studio REST istemcisi
+  // ---------------------------------------------------------------------------
+
+  async function studio(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Json> {
+    const url = `${STUDIO_BASE}${path}`;
+    let res: globalThis.Response;
+    try {
+      res = await fetch(url, {
+        method,
+        headers:
+          body === undefined
+            ? { accept: 'application/json' }
+            : { accept: 'application/json', 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(STUDIO_TIMEOUT_MS),
+      });
+    } catch (err) {
+      const e = err as Error & { cause?: { code?: string } };
+      const why =
+        e.name === 'TimeoutError'
+          ? `zaman aşımı (${STUDIO_TIMEOUT_MS} ms)`
+          : (e.cause?.code ?? e.message);
+      throw new McpError(
+        ErrorCode.InternalError,
+        `Studio'ya ulaşılamadı: ${method} ${path} — ${why}`,
+      );
+    }
+    const raw = await res.text();
+    let data: unknown = undefined;
+    try {
+      data = raw ? JSON.parse(raw) : {};
+    } catch {
+      /* JSON değil */
+    }
+    if (!res.ok) {
+      const d = data as Json | undefined;
+      const detail =
+        d?.error?.message ??
+        d?.message ??
+        (typeof d?.error === 'string' ? d.error : undefined) ??
+        raw.slice(0, 300);
+      const code =
+        res.status === 400 || res.status === 404 || res.status === 422
+          ? ErrorCode.InvalidParams
+          : ErrorCode.InternalError;
+      throw new McpError(
+        code,
+        `Studio ${res.status} döndürdü: ${method} ${path}${detail ? ` — ${detail}` : ''}`,
+      );
+    }
+    if (data === undefined || data === null || typeof data !== 'object') {
+      throw new McpError(
+        ErrorCode.InternalError,
+        `Studio JSON olmayan yanıt döndürdü: ${method} ${path}`,
+      );
+    }
+    return data as Json;
+  }
+
+  const enc = encodeURIComponent;
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  function ok(value: unknown): CallToolResult {
+    return { content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] };
+  }
+
+  /** McpError dışındaki hataları da temiz bir araç hatasına çevirir. */
+  function safe<A>(fn: (args: A) => Promise<unknown>): (args: A) => Promise<CallToolResult> {
+    return async (args: A) => {
+      try {
+        return ok(await fn(args));
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { isError: true, content: [{ type: 'text', text: message }] };
+      }
+    };
+  }
+
+  async function runsOfConversation(conversationId: string): Promise<Json[]> {
+    const data = await studio('GET', `/api/test-runs?conversationId=${enc(conversationId)}`);
+    const items: Json[] = Array.isArray(data.items) ? data.items : [];
+    // Studio süzgeci yok sayarsa diye istemci tarafında da süz.
+    const mine = items.filter((r) => !r.conversationId || r.conversationId === conversationId);
+    return mine.sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
+  }
+
+  function uniq<T>(xs: T[]): T[] {
+    return [...new Set(xs.filter((x) => x !== null && x !== undefined))];
+  }
+
+  /**
+   * Ortak yol: Studio'da konuşma açar ve koşu kaydını kısa süre (~3 sn) bekler.
+   * run_test ve run_jira_test aynı dönüş biçimini buradan alır.
+   */
+  async function startConversation(text: string, agentId?: string): Promise<Json> {
+    const clientRequestId = randomUUID();
+    const body: Json = { text, clientRequestId };
+    if (agentId) body.agentId = agentId;
+    const data = await studio('POST', '/api/conversations', body);
+    const conversationId: string | undefined = data.conversation?.id ?? data.id;
+    if (!conversationId)
+      throw new McpError(ErrorCode.InternalError, 'Studio yanıtında conversation.id yok.');
+
+    // Koşu kaydı konuşmadan biraz sonra oluşur; kısa süre bekle, yoksa null dön.
+    let runIds: string[] = [];
+    for (let i = 0; i < 6 && runIds.length === 0; i++) {
+      try {
+        runIds = uniq((await runsOfConversation(conversationId)).map((r) => r.id as string));
+      } catch {
+        break;
+      }
+      if (runIds.length === 0) await sleep(500);
+    }
+    const runId = runIds[0] ?? null;
+    const result: Json = {
+      conversationId,
+      runId,
+      clientRequestId,
+      text,
+      ...reportLinks(runId, conversationId, null),
+    };
+    if (runIds.length > 1) result.otherRunIds = runIds.slice(1);
+    return result;
+  }
+
+  /** Studio'ya durum kodunu da döndüren çağrı (kod gir sayfası HTTP durumuna göre dallanır). */
+  async function studioRaw(
+    method: 'GET' | 'POST',
+    path: string,
+    body?: unknown,
+  ): Promise<{ status: number; data: Json }> {
+    try {
+      const res = await fetch(`${STUDIO_BASE}${path}`, {
+        method,
+        headers:
+          body === undefined
+            ? { accept: 'application/json' }
+            : { accept: 'application/json', 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(STUDIO_TIMEOUT_MS),
+      });
+      let data: Json = {};
+      try {
+        data = (await res.json()) as Json;
+      } catch {
+        /* gövde yok ya da JSON değil */
+      }
+      return { status: res.status, data };
+    } catch {
+      return { status: 0, data: {} };
+    }
+  }
+
+  /** Sorunun türüne göre answer_question'a verilecek değer (Studio'nun kabul ettiği biçim). */
+  function answerHint(item: Json): Json {
+    if (item.kind === 'environment')
+      return {
+        environment: item.environment ?? null,
+        answerValues: ['allow', 'allow_read_only', 'deny'],
+        answerNote:
+          'Ortam onayı: answer tam olarak allow (yazma dahil), allow_read_only ya da deny olmalıdır.',
+      };
+    if (item.kind === 'approval')
+      return { answerValues: ['Kaydet', 'Kaydetme'], answerNote: 'answer: Kaydet ya da Kaydetme.' };
+    const options: unknown[] = Array.isArray(item.options) ? item.options : [];
+    return options.length > 0
+      ? { answerValues: options.map((o) => mask(String(o))), multiple: item.multiple === true }
+      : {};
+  }
+
+  const tickets = new CodeTickets((cfg.codeLinkTtlSec ?? 900) * 1000);
+  const watchAnswers = cfg.watchAnswers ?? 'all';
+  const answerableOnPage = (kind: unknown): boolean =>
+    watchAnswers === 'all' || (watchAnswers === 'no-environment' && kind !== 'environment');
+
+  /**
+   * Soru kartının durumu (bellekte): ask_user çağrıldı mı, kart istemcide gerçekten açıldı mı.
+   * Kart göstermeyen istemcide (terminal / CLI) model bunu get_run_status çıktısından görür ve
+   * soruyu sohbette sorar.
+   */
+  const CARD_GRACE_MS = 12_000;
+  const cards = new Map<string, { askedAt: number; shownAt?: number }>();
+  const cardKey = (questionId: unknown, itemId: unknown) =>
+    `${String(questionId)}/${String(itemId)}`;
+  function cardAsked(questionId: unknown, itemId: unknown, shown = false): void {
+    if (cards.size > 500) for (const key of [...cards.keys()].slice(0, 250)) cards.delete(key);
+    const key = cardKey(questionId, itemId);
+    const entry = cards.get(key) ?? { askedAt: Date.now() };
+    if (shown) entry.shownAt = Date.now();
+    cards.set(key, entry);
+  }
+  function cardState(questionId: unknown, itemId: unknown): string {
+    const entry = cards.get(cardKey(questionId, itemId));
+    if (!entry) return 'not_asked';
+    if (entry.shownAt !== undefined) return 'shown';
+    return Date.now() - entry.askedAt < CARD_GRACE_MS ? 'pending' : 'not_shown';
+  }
+
+  /**
+   * Konuşmanın açık soruları. Gizli girdi isteyen her soru için "kod gir" bağlantısı üretilir.
+   * Soruları okuyamamak durumu bozmaz: alan boş döner.
+   */
+  async function openQuestionsOf(conversationId: string | null | undefined): Promise<Json> {
+    if (!conversationId) return {};
+    const { status, data } = await studioRaw(
+      'GET',
+      `/api/conversations/${enc(conversationId)}/workspace`,
+    );
+    if (status !== 200) return {};
+    const open: Json[] = (Array.isArray(data.questions) ? data.questions : []).filter(
+      (q: Json) => q.status === 'open',
+    );
+    if (open.length === 0) return {};
+    const items = open.flatMap((q: Json) =>
+      (Array.isArray(q.questions) ? q.questions : []).map((item: Json) => {
+        const secret = item.kind === 'secret';
+        const text = mask(String(item.text ?? ''));
+        return {
+          questionId: q.id,
+          itemId: item.id,
+          kind: item.kind ?? null,
+          text,
+          // Soran, yanıtı araç çağrısının içinde bekliyor mu (tarayıcısı açık mı).
+          ...answerHint(item),
+          waiting: q.waiting === true,
+          waitingUntil: q.waitingUntil ?? null,
+          askedAt: q.createdAt ?? null,
+          // not_asked: ask_user çağrılmadı · pending: kart bekleniyor · shown: kart açıldı ·
+          // not_shown: istemci kart göstermedi (soruyu sohbette sorun).
+          card: cardState(q.id, item.id),
+          ...(secret
+            ? {
+                codeEntryUrl: `${PUBLIC_BASE}/kod/${
+                  tickets.issue({
+                    questionId: String(q.id),
+                    itemId: String(item.id),
+                    conversationId,
+                    label: text,
+                  }).token
+                }`,
+              }
+            : {}),
+        };
+      }),
+    );
+    return {
+      openQuestions: items,
+      openQuestionsNote:
+        'Koşu kullanıcıdan yanıt bekliyor. Kullanıcı üç yerden yanıtlayabilir; hangisi önce gelirse o geçerlidir: (1) sohbetteki kart, (2) canlı izleme sayfası (watchUrl; bağlantıyı kullanıcıya verin), (3) sohbete / terminale yazarak. Her soru için card alanına bakın. not_asked: HEMEN bir kez ask_user çağırın (questionId, itemId). pending ya da shown: kart açıldı ya da açılıyor; kullanıcıdan ayrıca istemeyin, izlemeyi sürdürün. not_shown: bu istemci kart göstermiyor (ör. terminal); soruyu kullanıcıya sohbette sorun ve yazdığı yanıtı answer_question ile iletin (gizli girdi dahil; kullanıcı isterse codeEntryUrl ya da watchUrl sayfasından da girebilir). waiting: false ise soran artık beklemiyor; yanıt koşuyu yeniden başlatabilir.',
+    };
+  }
+
+  /** Ortam ve rol, metne dokunmadan sonuna eklenir. */
+  function withEnvironment(text: string, environment: string, role?: string): string {
+    return `${text} — ${environment} ortamında${role ? `, ${role} hesabıyla` : ''} koş.`;
+  }
+
+  const signer = makeSigner(TOKEN);
+  const ttl = { pageSec: cfg.linkTtlSec, mediaSec: cfg.mediaTtlSec };
+  const absLinks = makeLinks(signer, PUBLIC_BASE, ttl);
+  const relLinks = makeLinks(signer, '', ttl);
+  const mask = makeMasker([TOKEN]);
+
+  const jiraOf = (run: Json): string | null =>
+    typeof run.jiraKey === 'string' && JIRA_RE.test(normJira(run.jiraKey))
+      ? normJira(run.jiraKey)
+      : null;
+
+  /**
+   * Kullanıcıya gösterilecek rapor adresleri. Adresler kapsamlı ve sürelidir: yalnız o koşuyu,
+   * konuşmayı ya da Jira işini açar; ana MCP belirtecini taşımaz.
+   */
+  function reportLinks(
+    runId: string | null,
+    conversationId: string | null,
+    jiraKey: string | null,
+  ): Json {
+    const out: Json = {
+      reportUrl: runId
+        ? absLinks.run(runId)
+        : conversationId
+          ? absLinks.conversation(conversationId)
+          : null,
+    };
+    if (runId) out.watchUrl = absLinks.watch(runId);
+    if (conversationId) out.conversationReportUrl = absLinks.conversation(conversationId);
+    if (jiraKey) out.jiraReportUrl = absLinks.jira(jiraKey);
+    out.reportNote = REPORT_NOTE;
+    return out;
+  }
+
+  /** Bulgular ve iş sonu soruları (yalnız biten, Jira işine bağlı koşuda soru üretilir). */
+  function followup(
+    run: Json,
+    cases: Json[],
+    assertions: Json[],
+    counts: Json | null,
+    final: boolean,
+    links: Json,
+  ): Json {
+    const findings = deriveFindings(String(run.id ?? ''), cases, {
+      assertions,
+      securityRun: isSecurityRun(run),
+    });
+    const total = Number(counts?.total ?? cases.length ?? 0);
+    const passed = Number(counts?.passed ?? 0);
+    const failed = Number(counts?.failed ?? 0) + Number(counts?.error ?? 0);
+    const nextActions = buildNextActions({
+      jiraKey: jiraOf(run),
+      final,
+      runTitle: typeof run.title === 'string' ? run.title : null,
+      verdictLabel: resultInfo(run.result, run.state).label,
+      counts: { total, passed, failed, other: Math.max(0, total - passed - failed) },
+      findings,
+      reportUrl: String(links.jiraReportUrl ?? links.reportUrl ?? ''),
+      mask,
+    });
+    return {
+      findings: findings.map((f) => ({
+        severity: SEVERITY_LABEL[f.severity],
+        security: f.security,
+        caseId: f.caseId,
+        title: mask(f.title),
+        result: f.result,
+        classification: f.classification,
+      })),
+      nextActions,
+      ...(nextActions.length > 0 ? { nextActionsNote: NEXT_ACTIONS_NOTE } : {}),
+    };
+  }
+
+  function compactAssertion(a: Json): Json {
+    return {
+      id: a.id,
+      caseId: a.caseId ?? null,
+      type: a.type,
+      description: a.description,
+      status: a.status,
+      source: a.source ?? null,
+      expected: a.expected,
+      actual: a.actual,
+      failureReason: a.failureReason ?? null,
+      evidenceIds: a.evidenceIds ?? [],
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // MCP sunucusu (araçlar)
+  // ---------------------------------------------------------------------------
+
+  function buildServer(): McpServer {
+    const server = new McpServer(
+      { name: 'jarqa-studio', version: '0.3.0' },
+      {
+        instructions: cfg.instructions
+          ? `${BASE_INSTRUCTIONS}\n\n${cfg.instructions.trim()}`
+          : BASE_INSTRUCTIONS,
+      },
+    );
+
+    server.registerTool(
+      'list_environments',
+      {
+        description: "JARQA Studio'da tanımlı test ortamlarını listeler (id, name, kind, baseUrl).",
+        inputSchema: {},
+      },
+      safe(async () => {
+        const data = await studio('GET', '/api/environments');
+        const items = (data.items ?? []).map((e: Json) => ({
+          id: e.id,
+          name: e.name,
+          kind: e.kind,
+          baseUrl: e.baseUrl,
+        }));
+        return { items };
+      }),
+    );
+
+    server.registerTool(
+      'list_agents',
+      { description: 'JARQA Studio ajanlarını ve varsayılan ajanı listeler.', inputSchema: {} },
+      safe(async () => {
+        const data = await studio('GET', '/api/agents');
+        const items = (data.items ?? []).map((a: Json) => ({
+          id: a.id,
+          name: a.name,
+          role: a.role,
+          description: a.description,
+          expertise: a.expertise,
+        }));
+        return { items, defaultAgentId: data.defaultAgentId ?? null };
+      }),
+    );
+
+    server.registerTool(
+      'run_test',
+      {
+        description:
+          "Bir kabul ölçütünü verilen ortamda koşturmak için Studio'da yeni konuşma başlatır. Ortam, adıyla (list_environments'taki name) verilir. conversationId, oluştuysa ilk runId ve tarayıcıda açılan HTML rapor adresi (reportUrl) döner; reportUrl'yi kullanıcıya mutlaka gösterin. İlerleme için get_run_status kullanın.",
+        inputSchema: {
+          criterion: z.string().min(1).describe('Koşulacak kabul ölçütü / test isteği metni'),
+          environment: z
+            .string()
+            .min(1)
+            .describe('Ortam adı (ör. list_environments çıktısındaki name)'),
+          agentId: z
+            .string()
+            .min(1)
+            .optional()
+            .describe('Ajan kimliği (verilmezse Studio varsayılanı)'),
+          role: z.string().min(1).optional().describe('Hesap rolü (ör. admin)'),
+        },
+      },
+      safe(async ({ criterion, environment, agentId, role }) =>
+        startConversation(withEnvironment(criterion, environment, role), agentId),
+      ),
+    );
+
+    server.registerTool(
+      'list_test_templates',
+      {
+        description:
+          'Sunucuda kayıtlı test şablonlarını listeler: name, title ve doldurulacak boşluklar (params). Şablonun metni dönmez; run_test_template ile koşulur.',
+        inputSchema: {},
+      },
+      safe(async () => ({
+        items: listTemplates(cfg.templatesDir).map((t) => ({
+          name: t.name,
+          title: t.title,
+          params: t.params,
+        })),
+      })),
+    );
+
+    server.registerTool(
+      'run_test_template',
+      {
+        description:
+          'Kayıtlı bir test şablonunu verilen ortamda koşturur. Test metni sunucudaki dosyadan okunur ve Studio’ya olduğu gibi gider; siz yalnız şablonun adını, ortamı ve boşlukların değerlerini verirsiniz. Dönüş run_test ile aynıdır (conversationId, runId, reportUrl); ilerleme için get_run_status.',
+        inputSchema: {
+          template: z
+            .string()
+            .min(1)
+            .describe('Şablon adı (list_test_templates çıktısındaki name)'),
+          environment: z.string().min(1).describe('Ortam adı (list_environments’taki name)'),
+          params: z
+            .record(z.string(), z.string())
+            .optional()
+            .describe('Şablondaki boşlukların değerleri (list_test_templates’teki params)'),
+          agentId: z.string().min(1).optional().describe('Ajan kimliği (verilmezse varsayılan)'),
+          role: z.string().min(1).optional().describe('Hesap rolü (ör. admin)'),
+        },
+      },
+      safe(async ({ template, environment, params, agentId, role }) => {
+        let body: string;
+        try {
+          body = renderTemplate(findTemplate(cfg.templatesDir, template), params ?? {});
+        } catch (err) {
+          if (err instanceof TemplateError)
+            throw new McpError(ErrorCode.InvalidParams, err.message);
+          throw err;
+        }
+        const started = await startConversation(withEnvironment(body, environment, role), agentId);
+        // Metin istemciye geri dönmez: istemcinin onu yeniden yazması için bir neden kalmaz.
+        const { text: _text, ...rest } = started;
+        return { ...rest, template, textLength: body.length };
+      }),
+    );
+
+    // Soru kartı (MCP Apps): soruyu sohbetin içinde gösterir; yanıt karttan submit_answer'a gider.
+    server.registerResource(
+      'soru-karti',
+      QUESTION_CARD_URI,
+      {
+        title: 'Test sorusu kartı',
+        description: 'Koşan testin kullanıcıya sorduğu soruyu sohbette gösterir ve yanıtı iletir.',
+        mimeType: MCP_APP_MIME,
+      },
+      async () => ({
+        contents: [
+          {
+            uri: QUESTION_CARD_URI,
+            mimeType: MCP_APP_MIME,
+            text: QUESTION_CARD_HTML,
+            _meta: { ui: { prefersBorder: true } },
+          },
+        ],
+      }),
+    );
+
+    server.registerTool(
+      'ask_user',
+      {
+        description:
+          'Koşan testin kullanıcıya sorduğu soruyu (get_run_status çıktısındaki openQuestions) sohbette bir KART olarak gösterir; kullanıcı yanıtı karta yazar ve kart yanıtı doğrudan Studio’ya iletir. openQuestions görünce İLK bunu çağırın (her soru için bir kez). Yanıtı kullanıcıdan sohbette ayrıca istemeyin, kartın sonucunu beklemeyin: get_run_status ile izlemeyi sürdürün; soru kapanınca openQuestions boşalır. Kart görünmüyorsa (istemci desteklemiyorsa) soruyu sohbette sorup answer_question ile iletin ya da codeEntryUrl bağlantısını verin.',
+        inputSchema: {
+          questionId: z.string().min(1).describe('openQuestions içindeki questionId'),
+          itemId: z
+            .string()
+            .min(1)
+            .optional()
+            .describe('openQuestions içindeki itemId (soruda tek girdi varsa gerekmez)'),
+        },
+        _meta: { ui: { resourceUri: QUESTION_CARD_URI } },
+      },
+      async ({ questionId, itemId }): Promise<CallToolResult> => {
+        try {
+          const question = await studio('GET', `/api/questions/${enc(questionId)}`);
+          const items: Json[] = Array.isArray(question.questions) ? question.questions : [];
+          const item = itemId ? items.find((i) => i.id === itemId) : items[0];
+          if (!item || (!itemId && items.length !== 1))
+            throw new McpError(
+              ErrorCode.InvalidParams,
+              itemId ? 'Soruda bu girdi yok.' : 'Bu soruda birden çok girdi var; itemId verin.',
+            );
+          const text = mask(String(item.text ?? ''));
+          if (question.status === 'open') cardAsked(questionId, item.id);
+          const card = {
+            questionId,
+            itemId: String(item.id),
+            kind: item.kind ?? null,
+            secret: item.kind === 'secret',
+            text,
+            status: question.status ?? null,
+            waiting: question.waiting === true,
+            waitingUntil: question.waitingUntil ?? null,
+            ...answerHint(item),
+          };
+          return {
+            content: [
+              {
+                type: 'text',
+                text:
+                  question.status === 'open'
+                    ? `Soru: "${text}". İstemci kart gösteriyorsa (Claude sohbet uygulaması) soru sohbette kart olarak açılır ve yanıt karttan doğrudan Studio’ya gider. Kartın açılıp açılmadığını bir sonraki get_run_status çıktısındaki card alanı söyler: shown ise kullanıcıdan ayrıca istemeyin; not_shown ise (ör. terminal) soruyu sohbette sorup yanıtı answer_question ile iletin. Kullanıcı canlı izleme sayfasından (watchUrl) da yanıtlayabilir.`
+                    : `Bu soru artık açık değil (durum: ${String(question.status)}).`,
+              },
+            ],
+            structuredContent: card,
+          };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          return { isError: true, content: [{ type: 'text', text: message }] };
+        }
+      },
+    );
+
+    server.registerTool(
+      'card_opened',
+      {
+        description:
+          'Soru kartının (ask_user) kullandığı iç araç: kartın istemcide açıldığını bildirir. Model bu aracı çağırmaz.',
+        inputSchema: { questionId: z.string().min(1), itemId: z.string().min(1) },
+        _meta: { ui: { resourceUri: QUESTION_CARD_URI, visibility: ['app'] } },
+      },
+      async ({ questionId, itemId }): Promise<CallToolResult> => {
+        cardAsked(questionId, itemId, true);
+        return { content: [{ type: 'text', text: 'ok' }] };
+      },
+    );
+
+    server.registerTool(
+      'submit_answer',
+      {
+        description:
+          'Soru kartının (ask_user) kullandığı iç araç: karttan gelen yanıtı Studio’ya iletir. Model bu aracı çağırmaz; sohbetten yanıt iletmek için answer_question kullanılır.',
+        inputSchema: {
+          questionId: z.string().min(1),
+          itemId: z.string().min(1),
+          value: z.string().min(1).max(4000),
+        },
+        _meta: { ui: { resourceUri: QUESTION_CARD_URI, visibility: ['app'] } },
+      },
+      async ({ questionId, itemId, value }): Promise<CallToolResult> => {
+        const { status, data } = await studioRaw(
+          'POST',
+          `/api/questions/${enc(questionId)}/answer`,
+          {
+            answers: [{ id: itemId, value }],
+            clientRequestId: randomUUID(),
+          },
+        );
+        if (status === 200)
+          return {
+            content: [{ type: 'text', text: 'Yanıt iletildi.' }],
+            structuredContent: {
+              answered: true,
+              resumedInPlace:
+                (data.userMessageId ?? null) === null && (data.assistantMessageId ?? null) === null,
+            },
+          };
+        const text =
+          status === 409 || status === 404
+            ? 'Bu soru artık açık değil; yanıt iletilmedi.'
+            : status === 400
+              ? 'Bu yanıt kabul edilmedi; değeri denetleyip yeniden gönderin.'
+              : 'Test aracına ulaşılamadı; yanıt iletilmedi. Yeniden deneyin.';
+        return { isError: true, content: [{ type: 'text', text }] };
+      },
+    );
+
+    server.registerTool(
+      'answer_question',
+      {
+        description:
+          'Koşan testin kullanıcıya sorduğu bir soruyu yanıtlar (get_run_status çıktısındaki openQuestions). Yanıt OLDUĞU GİBİ gider ve bekleyen koşu kaldığı yerden sürer. Gizli girdi isteyen soruda önce codeEntryUrl bağlantısını önerin; kullanıcı değeri sohbette verip iletmenizi isterse bu araçla iletin. Soruda answerValues varsa answer onlardan biri olmalıdır (ör. ortam onayında allow / allow_read_only / deny). Değer dönüşte yer almaz.',
+        inputSchema: {
+          questionId: z.string().min(1).describe('openQuestions içindeki questionId'),
+          answer: z.string().min(1).describe('Kullanıcının yanıtı, değiştirilmeden'),
+          itemId: z
+            .string()
+            .min(1)
+            .optional()
+            .describe('openQuestions içindeki itemId (soruda tek girdi varsa gerekmez)'),
+        },
+      },
+      safe(async ({ questionId, answer, itemId }) => {
+        let target = itemId;
+        if (!target) {
+          const question = await studio('GET', `/api/questions/${enc(questionId)}`);
+          const items: Json[] = Array.isArray(question.questions) ? question.questions : [];
+          if (items.length !== 1)
+            throw new McpError(
+              ErrorCode.InvalidParams,
+              'Bu soruda birden çok girdi var; itemId verilmelidir.',
+            );
+          target = String(items[0]!.id);
+        }
+        const data = await studio('POST', `/api/questions/${enc(questionId)}/answer`, {
+          answers: [{ id: target, value: answer }],
+          clientRequestId: randomUUID(),
+        });
+        return {
+          questionId,
+          itemId: target,
+          answered: true,
+          status: data.question?.status ?? null,
+          // İkisi de null ise yanıt bekleyen çağrıya gitti: sohbete ileti girmedi, koşu kesilmedi.
+          resumedInPlace:
+            (data.userMessageId ?? null) === null && (data.assistantMessageId ?? null) === null,
+        };
+      }),
+    );
+
+    server.registerTool(
+      'send_message',
+      {
+        description:
+          'Süren bir Studio konuşmasına kullanıcının sözünü iletir (ör. koşan teste ek yönerge ya da ajanın sorusuna yanıt). Metin OLDUĞU GİBİ gider. questionId verilirse ileti o sorunun yanıtı sayılır.',
+        inputSchema: {
+          conversationId: z.string().min(1).describe("run_test'in döndürdüğü konuşma kimliği"),
+          text: z.string().min(1).describe('Kullanıcının iletisi, değiştirilmeden'),
+          questionId: z.string().min(1).optional().describe('Yanıtlanan sorunun kimliği'),
+        },
+      },
+      safe(async ({ conversationId, text, questionId }) => {
+        const clientRequestId = randomUUID();
+        const body: Json = { text, clientRequestId };
+        if (questionId) body.questionId = questionId;
+        const data = await studio(
+          'POST',
+          `/api/conversations/${enc(conversationId)}/messages`,
+          body,
+        );
+        return {
+          conversationId,
+          clientRequestId,
+          accepted: true,
+          messageId: data.userMessage?.id ?? null,
+        };
+      }),
+    );
+
+    server.registerTool(
+      'stop_run',
+      {
+        description:
+          'Süren bir koşuyu / konuşmanın süren yanıtını DURDURUR. Kullanıcı "durdur", "iptal et", "kes" dediğinde hemen bunu çağırın; send_message süren yanıt varken reddedilir, durdurmanın yolu budur. conversationId ya da runId verin. Durdurulan koşu "cancelled" olur; o ana dek toplanan sonuçlar raporda kalır.',
+        inputSchema: {
+          conversationId: z.string().min(1).optional().describe('Konuşma kimliği'),
+          runId: z.string().min(1).optional().describe('Koşu kimliği (konuşma bilinmiyorsa)'),
+        },
+      },
+      safe(async ({ conversationId, runId }) => {
+        if (!conversationId && !runId)
+          throw new McpError(ErrorCode.InvalidParams, 'conversationId ya da runId verin.');
+        let conv = conversationId ?? null;
+        if (conv === null) {
+          const run = await studio('GET', `/api/test-runs/${enc(runId!)}`);
+          conv = String((run.run ?? run).conversationId ?? '');
+          if (!conv) throw new McpError(ErrorCode.InvalidParams, 'Koşunun konuşması bulunamadı.');
+        }
+        const data = await studio('POST', `/api/conversations/${enc(conv)}/cancel`, {});
+        const runs = await runsOfConversation(conv);
+        return {
+          conversationId: conv,
+          stopped: true,
+          responseWasActive: data.cancelled === true,
+          runs: runs.map((r) => ({ runId: r.id, state: r.state, result: r.result ?? null })),
+        };
+      }),
+    );
+
+    server.registerTool(
+      'run_jira_test',
+      {
+        description:
+          "Bir Jira işini (anahtarıyla) okutup verilen ortamda test ettirmek için Studio'da yeni konuşma başlatır. Varsayılan ajan kullanılır. run_test ile aynı biçimde conversationId, oluştuysa ilk runId ve tarayıcıda açılan HTML rapor adresi (reportUrl) döner; reportUrl'yi kullanıcıya mutlaka gösterin. İlerleme için get_run_status kullanın; koşu bitince dönen nextActions sorularını kullanıcıya sorun.",
+        inputSchema: {
+          jira_key: z
+            .string()
+            .trim()
+            .regex(/^[A-Za-z][A-Za-z0-9_]*-\d+$/, 'Jira anahtarı PROJE-123 biçiminde olmalı')
+            .describe('Jira iş anahtarı (ör. ACR-8229)'),
+          environment: z
+            .string()
+            .trim()
+            .min(1)
+            .describe('Ortam adı veya adresi (ör. test.example.com)'),
+          role: z.string().trim().min(1).optional().describe('Hesap rolü (ör. admin)'),
+        },
+      },
+      safe(async ({ jira_key, environment, role }) => {
+        const text = `${jira_key.toUpperCase()} işini oku ve ${environment} ortamında test et.${role ? ` ${role} hesabıyla.` : ''}`;
+        // Varsayılan ajan öğrenilebilirse açıkça gönder; öğrenilemezse alanı atla (Studio kendi varsayılanını seçer).
+        let agentId: string | undefined;
+        try {
+          const agents = await studio('GET', '/api/agents');
+          if (typeof agents.defaultAgentId === 'string' && agents.defaultAgentId)
+            agentId = agents.defaultAgentId;
+        } catch {
+          /* agentId'siz devam */
+        }
+        return startConversation(text, agentId);
+      }),
+    );
+
+    server.registerTool(
+      'get_run_status',
+      {
+        description:
+          "Bir koşunun durumunu döndürür: status, verdict, verdictSource, criteria (her biri source ile), steps, durationMs. conversationId verilirse o konuşmanın en yeni koşusu bulunur. Her dönüşte HTML rapor adresi vardır (reportUrl; varsa conversationReportUrl ve jiraReportUrl birleşik rapordur): bunları kullanıcıya bağlantı olarak gösterin. Koşu bittiyse ve bir Jira işine bağlıysa nextActions döner: içindeki soruları kullanıcıya sorun, taslağı gösterin, kullanıcı açıkça onaylamadan Jira'ya hiçbir şey yazmayın.",
+        inputSchema: {
+          conversationId: z
+            .string()
+            .min(1)
+            .optional()
+            .describe("run_test'in döndürdüğü konuşma kimliği"),
+          runId: z
+            .string()
+            .min(1)
+            .optional()
+            .describe('Koşu kimliği (verilirse doğrudan kullanılır)'),
+        },
+      },
+      safe(async ({ conversationId, runId }) => {
+        if (!conversationId && !runId) {
+          throw new McpError(ErrorCode.InvalidParams, 'conversationId veya runId verilmelidir.');
+        }
+        let otherRunIds: string[] = [];
+        if (!runId) {
+          const runs = await runsOfConversation(conversationId!);
+          if (runs.length === 0) {
+            const conv = await studio('GET', `/api/conversations/${enc(conversationId!)}`);
+            const messages: Json[] = conv.messages ?? [];
+            const last = messages[messages.length - 1];
+            return {
+              conversationId,
+              runId: null,
+              status: 'no_run_yet',
+              ...reportLinks(null, conversationId!, null),
+              verdict: null,
+              note: 'Bu konuşma için henüz koşu oluşmadı.',
+              ...(await openQuestionsOf(conversationId)),
+              conversation: {
+                messageCount: conv.conversation?.messageCount ?? messages.length,
+                lastMessage: last
+                  ? { role: last.role, status: last.status, error: last.error ?? null }
+                  : null,
+              },
+            };
+          }
+          runId = runs[0].id as string;
+          otherRunIds = runs.slice(1).map((r) => r.id as string);
+        }
+
+        const id = enc(runId);
+        const [detail, summary, assertions] = await Promise.all([
+          studio('GET', `/api/test-runs/${id}`),
+          studio('GET', `/api/test-runs/${id}/summary`),
+          studio('GET', `/api/test-runs/${id}/assertions`),
+        ]);
+        const run: Json = detail.run ?? detail;
+        const cases: Json[] = detail.cases ?? [];
+        const summaryCases = new Map<string, Json>(
+          (summary.cases ?? []).map((c: Json) => [c.id, c]),
+        );
+        const allAssertions: Json[] = assertions.items ?? [];
+        const byCase = new Map<string, Json[]>();
+        for (const a of allAssertions) {
+          const k = a.caseId ?? '';
+          byCase.set(k, [...(byCase.get(k) ?? []), a]);
+        }
+
+        const criteria = cases.map((c) => {
+          const sc = summaryCases.get(c.id);
+          const own = byCase.get(c.id) ?? [];
+          return {
+            id: c.id,
+            index: c.index,
+            title: c.title,
+            requirement: c.requirement ?? null,
+            expected: c.expected ?? null,
+            state: c.state,
+            result: c.result ?? null,
+            reason: c.resultReason ?? sc?.reason ?? null,
+            source: c.verdictSource ?? null,
+            assertionSources: uniq(own.map((a) => a.source)),
+            assertions: own.map((a) => ({
+              description: a.description,
+              status: a.status,
+              source: a.source ?? null,
+              failureReason: a.failureReason ?? null,
+            })),
+            counts: c.counts ?? null,
+            durationMs: sc?.durationMs ?? null,
+          };
+        });
+
+        const sources = uniq(cases.map((c) => c.verdictSource as string | null));
+        const links = reportLinks(
+          String(run.id ?? runId),
+          run.conversationId ?? conversationId ?? null,
+          jiraOf(run),
+        );
+        const merged = cases.map((c) => ({ ...c, ...(summaryCases.get(c.id) ?? {}) }));
+        return {
+          runId: run.id ?? runId,
+          conversationId: run.conversationId ?? conversationId ?? null,
+          title: run.title ?? null,
+          jiraKey: run.jiraKey ?? null,
+          ...links,
+          environment: run.environment?.name ?? summary.environmentName ?? null,
+          status: run.state ?? null,
+          statusReason: run.stateReason ?? null,
+          final: summary.final ?? null,
+          verdict: run.result ?? null,
+          verdictSource:
+            run.verdictSource ??
+            (sources.length === 0 ? null : sources.length === 1 ? sources[0] : 'mixed'),
+          verdictSources: sources,
+          counts: summary.counts ?? run.counts ?? null,
+          criteria,
+          steps: { ...(summary.steps ?? {}), current: run.currentStep ?? null },
+          assertions: { ...(summary.assertions ?? {}), hasMore: assertions.hasMore ?? false },
+          durationMs: summary.durationMs ?? run.durationMs ?? null,
+          startedAt: run.startedAt ?? null,
+          finishedAt: run.finishedAt ?? null,
+          otherRunIds,
+          ...(summary.final === true
+            ? {}
+            : await openQuestionsOf(run.conversationId ?? conversationId)),
+          ...followup(
+            run,
+            merged,
+            allAssertions,
+            summary.counts ?? run.counts ?? null,
+            summary.final === true,
+            links,
+          ),
+        };
+      }),
+    );
+
+    server.registerTool(
+      'get_report',
+      {
+        description:
+          "Bir koşunun raporu: özet (summary), doğrulamalar (assertions) ve kanıt (evidence) listesinin özeti, yapılandırılmış JSON olarak. Dönüşteki reportUrl ekran görüntüleri ve videoyla birlikte tam HTML rapordur; kullanıcıya mutlaka gösterin (jiraReportUrl / conversationReportUrl: birleşik rapor). Koşu bittiyse ve bir Jira işine bağlıysa nextActions döner: soruları kullanıcıya sorun, taslağı gösterin, kullanıcı açıkça onaylamadan Jira'ya hiçbir şey yazmayın.",
+        inputSchema: { runId: z.string().min(1).describe('Koşu kimliği') },
+      },
+      safe(async ({ runId }) => {
+        const id = enc(runId);
+        const [summary, assertions, evidence, detail] = await Promise.all([
+          studio('GET', `/api/test-runs/${id}/summary`),
+          studio('GET', `/api/test-runs/${id}/assertions`),
+          studio('GET', `/api/test-runs/${id}/evidence`),
+          studio('GET', `/api/test-runs/${id}`).catch((): Json => ({})),
+        ]);
+        const run: Json = summary.run ?? detail.run ?? {};
+        // Ayrıntı kaydı (gereksinim, beklenen) ile özet kaydı (neden, sınıflandırma) birleşir;
+        // biri boş gelirse diğeri yeter.
+        const detailList: Json[] = Array.isArray(detail.cases) ? detail.cases : [];
+        const summaryList: Json[] = Array.isArray(summary.cases) ? summary.cases : [];
+        const summaryById = new Map<string, Json>(summaryList.map((c) => [c.id, c]));
+        const merged = (detailList.length > 0 ? detailList : summaryList).map((c) => ({
+          ...c,
+          ...(summaryById.get(c.id) ?? {}),
+        }));
+        const links = reportLinks(String(run.id ?? runId), run.conversationId ?? null, jiraOf(run));
+        const aItems: Json[] = assertions.items ?? [];
+        const eItems: Json[] = evidence.items ?? [];
+        const count = (xs: Json[], key: string) =>
+          xs.reduce<Record<string, number>>((acc, x) => {
+            const k = String(x[key] ?? 'unknown');
+            acc[k] = (acc[k] ?? 0) + 1;
+            return acc;
+          }, {});
+
+        return {
+          runId: run.id ?? runId,
+          conversationId: run.conversationId ?? null,
+          title: run.title ?? null,
+          jiraKey: run.jiraKey ?? null,
+          ...links,
+          environment: summary.environmentName ?? run.environment?.name ?? null,
+          status: run.state ?? null,
+          verdict: run.result ?? null,
+          final: summary.final ?? null,
+          durationMs: summary.durationMs ?? run.durationMs ?? null,
+          summaryText: run.summary ?? null,
+          counts: summary.counts ?? null,
+          steps: summary.steps ?? null,
+          cases: (summary.cases ?? []).map((c: Json) => ({
+            id: c.id,
+            index: c.index,
+            title: c.title,
+            kind: c.kind,
+            technique: c.technique,
+            agentId: c.agentId,
+            state: c.state,
+            result: c.result ?? null,
+            reason: c.reason ?? null,
+            classification: c.classification ?? null,
+            hasDefect: c.hasDefect ?? false,
+            counts: c.counts ?? null,
+            evidenceCount: c.evidenceCount ?? 0,
+            durationMs: c.durationMs ?? null,
+          })),
+          assertions: {
+            totals: summary.assertions ?? null,
+            byStatus: count(aItems, 'status'),
+            bySource: count(aItems, 'source'),
+            hasMore: assertions.hasMore ?? false,
+            items: aItems.map(compactAssertion),
+          },
+          evidence: {
+            totals: summary.evidence ?? null,
+            listed: eItems.length,
+            hasMore: evidence.hasMore ?? false,
+            byType: count(eItems, 'type'),
+            items: eItems.map((e) => ({
+              id: e.id,
+              caseId: e.caseId ?? null,
+              stepId: e.stepId ?? null,
+              type: e.type,
+              title: e.title,
+              mediaType: e.mediaType,
+              sizeBytes: e.sizeBytes,
+              missing: e.missing ?? false,
+              sensitive: e.sensitive ?? false,
+              createdAt: e.createdAt,
+            })),
+          },
+          agents: summary.agents ?? null,
+          skills: summary.skills ?? null,
+          ...followup(run, merged, aItems, summary.counts ?? null, summary.final === true, links),
+        };
+      }),
+    );
+
+    server.registerTool(
+      'studio_health',
+      { description: 'JARQA Studio sağlık durumunu döndürür (GET /api/health).', inputSchema: {} },
+      safe(async () => studio('GET', '/api/health')),
+    );
+
+    return server;
+  }
+
+  // ---------------------------------------------------------------------------
+  // HTTP katmanı: Bearer auth + Streamable HTTP (durumsuz)
+  // ---------------------------------------------------------------------------
+
+  const digest = (s: string) => createHash('sha256').update(s).digest();
+  const TOKEN_DIGEST = digest(TOKEN);
+
+  const tokenOk = (candidate: string) => timingSafeEqual(digest(candidate), TOKEN_DIGEST);
+
+  type Target = { scope: LinkScope; id: string };
+
+  /** /r/:koşu, /c/:konuşma, /j/:JIRA, /m/:kanıt adreslerini tanır. */
+  function pageTarget(path: string): Target | null {
+    const m = /^\/(r|c|j|m|w|f)\/([^/]+)$/.exec(path);
+    if (!m) return null;
+    let id: string;
+    try {
+      id = decodeURIComponent(m[2]);
+    } catch {
+      return null;
+    }
+    return { scope: m[1] as LinkScope, id: m[1] === 'j' ? normJira(id) : id };
+  }
+
+  function bearerAuth(req: Request, res: Response, next: NextFunction): void {
+    const header = req.headers.authorization ?? '';
+    const match = /^Bearer\s+(.+)$/i.exec(header);
+    const headerOk = !!match && tokenOk(match[1].trim());
+    const target = req.method === 'GET' || req.method === 'HEAD' ? pageTarget(req.path) : null;
+    if (target) {
+      const signed = signer.verify(target.scope, target.id, req.query.e, req.query.k);
+      if (target.scope === 'm' || target.scope === 'f') {
+        // Kanıt dosyası yalnız rapor sayfasının ürettiği imzalı adresle açılır; ana belirteç yetmez.
+        // Hassas işaretli kanıt için adres üretilmediğinden bu uçtan da çıkamaz.
+        if (signed) return next();
+        res.status(401).set('Cache-Control', 'no-store').type('text/plain').send('Yetkisiz');
+        return;
+      }
+      // Rapor sayfası: kapsamlı imzalı adres, Bearer başlığı ya da (eski bağlantılar için) ?token=.
+      const q = req.query.token;
+      const master = headerOk || (typeof q === 'string' && q.length > 0 && tokenOk(q));
+      if (master || signed) {
+        res.locals.access = master ? 'master' : target.scope;
+        return next();
+      }
+      const page = renderErrorPage(
+        401,
+        'Yetkisiz',
+        'Bu raporun bağlantısı geçersiz ya da süresi dolmuş. Güncel bağlantıyı JARQA MCP üzerinden yeniden isteyin.',
+      );
+      res
+        .status(401)
+        .set(reportHeaders(page.nonce))
+        .set('WWW-Authenticate', 'Bearer realm="jarqa-studio-mcp"')
+        .send(page.html);
+      return;
+    }
+    if (!headerOk) {
+      res
+        .status(401)
+        .set('WWW-Authenticate', 'Bearer realm="jarqa-studio-mcp"')
+        .json({
+          jsonrpc: '2.0',
+          error: {
+            code: -32001,
+            message: 'Unauthorized: geçerli Authorization: Bearer <token> gerekli',
+          },
+          id: null,
+        });
+      return;
+    }
+    next();
+  }
+
+  const app = express();
+  app.disable('x-powered-by');
+  // "Kod gir" sayfası: yetki bağlantının kendisidir (bilet), ana belirteç istenmez. Gövde yalnız
+  // burada form olarak ayrıştırılır; değer günlüğe ve yanıta yazılmaz.
+  const codePage = (res: Response, status: number, html: string): void => {
+    res.status(status).set(CODE_PAGE_HEADERS).send(html);
+  };
+  const GONE =
+    'Bu bağlantı geçersiz, kullanılmış ya da süresi dolmuş. Koşu hâlâ kod bekliyorsa güncel bağlantıyı JARQA MCP üzerinden (koşu durumu) yeniden isteyin.';
+  /**
+   * İzleme sayfasından yanıt: koşunun imzalı izleme bağlantısı o koşunun açık sorularını
+   * yanıtlamaya da yeter: bağlantıyı alan koşuyu izler ve yanıtlar. Soru o koşunun konuşmasına ait ve açık
+   * olmalıdır; değer yanıtta ve günlükte yer almaz.
+   */
+  app.post('/w/:runId/answer', express.json({ limit: '16kb' }), async (req, res) => {
+    const runId = String(req.params.runId);
+    const out = (status: number, message: string) =>
+      res
+        .status(status)
+        .set('Cache-Control', 'no-store')
+        .json({ ok: status === 200, message });
+    if (!ID_RE.test(runId) || !signer.verify('w', runId, req.query.e, req.query.k))
+      return void out(401, 'Bağlantı geçersiz ya da süresi dolmuş.');
+    const body = (req.body ?? {}) as Json;
+    const { questionId, itemId } = body;
+    const value = typeof body.value === 'string' ? body.value.trim() : '';
+    if (typeof questionId !== 'string' || typeof itemId !== 'string' || value === '')
+      return void out(400, 'Yanıtı yazıp gönderin.');
+    if (value.length > 4000) return void out(400, 'Yanıt çok uzun.');
+    const run = await studioRaw('GET', `/api/test-runs/${enc(runId)}`);
+    if (run.status !== 200) return void out(run.status === 404 ? 404 : 502, 'Koşu bulunamadı.');
+    const asked = await openQuestionsOf((run.data.run ?? run.data).conversationId);
+    const mine = (Array.isArray(asked.openQuestions) ? (asked.openQuestions as Json[]) : []).find(
+      (q) => q.questionId === questionId && q.itemId === itemId,
+    );
+    if (!mine) return void out(409, 'Bu soru artık açık değil; yanıt iletilmedi.');
+    if (!answerableOnPage(mine.kind))
+      return void out(
+        403,
+        'Bu soru bu sayfadan yanıtlanamaz; testi başlattığınız sohbetten yanıtlayın.',
+      );
+    const { status } = await studioRaw('POST', `/api/questions/${enc(questionId)}/answer`, {
+      answers: [{ id: itemId, value }],
+      clientRequestId: randomUUID(),
+    });
+    if (status === 200) return void out(200, 'Yanıt iletildi.');
+    out(
+      status === 409 || status === 404 ? 409 : status === 400 ? 400 : 502,
+      status === 409 || status === 404
+        ? 'Bu soru artık açık değil; yanıt iletilmedi.'
+        : status === 400
+          ? 'Bu yanıt kabul edilmedi; değeri denetleyip yeniden gönderin.'
+          : 'Test aracına ulaşılamadı; yanıt iletilmedi.',
+    );
+  });
+
+  app.get('/kod/:token', (req, res) => {
+    const ticket = tickets.get(String(req.params.token));
+    if (!ticket) return codePage(res, 410, codeMessagePage('err', 'Bağlantı geçersiz', GONE));
+    codePage(res, 200, codeFormPage(ticket));
+  });
+  app.post(
+    '/kod/:token',
+    express.urlencoded({ extended: false, limit: '4kb' }),
+    async (req, res) => {
+      const ticket = tickets.get(String(req.params.token));
+      if (!ticket) return codePage(res, 410, codeMessagePage('err', 'Bağlantı geçersiz', GONE));
+      const raw: unknown = (req.body as Json | undefined)?.kod;
+      const value = typeof raw === 'string' ? raw.trim() : '';
+      if (value.length === 0 || value.length > CODE_MAX_LENGTH)
+        return codePage(res, 400, codeFormPage(ticket, 'Kodu yazıp yeniden gönderin.'));
+      const id = enc(ticket.questionId);
+      const current = await studioRaw('GET', `/api/questions/${id}`);
+      if (current.status === 0 || current.status >= 500) {
+        tickets.failed(ticket);
+        return codePage(
+          res,
+          502,
+          codeFormPage(ticket, 'Test aracına ulaşılamadı; kod iletilmedi. Yeniden deneyin.'),
+        );
+      }
+      if (current.status !== 200 || current.data.status !== 'open') {
+        tickets.consume(ticket);
+        return codePage(
+          res,
+          409,
+          codeMessagePage(
+            'err',
+            'Soru artık açık değil',
+            'Bu soru yanıtlanmış ya da kapatılmış; kod iletilmedi.',
+          ),
+        );
+      }
+      // Soran beklemiyorsa yanıt koşuyu yeniden başlatır ve tarayıcıdaki giriş formu çoktan
+      // kapanmıştır: tek kullanımlık kod işe yaramaz, bu yüzden iletilmez.
+      if (current.data.waiting !== true) {
+        tickets.consume(ticket);
+        return codePage(
+          res,
+          409,
+          codeMessagePage(
+            'err',
+            'Test artık beklemiyor',
+            'Bekleme süresi doldu; kod iletilmedi. Testi yeniden başlatın ve yeni bağlantıyı kullanın.',
+          ),
+        );
+      }
+      const sent = await studioRaw('POST', `/api/questions/${id}/answer`, {
+        answers: [{ id: ticket.itemId, value }],
+        clientRequestId: randomUUID(),
+      });
+      if (sent.status === 200) {
+        tickets.consume(ticket);
+        return codePage(
+          res,
+          200,
+          codeMessagePage(
+            'ok',
+            'Kod iletildi',
+            'Test kaldığı yerden sürüyor. Bu sayfayı kapatabilirsiniz.',
+          ),
+        );
+      }
+      if (sent.status === 409 || sent.status === 404) {
+        tickets.consume(ticket);
+        return codePage(
+          res,
+          409,
+          codeMessagePage(
+            'err',
+            'Soru artık açık değil',
+            'Bu soru yanıtlanmış ya da kapatılmış; kod iletilmedi.',
+          ),
+        );
+      }
+      tickets.failed(ticket);
+      const again = tickets.get(ticket.token);
+      if (!again) return codePage(res, 410, codeMessagePage('err', 'Bağlantı geçersiz', GONE));
+      codePage(res, 502, codeFormPage(again, 'Kod iletilemedi. Yeniden deneyin.'));
+    },
+  );
+
+  app.use(bearerAuth); // her istek için; gövde ayrıştırmadan önce
+  app.use(express.json({ limit: '1mb' }));
+
+  // MCP sunucusunun kendi sağlık ucu: Studio'nun /api/health yanıtını da geçirir.
+  app.get('/health', async (_req, res) => {
+    try {
+      res.json({
+        status: 'ok',
+        name: 'jarqa-studio-mcp',
+        studioBase: STUDIO_BASE,
+        studio: await studio('GET', '/api/health'),
+      });
+    } catch (err) {
+      res.status(502).json({
+        status: 'degraded',
+        name: 'jarqa-studio-mcp',
+        studioBase: STUDIO_BASE,
+        error: (err as Error).message,
+      });
+    }
+  });
+
+  const reportOpts = (res: Response): ReportOptions => ({
+    studioBase: STUDIO_BASE,
+    timeoutMs: STUDIO_TIMEOUT_MS,
+    secrets: [TOKEN],
+    links: relLinks,
+    access: (res.locals.access as Access | undefined) ?? 'r',
+  });
+  const sendPage = (res: Response, page: ReportResult) =>
+    res.status(page.status).set(reportHeaders(page.nonce)).send(page.html);
+
+  // Koşu raporu. `?by=conversation` yalnız eski (ana belirteçli) bağlantılar içindir.
+  app.get('/r/:runId', async (req, res) => {
+    const opts = reportOpts(res);
+    sendPage(
+      res,
+      await buildReport(
+        String(req.params.runId),
+        opts,
+        req.query.by === 'conversation' && opts.access === 'master',
+      ),
+    );
+  });
+
+  // Birleşik rapor: bir konuşmanın ya da bir Jira işinin bütün koşuları.
+  app.get('/c/:conversationId', async (req, res) => {
+    sendPage(res, await buildCombined('c', String(req.params.conversationId), reportOpts(res)));
+  });
+  app.get('/j/:jiraKey', async (req, res) => {
+    sendPage(res, await buildCombined('j', normJira(String(req.params.jiraKey)), reportOpts(res)));
+  });
+
+  // Medya: ekran görüntüsü ve video. Studio bayt aralığı (Range) vermediği için video burada
+  // bellekte tutulur ve aralık buradan sunulur (tarayıcıda ileri sarma ve bölüm atlama için gerekir).
+  const MAX_MEDIA_BYTES = 512 * 1024 * 1024;
+  const MAX_CACHE_BYTES = 256 * 1024 * 1024;
+  const videoCache = new Map<string, { buf: Buffer; type: string }>();
+  const cacheBytes = () => [...videoCache.values()].reduce((a, v) => a + v.buf.length, 0);
+
+  // Canlı izleme: sayfa (w) ve son kare (f). Kare Studio'dan olduğu gibi geçirilir.
+  const RUN_STATE_FINAL = new Set(['completed', 'cancelled', 'failed', 'interrupted']);
+  app.get('/w/:runId', async (req, res) => {
+    const runId = String(req.params.runId);
+    const { status, data } = ID_RE.test(runId)
+      ? await studioRaw('GET', `/api/test-runs/${enc(runId)}`)
+      : { status: 404, data: {} as Json };
+    if (req.query.s === '1') {
+      res.set('Cache-Control', 'no-store');
+      if (status !== 200) return void res.status(status === 404 ? 404 : 502).json({});
+      const run: Json = data.run ?? data;
+      const step = run.currentStep;
+      const stepText = mask(
+        typeof step === 'string'
+          ? step
+          : String(step?.title ?? step?.description ?? step?.action ?? ''),
+      ).slice(0, 300);
+      const final = RUN_STATE_FINAL.has(String(run.state));
+      const cases: Json[] = Array.isArray(data.cases) ? data.cases : [];
+      const tally = (result: string) => cases.filter((c) => c.result === result).length;
+      const open = cases.filter((c) => !c.result && c.state !== 'finished');
+      const current = cases.find((c) => c.id === run.currentCaseId) ?? open[open.length - 1];
+      // Adımlar ve açık sorular okunamazsa sayfa yine çalışır: alanlar boş döner.
+      const lastSteps = async (): Promise<Json[]> => {
+        // Adımlar eskiden yeniye sayfalanır (`after` = adım sırası); son sayfaya dek yürünür.
+        let page: Json[] = [];
+        let after = -1;
+        let count = 0;
+        for (let i = 0; i < 10; i++) {
+          const r = await studioRaw(
+            'GET',
+            `/api/test-runs/${enc(runId)}/steps?limit=500&after=${after}`,
+          );
+          const items: Json[] = r.status === 200 && Array.isArray(r.data.items) ? r.data.items : [];
+          if (items.length === 0) break;
+          page = items;
+          count += items.length;
+          after = Number(items[items.length - 1]!.index ?? after + items.length);
+          if (r.data.hasMore !== true) break;
+        }
+        stepCount = count;
+        return page;
+      };
+      let stepCount = 0;
+      const [allSteps, asked] = await Promise.all([
+        lastSteps().catch(() => [] as Json[]),
+        final ? Promise.resolve({} as Json) : openQuestionsOf(run.conversationId).catch(() => ({})),
+      ]);
+      // Mobil koşuda adres çubuğu yerine cihaz satırı: son adımlarda mobil araç varsa.
+      const mobile = allSteps.some((st) => /(^|:)mobile_/.test(String(st.tool ?? st.title ?? '')));
+      const mobileApp = mobile
+        ? allSteps
+            .map((st) => /"packageName":"([\w.-]{1,80})"/.exec(String(st.title ?? ''))?.[1])
+            .filter(Boolean)
+            .pop()
+        : undefined;
+      // Adres çubuğu: ajanın gittiği son adres; yoksa ortamın adresi.
+      const lastUrl = allSteps
+        .map(
+          (st) => /^browser_navigate:\s*(https?:\/\/\S{1,300})$/.exec(String(st.title ?? ''))?.[1],
+        )
+        .filter(Boolean)
+        .pop();
+      const agents: Json[] = Array.isArray(run.agents) ? run.agents : [];
+      const agent = agents.find((a) => a?.id === run.currentAgentId);
+      return void res.json({
+        state: run.state ?? null,
+        result: run.result ?? null,
+        final,
+        counts: {
+          total: cases.length,
+          passed: tally('passed'),
+          failed: tally('failed') + tally('error'),
+          blocked: tally('blocked'),
+          open: final ? 0 : open.length,
+        },
+        step: stepText,
+        now: describeStep(stepText),
+        environment: mask(String(run.environment?.name ?? '')).slice(0, 80) || null,
+        target: mobile
+          ? `Mobil cihaz${mobileApp ? ` · ${mobileApp}` : ''}`
+          : mask(String(lastUrl ?? run.environment?.baseUrl ?? run.environment?.name ?? '')).slice(
+              0,
+              200,
+            ),
+        agent:
+          mask(String(agent?.name ?? agent?.title ?? run.currentAgentId ?? '')).slice(0, 80) ||
+          null,
+        startedAt: run.startedAt ?? run.createdAt ?? null,
+        finishedAt: run.finishedAt ?? null,
+        caseNow:
+          !final && current
+            ? {
+                index: Number(current.index ?? cases.indexOf(current)) + 1,
+                total: cases.length,
+                title: mask(String(current.title ?? '')).slice(0, 200),
+              }
+            : null,
+        cases: cases.slice(-4).map((c) => ({
+          title: mask(String(c.title ?? '')).slice(0, 160),
+          result: c.result ?? null,
+        })),
+        steps: {
+          total: stepCount,
+          items: allSteps
+            .slice(-6)
+            .reverse()
+            .map((st) => ({
+              at: st.finishedAt ?? st.startedAt ?? null,
+              text: describeStep(mask(String(st.title ?? st.action ?? st.tool ?? ''))),
+            })),
+        },
+        questions: (Array.isArray((asked as Json).openQuestions)
+          ? ((asked as Json).openQuestions as Json[])
+          : []
+        ).map((q) => ({
+          questionId: q.questionId,
+          itemId: q.itemId,
+          kind: q.kind,
+          secret: q.kind === 'secret',
+          text: q.text,
+          answerable: answerableOnPage(q.kind),
+          answerValues: q.answerValues ?? null,
+          waiting: q.waiting,
+          waitingUntil: q.waitingUntil,
+        })),
+      });
+    }
+    if (status !== 200) {
+      const page = renderErrorPage(
+        status === 404 ? 404 : 502,
+        status === 404 ? 'Koşu bulunamadı' : 'Studio’ya ulaşılamadı',
+        'Canlı izleme açılamadı.',
+      );
+      return void sendPage(res, page);
+    }
+    const run: Json = data.run ?? data;
+    const { e, k } = req.query;
+    const signed =
+      typeof e === 'string' && typeof k === 'string' ? `e=${enc(e)}&k=${enc(k)}` : null;
+    const self = signed ? `/w/${enc(runId)}?${signed}&s=1` : `${relLinks.watch(runId)}&s=1`;
+    const answerUrl = signed
+      ? `/w/${enc(runId)}/answer?${signed}`
+      : relLinks.watch(runId).replace(/\?/, '/answer?');
+    const page = renderWatchPage({
+      runId,
+      title: mask(String(run.title ?? runId)),
+      frameUrl: relLinks.frame(runId),
+      statusUrl: self,
+      answerUrl,
+      reportUrl: relLinks.run(runId),
+      intervalMs: 1000,
+    });
+    res.status(200).set(watchHeaders(page.nonce)).send(page.html);
+  });
+  app.get('/f/:runId', async (req, res) => {
+    const runId = String(req.params.runId);
+    const plain = (status: number, text: string) =>
+      res.status(status).set('Cache-Control', 'no-store').type('text/plain').send(text);
+    if (!ID_RE.test(runId)) return void plain(404, 'Kare yok');
+    try {
+      // `after`: sayfanın elindeki karenin sırası; aynıysa Studio gövdesiz 304 döner.
+      const after = typeof req.query.after === 'string' && /^\d{1,12}$/.test(req.query.after);
+      const query = after ? `?after=${String(req.query.after)}` : '';
+      const up = await fetch(`${STUDIO_BASE}/api/test-runs/${enc(runId)}/frame${query}`, {
+        signal: AbortSignal.timeout(STUDIO_TIMEOUT_MS),
+      });
+      if (up.status === 304) {
+        await up.body?.cancel();
+        return void res.status(304).set('Cache-Control', 'no-store').end();
+      }
+      const type = (up.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+      if (!up.ok || !IMAGE_TYPES.test(type)) {
+        await up.body?.cancel();
+        return void plain(up.status === 404 ? 404 : 502, 'Kare yok');
+      }
+      const headers: Record<string, string> = {
+        'Content-Type': type,
+        'Cache-Control': 'no-store',
+        'Content-Security-Policy': "default-src 'none'",
+        'Referrer-Policy': 'no-referrer',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Robots-Tag': 'noindex, nofollow',
+      };
+      for (const name of ['x-frame-sequence', 'x-frame-captured-at']) {
+        const value = up.headers.get(name);
+        if (value) headers[name] = value;
+      }
+      res
+        .status(200)
+        .set(headers)
+        .end(Buffer.from(await up.arrayBuffer()));
+    } catch {
+      plain(502, 'Kare alınamadı');
+    }
+  });
+
+  app.get('/m/:evidenceId', async (req, res) => {
+    const id = String(req.params.evidenceId);
+    const plain = (status: number, text: string) =>
+      res.status(status).set('Cache-Control', 'no-store').type('text/plain').send(text);
+    if (!ID_RE.test(id)) return void plain(404, 'Kanıt bulunamadı');
+    try {
+      let hit = videoCache.get(id);
+      if (!hit) {
+        const up = await fetch(`${STUDIO_BASE}/api/evidence/${enc(id)}/content`, {
+          signal: AbortSignal.timeout(Math.max(STUDIO_TIMEOUT_MS, 120_000)),
+        });
+        const type = (up.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+        const allowed = IMAGE_TYPES.test(type) || VIDEO_TYPES.test(type);
+        if (!up.ok || !allowed || Number(up.headers.get('content-length') ?? 0) > MAX_MEDIA_BYTES) {
+          await up.body?.cancel();
+          return void plain(
+            !up.ok ? (up.status === 404 ? 404 : 502) : !allowed ? 415 : 413,
+            !up.ok ? 'Kanıt alınamadı' : !allowed ? 'Desteklenmeyen tür' : 'Dosya çok büyük',
+          );
+        }
+        hit = { buf: Buffer.from(await up.arrayBuffer()), type };
+        if (VIDEO_TYPES.test(type) && hit.buf.length <= MAX_CACHE_BYTES / 2) {
+          videoCache.set(id, hit);
+          for (const k of videoCache.keys()) {
+            if (cacheBytes() <= MAX_CACHE_BYTES || k === id) break;
+            videoCache.delete(k);
+          }
+        }
+      }
+      const size = hit.buf.length;
+      res.set({
+        'Content-Type': hit.type,
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'private, max-age=3600',
+        'Content-Disposition': 'inline',
+        'Content-Security-Policy': "default-src 'none'",
+        'Referrer-Policy': 'no-referrer',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Robots-Tag': 'noindex, nofollow',
+      });
+      const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''));
+      if (range && (range[1] || range[2])) {
+        const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+        const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+        if (start > end || start >= size) {
+          res.status(416).set('Content-Range', `bytes */${size}`).end();
+          return;
+        }
+        res
+          .status(206)
+          .set('Content-Range', `bytes ${start}-${end}/${size}`)
+          .end(hit.buf.subarray(start, end + 1));
+        return;
+      }
+      res.status(200).end(hit.buf);
+    } catch {
+      plain(502, 'Kanıt alınamadı');
+    }
+  });
+
+  app.post('/mcp', async (req, res) => {
+    const server = buildServer();
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    res.on('close', () => {
+      void transport.close();
+      void server.close();
+    });
+    try {
+      await server.connect(transport);
+      await transport.handleRequest(req, res, req.body);
+    } catch (err) {
+      console.error('MCP isteği işlenemedi:', (err as Error).message);
+      if (!res.headersSent) {
+        res.status(500).json({
+          jsonrpc: '2.0',
+          error: { code: -32603, message: 'Internal server error' },
+          id: null,
+        });
+      }
+    }
+  });
+
+  const methodNotAllowed = (_req: Request, res: Response) => {
+    res
+      .status(405)
+      .set('Allow', 'POST')
+      .json({
+        jsonrpc: '2.0',
+        error: { code: -32000, message: 'Method not allowed (durumsuz sunucu; yalnız POST /mcp)' },
+        id: null,
+      });
+  };
+  app.get('/mcp', methodNotAllowed);
+  app.delete('/mcp', methodNotAllowed);
+
+  app.use((_req, res) => {
+    res.status(404).json({ error: 'not_found' });
+  });
+
+  app.use((err: Error & { status?: number }, _req: Request, res: Response, _next: NextFunction) => {
+    const status = err.status && err.status >= 400 && err.status < 500 ? err.status : 500;
+    res.status(status).json({
+      jsonrpc: '2.0',
+      error: {
+        code: status === 500 ? -32603 : -32700,
+        message: status === 500 ? 'Internal server error' : 'Geçersiz istek gövdesi',
+      },
+      id: null,
+    });
+  });
+
+  return app;
+}

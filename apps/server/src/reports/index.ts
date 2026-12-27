@@ -1,0 +1,406 @@
+/**
+ * FAZ 6: run history, reports and exports, wired (`docs/REPORTS.md`). Everything here READS what
+ * the execution engine recorded; the only things it writes are its own tables: the run snapshot,
+ * the search text and the optional narrative.
+ */
+import type BetterSqlite3 from 'better-sqlite3';
+import { isRunTerminal } from '@studio/contracts';
+import type {
+  Environment,
+  RerunMissingVersionMode,
+  RerunPlan,
+  RunComparison,
+  RunReport,
+  TestRun,
+  TestRunFacets,
+  TestRunListItem,
+  TestRunListQuery,
+} from '@studio/contracts';
+import type { AgentSystem } from '../agents/index.ts';
+import { NotFoundError } from '../errors.ts';
+import type { EventBus } from '../events/bus.ts';
+import type { Execution } from '../execution/index.ts';
+import type { Logger } from '../logger.ts';
+import type { ProviderRegistry } from '../providers/registry.ts';
+import type { SkillService } from '../skills/service.ts';
+import { compareReports } from './compare.ts';
+import type { RerunLineage } from './compare.ts';
+import { renderReportHtml } from './html.ts';
+import type { EmbeddedImages } from './html.ts';
+import { NarrativeService } from './narrative.ts';
+import { decideVerdict, needsCaseChecks, unsoundPass } from './outcome.ts';
+import type { VerdictDecision } from './outcome.ts';
+import { buildReport, EMBED_MAX_BYTES, readEvidenceBytes } from './report.ts';
+import { predictRerun } from '../execution/rerun-predict.ts';
+import { buildRerunPlan } from './rerun.ts';
+import { ReportCache } from './cache.ts';
+import { sanitizeDeep } from './sanitize.ts';
+import { SnapshotService } from './snapshot.ts';
+import type { DefinitionSource } from './snapshot.ts';
+import { ReportStore } from './store.ts';
+import type { TraceRequirementSet } from './traceability.ts';
+
+export { InvalidCursorError } from './store.ts';
+
+export interface ReportsOptions {
+  sqlite: BetterSqlite3.Database;
+  bus: EventBus;
+  logger: Logger;
+  execution: Execution;
+  skills: SkillService;
+  agents: Pick<AgentSystem, 'service' | 'runs'>;
+  registry: ProviderRegistry;
+  /** Report cache bounds (I-01); tests make them small. */
+  cache?: { maxEntries?: number; maxBytes?: number };
+}
+
+export interface Reports {
+  readonly store: ReportStore;
+  readonly snapshots: SnapshotService;
+  readonly narrative: NarrativeService;
+  /** The report as the application shows it; undefined when the run does not exist. */
+  report(runId: string): Promise<RunReport | undefined>;
+  /** The report as an export carries it: every text re-masked. */
+  exported(runId: string): Promise<RunReport | undefined>;
+  /** The single-file HTML export. */
+  html(runId: string): Promise<string | undefined>;
+  compare(baseRunId: string, targetRunId: string): Promise<RunComparison>;
+  rerunPlan(
+    run: TestRun,
+    request: {
+      scope: 'all' | 'failed';
+      caseIds?: readonly string[] | undefined;
+      allowSideEffects: boolean;
+      onMissingVersion?: RerunMissingVersionMode | undefined;
+    },
+  ): Promise<RerunPlan>;
+  list(query: TestRunListQuery): {
+    items: TestRunListItem[];
+    nextCursor: string | null;
+    hasMore: boolean;
+    total: number | null;
+  };
+  facets(): TestRunFacets;
+  /**
+   * FAZ 7: where a run's linked Jira criteria come from (the Jira module, wired after the
+   * reports). Without it a run without a plan has no requirement list.
+   */
+  useRequirementSource(source: ((runId: string) => TraceRequirementSet | null) | null): void;
+  /** Startup housekeeping. */
+  recover(): void;
+  shutdown(timeoutMs?: number): Promise<void>;
+}
+
+function definitionSource(
+  skills: SkillService,
+  agents: Pick<AgentSystem, 'service'>,
+): DefinitionSource {
+  return {
+    current(kind, name) {
+      if (kind === 'skill') {
+        const found = skills.find(name);
+        return found
+          ? {
+              revision: found.skill.revision,
+              version: found.skill.version,
+              title: found.skill.title,
+              markdown: found.markdown,
+            }
+          : undefined;
+      }
+      const agent = agents.service.load(name);
+      return agent
+        ? {
+            revision: agent.record.revision,
+            version: agent.definition.version,
+            title: agent.definition.name,
+            markdown: agent.record.markdown,
+          }
+        : undefined;
+    },
+    revision(kind, name, revision) {
+      try {
+        return kind === 'skill'
+          ? skills.revisionContent(name, revision).markdown
+          : agents.service.revisionContent(name, revision);
+      } catch {
+        return undefined;
+      }
+    },
+    files(name) {
+      const found = skills.find(name);
+      if (!found) return [];
+      const out: { path: string; content: string }[] = [];
+      for (const file of found.files) {
+        if (file.kind === 'skill') continue;
+        try {
+          const read = skills.readFile(name, file.path);
+          if (!read.truncated) out.push({ path: file.path, content: read.content });
+        } catch {
+          // binary or unreadable: not part of the text snapshot
+        }
+      }
+      return out;
+    },
+    assignedSkills(agentId) {
+      return agents.service.load(agentId)?.definition.skills ?? [];
+    },
+  };
+}
+
+/**
+ * The verdict of each listed run, by the report's own rules (`decideVerdict`), without
+ * building reports: state and case counts decide every rule but "every test passed"; only
+ * for runs where that rule is reached are their cases' checks read (four queries in all).
+ */
+export function listVerdicts(
+  store: Pick<ReportStore, 'caseCheckInputs'>,
+  runs: readonly TestRun[],
+): { run: TestRun; verdict: VerdictDecision }[] {
+  const checked = store.caseCheckInputs(
+    runs.filter((run) => needsCaseChecks(run.state, run.counts)).map((run) => run.id),
+  );
+  return runs.map((run) => {
+    const unsound = { missingRequiredCheck: 0, insufficientEvidence: 0 };
+    const input = checked.get(run.id);
+    if (input)
+      for (const testCase of input.cases) {
+        const why = unsoundPass(
+          {
+            testCase,
+            steps: input.steps.get(testCase.id) ?? [],
+            assertions: input.assertions.get(testCase.id) ?? [],
+          },
+          input.evidence,
+        );
+        if (why === 'missing_required_check') unsound.missingRequiredCheck += 1;
+        else if (why === 'insufficient_evidence') unsound.insufficientEvidence += 1;
+      }
+    return { run, verdict: decideVerdict({ state: run.state, counts: run.counts, unsound }) };
+  });
+}
+
+/** Rerun generations followed back from a run (reruns of reruns). */
+const RERUN_CHAIN_MAX = 64;
+/** Builds of the HTML export when embedded files keep vanishing under it. */
+const HTML_BUILD_ATTEMPTS = 3;
+
+export function createReports(options: ReportsOptions): Reports {
+  const { execution, logger } = options;
+  const store = new ReportStore(options.sqlite);
+  const snapshots = new SnapshotService({
+    store,
+    runs: execution.store,
+    definitions: definitionSource(options.skills, options.agents),
+    agentRuns: options.agents.runs,
+    logger,
+  });
+  let requirementSource: ((runId: string) => TraceRequirementSet | null) | null = null;
+  const deps = {
+    runs: execution.store,
+    store,
+    snapshot: (run: TestRun) => snapshots.get(run),
+    openEvidence: execution.evidence.open,
+    requirementSet: (runId: string) => {
+      try {
+        return requirementSource?.(runId) ?? null;
+      } catch (err) {
+        logger.warn({ err, runId }, 'linked requirements unavailable for the report');
+        return null;
+      }
+    },
+  };
+  /**
+   * Built reports of FINISHED runs, keyed by what they are built from (`reportFingerprint`) and
+   * by the definitions' generation (the snapshot compares with the current definitions). A
+   * retraction, a verification, a lost evidence file, a rerun or a definition change gives a
+   * new key, so the next read builds again. Copies are handed out: nobody shares a cached tree.
+   */
+  const cache = new ReportCache(options.cache);
+  let definitionsGeneration = 0;
+  const keyOf = (runId: string, stamp: string): string | null => {
+    const fingerprint = store.reportFingerprint(runId);
+    return fingerprint === null ? null : `${definitionsGeneration}|${stamp}|${fingerprint}`;
+  };
+  const cached = async (
+    runId: string,
+  ): Promise<{ key: string | null; report: RunReport } | undefined> => {
+    // The evidence directories' stamp is part of the key: a file removed by hand (not through
+    // retention, which marks its records) changes its directory's time, so the cached report
+    // cannot hide it. Taken BEFORE the probe: a removal in between only costs one more build.
+    const stamp = execution.evidence.directoryStamp(runId);
+    let key = keyOf(runId, stamp);
+    const hit = key === null ? undefined : cache.get(runId, key);
+    if (hit) return { key, report: hit };
+    // Every file the report will speak of is looked at (a `lstat`) before it is built: a
+    // vanished one is `missing` in the report, its JSON and its HTML alike, from this read on.
+    if (execution.evidence.probeRun(runId) > 0) key = keyOf(runId, stamp);
+    const built = await buildReport(deps, runId);
+    if (!built) return undefined;
+    if (key !== null) cache.set(runId, key, built);
+    return { key, report: built };
+  };
+  const report = async (runId: string): Promise<RunReport | undefined> => {
+    const found = await cached(runId);
+    return found ? structuredClone(found.report) : undefined;
+  };
+  const exported = async (runId: string): Promise<RunReport | undefined> => {
+    const found = await cached(runId);
+    if (!found) return undefined;
+    const kept =
+      found.key === null
+        ? undefined
+        : cache.exported(runId, found.key, () => sanitizeDeep(found.report));
+    return kept ? structuredClone(kept) : sanitizeDeep(found.report);
+  };
+  /**
+   * When one run descends from the other over more than one rerun generation: for each case
+   * of the descendant, the ancestor's case it repeats (`sourceCaseId` followed back).
+   */
+  const lineageOf = (base: RunReport, target: RunReport): RerunLineage | undefined => {
+    for (const [ancestor, descendant] of [
+      [base, target],
+      [target, base],
+    ] as const) {
+      if (descendant.run.rerunOf === ancestor.run.id) return undefined;
+      if (!store.rerunAncestors(descendant.run.id).includes(ancestor.run.id)) continue;
+      const ancestorCaseOf = new Map<string, string | null>();
+      for (const item of descendant.cases) {
+        let current = item.sourceCaseId;
+        let found: string | null = null;
+        for (let hop = 0; current !== null && hop < RERUN_CHAIN_MAX; hop += 1) {
+          const record = execution.store.getCaseRecord(current);
+          if (!record) break;
+          if (record.testCase.runId === ancestor.run.id) {
+            found = record.testCase.id;
+            break;
+          }
+          current = record.sourceCaseId;
+        }
+        ancestorCaseOf.set(item.id, found);
+      }
+      return { ancestorRunId: ancestor.run.id, descendantRunId: descendant.run.id, ancestorCaseOf };
+    }
+    return undefined;
+  };
+  const narrative = new NarrativeService({
+    store,
+    registry: options.registry,
+    logger,
+    bus: options.bus,
+    report: exported,
+    runExists: (runId) => execution.store.getRun(runId) !== undefined,
+  });
+
+  // Synchronous subscriber: the snapshot exists before the run executes its first step.
+  const unsubscribe = options.bus.subscribe((event) => {
+    snapshots.onEvent(event);
+    if (event.type === 'skill.changed' || event.type === 'agent.changed')
+      definitionsGeneration += 1;
+    if (event.type === 'run.created' || event.type === 'run.case.updated')
+      try {
+        store.indexRun(event.payload.runId);
+      } catch (err) {
+        logger.warn({ err, runId: event.payload.runId }, 'run search text could not be written');
+      }
+  });
+
+  return {
+    store,
+    snapshots,
+    narrative,
+    report,
+    exported,
+    async html(runId) {
+      // A file that vanishes between the build and the read is marked `missing` by the read
+      // (`open`); the report is then built again so its warnings, counts and evidence list say
+      // the same as the page. Only if that keeps happening is the item patched in place.
+      for (let attempt = 1; ; attempt += 1) {
+        const built = await exported(runId);
+        if (!built) return undefined;
+        const images = new Map<string, { mediaType: 'image/png' | 'image/jpeg'; base64: string }>();
+        let changed = false;
+        for (const item of built.evidence) {
+          if (item.export !== 'embedded') continue;
+          const evidence = execution.store.getEvidence(item.id);
+          const bytes = evidence
+            ? await readEvidenceBytes(execution.evidence.open, evidence, EMBED_MAX_BYTES)
+            : 'missing';
+          if (typeof bytes === 'string') {
+            // Only a vanished file changes the records (and so the next build).
+            if (bytes === 'missing') changed = true;
+            item.export = bytes === 'oversized' ? 'omitted_large' : 'omitted_missing';
+            continue;
+          }
+          images.set(item.id, {
+            mediaType: item.mediaType.startsWith('image/jpeg') ? 'image/jpeg' : 'image/png',
+            base64: bytes.toString('base64'),
+          });
+        }
+        if (!changed || attempt >= HTML_BUILD_ATTEMPTS)
+          return renderReportHtml(built, images satisfies EmbeddedImages);
+      }
+    },
+    async compare(baseRunId, targetRunId) {
+      const [base, target] = await Promise.all([report(baseRunId), report(targetRunId)]);
+      if (!base || !target) throw new NotFoundError('Koşu bulunamadı');
+      return compareReports(base, target, lineageOf(base, target));
+    },
+    async rerunPlan(run, request) {
+      let environment: Environment | null = null;
+      let environmentProblem: string | null = null;
+      try {
+        environment = await execution.environments.resolveForRun(run.environment.baseUrl);
+      } catch {
+        environmentProblem = `Koşunun ortamı (${run.environment.baseUrl}) artık kayıtlı değil ya da test edilemez; yeniden koşu başlatılamaz.`;
+      }
+      const plan = buildRerunPlan({
+        run,
+        snapshot: snapshots.get(run),
+        cases: execution.store.listCases(run.id),
+        environment,
+        environmentProblem,
+        request,
+        predict: (caseIds, allowSideEffects) =>
+          predictRerun(execution.store, caseIds, allowSideEffects),
+      });
+      return isRunTerminal(run.state)
+        ? plan
+        : { ...plan, blocker: 'Koşu hâlâ sürüyor; bitince yeniden yürütülebilir.' };
+    },
+    list(query) {
+      const page = store.listRunIds(query);
+      const items = page.ids.flatMap((id) => execution.store.getRun(id) ?? []);
+      const titles = store.titles(items.flatMap((run) => run.rerunOf ?? []));
+      return {
+        items: listVerdicts(store, items).map(({ run, verdict }) => ({
+          ...run,
+          rerunOfTitle: run.rerunOf !== null ? (titles.get(run.rerunOf) ?? null) : null,
+          verdict: verdict.overall,
+          verdictLabel: verdict.label,
+          verdictReasonCode: verdict.reasons[0]?.code ?? null,
+          verdictReason: verdict.reasons[0]?.message ?? null,
+        })),
+        nextCursor: page.nextCursor,
+        hasMore: page.hasMore,
+        total: page.total,
+      };
+    },
+    facets: () => store.facets(),
+    useRequirementSource(source) {
+      requirementSource = source;
+      cache.clear();
+    },
+    recover() {
+      snapshots.recover(store.unfinalizedEndedRuns());
+      const indexed = store.indexMissingRuns();
+      const stale = narrative.recover();
+      if (indexed > 0 || stale > 0)
+        logger.info({ indexed, staleNarratives: stale }, 'report housekeeping at startup');
+    },
+    async shutdown(timeoutMs) {
+      unsubscribe();
+      await narrative.shutdown(timeoutMs);
+    },
+  };
+}

@@ -1,0 +1,282 @@
+/**
+ * FAZ 7.3 company-knowledge module (`docs/KNOWLEDGE.md`). Created only when
+ * `STUDIO_KNOWLEDGE_ENABLED=1`; every dependency is passed here, at construction (A-04: no late
+ * setters, nothing to forget to wire).
+ */
+import path from 'node:path';
+import type BetterSqlite3 from 'better-sqlite3';
+import type { KnowledgeConfig } from '../config.ts';
+import {
+  DEFAULT_KNOWLEDGE_GATEWAY,
+  DEFAULT_KNOWLEDGE_DUMP_ROOTS,
+  DEFAULT_KNOWLEDGE_ROOTS,
+  KNOWLEDGE_KEYCHAIN_ACCOUNT,
+  parseKnowledgeDumpRoots,
+  parseKnowledgeRoots,
+} from '../config.ts';
+import type { EventBus } from '../events/bus.ts';
+import type { Logger } from '../logger.ts';
+import { MacKeychainStore } from '../providers/keychain.ts';
+import { AdapterRegistry } from './adapter.ts';
+import type { SourceAdapter } from './adapter.ts';
+import { cacheModelId, CodegenCache, OllamaCodeModel } from './codegen.ts';
+import type { CodeModel } from './codegen.ts';
+import { ClaudeCodeModel } from './codegen-claude.ts';
+import type { AIProvider } from '../providers/types.ts';
+import { SyncEngine } from './engine.ts';
+import type { RetryPolicy } from './engine.ts';
+import { DEFAULT_CHUNK_CHARS } from './estimate.ts';
+import { HindsightClient } from './hindsight.ts';
+import type { FetchLike } from './hindsight.ts';
+import { ConfluenceDumpAdapter } from './confluence-dump.ts';
+import { JiraDumpAdapter } from './jira-dump.ts';
+import { GitAdapter } from './git.ts';
+import { GitReader } from './gitread.ts';
+import type { GitRunner } from './gitread.ts';
+import { MarkdownAdapter } from './markdown.ts';
+import { DockerProfileProbe, NoProfileProbe, ProfileWatch } from './profile.ts';
+import type { ProfileProbe } from './profile.ts';
+import { declaredProfile, KnowledgeService } from './service.ts';
+import { KnowledgeStore } from './store.ts';
+import type { SearchAnchor } from './anchor.ts';
+import { KnowledgeFlow } from './flow.ts';
+import { KnowledgeGateway } from './gateway.ts';
+import { GatewayStore } from './gateway-store.ts';
+
+/** What tests (and only tests) override. Defaults: keychain, real network, docker probe. */
+export interface KnowledgeOptions {
+  apiKey?: () => Promise<string | null>;
+  fetch?: FetchLike;
+  profileProbe?: ProfileProbe;
+  /** Replaces the built-in adapters (Markdown, Jira dump, Confluence dump, Git). */
+  adapters?: (defaults: AdapterDefaults) => SourceAdapter[];
+  /**
+   * TEST ONLY: the model that writes code-derived documents (default: by
+   * `STUDIO_KNOWLEDGE_CODE_GENERATOR`, host Ollama or the subscription Claude provider).
+   */
+  codeModel?: CodeModel;
+  /** TEST ONLY: runs git reads (default: the system git, `gitread.ts`). */
+  gitRunner?: GitRunner;
+  retry?: RetryPolicy;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+export interface Knowledge {
+  readonly service: KnowledgeService;
+  readonly engine: SyncEngine;
+  readonly client: HindsightClient;
+  /** FAZ 7.4: the knowledge gateway (recall, reflect, documents, banks, settings). */
+  readonly gateway: KnowledgeGateway;
+  /** FAZ 7.4: the Skill Mode knowledge step, stage events and the usage log. */
+  readonly flow: KnowledgeFlow;
+  /** Startup: runs left running by a previous process become `interrupted`. */
+  recover(): number;
+  shutdown(waitMs: number): Promise<void>;
+}
+
+export interface AdapterDefaults {
+  /** Directory sources (Markdown). */
+  roots: readonly string[];
+  /** Dump sources (Jira, Confluence). */
+  dumpRoots: readonly string[];
+  /** `STUDIO_KNOWLEDGE_GIT_ROOTS` (default empty). */
+  gitRoots: readonly string[];
+  codeModel: CodeModel;
+  codegenCache: CodegenCache;
+  /** K-183 / K-317: may a code-derived document be written now? */
+  allowGenerate: () => Promise<boolean>;
+  /** K-317: cache model ids whose documents are reused (the local model's, when Claude writes). */
+  codeFallbackModels?: readonly string[];
+  gitReader?: GitReader;
+}
+
+/** The adapters this server ships. A kind without one is shown as "henüz yok". */
+export function defaultAdapters(options: AdapterDefaults): SourceAdapter[] {
+  return [
+    new MarkdownAdapter({ roots: options.roots }),
+    new JiraDumpAdapter({ roots: options.dumpRoots }),
+    new ConfluenceDumpAdapter({ roots: options.dumpRoots }),
+    new GitAdapter({
+      roots: options.gitRoots,
+      model: options.codeModel,
+      cache: options.codegenCache,
+      allowGenerate: options.allowGenerate,
+      ...(options.codeFallbackModels ? { fallbackModels: options.codeFallbackModels } : {}),
+      ...(options.gitReader ? { reader: options.gitReader } : {}),
+    }),
+  ];
+}
+
+export function createKnowledge(options: {
+  sqlite: BetterSqlite3.Database;
+  /** Studio's data directory: the code-derived document cache lives under it (never in a repo). */
+  dataDir?: string;
+  bus: EventBus;
+  logger: Logger;
+  config: KnowledgeConfig;
+  /** K-342: the secret backend's entry of the knowledge API key (default: the keychain's). */
+  apiKeyEntry?: { get(): Promise<string | null> } | undefined;
+  overrides?: KnowledgeOptions | undefined;
+  /**
+   * K-317: Studio's subscription Claude provider (`claude-local`), for code documents when
+   * `STUDIO_KNOWLEDGE_CODE_GENERATOR=claude`. Looked up at each generation.
+   */
+  claudeProvider?: () => AIProvider | undefined;
+  /** K-347: the conversation's work item (Jira key, module) for a specialist's own searches. */
+  searchAnchor?: ((conversationId: string) => SearchAnchor | null) | undefined;
+}): Knowledge {
+  const { config } = options;
+  const overrides = options.overrides ?? {};
+  if (config.url === null) throw new Error('knowledge enabled without a URL');
+  const logger = options.logger.child({ module: 'knowledge' });
+  const roots = config.roots ?? parseKnowledgeRoots(DEFAULT_KNOWLEDGE_ROOTS.join(','));
+  const dumpRoots =
+    config.dumpRoots ?? parseKnowledgeDumpRoots(DEFAULT_KNOWLEDGE_DUMP_ROOTS.join(','));
+  const bankPrefix = config.bankPrefix ?? 'jqs';
+  const keychain =
+    options.apiKeyEntry ?? new MacKeychainStore('jarqa-studio', KNOWLEDGE_KEYCHAIN_ACCOUNT);
+  const client = new HindsightClient({
+    url: config.url,
+    apiKey: overrides.apiKey ?? (() => keychain.get()),
+    ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+    timeoutMs: Math.max(config.timeoutMs, 10_000),
+    ...(config.retainTimeoutMs ? { retainTimeoutMs: config.retainTimeoutMs } : {}),
+  });
+  const store = new KnowledgeStore(options.sqlite);
+  // K-317 (default allow): code and code-derived content may go through Claude.
+  const codeExternal = config.codeExternal ?? true;
+  const profile = new ProfileWatch({
+    probe:
+      overrides.profileProbe ??
+      (config.profileProbe === 'off' ? new NoProfileProbe() : new DockerProfileProbe()),
+    declared: () => declaredProfile(store),
+    codeExternal,
+  });
+  const gitRoots = config.gitRoots ?? [];
+  const codegen = config.codegen ?? {
+    url: 'http://127.0.0.1:11434',
+    model: 'gemma3:12b',
+    timeoutMs: 10 * 60_000,
+  };
+  const generator = config.codeGenerator ?? {
+    backend: codeExternal ? ('claude' as const) : ('ollama' as const),
+    claudeModel: 'sonnet',
+  };
+  if (generator.backend === 'claude' && !codeExternal)
+    throw new Error('the Claude code generator needs STUDIO_KNOWLEDGE_CODE_EXTERNAL=allow (K-317)');
+  const local = new OllamaCodeModel(codegen);
+  const codeModel: CodeModel =
+    overrides.codeModel ??
+    (generator.backend === 'claude'
+      ? new ClaudeCodeModel({
+          provider: options.claudeProvider ?? (() => undefined),
+          model: generator.claudeModel,
+          timeoutMs: codegen.timeoutMs,
+          ...(generator.claudeExcerptChars === undefined
+            ? {}
+            : { excerptBudget: generator.claudeExcerptChars }),
+        })
+      : local);
+  if ((codeModel.backend ?? 'ollama') !== 'ollama' && !codeExternal)
+    throw new Error('an external code model needs STUDIO_KNOWLEDGE_CODE_EXTERNAL=allow (K-317)');
+  const codePolicy = {
+    external: codeExternal,
+    generator: codeModel.backend ?? ('ollama' as const),
+    model: codeModel.model.slice(0, 80),
+  };
+  const adapters = new AdapterRegistry(
+    (overrides.adapters ?? defaultAdapters)({
+      roots,
+      dumpRoots,
+      gitRoots,
+      codeModel,
+      codegenCache: new CodegenCache(
+        options.dataDir ? path.join(options.dataDir, 'knowledge', 'codegen') : null,
+      ),
+      allowGenerate: () => profile.allows('local_only'),
+      // K-317: what the local model already wrote stays (same key, same text: `unchanged`).
+      ...((codeModel.backend ?? 'ollama') !== 'ollama'
+        ? { codeFallbackModels: [cacheModelId(local)] }
+        : {}),
+      ...(overrides.gitRunner ? { gitReader: new GitReader(overrides.gitRunner) } : {}),
+    }),
+  );
+  const engine = new SyncEngine({
+    store,
+    client,
+    adapters,
+    profile,
+    bus: options.bus,
+    logger,
+    bankPrefix,
+    concurrency: config.concurrency ?? 1,
+    ...(overrides.retry ? { retry: overrides.retry } : {}),
+    ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
+  });
+  const service = new KnowledgeService({
+    store,
+    client,
+    adapters,
+    engine,
+    profile,
+    bus: options.bus,
+    logger,
+    bankPrefix,
+    roots,
+    dumpRoots,
+    gitRoots,
+    maxDocsPerRun: config.maxDocsPerRun ?? 50,
+    chunkChars: config.chunkChars ?? DEFAULT_CHUNK_CHARS,
+    healthTimeoutMs: config.timeoutMs,
+    codePolicy,
+  });
+  const gatewayConfig = config.gateway ?? DEFAULT_KNOWLEDGE_GATEWAY;
+  const gateway = new KnowledgeGateway({
+    client,
+    store,
+    gstore: new GatewayStore(options.sqlite),
+    profile,
+    logger,
+    bankPrefix,
+    attached: gatewayConfig.attachedBanks,
+    limits: {
+      recallTimeoutMs: gatewayConfig.recallTimeoutMs,
+      reflectTimeoutMs: gatewayConfig.reflectTimeoutMs,
+      queryBudget: gatewayConfig.queryBudget,
+      cacheTtlMs: gatewayConfig.cacheTtlMs,
+    },
+    recallParallel: gatewayConfig.recallParallel ?? 1,
+    stripLocalCodeBlocks: gatewayConfig.stripLocalCodeBlocks,
+    codeSource: gatewayConfig.codeSource,
+    health: () => service.health(),
+    // K-244: a recall saw Hindsight go away (or come back). The event the screens already read
+    // the health card and the gateway status again on; no new event, no payload.
+    onAvailability: (available) => {
+      logger.info({ available }, 'knowledge availability changed');
+      options.bus.publish({ type: 'knowledge.profile.changed', payload: {} });
+    },
+  });
+  // A finished sync or a source change may change what the banks answer: no stale cache.
+  options.bus.subscribe((event) => {
+    if (
+      event.type === 'knowledge.source.changed' ||
+      (event.type === 'knowledge.sync.changed' && event.payload.status !== 'running')
+    )
+      gateway.clearCache();
+  });
+  const flow = new KnowledgeFlow({
+    gateway,
+    bus: options.bus,
+    logger,
+    searchAnchor: options.searchAnchor,
+  });
+  return {
+    service,
+    engine,
+    client,
+    gateway,
+    flow,
+    recover: () => engine.recover(),
+    shutdown: (waitMs) => engine.shutdown(waitMs),
+  };
+}

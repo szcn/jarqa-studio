@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="tr" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0F1115" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23F2404F'/%3E%3Cpath d='M14.5 6.5v7.25a3.75 3.75 0 0 1-7.5 0' fill='none' stroke='%2314060A' stroke-width='2.5' stroke-linecap='round'/%3E%3Ccircle cx='17.5' cy='17' r='1.5' fill='%2314060A'/%3E%3C/svg%3E"
+    />
+    <title>JARQA Studio</title>
+    <!-- First paint is dark before the stylesheet arrives (color-scheme comes from the meta tag
+         above). The build emits this rule as html{background:#0f1115}; a CSP that pins inline
+         styles by hash must hash the built dist/index.html, not this source. -->
+    <style>
+      html {
+        background: #0f1115;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

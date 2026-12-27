@@ -1,0 +1,59 @@
+/*
+ * Syntax colours for highlighted code inside Markdown. Class names come from lowlight
+ * (highlight.js scopes); colours come from the --syntax-* tokens only.
+ */
+.markdown :is(.hljs-comment, .hljs-quote, .hljs-meta, .hljs-doctag) {
+  color: var(--syntax-comment);
+}
+
+.markdown
+  :is(
+    .hljs-keyword,
+    .hljs-selector-tag,
+    .hljs-selector-pseudo,
+    .hljs-name,
+    .hljs-type,
+    .hljs-operator
+  ) {
+  color: var(--syntax-keyword);
+}
+
+.markdown :is(.hljs-string, .hljs-regexp, .hljs-char, .hljs-template-tag) {
+  color: var(--syntax-string);
+}
+
+.markdown :is(.hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet, .hljs-built_in, .hljs-link) {
+  color: var(--syntax-literal);
+}
+
+.markdown
+  :is(
+    .hljs-title,
+    .hljs-section,
+    .hljs-attr,
+    .hljs-attribute,
+    .hljs-selector-class,
+    .hljs-selector-id,
+    .hljs-variable,
+    .hljs-template-variable
+  ) {
+  color: var(--syntax-name);
+}
+
+.markdown .hljs-addition {
+  color: var(--syntax-added);
+  background: var(--syntax-added-soft);
+}
+
+.markdown .hljs-deletion {
+  color: var(--syntax-removed);
+  background: var(--syntax-removed-soft);
+}
+
+.markdown .hljs-emphasis {
+  font-style: italic;
+}
+
+.markdown .hljs-strong {
+  font-weight: 600;
+}
