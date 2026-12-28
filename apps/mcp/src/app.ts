@@ -109,6 +109,13 @@ export const BASE_INSTRUCTIONS = [
 const REPORT_NOTE =
   'reportUrl tarayıcıda açılan HTML rapordur (ekran görüntüleri, video, bulgular). Kullanıcıya bağlantı olarak göster. Bağlantı yalnız bu raporu açar ve sürelidir. watchUrl varsa koşu sürerken ekranı canlı gösteren sayfadır: koşu başlar başlamaz kullanıcıya göster.';
 
+/** Bir maddenin yanıtı; çok seçimli maddede `values`. */
+interface GivenAnswer {
+  itemId: string;
+  value: string;
+  values?: string[];
+}
+
 export function createApp(cfg: AppConfig): express.Express {
   const STUDIO_BASE = cfg.studioBase.replace(/\/+$/, '');
   const TOKEN = cfg.token;
@@ -376,6 +383,109 @@ export function createApp(cfg: AppConfig): express.Express {
   const answerableOnPage = (kind: unknown): boolean =>
     watchAnswers === 'all' || (watchAnswers === 'no-environment' && kind !== 'environment');
 
+  /** Bir sorunun maddesi, sayfa ve kart için (yanıt değeri taşımaz). */
+  const itemView = (item: Json): Json => ({
+    itemId: String(item.id),
+    kind: item.kind ?? null,
+    secret: item.kind === 'secret',
+    text: mask(String(item.text ?? '')),
+    ...answerHint(item),
+  });
+  const itemLabel = (item: Json): string => {
+    const text = String(item.text ?? '').trim();
+    return text === ''
+      ? String(item.itemId)
+      : `"${text.length > 80 ? `${text.slice(0, 80)}…` : text}"`;
+  };
+
+  /**
+   * Bir sorunun yanıtını Studio'ya iletir. Studio bir sorunun BÜTÜN maddelerini aynı istekte
+   * ister (kısmi yanıt yok); eksik madde burada, Studio'ya gidilmeden ve adıyla söylenir.
+   * `items`: sorunun maddeleri (`itemView` biçimi). Değerler iletiye ve günlüğe girmez.
+   */
+  async function sendAnswers(
+    questionId: string,
+    items: Json[],
+    given: GivenAnswer[],
+  ): Promise<{ ok: true; data: Json } | { ok: false; status: number; message: string }> {
+    const fail = (status: number, message: string) => ({ ok: false as const, status, message });
+    if (given.some((g) => !items.some((item) => item.itemId === g.itemId)))
+      return fail(400, 'Bu soruda böyle bir madde yok; yanıt iletilmedi.');
+    if (new Set(given.map((g) => g.itemId)).size !== given.length)
+      return fail(400, 'Bir madde iki kez yanıtlandı; yanıt iletilmedi.');
+    const filled = (g: GivenAnswer | undefined): boolean =>
+      g !== undefined && (g.values !== undefined ? g.values.length > 0 : g.value.trim() !== '');
+    const missing = items.filter((item) => !filled(given.find((g) => g.itemId === item.itemId)));
+    if (missing.length > 0)
+      return fail(
+        400,
+        items.length === 1
+          ? 'Yanıtı yazıp gönderin.'
+          : `Yanıt iletilmedi. Şu ${missing.length === 1 ? 'madde' : 'maddeler'} yanıtlanmadı: ${missing
+              .map(itemLabel)
+              .join(', ')}. Bu sorunun ${items.length} maddesi birlikte gönderilir.`,
+      );
+    if (given.some((g) => g.value.length > 4000)) return fail(400, 'Yanıt çok uzun.');
+    const { status, data } = await studioRaw('POST', `/api/questions/${enc(questionId)}/answer`, {
+      // Maddeler sorudaki sırayla gider.
+      answers: items.map((item) => {
+        const g = given.find((x) => x.itemId === item.itemId)!;
+        return g.values !== undefined
+          ? { id: g.itemId, values: g.values }
+          : { id: g.itemId, value: g.value };
+      }),
+      clientRequestId: randomUUID(),
+    });
+    if (status === 200) return { ok: true, data };
+    if (status === 409 || status === 404)
+      return fail(409, 'Bu soru artık açık değil; yanıt iletilmedi.');
+    if (status !== 400) return fail(502, 'Test aracına ulaşılamadı; yanıt iletilmedi.');
+    // Studio hangi maddeyi neden reddettiğini söyler (`body.answers.<madde>`); değer yazmaz.
+    const details: Json[] = Array.isArray(data?.error?.details) ? data.error.details : [];
+    const reasons = details.flatMap((detail) => {
+      const id = /^body\.answers\.(.+)$/.exec(String(detail.path ?? ''))?.[1];
+      const item = items.find((candidate) => candidate.itemId === id);
+      return item
+        ? [`${itemLabel(item)}: ${mask(String(detail.message ?? 'kabul edilmedi'))}`]
+        : [];
+    });
+    return fail(
+      400,
+      reasons.length > 0
+        ? `Yanıt kabul edilmedi. ${reasons.join('; ')}.`
+        : 'Yanıt kabul edilmedi; yanıt iletilmedi.',
+    );
+  }
+
+  /** Açık maddeler, soru soru (sıra korunur). */
+  function byQuestion(open: Json[]): Json[][] {
+    const groups = new Map<string, Json[]>();
+    for (const item of open) {
+      const key = String(item.questionId);
+      groups.set(key, [...(groups.get(key) ?? []), item]);
+    }
+    return [...groups.values()];
+  }
+
+  /** İstek gövdesindeki yanıtlar: `answers: [{ itemId, value | values }]` ya da eski tek madde biçimi. */
+  function givenFrom(body: Json, trim: boolean): { given: GivenAnswer[]; legacy: boolean } | null {
+    const text = (v: unknown): string => (typeof v === 'string' ? (trim ? v.trim() : v) : '');
+    if (Array.isArray(body.answers)) {
+      if (body.answers.length === 0 || body.answers.length > 20) return null;
+      const given: GivenAnswer[] = [];
+      for (const raw of body.answers as Json[]) {
+        if (typeof raw?.itemId !== 'string') return null;
+        const values = Array.isArray(raw.values)
+          ? raw.values.filter((v: unknown): v is string => typeof v === 'string').slice(0, 8)
+          : undefined;
+        given.push({ itemId: raw.itemId, value: text(raw.value), ...(values ? { values } : {}) });
+      }
+      return { given, legacy: false };
+    }
+    if (typeof body.itemId !== 'string') return null;
+    return { given: [{ itemId: body.itemId, value: text(body.value) }], legacy: true };
+  }
+
   /**
    * Soru kartının durumu (bellekte): ask_user çağrıldı mı, kart istemcide gerçekten açıldı mı.
    * Kart göstermeyen istemcide (terminal / CLI) model bunu get_run_status çıktısından görür ve
@@ -415,41 +525,46 @@ export function createApp(cfg: AppConfig): express.Express {
     );
     if (open.length === 0) return {};
     const items = open.flatMap((q: Json) =>
-      (Array.isArray(q.questions) ? q.questions : []).map((item: Json) => {
-        const secret = item.kind === 'secret';
-        const text = mask(String(item.text ?? ''));
-        return {
-          questionId: q.id,
-          itemId: item.id,
-          kind: item.kind ?? null,
-          text,
-          // Soran, yanıtı araç çağrısının içinde bekliyor mu (tarayıcısı açık mı).
-          ...answerHint(item),
-          waiting: q.waiting === true,
-          waitingUntil: q.waitingUntil ?? null,
-          askedAt: q.createdAt ?? null,
-          // not_asked: ask_user çağrılmadı · pending: kart bekleniyor · shown: kart açıldı ·
-          // not_shown: istemci kart göstermedi (soruyu sohbette sorun).
-          card: cardState(q.id, item.id),
-          ...(secret
-            ? {
-                codeEntryUrl: `${PUBLIC_BASE}/kod/${
-                  tickets.issue({
-                    questionId: String(q.id),
-                    itemId: String(item.id),
-                    conversationId,
-                    label: text,
-                  }).token
-                }`,
-              }
-            : {}),
-        };
-      }),
+      (Array.isArray(q.questions) ? q.questions : []).map(
+        (item: Json, _index: number, all: Json[]) => {
+          // Kod sayfası tek maddeyi iletir; çok maddeli soruda Studio onu reddeder.
+          const secret = item.kind === 'secret' && all.length === 1;
+          const text = mask(String(item.text ?? ''));
+          return {
+            questionId: q.id,
+            itemId: item.id,
+            kind: item.kind ?? null,
+            text,
+            // Aynı sorunun (questionId) madde sayısı; birden çoksa hepsi birlikte yanıtlanır.
+            itemsInQuestion: all.length,
+            // Soran, yanıtı araç çağrısının içinde bekliyor mu (tarayıcısı açık mı).
+            ...answerHint(item),
+            waiting: q.waiting === true,
+            waitingUntil: q.waitingUntil ?? null,
+            askedAt: q.createdAt ?? null,
+            // not_asked: ask_user çağrılmadı · pending: kart bekleniyor · shown: kart açıldı ·
+            // not_shown: istemci kart göstermedi (soruyu sohbette sorun).
+            card: cardState(q.id, item.id),
+            ...(secret
+              ? {
+                  codeEntryUrl: `${PUBLIC_BASE}/kod/${
+                    tickets.issue({
+                      questionId: String(q.id),
+                      itemId: String(item.id),
+                      conversationId,
+                      label: text,
+                    }).token
+                  }`,
+                }
+              : {}),
+          };
+        },
+      ),
     );
     return {
       openQuestions: items,
       openQuestionsNote:
-        'Koşu kullanıcıdan yanıt bekliyor. Kullanıcı üç yerden yanıtlayabilir; hangisi önce gelirse o geçerlidir: (1) sohbetteki kart, (2) canlı izleme sayfası (watchUrl; bağlantıyı kullanıcıya verin), (3) sohbete / terminale yazarak. Her soru için card alanına bakın. not_asked: HEMEN bir kez ask_user çağırın (questionId, itemId). pending ya da shown: kart açıldı ya da açılıyor; kullanıcıdan ayrıca istemeyin, izlemeyi sürdürün. not_shown: bu istemci kart göstermiyor (ör. terminal); soruyu kullanıcıya sohbette sorun ve yazdığı yanıtı answer_question ile iletin (gizli girdi dahil; kullanıcı isterse codeEntryUrl ya da watchUrl sayfasından da girebilir). waiting: false ise soran artık beklemiyor; yanıt koşuyu yeniden başlatabilir.',
+        'Koşu kullanıcıdan yanıt bekliyor. Kullanıcı üç yerden yanıtlayabilir; hangisi önce gelirse o geçerlidir: (1) sohbetteki kart, (2) canlı izleme sayfası (watchUrl; bağlantıyı kullanıcıya verin), (3) sohbete / terminale yazarak. Her soru için card alanına bakın. not_asked: HEMEN bir kez ask_user çağırın (questionId, itemId). pending ya da shown: kart açıldı ya da açılıyor; kullanıcıdan ayrıca istemeyin, izlemeyi sürdürün. not_shown: bu istemci kart göstermiyor (ör. terminal); soruyu kullanıcıya sohbette sorun ve yazdığı yanıtı answer_question ile iletin (gizli girdi dahil; kullanıcı isterse codeEntryUrl ya da watchUrl sayfasından da girebilir). waiting: false ise soran artık beklemiyor; yanıt koşuyu yeniden başlatabilir. itemsInQuestion 1’den büyükse aynı questionId’li maddeler TEK sorudur ve birlikte yanıtlanır: ask_user’ı o soru için bir kez çağırın (kart ve izleme sayfası bütün maddeleri tek formda gösterir); answer_question ile iletirken answers alanında her itemId için bir yanıt verin, codeEntryUrl verilmez.',
     };
   }
 
@@ -826,14 +941,12 @@ export function createApp(cfg: AppConfig): express.Express {
         try {
           const question = await studio('GET', `/api/questions/${enc(questionId)}`);
           const items: Json[] = Array.isArray(question.questions) ? question.questions : [];
+          // Kart bir sorunun BÜTÜN maddelerini gösterir: Studio hepsini aynı istekte ister.
           const item = itemId ? items.find((i) => i.id === itemId) : items[0];
-          if (!item || (!itemId && items.length !== 1))
-            throw new McpError(
-              ErrorCode.InvalidParams,
-              itemId ? 'Soruda bu girdi yok.' : 'Bu soruda birden çok girdi var; itemId verin.',
-            );
+          if (!item) throw new McpError(ErrorCode.InvalidParams, 'Soruda bu girdi yok.');
           const text = mask(String(item.text ?? ''));
-          if (question.status === 'open') cardAsked(questionId, item.id);
+          const asked = items.map((i) => mask(String(i.text ?? ''))).join(' · ');
+          if (question.status === 'open') for (const each of items) cardAsked(questionId, each.id);
           const card = {
             questionId,
             itemId: String(item.id),
@@ -844,6 +957,7 @@ export function createApp(cfg: AppConfig): express.Express {
             waiting: question.waiting === true,
             waitingUntil: question.waitingUntil ?? null,
             ...answerHint(item),
+            items: items.map(itemView),
           };
           return {
             content: [
@@ -851,7 +965,7 @@ export function createApp(cfg: AppConfig): express.Express {
                 type: 'text',
                 text:
                   question.status === 'open'
-                    ? `Soru: "${text}". İstemci kart gösteriyorsa (Claude sohbet uygulaması) soru sohbette kart olarak açılır ve yanıt karttan doğrudan Studio’ya gider. Kartın açılıp açılmadığını bir sonraki get_run_status çıktısındaki card alanı söyler: shown ise kullanıcıdan ayrıca istemeyin; not_shown ise (ör. terminal) soruyu sohbette sorup yanıtı answer_question ile iletin. Kullanıcı canlı izleme sayfasından (watchUrl) da yanıtlayabilir.`
+                    ? `Soru: "${asked}". İstemci kart gösteriyorsa (Claude sohbet uygulaması) soru sohbette kart olarak açılır ve yanıt karttan doğrudan Studio’ya gider. Kartın açılıp açılmadığını bir sonraki get_run_status çıktısındaki card alanı söyler: shown ise kullanıcıdan ayrıca istemeyin; not_shown ise (ör. terminal) soruyu sohbette sorup yanıtı answer_question ile iletin. Kullanıcı canlı izleme sayfasından (watchUrl) da yanıtlayabilir.`
                     : `Bu soru artık açık değil (durum: ${String(question.status)}).`,
               },
             ],
@@ -885,36 +999,47 @@ export function createApp(cfg: AppConfig): express.Express {
           'Soru kartının (ask_user) kullandığı iç araç: karttan gelen yanıtı Studio’ya iletir. Model bu aracı çağırmaz; sohbetten yanıt iletmek için answer_question kullanılır.',
         inputSchema: {
           questionId: z.string().min(1),
-          itemId: z.string().min(1),
-          value: z.string().min(1).max(4000),
+          // Tek maddeli soru (eski biçim).
+          itemId: z.string().min(1).optional(),
+          value: z.string().min(1).max(4000).optional(),
+          // Sorunun bütün maddeleri; çok seçimli maddede values.
+          answers: z
+            .array(
+              z.object({
+                itemId: z.string().min(1),
+                value: z.string().max(4000).optional(),
+                values: z.array(z.string().max(200)).max(8).optional(),
+              }),
+            )
+            .min(1)
+            .max(20)
+            .optional(),
         },
         _meta: { ui: { resourceUri: QUESTION_CARD_URI, visibility: ['app'] } },
       },
-      async ({ questionId, itemId, value }): Promise<CallToolResult> => {
-        const { status, data } = await studioRaw(
-          'POST',
-          `/api/questions/${enc(questionId)}/answer`,
-          {
-            answers: [{ id: itemId, value }],
-            clientRequestId: randomUUID(),
+      async ({ questionId, itemId, value, answers }): Promise<CallToolResult> => {
+        const failed = (text: string): CallToolResult => ({
+          isError: true,
+          content: [{ type: 'text', text }],
+        });
+        const parsed = givenFrom({ answers, itemId, value }, false);
+        if (!parsed) return failed('Yanıtı yazıp gönderin.');
+        const question = await studioRaw('GET', `/api/questions/${enc(questionId)}`);
+        if (question.status === 404) return failed('Bu soru artık açık değil; yanıt iletilmedi.');
+        if (question.status !== 200)
+          return failed('Test aracına ulaşılamadı; yanıt iletilmedi. Yeniden deneyin.');
+        const items: Json[] = Array.isArray(question.data.questions) ? question.data.questions : [];
+        const sent = await sendAnswers(questionId, items.map(itemView), parsed.given);
+        if (!sent.ok) return failed(sent.message);
+        return {
+          content: [{ type: 'text', text: 'Yanıt iletildi.' }],
+          structuredContent: {
+            answered: true,
+            resumedInPlace:
+              (sent.data.userMessageId ?? null) === null &&
+              (sent.data.assistantMessageId ?? null) === null,
           },
-        );
-        if (status === 200)
-          return {
-            content: [{ type: 'text', text: 'Yanıt iletildi.' }],
-            structuredContent: {
-              answered: true,
-              resumedInPlace:
-                (data.userMessageId ?? null) === null && (data.assistantMessageId ?? null) === null,
-            },
-          };
-        const text =
-          status === 409 || status === 404
-            ? 'Bu soru artık açık değil; yanıt iletilmedi.'
-            : status === 400
-              ? 'Bu yanıt kabul edilmedi; değeri denetleyip yeniden gönderin.'
-              : 'Test aracına ulaşılamadı; yanıt iletilmedi. Yeniden deneyin.';
-        return { isError: true, content: [{ type: 'text', text }] };
+        };
       },
     );
 
@@ -922,33 +1047,61 @@ export function createApp(cfg: AppConfig): express.Express {
       'answer_question',
       {
         description:
-          'Koşan testin kullanıcıya sorduğu bir soruyu yanıtlar (get_run_status çıktısındaki openQuestions). Yanıt OLDUĞU GİBİ gider ve bekleyen koşu kaldığı yerden sürer. Gizli girdi isteyen soruda önce codeEntryUrl bağlantısını önerin; kullanıcı değeri sohbette verip iletmenizi isterse bu araçla iletin. Soruda answerValues varsa answer onlardan biri olmalıdır (ör. ortam onayında allow / allow_read_only / deny). Değer dönüşte yer almaz.',
+          'Koşan testin kullanıcıya sorduğu bir soruyu yanıtlar (get_run_status çıktısındaki openQuestions). Yanıt OLDUĞU GİBİ gider ve bekleyen koşu kaldığı yerden sürer. Gizli girdi isteyen soruda önce codeEntryUrl bağlantısını önerin; kullanıcı değeri sohbette verip iletmenizi isterse bu araçla iletin. Soruda answerValues varsa answer onlardan biri olmalıdır (ör. ortam onayında allow / allow_read_only / deny). Aynı questionId’li birden çok madde varsa (itemsInQuestion > 1) hepsini answers alanında birlikte verin; tek tek gönderilen yanıt iletilmez. Değer dönüşte yer almaz.',
         inputSchema: {
           questionId: z.string().min(1).describe('openQuestions içindeki questionId'),
-          answer: z.string().min(1).describe('Kullanıcının yanıtı, değiştirilmeden'),
+          answer: z
+            .string()
+            .min(1)
+            .optional()
+            .describe('Kullanıcının yanıtı, değiştirilmeden (tek maddeli soruda)'),
           itemId: z
             .string()
             .min(1)
             .optional()
             .describe('openQuestions içindeki itemId (soruda tek girdi varsa gerekmez)'),
+          answers: z
+            .array(
+              z.object({
+                itemId: z.string().min(1).describe('openQuestions içindeki itemId'),
+                answer: z
+                  .string()
+                  .min(1)
+                  .describe('Kullanıcının bu maddeye yanıtı, değiştirilmeden'),
+              }),
+            )
+            .min(1)
+            .max(20)
+            .optional()
+            .describe(
+              'Soruda birden çok madde varsa (itemsInQuestion > 1): her madde için bir yanıt, hepsi bu çağrıda',
+            ),
         },
       },
-      safe(async ({ questionId, answer, itemId }) => {
-        let target = itemId;
-        if (!target) {
-          const question = await studio('GET', `/api/questions/${enc(questionId)}`);
-          const items: Json[] = Array.isArray(question.questions) ? question.questions : [];
-          if (items.length !== 1)
-            throw new McpError(
-              ErrorCode.InvalidParams,
-              'Bu soruda birden çok girdi var; itemId verilmelidir.',
-            );
-          target = String(items[0]!.id);
-        }
-        const data = await studio('POST', `/api/questions/${enc(questionId)}/answer`, {
-          answers: [{ id: target, value: answer }],
-          clientRequestId: randomUUID(),
-        });
+      safe(async ({ questionId, answer, itemId, answers }) => {
+        const question = await studio('GET', `/api/questions/${enc(questionId)}`);
+        const items: Json[] = (Array.isArray(question.questions) ? question.questions : []).map(
+          itemView,
+        );
+        const listed = items
+          .map((item) => `${String(item.itemId)} (${itemLabel(item)})`)
+          .join('; ');
+        let given: GivenAnswer[];
+        if (answers !== undefined)
+          given = answers.map((each) => ({ itemId: each.itemId, value: each.answer }));
+        else if (answer === undefined)
+          throw new McpError(ErrorCode.InvalidParams, 'answer ya da answers verilmelidir.');
+        else if (items.length !== 1)
+          // Studio bir sorunun bütün maddelerini aynı istekte ister; tek yanıt reddedilirdi.
+          throw new McpError(
+            ErrorCode.InvalidParams,
+            `Bu soruda ${items.length} madde var ve hepsi tek çağrıda yanıtlanır; answers alanında her biri için bir yanıt verin: ${listed}.`,
+          );
+        else given = [{ itemId: itemId ?? String(items[0]!.itemId), value: answer }];
+        const sent = await sendAnswers(questionId, items, given);
+        if (!sent.ok) throw new McpError(ErrorCode.InvalidParams, sent.message);
+        const data = sent.data;
+        const target = given[0]!.itemId;
         return {
           questionId,
           itemId: target,
@@ -1415,35 +1568,30 @@ export function createApp(cfg: AppConfig): express.Express {
     if (!ID_RE.test(runId) || !signer.verify('w', runId, req.query.e, req.query.k))
       return void out(401, 'Bağlantı geçersiz ya da süresi dolmuş.');
     const body = (req.body ?? {}) as Json;
-    const { questionId, itemId } = body;
-    const value = typeof body.value === 'string' ? body.value.trim() : '';
-    if (typeof questionId !== 'string' || typeof itemId !== 'string' || value === '')
+    const { questionId } = body;
+    const parsed = givenFrom(body, true);
+    if (typeof questionId !== 'string' || parsed === null)
       return void out(400, 'Yanıtı yazıp gönderin.');
-    if (value.length > 4000) return void out(400, 'Yanıt çok uzun.');
     const run = await studioRaw('GET', `/api/test-runs/${enc(runId)}`);
     if (run.status !== 200) return void out(run.status === 404 ? 404 : 502, 'Koşu bulunamadı.');
     const asked = await openQuestionsOf((run.data.run ?? run.data).conversationId);
-    const mine = (Array.isArray(asked.openQuestions) ? (asked.openQuestions as Json[]) : []).find(
-      (q) => q.questionId === questionId && q.itemId === itemId,
+    // Sorunun bütün maddeleri: Studio hepsini aynı istekte ister.
+    const mine = (Array.isArray(asked.openQuestions) ? (asked.openQuestions as Json[]) : []).filter(
+      (q) => q.questionId === questionId,
     );
-    if (!mine) return void out(409, 'Bu soru artık açık değil; yanıt iletilmedi.');
-    if (!answerableOnPage(mine.kind))
+    if (mine.length === 0) return void out(409, 'Bu soru artık açık değil; yanıt iletilmedi.');
+    // Sayfadan yanıtlanamayan tek bir madde, soruyu bütünüyle sohbete bırakır (kısmi yanıt yok).
+    if (!mine.every((q) => answerableOnPage(q.kind)))
       return void out(
         403,
         'Bu soru bu sayfadan yanıtlanamaz; testi başlattığınız sohbetten yanıtlayın.',
       );
-    const { status } = await studioRaw('POST', `/api/questions/${enc(questionId)}/answer`, {
-      answers: [{ id: itemId, value }],
-      clientRequestId: randomUUID(),
-    });
-    if (status === 200) return void out(200, 'Yanıt iletildi.');
+    const sent = await sendAnswers(questionId, mine, parsed.given);
+    if (sent.ok) return void out(200, 'Yanıt iletildi.');
+    // Eski sekme tek madde gönderir; yeni form için sayfanın yenilenmesi gerekir.
     out(
-      status === 409 || status === 404 ? 409 : status === 400 ? 400 : 502,
-      status === 409 || status === 404
-        ? 'Bu soru artık açık değil; yanıt iletilmedi.'
-        : status === 400
-          ? 'Bu yanıt kabul edilmedi; değeri denetleyip yeniden gönderin.'
-          : 'Test aracına ulaşılamadı; yanıt iletilmedi.',
+      sent.status,
+      parsed.legacy && mine.length > 1 ? `${sent.message} Sayfayı yenileyin.` : sent.message,
     );
   });
 
@@ -1820,20 +1968,35 @@ export function createApp(cfg: AppConfig): express.Express {
               text: describeStep(mask(String(st.title ?? st.action ?? st.tool ?? ''))),
             })),
         },
-        questions: (Array.isArray((asked as Json).openQuestions)
-          ? ((asked as Json).openQuestions as Json[])
-          : []
-        ).map((q) => ({
-          questionId: q.questionId,
-          itemId: q.itemId,
-          kind: q.kind,
-          secret: q.kind === 'secret',
-          text: q.text,
-          answerable: answerableOnPage(q.kind),
-          answerValues: q.answerValues ?? null,
-          waiting: q.waiting,
-          waitingUntil: q.waitingUntil,
-        })),
+        // Soru başına bir kayıt. Üst düzey alanlar ilk maddenindir (eski sekmeler bunu okur);
+        // `items` sorunun bütün maddeleridir ve sayfa hepsini tek formda gösterir.
+        questions: byQuestion(
+          Array.isArray((asked as Json).openQuestions)
+            ? ((asked as Json).openQuestions as Json[])
+            : [],
+        ).map((group) => {
+          const q = group[0]!;
+          return {
+            questionId: q.questionId,
+            itemId: q.itemId,
+            kind: q.kind,
+            secret: q.kind === 'secret',
+            text: q.text,
+            // Bir maddesi sayfadan yanıtlanamayan soru bütünüyle yanıtlanamaz (kısmi yanıt yok).
+            answerable: group.every((item) => answerableOnPage(item.kind)),
+            answerValues: q.answerValues ?? null,
+            waiting: q.waiting,
+            waitingUntil: q.waitingUntil,
+            items: group.map((item) => ({
+              itemId: item.itemId,
+              kind: item.kind,
+              secret: item.kind === 'secret',
+              text: item.text,
+              answerValues: item.answerValues ?? null,
+              multiple: item.multiple === true,
+            })),
+          };
+        }),
       });
     }
     if (status !== 200) {

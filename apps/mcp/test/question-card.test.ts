@@ -41,6 +41,37 @@ beforeAll(async () => {
       ],
     };
     if (p === '/api/questions/q1' && req.method === 'GET') return json(question);
+    // Çok maddeli soru: Studio bütün maddeleri aynı istekte ister.
+    const many = {
+      id: 'q3',
+      status: 'open',
+      waiting: true,
+      waitingUntil: null,
+      questions: [
+        { id: 'a', kind: 'text', text: 'Hangi üye türü?', options: ['Bireysel', 'Galeri'] },
+        { id: 'b', kind: 'secret', text: 'Test hesabının parolası', secretName: 'HESAP_PAROLA' },
+      ],
+    };
+    if (p === '/api/questions/q3' && req.method === 'GET') return json(many);
+    if (p === '/api/questions/q3/answer' && req.method === 'POST') {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        const body = JSON.parse(raw);
+        answered.push(body);
+        const details = many.questions
+          .filter((item) => !body.answers.some((a: Json) => a.id === item.id))
+          .map((item) => ({ path: `body.answers.${item.id}`, message: 'Bu madde yanıtlanmadı' }));
+        if (details.length > 0)
+          return json({ error: { code: 'validation_failed', message: 'x', details } }, 400);
+        json({
+          question: { ...many, status: 'answered' },
+          userMessageId: null,
+          assistantMessageId: null,
+        });
+      });
+      return;
+    }
     if (p === '/api/questions/q1/answer' && req.method === 'POST') {
       let raw = '';
       req.on('data', (c) => (raw += c));
@@ -143,6 +174,53 @@ describe('soru kartı: sunucu', () => {
   });
 });
 
+describe('soru kartı: çok maddeli soru', () => {
+  it('ask_user bütün maddeleri döner; submit_answer hepsini tek istekte iletir, eksikte hangisi olduğunu söyler', async () => {
+    const asked = await rpc('tools/call', { name: 'ask_user', arguments: { questionId: 'q3' } });
+    expect(asked.isError).toBeFalsy();
+    expect(asked.structuredContent).toMatchObject({
+      questionId: 'q3',
+      itemId: 'a',
+      status: 'open',
+    });
+    expect(asked.structuredContent.items).toEqual([
+      expect.objectContaining({
+        itemId: 'a',
+        secret: false,
+        text: 'Hangi üye türü?',
+        answerValues: ['Bireysel', 'Galeri'],
+      }),
+      expect.objectContaining({ itemId: 'b', secret: true, text: 'Test hesabının parolası' }),
+    ]);
+    answered.length = 0;
+    const one = await rpc('tools/call', {
+      name: 'submit_answer',
+      arguments: { questionId: 'q3', itemId: 'a', value: 'Galeri' },
+    });
+    expect(one.isError).toBe(true);
+    expect(one.content[0].text).toContain('Test hesabının parolası');
+    expect(one.content[0].text).not.toContain('değeri denetleyip');
+    expect(answered).toEqual([]);
+    const all = await rpc('tools/call', {
+      name: 'submit_answer',
+      arguments: {
+        questionId: 'q3',
+        answers: [
+          { itemId: 'a', value: 'Galeri' },
+          { itemId: 'b', value: 'gizli-deger-91' },
+        ],
+      },
+    });
+    expect(all.isError).toBeFalsy();
+    expect(JSON.stringify(all)).not.toContain('gizli-deger-91');
+    expect(answered).toHaveLength(1);
+    expect(answered[0].answers).toEqual([
+      { id: 'a', value: 'Galeri' },
+      { id: 'b', value: 'gizli-deger-91' },
+    ]);
+  });
+});
+
 /** Ana pencereyi taklit eden sayfa: görünümü iframe'e koyar, JSON-RPC'yi şartnamedeki sırayla yürütür. */
 const HOST = `<!doctype html><meta charset="utf-8"><body><script>
   window.log = []; window.sizes = []; window.calls = [];
@@ -235,6 +313,53 @@ describe('soru kartı: görünüm (gerçek tarayıcı, sahte ana pencere)', () =
     expect(calls.map((c: Json) => c.name)).toEqual(['card_opened', 'submit_answer']);
     expect(calls[1].arguments.value).toBe('allow');
     expect(await view.locator('#opts button').first().isDisabled()).toBe(false);
+    await page.close();
+  });
+
+  it('çok maddeli soruda bütün maddeler görünür; gizli alan parola türündedir ve hepsi tek çağrıyla gider', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const { page, view } = await open({
+      questionId: 'q3',
+      itemId: 'a',
+      status: 'open',
+      waiting: true,
+      text: 'Hangi üye türü?',
+      answerValues: ['Bireysel', 'Galeri'],
+      items: [
+        {
+          itemId: 'a',
+          secret: false,
+          text: 'Hangi üye türü?',
+          answerValues: ['Bireysel', 'Galeri'],
+        },
+        { itemId: 'b', secret: true, text: 'Test hesabının parolası' },
+      ],
+    });
+    await expect.poll(() => view.locator('#items .item').count()).toBe(2);
+    expect(await view.locator('#items input[type=password]').count()).toBe(1);
+    // Eksik maddeyle gönderilmez; eksik olan söylenir.
+    await view.locator('#items input[type=password]').fill('gizli-deger-91');
+    await view.locator('button[type=submit]').click();
+    await expect.poll(() => view.locator('#note').textContent()).toContain('Hangi üye türü?');
+    await view.locator('#items button', { hasText: 'Galeri' }).click();
+    await view.locator('button[type=submit]').click();
+    await expect.poll(() => view.locator('#note').textContent()).toContain('Yanıt iletildi');
+    const calls = await page.evaluate(() => (window as unknown as Json).calls);
+    expect(calls).toEqual([
+      { name: 'card_opened', arguments: { questionId: 'q3', itemId: 'a' } },
+      { name: 'card_opened', arguments: { questionId: 'q3', itemId: 'b' } },
+      {
+        name: 'submit_answer',
+        arguments: {
+          questionId: 'q3',
+          answers: [
+            { itemId: 'a', value: 'Galeri' },
+            { itemId: 'b', value: 'gizli-deger-91' },
+          ],
+        },
+      },
+    ]);
+    expect(await view.locator('#items input[type=password]').inputValue()).toBe('');
     await page.close();
   });
 });

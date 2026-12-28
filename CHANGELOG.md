@@ -33,6 +33,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- MCP server: a question with several items can be answered. The watch page, the question card
+  and `answer_question` sent one item at a time, which Studio refuses (all items of a question
+  must arrive in one request). They now show every item in one form and send them together; a
+  missing item is named before anything is sent.
 - Web: the live browser panel now shows the browser of a skill-mode run (guards off). The frame
   was served by `GET /api/test-runs/:id/frame` but the panel only followed the run detail and
   `run.frame` notices, which a skill-mode run has neither of.

@@ -98,7 +98,11 @@ ol,ul{list-style:none;margin:0;padding:0}
 .band{display:flex;flex-direction:column;gap:10px;padding:16px 18px;border-radius:12px;border:1px solid var(--pending-border);background:var(--pending-surface)}
 .band b{font-size:15px}.band p{margin:0;font-size:14px;color:var(--text-body);white-space:pre-wrap;overflow-wrap:anywhere}
 .band .hint{font-size:13px;color:var(--text-secondary)}.band .hint.err{color:var(--failed)}.band .hint.ok{color:var(--passed)}
-.band form{display:flex;gap:8px;flex-wrap:wrap}.band .opts{display:flex;gap:8px;flex-wrap:wrap}
+.band form{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end}.band .opts{display:flex;gap:8px;flex-wrap:wrap}
+.band .items{flex:1 1 14rem;min-width:0;display:flex;flex-direction:column;gap:12px}.band .items:empty{display:none}
+.band .item{display:flex;flex-direction:column;gap:6px;min-width:0}.band .item input{flex:none;width:100%}
+.band .lbl{font-size:14px;color:var(--text-body);white-space:pre-wrap;overflow-wrap:anywhere}
+.band .btn[aria-pressed=true]{border-color:var(--brand);box-shadow:inset 0 0 0 1px var(--brand);color:var(--text-primary)}
 .band input{flex:1 1 14rem;min-width:0;height:40px;font:inherit;font-size:16px;letter-spacing:.04em;padding:0 12px;border:1px solid var(--border-default);border-radius:8px;background:var(--bg-panel);color:var(--text-primary)}
 .band .btn{height:40px}
 .foot{margin:0;font-family:var(--font-mono);font-size:11px;color:var(--text-muted);text-align:right}
@@ -163,35 +167,72 @@ const SCRIPT = `
     busy = false;
   }
 
+  /* Bir sorunun BÜTÜN maddeleri tek formda gösterilir ve tek istekte gönderilir (Studio kısmi yanıt kabul etmez). */
+  let fields = [];
   function question(q) {
     const band = $('band');
     if (!q) { if (!sending) { band.hidden = true; shownQ = null; } return; }
-    const key = q.questionId + '/' + q.itemId;
+    const items = Array.isArray(q.items) && q.items.length > 0 ? q.items : [q];
+    const key = q.questionId + '/' + items.map((it) => it.itemId).join(',');
     if (shownQ === key) return;
     shownQ = key; band.hidden = false;
-    $('qtext').textContent = q.text || 'Test sizden bir yanıt bekliyor.';
-    const form = $('qform'), opts = $('qopts'), hint = $('qhint'), input = $('qvalue');
+    const form = $('qform'), box = $('qitems'), hint = $('qhint'), send = $('qsend');
+    const single = items.length === 1;
+    $('qtext').textContent = single ? (items[0].text || 'Test sizden bir yanıt bekliyor.') : 'Bu sorunun ' + items.length + ' maddesi var; hepsini yanıtlayıp birlikte gönderin.';
     hint.className = 'hint';
-    hint.textContent = q.waiting === false ? 'Ajan artık beklemiyor; yanıtınız testi kaldığı yerden yeniden başlatabilir.' : (q.secret ? 'Değer doğrudan test aracına gider; bu sayfada saklanmaz.' : '');
-    const values = Array.isArray(q.answerValues) ? q.answerValues : [];
-    opts.textContent = '';
-    if (q.answerable === false) { opts.hidden = true; form.hidden = true; hint.textContent = 'Bu soru bu sayfadan yanıtlanamaz; testi başlattığınız sohbetten yanıtlayın.'; return; }
-    opts.hidden = values.length === 0; form.hidden = values.length > 0;
-    input.value = ''; input.disabled = false; $('qsend').disabled = false;
-    input.autocomplete = q.secret ? 'one-time-code' : 'off';
-    values.forEach((v, i) => { const b = el('button', i === 0 ? 'btn primary' : 'btn', OPT[v] || v); b.type = 'button'; b.addEventListener('click', () => answer(q, v)); opts.appendChild(b); });
-    form.onsubmit = (ev) => { ev.preventDefault(); answer(q, input.value); };
+    hint.textContent = q.waiting === false ? 'Ajan artık beklemiyor; yanıtınız testi kaldığı yerden yeniden başlatabilir.' : (items.some((it) => it.secret) ? 'Değer doğrudan test aracına gider; bu sayfada saklanmaz.' : '');
+    box.textContent = ''; fields = [];
+    const open = q.answerable !== false;
+    // Tek maddeli, tek seçimli soruda düğmeye basmak yanıtı gönderir (ayrı "Gönder" yok).
+    const instant = open && single && Array.isArray(items[0].answerValues) && items[0].answerValues.length > 0 && !items[0].multiple;
+    form.hidden = false; send.hidden = !open || instant; send.disabled = false;
+    for (const it of items) {
+      const row = el('div', 'item');
+      if (!single) row.appendChild(el('span', 'lbl', it.text || 'Yanıt'));
+      const values = Array.isArray(it.answerValues) ? it.answerValues : [];
+      if (!open) { box.appendChild(row); continue; }
+      if (values.length > 0) {
+        const opts = el('div', 'opts'); const picked = new Set();
+        values.forEach((v, i) => {
+          const b = el('button', instant && i === 0 ? 'btn primary' : 'btn', OPT[v] || v); b.type = 'button';
+          if (!instant) b.setAttribute('aria-pressed', 'false');
+          b.addEventListener('click', () => {
+            if (instant) { answer(q, [{itemId: it.itemId, value: v}]); return; }
+            if (it.multiple) { if (picked.has(v)) picked.delete(v); else picked.add(v); } else { picked.clear(); picked.add(v); }
+            Array.from(opts.children).forEach((n, k) => n.setAttribute('aria-pressed', String(picked.has(values[k]))));
+          });
+          opts.appendChild(b);
+        });
+        row.appendChild(opts);
+        fields.push({ item: it, get: () => it.multiple ? {itemId: it.itemId, values: Array.from(picked)} : {itemId: it.itemId, value: Array.from(picked)[0] || ''}, clear: () => {} });
+      } else {
+        const input = el('input'); input.type = it.secret ? 'password' : 'text'; input.maxLength = 4000;
+        input.setAttribute('autocapitalize', 'off'); input.spellcheck = false; input.autocomplete = it.secret ? 'one-time-code' : 'off';
+        input.setAttribute('aria-label', it.text || 'Yanıt');
+        row.appendChild(input);
+        fields.push({ item: it, get: () => ({itemId: it.itemId, value: input.value.trim()}), clear: () => { input.value = ''; } });
+      }
+      box.appendChild(row);
+    }
+    if (!open) hint.textContent = 'Bu soru bu sayfadan yanıtlanamaz; testi başlattığınız sohbetten yanıtlayın.';
+    form.onsubmit = (ev) => {
+      ev.preventDefault();
+      if (!open || instant) return;
+      const answers = fields.map((f) => f.get());
+      const missing = fields.filter((f, i) => !(answers[i].values ? answers[i].values.length > 0 : answers[i].value));
+      if (missing.length > 0) { hint.className = 'hint err'; hint.textContent = single ? 'Yanıtı yazıp gönderin.' : 'Yanıtlanmayan madde: ' + missing.map((f) => f.item.text || f.item.itemId).join(' · '); return; }
+      answer(q, answers);
+    };
   }
-  async function answer(q, value) {
-    const hint = $('qhint'); value = String(value).trim();
-    if (!value) { hint.className = 'hint err'; hint.textContent = 'Yanıtı yazıp gönderin.'; return; }
+  async function answer(q, answers) {
+    const hint = $('qhint');
     if (sending) return; sending = true;
     for (const n of $('band').querySelectorAll('input,button')) n.disabled = true;
     hint.className = 'hint'; hint.textContent = 'Gönderiliyor…';
     try {
-      const res = await fetch(cfg.answerUrl, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({questionId: q.questionId, itemId: q.itemId, value})});
+      const res = await fetch(cfg.answerUrl, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({questionId: q.questionId, answers})});
       const body = await res.json().catch(() => ({}));
-      if (res.status === 200) { $('qvalue').value = ''; hint.className = 'hint ok'; hint.textContent = 'Yanıt iletildi; test sürüyor.'; setTimeout(() => { sending = false; shownQ = null; status(); }, 2500); return; }
+      if (res.status === 200) { for (const f of fields) f.clear(); hint.className = 'hint ok'; hint.textContent = 'Yanıt iletildi; test sürüyor.'; setTimeout(() => { sending = false; shownQ = null; status(); }, 2500); return; }
       hint.className = 'hint err'; hint.textContent = body.message || 'Yanıt iletilemedi.';
     } catch { hint.className = 'hint err'; hint.textContent = 'Yanıt iletilemedi; bağlantıyı denetleyip yeniden deneyin.'; }
     sending = false;
@@ -265,8 +306,7 @@ export function renderWatchPage(input: WatchPageInput): { html: string; nonce: s
 <section class="band" id="band" hidden aria-live="polite">
   <b>Test sizden yanıt bekliyor</b>
   <p id="qtext"></p>
-  <form id="qform" autocomplete="off"><input id="qvalue" type="text" maxlength="4000" autocapitalize="off" spellcheck="false" aria-label="Yanıt"><button id="qsend" class="btn primary" type="submit">Gönder</button></form>
-  <div class="opts" id="qopts" hidden></div>
+  <form id="qform" autocomplete="off"><div class="items" id="qitems"></div><button id="qsend" class="btn primary" type="submit">Gönder</button></form>
   <p class="hint" id="qhint" role="status"></p>
 </section>
 <div class="cols">
