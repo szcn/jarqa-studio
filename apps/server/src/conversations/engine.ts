@@ -331,6 +331,11 @@ export class ConversationEngine {
       /** undefined: the default agent when there is one to use. null: plain chat. */
       agentId?: string | null | undefined;
     },
+    /**
+     * K-359: runs in the transaction that creates the conversation, before its first turn can
+     * start: what the first turn must already find (the conversation's own settings).
+     */
+    onCreated?: (conversationId: string) => void,
   ): Promise<SendAccepted> {
     const replayed = this.#replay(request.clientRequestId, null);
     if (replayed) return replayed;
@@ -360,6 +365,7 @@ export class ConversationEngine {
         agentId,
         now,
       });
+      onCreated?.(conversationId);
       return {
         ...this.#insertTurn(
           conversationId,

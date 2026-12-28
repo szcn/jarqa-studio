@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { createApp } from './app.js';
+import { inviteFromFile, keysFromFile } from './personal-keys.js';
 
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.STUDIO_MCP_PORT ?? 8925);
@@ -25,6 +26,16 @@ const instructionsOf = (file: string | undefined): string | undefined => {
   }
 };
 
+// K-358: kişisel anahtarlar. Dosya verildiyse Studio ile ortak sır da verilmelidir.
+const KEYS_FILE = process.env.STUDIO_MCP_KEYS_FILE || undefined;
+const IDENTITY_SECRET = process.env.STUDIO_MCP_IDENTITY_SECRET || undefined;
+if (KEYS_FILE && (!IDENTITY_SECRET || IDENTITY_SECRET.length < 16)) {
+  console.error(
+    'STUDIO_MCP_KEYS_FILE verildi ama STUDIO_MCP_IDENTITY_SECRET (en az 16 karakter; Studio’dakiyle aynı) yok.',
+  );
+  process.exit(1);
+}
+
 if (!TOKEN) {
   console.error('STUDIO_MCP_TOKEN tanımlı değil; sunucu kimlik doğrulamasız başlatılmaz.');
   process.exit(1);
@@ -42,6 +53,16 @@ const app = createApp({
   watchAnswers: watchAnswers(process.env.STUDIO_MCP_WATCH_ANSWERS),
   templatesDir: process.env.STUDIO_MCP_TEMPLATES_DIR || undefined,
   instructions: instructionsOf(process.env.STUDIO_MCP_INSTRUCTIONS_FILE),
+  personalKeys: KEYS_FILE
+    ? keysFromFile(KEYS_FILE, (message) => console.error(message))
+    : undefined,
+  identitySecret: KEYS_FILE ? IDENTITY_SECRET : undefined,
+  // K-360: davet kodlu kayıt; davet dosyası (kodun özeti) verilmediyse kapalı.
+  registration:
+    KEYS_FILE && process.env.STUDIO_MCP_INVITE_FILE
+      ? { keysFile: KEYS_FILE, invite: inviteFromFile(process.env.STUDIO_MCP_INVITE_FILE) }
+      : undefined,
+  trustProxy: process.env.STUDIO_MCP_TRUST_PROXY === '1',
 });
 
 const httpServer = app.listen(PORT, HOST, () => {

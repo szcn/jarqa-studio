@@ -65,8 +65,9 @@ export type SaveClaudeAccountRequest = z.infer<typeof SaveClaudeAccountRequest>;
  * - `api_key`: bu bir API anahtarı (`sk-ant-api…`); yalnız abonelik jetonu kabul edilir.
  * - `malformed`: `claude setup-token` jetonu biçiminde değil.
  * - `expired`: verilen bitiş tarihi geçmişte.
+ * - `rejected` (K-358): kısa deneme çağrısında Claude jetonu reddetti; jeton saklanmadı.
  */
-export const ClaudeAccountRefusal = z.enum(['api_key', 'malformed', 'expired']);
+export const ClaudeAccountRefusal = z.enum(['api_key', 'malformed', 'expired', 'rejected']);
 export type ClaudeAccountRefusal = z.infer<typeof ClaudeAccountRefusal>;
 
 /**

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -28,7 +29,24 @@ import {
   codeFormPage,
   codeMessagePage,
 } from './code-entry.js';
+import {
+  ACCOUNT_CARD_HTML,
+  ACCOUNT_CARD_URI,
+  ACCOUNT_TOKEN_MAX,
+  AccountTickets,
+  REFUSAL_TEXT,
+  accountFormPage,
+  accountView,
+  type AccountView,
+} from './account-card.js';
 import { makeMasker } from './mask.js';
+import { findKey, inviteOk, registerKey, type KeyRole, type PersonalKey } from './personal-keys.js';
+import {
+  AttemptLimiter,
+  normalEmail,
+  registrationDonePage,
+  registrationFormPage,
+} from './registration.js';
 import { MCP_APP_MIME, QUESTION_CARD_HTML, QUESTION_CARD_URI } from './question-card.js';
 import { describeStep } from './step-text.js';
 import { renderWatchPage, watchHeaders } from './watch.js';
@@ -55,6 +73,23 @@ export interface AppConfig {
   watchAnswers?: 'all' | 'no-environment' | 'off' | undefined;
   /** Kurulumun kendi bağlamı (hangi ortam, kimin yetkisiyle); sunucu açıklamasına eklenir. */
   instructions?: string | undefined;
+  /**
+   * K-358: kişisel anahtarlar (özetleriyle). Bu anahtarlardan biriyle gelen istek o kişinin
+   * adına Studio'ya iletilir; `token` (ortak anahtar) eskisi gibi çalışır ve kimseyi adlandırmaz
+   * (Studio makinenin kendi Claude girişini kullanır).
+   */
+  personalKeys?: (() => readonly PersonalKey[]) | undefined;
+  /** Studio ile ortak sır (`STUDIO_MCP_IDENTITY_SECRET`); kişisel anahtarlar bunsuz çalışmaz. */
+  identitySecret?: string | undefined;
+  /**
+   * K-360: davet kodlu kayıt (`/kayit`). `keysFile` kişisel anahtar dosyası (yeni anahtarın özeti
+   * buraya eklenir), `invite` geçerli davet kodunun özeti (yoksa kayıt kapalı). Kişisel
+   * anahtarlar açık değilse (ortak sır yoksa) kayıt da kapalıdır.
+   */
+  registration?:
+    { keysFile: string; invite: () => string | null; limiter?: AttemptLimiter } | undefined;
+  /** Ters vekil arkasında istemci adresi `X-Forwarded-For`'dan okunur (kayıt hız sınırı için). */
+  trustProxy?: boolean | undefined;
 }
 
 /**
@@ -80,6 +115,27 @@ export function createApp(cfg: AppConfig): express.Express {
   const STUDIO_TIMEOUT_MS = cfg.timeoutMs;
   const PUBLIC_BASE = cfg.publicBase.replace(/\/+$/, '');
 
+  /** K-358: isteği yapan kişi (kişisel anahtarla geldiyse). Ortak anahtarda boştur. */
+  const callers = new AsyncLocalStorage<{ user: string; role: KeyRole }>();
+  const callerUser = (): string | null => callers.getStore()?.user ?? null;
+  /** K-360: davet koduyla kayıt olmuş kişi (yalnız kendi koşuları; ayar yok). */
+  const restrictedCaller = (): boolean => callers.getStore()?.role === 'user';
+  /** Studio'ya giden başlıklar; kişi varsa onun adına (ortak sırla birlikte). */
+  const studioHeaders = (hasBody: boolean, user: string | null = callerUser()) => ({
+    accept: 'application/json',
+    ...(hasBody ? { 'content-type': 'application/json' } : {}),
+    ...(user !== null && cfg.identitySecret
+      ? {
+          'x-studio-delegate-secret': cfg.identitySecret,
+          'x-studio-delegate-user': user,
+          // K-360: Studio bu kişiye yalnız kendi konuşma / koşu / sorularını ve test uçlarını açar.
+          ...(restrictedCaller() && user === callerUser()
+            ? { 'x-studio-delegate-role': 'user' }
+            : {}),
+        }
+      : {}),
+  });
+
   // ---------------------------------------------------------------------------
   // Studio REST istemcisi
   // ---------------------------------------------------------------------------
@@ -90,10 +146,7 @@ export function createApp(cfg: AppConfig): express.Express {
     try {
       res = await fetch(url, {
         method,
-        headers:
-          body === undefined
-            ? { accept: 'application/json' }
-            : { accept: 'application/json', 'content-type': 'application/json' },
+        headers: studioHeaders(body !== undefined),
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(STUDIO_TIMEOUT_MS),
       });
@@ -171,11 +224,78 @@ export function createApp(cfg: AppConfig): express.Express {
     return [...new Set(xs.filter((x) => x !== null && x !== undefined))];
   }
 
+  // ---------------------------------------------------------------------------
+  // K-358: kişinin Claude hesabı
+  // ---------------------------------------------------------------------------
+
+  const accountTickets = new AccountTickets((cfg.codeLinkTtlSec ?? 900) * 1000);
+  const accountLink = (user: string): string =>
+    `${PUBLIC_BASE}/hesap/${accountTickets.issue(user).token}`;
+  const NOT_RECOGNISED =
+    'Studio bu bağlantının kişisel anahtarını tanımıyor (STUDIO_MCP_IDENTITY_SECRET iki tarafta aynı olmalı). İş başlatılmadı; kurulumu yapan kişiye bildirin.';
+
+  /** Kişinin hesap durumu. Studio kişiyi tanımıyorsa hata: iş makinenin girişiyle BAŞLATILMAZ. */
+  async function accountOf(user: string): Promise<AccountView> {
+    const { status, data } = await studioRaw('GET', '/api/me', undefined, user);
+    if (status === 0) throw new McpError(ErrorCode.InternalError, "Studio'ya ulaşılamadı.");
+    if (status !== 200 || data.identity?.present !== true)
+      throw new McpError(ErrorCode.InternalError, NOT_RECOGNISED);
+    return accountView(data.provider?.account);
+  }
+
+  /** Jetonu kişinin adına kaydeder. Dönüşte ve hatada jeton yer almaz. */
+  async function saveAccount(
+    user: string,
+    token: string,
+  ): Promise<{ ok: true; view: AccountView } | { ok: false; message: string }> {
+    // Studio jetonu kısa bir deneme çağrısıyla doğrular; olağan süreden uzun sürebilir.
+    const { status, data } = await studioRaw(
+      'PUT',
+      '/api/me/claude-account',
+      { token },
+      user,
+      Math.max(STUDIO_TIMEOUT_MS, 90_000),
+    );
+    if (status === 200) return { ok: true, view: accountView(data) };
+    const refusal = String(data.error?.details?.[0]?.message ?? '');
+    const message =
+      status === 0
+        ? 'Test aracına ulaşılamadı; jeton kaydedilmedi. Yeniden deneyin.'
+        : status === 400 && REFUSAL_TEXT[refusal]
+          ? REFUSAL_TEXT[refusal]
+          : status === 401 || status === 404
+            ? NOT_RECOGNISED
+            : `Jeton kaydedilemedi (Studio ${status}).`;
+    return { ok: false, message };
+  }
+
+  /**
+   * Kişisel anahtarla gelen kişi iş başlatabilir mi? Hesabı bağlı değilse iş BAŞLAMAZ; dönüş
+   * modeli bağlama kartına yönlendirir. Ortak anahtarda (kimse adlandırılmamış) null döner.
+   */
+  async function accountGate(): Promise<{ blocked: Json | null; warning: string | null }> {
+    const user = callerUser();
+    if (user === null) return { blocked: null, warning: null };
+    const view = await accountOf(user);
+    if (view.state === 'connected') return { blocked: null, warning: view.warning };
+    return {
+      warning: null,
+      blocked: {
+        started: false,
+        reason: 'claude_account_required',
+        claudeAccount: view.statusText,
+        next: 'İş BAŞLATILMADI: bu kişinin Claude hesabı bağlı değil. Şimdi connect_claude_account aracını çağırın; sohbette "Claude hesabını bağla" kartı açılır ve kullanıcı jetonunu karta yapıştırır. Jetonu sohbete yazmasını İSTEMEYİN. Kart bağlandığını bildirince aynı isteği yeniden çağırın.',
+      },
+    };
+  }
+
   /**
    * Ortak yol: Studio'da konuşma açar ve koşu kaydını kısa süre (~3 sn) bekler.
    * run_test ve run_jira_test aynı dönüş biçimini buradan alır.
    */
   async function startConversation(text: string, agentId?: string): Promise<Json> {
+    const gate = await accountGate();
+    if (gate.blocked) return gate.blocked;
     const clientRequestId = randomUUID();
     const body: Json = { text, clientRequestId };
     if (agentId) body.agentId = agentId;
@@ -201,6 +321,7 @@ export function createApp(cfg: AppConfig): express.Express {
       clientRequestId,
       text,
       ...reportLinks(runId, conversationId, null),
+      ...(gate.warning ? { claudeAccountWarning: gate.warning } : {}),
     };
     if (runIds.length > 1) result.otherRunIds = runIds.slice(1);
     return result;
@@ -208,19 +329,18 @@ export function createApp(cfg: AppConfig): express.Express {
 
   /** Studio'ya durum kodunu da döndüren çağrı (kod gir sayfası HTTP durumuna göre dallanır). */
   async function studioRaw(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     path: string,
     body?: unknown,
+    as: string | null = callerUser(),
+    timeoutMs: number = STUDIO_TIMEOUT_MS,
   ): Promise<{ status: number; data: Json }> {
     try {
       const res = await fetch(`${STUDIO_BASE}${path}`, {
         method,
-        headers:
-          body === undefined
-            ? { accept: 'application/json' }
-            : { accept: 'application/json', 'content-type': 'application/json' },
+        headers: studioHeaders(body !== undefined, as),
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(STUDIO_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       let data: Json = {};
       try {
@@ -342,7 +462,7 @@ export function createApp(cfg: AppConfig): express.Express {
   const ttl = { pageSec: cfg.linkTtlSec, mediaSec: cfg.mediaTtlSec };
   const absLinks = makeLinks(signer, PUBLIC_BASE, ttl);
   const relLinks = makeLinks(signer, '', ttl);
-  const mask = makeMasker([TOKEN]);
+  const mask = makeMasker(cfg.identitySecret ? [TOKEN, cfg.identitySecret] : [TOKEN]);
 
   const jiraOf = (run: Json): string | null =>
     typeof run.jiraKey === 'string' && JIRA_RE.test(normJira(run.jiraKey))
@@ -367,7 +487,9 @@ export function createApp(cfg: AppConfig): express.Express {
     };
     if (runId) out.watchUrl = absLinks.watch(runId);
     if (conversationId) out.conversationReportUrl = absLinks.conversation(conversationId);
-    if (jiraKey) out.jiraReportUrl = absLinks.jira(jiraKey);
+    // K-360: Jira'nın birleşik raporu o işin BÜTÜN koşularını (başkalarınınkini de) gösterir;
+    // kayıtlı kullanıcıya yalnız kendi koşusunun ve konuşmasının raporu verilir.
+    if (jiraKey && !restrictedCaller()) out.jiraReportUrl = absLinks.jira(jiraKey);
     out.reportNote = REPORT_NOTE;
     return out;
   }
@@ -545,9 +667,123 @@ export function createApp(cfg: AppConfig): express.Express {
         }
         const started = await startConversation(withEnvironment(body, environment, role), agentId);
         // Metin istemciye geri dönmez: istemcinin onu yeniden yazması için bir neden kalmaz.
+        if (started.started === false) return started;
         const { text: _text, ...rest } = started;
         return { ...rest, template, textLength: body.length };
       }),
+    );
+
+    // K-358: "Claude hesabını bağla" kartı. Jeton karttan save_claude_account'a gider; modele
+    // yalnız durum döner.
+    server.registerResource(
+      'claude-hesabi',
+      ACCOUNT_CARD_URI,
+      {
+        title: 'Claude hesabını bağla',
+        description: 'Kişinin kendi Claude abonelik jetonunu Studio’ya bağladığı kart.',
+        mimeType: MCP_APP_MIME,
+      },
+      async () => ({
+        contents: [
+          {
+            uri: ACCOUNT_CARD_URI,
+            mimeType: MCP_APP_MIME,
+            text: ACCOUNT_CARD_HTML,
+            _meta: { ui: { prefersBorder: true } },
+          },
+        ],
+      }),
+    );
+
+    const accountResult = (view: AccountView, text: string): CallToolResult => ({
+      content: [{ type: 'text', text }],
+      structuredContent: { personal: true, ...view },
+    });
+    const failed = (err: unknown): CallToolResult => ({
+      isError: true,
+      content: [{ type: 'text', text: mask(err instanceof Error ? err.message : String(err)) }],
+    });
+
+    server.registerTool(
+      'connect_claude_account',
+      {
+        description:
+          'Kişinin Claude hesabının durumunu gösterir ve sohbette "Claude hesabını bağla" KARTINI açar: kullanıcı `claude setup-token` jetonunu karta yapıştırır, kart onu doğrudan Studio’ya iletir. Bir araç "claude_account_required" döndürdüğünde ya da kullanıcı hesabını bağlamak / değiştirmek / kaldırmak istediğinde çağırın. Jetonu sohbete yazmasını İSTEMEYİN ve kendiniz bir araca yazmayın; size yalnız durum döner (ör. "bağlandı · 27.12.2027 tarihine kadar").',
+        inputSchema: {},
+        _meta: { ui: { resourceUri: ACCOUNT_CARD_URI } },
+      },
+      async (): Promise<CallToolResult> => {
+        try {
+          const user = callerUser();
+          if (user === null) {
+            const statusText =
+              'Bu bağlantı ortak anahtarla kurulu: testler bu makinedeki Claude girişiyle koşar, kişisel hesap bağlamak gerekmez.';
+            return {
+              content: [{ type: 'text', text: statusText }],
+              structuredContent: { personal: false, state: 'machine', statusText },
+            };
+          }
+          const view = await accountOf(user);
+          const link = accountLink(user);
+          return accountResult(
+            view,
+            `Claude hesabı: ${view.statusText}.${view.warning ? ` ${view.warning}` : ''} İstemci kart gösteriyorsa (Claude sohbet uygulaması) sohbette "Claude hesabını bağla" kartı açıldı; kullanıcı jetonu oraya yapıştırır. Kart açılmadıysa kullanıcıya şu bağlantıyı verin (kişiye özel, kısa süreli, tek kullanımlık): ${link} — Jetonu sohbete yazmasını İSTEMEYİN.`,
+          );
+        } catch (err) {
+          return failed(err);
+        }
+      },
+    );
+
+    server.registerTool(
+      'save_claude_account',
+      {
+        description:
+          'Claude hesabı kartının (connect_claude_account) kullandığı iç araç: karttan gelen jetonu Studio’ya iletir. Model bu aracı çağırmaz.',
+        inputSchema: { token: z.string().min(1).max(ACCOUNT_TOKEN_MAX) },
+        _meta: { ui: { resourceUri: ACCOUNT_CARD_URI, visibility: ['app'] } },
+      },
+      async ({ token }): Promise<CallToolResult> => {
+        try {
+          const user = callerUser();
+          if (user === null)
+            throw new McpError(
+              ErrorCode.InvalidRequest,
+              'Bu bağlantı ortak anahtarla kurulu; kişisel hesap bağlanamaz.',
+            );
+          const saved = await saveAccount(user, token);
+          if (!saved.ok) return { isError: true, content: [{ type: 'text', text: saved.message }] };
+          return accountResult(saved.view, `Claude hesabı: ${saved.view.statusText}.`);
+        } catch (err) {
+          return failed(err);
+        }
+      },
+    );
+
+    server.registerTool(
+      'remove_claude_account',
+      {
+        description:
+          'Claude hesabı kartının (connect_claude_account) kullandığı iç araç: kişinin kayıtlı jetonunu siler. Model bu aracı çağırmaz.',
+        inputSchema: {},
+        _meta: { ui: { resourceUri: ACCOUNT_CARD_URI, visibility: ['app'] } },
+      },
+      async (): Promise<CallToolResult> => {
+        try {
+          const user = callerUser();
+          if (user === null)
+            throw new McpError(ErrorCode.InvalidRequest, 'Bu bağlantı ortak anahtarla kurulu.');
+          const { status } = await studioRaw('DELETE', '/api/me/claude-account', undefined, user);
+          if (status !== 204 && status !== 200)
+            return {
+              isError: true,
+              content: [{ type: 'text', text: `Hesap kaldırılamadı (Studio ${status}).` }],
+            };
+          return accountResult(await accountOf(user), 'Claude hesabı kaldırıldı.');
+        } catch (err) {
+          return failed(err);
+        }
+      },
     );
 
     // Soru kartı (MCP Apps): soruyu sohbetin içinde gösterir; yanıt karttan submit_answer'a gider.
@@ -737,6 +973,8 @@ export function createApp(cfg: AppConfig): express.Express {
         },
       },
       safe(async ({ conversationId, text, questionId }) => {
+        const gate = await accountGate();
+        if (gate.blocked) return { conversationId, accepted: false, ...gate.blocked };
         const clientRequestId = randomUUID();
         const body: Json = { text, clientRequestId };
         if (questionId) body.questionId = questionId;
@@ -922,6 +1160,8 @@ export function createApp(cfg: AppConfig): express.Express {
           conversationId: run.conversationId ?? conversationId ?? null,
           title: run.title ?? null,
           jiraKey: run.jiraKey ?? null,
+          // K-359: koşunun başladığı bilgi ayarı (bankalar, kip); yoksa null.
+          knowledge: run.knowledge ?? null,
           ...links,
           environment: run.environment?.name ?? summary.environmentName ?? null,
           status: run.state ?? null,
@@ -995,6 +1235,8 @@ export function createApp(cfg: AppConfig): express.Express {
           conversationId: run.conversationId ?? null,
           title: run.title ?? null,
           jiraKey: run.jiraKey ?? null,
+          // K-359: koşunun başladığı bilgi ayarı (bankalar, kip); yoksa null.
+          knowledge: run.knowledge ?? null,
           ...links,
           environment: summary.environmentName ?? run.environment?.name ?? null,
           status: run.state ?? null,
@@ -1069,6 +1311,9 @@ export function createApp(cfg: AppConfig): express.Express {
   const TOKEN_DIGEST = digest(TOKEN);
 
   const tokenOk = (candidate: string) => timingSafeEqual(digest(candidate), TOKEN_DIGEST);
+  /** K-358: kişisel anahtarın sahibi. Ortak sır tanımlı değilse kişisel anahtar kabul edilmez. */
+  const personOf = (candidate: string): PersonalKey | null =>
+    cfg.identitySecret && cfg.personalKeys ? findKey(cfg.personalKeys(), candidate) : null;
 
   type Target = { scope: LinkScope; id: string };
 
@@ -1088,7 +1333,13 @@ export function createApp(cfg: AppConfig): express.Express {
   function bearerAuth(req: Request, res: Response, next: NextFunction): void {
     const header = req.headers.authorization ?? '';
     const match = /^Bearer\s+(.+)$/i.exec(header);
-    const headerOk = !!match && tokenOk(match[1].trim());
+    const given = match ? match[1].trim() : '';
+    const person = match && !tokenOk(given) ? personOf(given) : null;
+    if (person !== null) {
+      res.locals.caller = person.user;
+      res.locals.role = person.role;
+    }
+    const headerOk = !!match && (person !== null || tokenOk(given));
     const target = req.method === 'GET' || req.method === 'HEAD' ? pageTarget(req.path) : null;
     if (target) {
       const signed = signer.verify(target.scope, target.id, req.query.e, req.query.k);
@@ -1101,7 +1352,11 @@ export function createApp(cfg: AppConfig): express.Express {
       }
       // Rapor sayfası: kapsamlı imzalı adres, Bearer başlığı ya da (eski bağlantılar için) ?token=.
       const q = req.query.token;
-      const master = headerOk || (typeof q === 'string' && q.length > 0 && tokenOk(q));
+      // K-360: kayıtlı kullanıcının anahtarı rapor sayfası AÇMAZ (herkesin koşusunu açardı);
+      // o, kendi koşusu için araçların verdiği imzalı bağlantıyı kullanır.
+      const master =
+        (headerOk && person?.role !== 'user') ||
+        (typeof q === 'string' && q.length > 0 && tokenOk(q));
       if (master || signed) {
         res.locals.access = master ? 'master' : target.scope;
         return next();
@@ -1137,6 +1392,7 @@ export function createApp(cfg: AppConfig): express.Express {
 
   const app = express();
   app.disable('x-powered-by');
+  if (cfg.trustProxy) app.set('trust proxy', 1);
   // "Kod gir" sayfası: yetki bağlantının kendisidir (bilet), ana belirteç istenmez. Gövde yalnız
   // burada form olarak ayrıştırılır; değer günlüğe ve yanıta yazılmaz.
   const codePage = (res: Response, status: number, html: string): void => {
@@ -1276,6 +1532,121 @@ export function createApp(cfg: AppConfig): express.Express {
       codePage(res, 502, codeFormPage(again, 'Kod iletilemedi. Yeniden deneyin.'));
     },
   );
+
+  // K-358: "Claude hesabını bağla" sayfası (kart açılmayan istemci için). Yetki bağlantının
+  // kendisidir (kişiye bağlı bilet). Jeton günlüğe ve yanıta yazılmaz.
+  const ACCOUNT_GONE =
+    'Bu bağlantı geçersiz, kullanılmış ya da süresi dolmuş. Güncel bağlantıyı sohbetten (Claude hesabını bağla) yeniden isteyin.';
+  app.get('/hesap/:token', (req, res) => {
+    if (!accountTickets.get(String(req.params.token)))
+      return codePage(res, 410, codeMessagePage('err', 'Bağlantı geçersiz', ACCOUNT_GONE));
+    codePage(res, 200, accountFormPage());
+  });
+  app.post(
+    '/hesap/:token',
+    express.urlencoded({ extended: false, limit: '8kb' }),
+    async (req, res) => {
+      const ticket = accountTickets.get(String(req.params.token));
+      if (!ticket)
+        return codePage(res, 410, codeMessagePage('err', 'Bağlantı geçersiz', ACCOUNT_GONE));
+      const raw: unknown = (req.body as Json | undefined)?.jeton;
+      const value = typeof raw === 'string' ? raw.trim() : '';
+      if (value.length === 0 || value.length > ACCOUNT_TOKEN_MAX)
+        return codePage(res, 400, accountFormPage('Jetonu yapıştırıp yeniden gönderin.'));
+      const saved = await saveAccount(ticket.user, value);
+      if (!saved.ok) {
+        accountTickets.failed(ticket);
+        return codePage(
+          res,
+          400,
+          accountTickets.get(ticket.token)
+            ? accountFormPage(saved.message)
+            : codeMessagePage('err', 'Jeton kaydedilmedi', saved.message),
+        );
+      }
+      accountTickets.consume(ticket);
+      codePage(
+        res,
+        200,
+        codeMessagePage(
+          'ok',
+          'Claude hesabı bağlandı',
+          `Durum: ${saved.view.statusText}. Bu sayfayı kapatıp sohbete dönebilir, testi yeniden isteyebilirsiniz.`,
+        ),
+      );
+    },
+  );
+
+  // K-360: davet kodlu kayıt. Yetki davet kodudur; kod ve anahtar adrese ve günlüğe girmez.
+  const registration = cfg.identitySecret && cfg.personalKeys ? cfg.registration : undefined;
+  const regLimiter = registration?.limiter ?? new AttemptLimiter();
+  const regPage = (res: Response, status: number, html: string, nonce?: string): void => {
+    res
+      .status(status)
+      .set({
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'X-Robots-Tag': 'noindex, nofollow',
+        'Content-Security-Policy': [
+          "default-src 'none'",
+          "style-src 'unsafe-inline'",
+          nonce ? `script-src 'nonce-${nonce}'` : "script-src 'none'",
+          "base-uri 'none'",
+          "form-action 'self'",
+          "frame-ancestors 'none'",
+        ].join('; '),
+      })
+      .send(html);
+  };
+  const REG_CLOSED = 'Kayıt şu an kapalı. Kurulum sahibine başvurun.';
+  const REG_LIMIT = 'Çok fazla deneme yapıldı. Bir süre sonra yeniden deneyin.';
+  const REG_REFUSED = 'E-posta ya da davet kodu geçersiz.';
+  const REG_TAKEN =
+    'Bu e-posta için zaten bir anahtar var; sayfa ikincisini vermez. Anahtarınızı kaybettiyseniz kurulum sahibinden yenisini isteyin.';
+  const regClient = (req: Request): string => req.ip ?? req.socket.remoteAddress ?? 'bilinmiyor';
+  app.get('/kayit', (_req, res) => {
+    if (!registration || registration.invite() === null)
+      return regPage(res, 404, codeMessagePage('err', 'Kayıt kapalı', REG_CLOSED));
+    regPage(res, 200, registrationFormPage());
+  });
+  app.post('/kayit', express.urlencoded({ extended: false, limit: '4kb' }), (req, res) => {
+    const invite = registration?.invite() ?? null;
+    if (!registration || invite === null)
+      return regPage(res, 404, codeMessagePage('err', 'Kayıt kapalı', REG_CLOSED));
+    const client = regClient(req);
+    if (regLimiter.blocked(client))
+      return regPage(res.set('Retry-After', '900'), 429, registrationFormPage(REG_LIMIT));
+    const body = (req.body ?? {}) as Json;
+    const email = normalEmail(body.eposta);
+    const code = typeof body.kod === 'string' ? body.kod.trim().toUpperCase() : '';
+    // Kod önce: kodu bilmeyen, bir e-postanın kayıtlı olup olmadığını öğrenemez.
+    if (code.length === 0 || code.length > 200 || !inviteOk(invite, code)) {
+      regLimiter.failed(client);
+      return regPage(res, 403, registrationFormPage(REG_REFUSED, email ?? ''));
+    }
+    if (email === null) return regPage(res, 400, registrationFormPage(REG_REFUSED));
+    let key: string | null;
+    try {
+      key = registerKey(registration.keysFile, email);
+    } catch (err) {
+      console.error('Kayıt: anahtar dosyası yazılamadı:', (err as Error).message);
+      return regPage(res, 500, codeMessagePage('err', 'Kayıt yapılamadı', REG_CLOSED));
+    }
+    if (key === null) return regPage(res, 409, registrationFormPage(REG_TAKEN, email));
+    console.error(
+      `Kayıt: yeni kullanıcı anahtarı üretildi (${email.replace(/^(.).*(@.*)$/, '$1***$2')})`,
+    );
+    const nonce = randomUUID().replace(/-/g, '');
+    regPage(
+      res,
+      201,
+      registrationDonePage({ email, key, mcpUrl: `${PUBLIC_BASE}/mcp` }, nonce),
+      nonce,
+    );
+  });
 
   app.use(bearerAuth); // her istek için; gövde ayrıştırmadan önce
   app.use(express.json({ limit: '1mb' }));
@@ -1435,14 +1806,14 @@ export function createApp(cfg: AppConfig): express.Express {
                 title: mask(String(current.title ?? '')).slice(0, 200),
               }
             : null,
-        cases: cases.slice(-4).map((c) => ({
+        cases: cases.slice(-40).map((c) => ({
           title: mask(String(c.title ?? '')).slice(0, 160),
           result: c.result ?? null,
         })),
         steps: {
           total: stepCount,
           items: allSteps
-            .slice(-6)
+            .slice(-20)
             .reverse()
             .map((st) => ({
               at: st.finishedAt ?? st.startedAt ?? null,
@@ -1601,9 +1972,19 @@ export function createApp(cfg: AppConfig): express.Express {
       void transport.close();
       void server.close();
     });
-    try {
+    const caller = typeof res.locals.caller === 'string' ? res.locals.caller : null;
+    const handle = async () => {
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
+    };
+    try {
+      // K-358: kişisel anahtarla gelen isteğin bütün Studio çağrıları o kişinin adına gider.
+      if (caller !== null)
+        await callers.run(
+          { user: caller, role: res.locals.role === 'user' ? 'user' : 'admin' },
+          handle,
+        );
+      else await handle();
     } catch (err) {
       console.error('MCP isteği işlenemedi:', (err as Error).message);
       if (!res.headersSent) {

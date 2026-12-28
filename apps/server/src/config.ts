@@ -39,6 +39,14 @@ export interface Config {
    */
   proxySecret?: string;
   /**
+   * K-358 (`STUDIO_MCP_IDENTITY_SECRET`, local only, at least 16 characters): the shared secret
+   * with which Studio's own MCP server may say WHO a request is for (`x-studio-delegate-secret`
+   * + `x-studio-delegate-user`). Such a request runs on that person's behalf and its model calls
+   * use that person's own Claude token. A request without the two headers is the machine's own
+   * (the installed Claude Code's sign-in), as before.
+   */
+  delegateSecret?: string;
+  /**
    * G-05 (`STUDIO_ALLOWED_HOSTS`): with `allowRemote`, the host names (besides loopback and a
    * non-wildcard `host`) a request's `Host` header may carry. DNS-rebinding defence stays on in
    * remote mode: a foreign domain pointed at Studio's address is refused. Unused on loopback.
@@ -119,6 +127,11 @@ export interface Config {
    * stay. Absent (a hand-built config) = no wait. `loadConfig` always sets it.
    */
   askWaitMs?: number;
+  /**
+   * K-357 (`STUDIO_DEFAULT_MODEL`, default `claude-opus-5-6`; `none` = Claude Code's own default):
+   * the model of a chat turn or agent run that names none and whose agent prefers none.
+   */
+  defaultModel?: string;
   /**
    * K-356 (`STUDIO_EXTERNAL_TOOL_TIMEOUT_SECONDS`, default 300, 0 = off): how long one call of
    * an external MCP tool (browser, device, a user's server) may stay open before the turn fails
@@ -422,6 +435,7 @@ const EnvSchema = z.object({
     .regex(/^[a-z][a-z0-9-]{0,63}$/)
     .default('x-forwarded-email'),
   STUDIO_PROXY_SECRET: z.string().trim().min(16).max(500).optional(),
+  STUDIO_MCP_IDENTITY_SECRET: z.string().trim().min(16).max(500).optional(),
   /** Only used to derive the default of STUDIO_ALLOWED_ORIGINS (the dev web server). */
   STUDIO_WEB_PORT: z.coerce.number().int().min(1).max(65535).default(8900),
   /** Comma-separated exact origins, e.g. `http://127.0.0.1:8900,http://localhost:8900`. */
@@ -457,6 +471,12 @@ const EnvSchema = z.object({
   STUDIO_SKILL_STORAGE_STATE: flag,
   STUDIO_ASK_WAIT_SECONDS: z.coerce.number().int().min(0).max(3600).default(600),
   STUDIO_EXTERNAL_TOOL_TIMEOUT_SECONDS: z.coerce.number().int().min(0).max(7200).default(300),
+  STUDIO_DEFAULT_MODEL: z
+    .string()
+    .trim()
+    .max(100)
+    .regex(/^[A-Za-z0-9._[\]-]+$/)
+    .default('claude-opus-5-6'),
   STUDIO_ASK_WAIT_CHAT: flag,
   STUDIO_SKILL_DENY_PATHS: z.string().optional(),
   /* K-332 */
@@ -754,6 +774,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     libraryDir: path.resolve(REPO_ROOT, e.STUDIO_LIBRARY_DIR),
     allowRemote: e.STUDIO_ALLOW_REMOTE,
     ...(e.STUDIO_SECRET_STORE === 'file' ? { secretStore: 'file' as const } : {}),
+    ...(e.STUDIO_DEPLOYMENT !== 'pod' && e.STUDIO_MCP_IDENTITY_SECRET !== undefined
+      ? { delegateSecret: e.STUDIO_MCP_IDENTITY_SECRET }
+      : {}),
     ...(e.STUDIO_DEPLOYMENT === 'pod'
       ? {
           deployment: 'pod' as const,
@@ -768,6 +791,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     ...(e.STUDIO_SKILL_STORAGE_STATE ? { skillStorageState: true } : {}),
     askWaitMs: e.STUDIO_ASK_WAIT_SECONDS * 1000,
     externalToolMs: e.STUDIO_EXTERNAL_TOOL_TIMEOUT_SECONDS * 1000,
+    ...(e.STUDIO_DEFAULT_MODEL !== 'none' ? { defaultModel: e.STUDIO_DEFAULT_MODEL } : {}),
     ...(e.STUDIO_ASK_WAIT_CHAT ? { askWaitChat: true } : {}),
     ...(e.STUDIO_SKILL_BLOCKED_ORIGINS !== undefined
       ? {

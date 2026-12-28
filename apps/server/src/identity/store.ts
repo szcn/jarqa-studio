@@ -71,6 +71,27 @@ export class IdentityStore {
   }
 
   /**
+   * K-360: does this person own what the id names? A conversation is its creator's; a test run
+   * and an agent question are their conversation's. Unknown ids are nobody's.
+   */
+  owns(userId: string, what: 'conversation' | 'run' | 'question', id: string): boolean {
+    const sql =
+      what === 'conversation'
+        ? 'SELECT created_by AS owner FROM conversations WHERE id = ?'
+        : `SELECT c.created_by AS owner FROM ${what === 'run' ? 'test_runs' : 'agent_questions'} r
+           JOIN conversations c ON c.id = r.conversation_id WHERE r.id = ?`;
+    const row = this.#sqlite.prepare(sql).get(id) as { owner: string | null } | undefined;
+    return row !== undefined && row.owner === userId;
+  }
+
+  /** K-358 (local): the next model call of this conversation is the machine's own again. */
+  clearConversationActor(conversationId: string): void {
+    this.#sqlite
+      .prepare('UPDATE conversations SET actor_user_id = NULL WHERE id = ?')
+      .run(conversationId);
+  }
+
+  /**
    * Who a provider turn belongs to, from its `conversationId`: a conversation's id, an agent
    * run's `run-<id>` or a report narrative's `report-<testRunId>`. Null when unknown.
    */

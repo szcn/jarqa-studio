@@ -2,12 +2,12 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { API_PREFIX } from '@studio/contracts';
 import { isLoopbackHost, isWildcardHost } from '../config.ts';
 import type { Config } from '../config.ts';
 import type { StudioContext } from '../context.ts';
-import { ForbiddenError, IdentityRequiredError } from '../errors.ts';
+import { ForbiddenError, IdentityRequiredError, NotFoundError } from '../errors.ts';
 import { runAs } from '../identity/actor.ts';
 import type { IdentityStore } from '../identity/store.ts';
 
@@ -241,4 +241,81 @@ export function registerSecurity(
       request.actor = actor;
       runAs(actor, done);
     });
+
+  // K-358 (local): Studio's own MCP server may name the person a request is for. Both headers
+  // or neither: a request without them is the machine's own, as before; a wrong secret or an
+  // unusable name is refused rather than served as the machine.
+  else if (config.delegateSecret !== undefined) {
+    const secret = config.delegateSecret;
+    app.addHook('onRequest', (request, _reply, done) => {
+      const given = request.headers['x-studio-delegate-secret'];
+      const named = request.headers['x-studio-delegate-user'];
+      if (given === undefined && named === undefined) return done();
+      if (!sameSecret(given, secret)) return done(new IdentityRequiredError());
+      const known = typeof named === 'string' && identity ? identity.resolve(named) : null;
+      if (known === null || !identity) return done(new IdentityRequiredError());
+      // K-360: an ordinary user (registered with an invite code). Anything but `user` is the
+      // full access a personal key always had.
+      const role = request.headers['x-studio-delegate-role'];
+      const actor = role === 'user' ? { ...known, restricted: true } : known;
+      if (actor.restricted === true) {
+        const refusal = restrictedRefusal(request, identity, actor.id);
+        if (refusal !== null) return done(refusal);
+      }
+      request.actor = actor;
+      runAs(actor, done);
+    });
+  }
+}
+
+/**
+ * K-360: what an ordinary user may reach, by the ROUTE that answers (its pattern, not the
+ * spelling of the path): the calls Studio's MCP server makes to run a test and read its result.
+ * Settings, knowledge, skills, agents' definitions, connections and everybody else's work are
+ * not on the list.
+ */
+const RESTRICTED_ROUTES: Record<string, 'open' | 'conversation' | 'run' | 'question' | 'run-list'> =
+  {
+    'GET /api/me': 'open',
+    'PUT /api/me/claude-account': 'open',
+    'DELETE /api/me/claude-account': 'open',
+    'GET /api/health': 'open',
+    'GET /api/environments': 'open',
+    'GET /api/agents': 'open',
+    'POST /api/conversations': 'open',
+    'GET /api/conversations/:id': 'conversation',
+    'GET /api/conversations/:id/workspace': 'conversation',
+    'POST /api/conversations/:id/messages': 'conversation',
+    'POST /api/conversations/:id/cancel': 'conversation',
+    'GET /api/test-runs': 'run-list',
+    'GET /api/test-runs/:id': 'run',
+    'GET /api/test-runs/:id/steps': 'run',
+    'GET /api/test-runs/:id/assertions': 'run',
+    'GET /api/test-runs/:id/evidence': 'run',
+    'GET /api/test-runs/:id/summary': 'run',
+    'GET /api/questions/:id': 'question',
+    'POST /api/questions/:id/answer': 'question',
+  };
+
+/** Null when the ordinary user may make this request; else the refusal. */
+function restrictedRefusal(
+  request: FastifyRequest,
+  identity: IdentityStore,
+  userId: string,
+): Error | null {
+  const pattern = request.routeOptions.url;
+  const scope =
+    pattern === undefined ? undefined : RESTRICTED_ROUTES[`${request.method} ${pattern}`];
+  if (scope === undefined)
+    return new ForbiddenError('Bu işlem kayıtlı kullanıcıya kapalı (yalnız kurulum sahibi).');
+  if (scope === 'open') return null;
+  // Somebody else's (or nobody's) work looks like it does not exist.
+  const id =
+    scope === 'run-list'
+      ? (request.query as { conversationId?: unknown } | undefined)?.conversationId
+      : (request.params as { id?: unknown } | undefined)?.id;
+  if (typeof id !== 'string') return new NotFoundError();
+  return identity.owns(userId, scope === 'run-list' ? 'conversation' : scope, id)
+    ? null
+    : new NotFoundError();
 }

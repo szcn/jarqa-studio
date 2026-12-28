@@ -277,6 +277,8 @@ describe('run snapshot', () => {
           // K-330: who gave the verdict (skill mode); an old run has none.
           verdict_source: verdictSource,
           agent_verdict_json: agentVerdict,
+          // K-359: the knowledge settings a run started with; an old run has none.
+          knowledge_json: knowledge,
           ...rest
         }) => {
           expect([
@@ -287,7 +289,8 @@ describe('run snapshot', () => {
             reverifyRound,
             verdictSource,
             agentVerdict,
-          ]).toEqual([null, null, null, null, null, null, null]);
+            knowledge,
+          ]).toEqual([null, null, null, null, null, null, null, null]);
           return rest;
         },
       ),

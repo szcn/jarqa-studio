@@ -10,7 +10,7 @@ export const QUESTION_CARD_URI = 'ui://jarqa-studio/soru-karti.html';
 export const MCP_APP_MIME = 'text/html;profile=mcp-app';
 export const UI_PROTOCOL_VERSION = '2026-01-26';
 
-const STYLE = `
+export const CARD_STYLE = `
 :root{color-scheme:light dark;--bg:var(--color-background-primary,#fff);--fg:var(--color-text-primary,#16181d);--mut:var(--color-text-secondary,#5b6472);--line:var(--color-border-primary,#d9dde3);--acc:#0b5fff;--err:#b42318;--ok:#1a7f37;--field:var(--color-background-secondary,#f6f7f9)}
 @media (prefers-color-scheme:dark){:root{--bg:var(--color-background-primary,#1a1d24);--fg:var(--color-text-primary,#eceef2);--mut:var(--color-text-secondary,#9aa3b2);--line:var(--color-border-primary,#2c313b);--acc:#6ea0ff;--err:#ff8a80;--ok:#5bd17a;--field:var(--color-background-secondary,#111318)}}
 :root[data-theme="dark"]{--bg:var(--color-background-primary,#1a1d24);--fg:var(--color-text-primary,#eceef2);--mut:var(--color-text-secondary,#9aa3b2);--line:var(--color-border-primary,#2c313b);--acc:#6ea0ff;--err:#ff8a80;--ok:#5bd17a;--field:var(--color-background-secondary,#111318)}
@@ -126,7 +126,7 @@ const SCRIPT = `
 `;
 
 export const QUESTION_CARD_HTML = `<!doctype html>
-<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Test sorusu</title><style>${STYLE}</style></head>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Test sorusu</title><style>${CARD_STYLE}</style></head>
 <body>
 <h1>Test sizden yanıt bekliyor</h1>
 <p id="q">Soru yükleniyor…</p>

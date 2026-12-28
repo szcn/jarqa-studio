@@ -1,87 +1,160 @@
-# @studio/mcp (eski adı: jarqa-studio-mcp)
+# @studio/mcp
 
-JARQA Studio'nun yerel REST API'sini saran MCP sunucusu. Transport: **Streamable HTTP** (durumsuz; her `POST /mcp` bağımsızdır). Yalnız `127.0.0.1:8925` üzerinde dinler; her istek `Authorization: Bearer <token>` ister.
+The MCP server that wraps JARQA Studio's local REST API, so any MCP client (Claude Desktop, Claude Code, …) can start a test run, watch it live and read its report. Transport: **Streamable HTTP** (stateless; every `POST /mcp` stands alone). It listens on `127.0.0.1:8925` only, and every request needs `Authorization: Bearer <token>`.
 
-## Kurulum ve çalıştırma
+## Install and run
 
-Studio deposunun kökünden (pnpm çalışma alanı, paket `@studio/mcp`):
+From the root of the Studio repository (pnpm workspace, package `@studio/mcp`):
 
 ```sh
 ./pnpm install
 ./pnpm --filter @studio/mcp build
-STUDIO_MCP_TOKEN='<uzun-rastgele-bir-değer>' ./pnpm --filter @studio/mcp start
+STUDIO_MCP_TOKEN='<a-long-random-value>' ./pnpm --filter @studio/mcp start
 ```
 
-Uç: `http://127.0.0.1:8925/mcp`
+Endpoint: `http://127.0.0.1:8925/mcp`
 
-## Çevre değişkenleri
+## What you see
 
-| Değişken                       | Varsayılan              | Açıklama                                                                                                                                                                                                                                                       |
-| ------------------------------ | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `STUDIO_MCP_TOKEN`             | (zorunlu)               | Bearer belirteci. Tanımsızsa sunucu başlamaz. Belirteç dosyaya yazılmaz, loglanmaz.                                                                                                                                                                            |
-| `STUDIO_BASE`                  | `http://127.0.0.1:8901` | Studio REST tabanı.                                                                                                                                                                                                                                            |
-| `STUDIO_MCP_PORT`              | `8925`                  | Dinleme portu (adres her zaman `127.0.0.1`).                                                                                                                                                                                                                   |
-| `STUDIO_TIMEOUT_MS`            | `30000`                 | Studio'ya giden her istek için zaman aşımı.                                                                                                                                                                                                                    |
-| `PUBLIC_BASE`                  | `http://127.0.0.1:8925` | Araç dönüşlerindeki rapor adreslerinin (`reportUrl` …) tabanı (tünel arkasında dış adres).                                                                                                                                                                     |
-| `REPORT_LINK_TTL_DAYS`         | `30`                    | Rapor bağlantısının geçerlilik süresi (gün). Sayfadaki görsel / video adresleri 24 saat geçerlidir; sayfa yenilenince yenilenir.                                                                                                                               |
-| `STUDIO_MCP_TEMPLATES_DIR`     | (yok)                   | Kayıtlı test şablonlarının dizini (`<ad>.md`). Verilmezse şablon araçları boş liste döner.                                                                                                                                                                     |
-| `STUDIO_MCP_INSTRUCTIONS_FILE` | (yok)                   | Kurulumun kendi bağlam notu (hangi ortam, kimin yetkisiyle). Sunucu açıklamasına (`instructions`) eklenir.                                                                                                                                                     |
-| `STUDIO_MCP_CODE_LINK_TTL_SEC` | `900`                   | "Kod gir" bağlantısının geçerlilik süresi (saniye).                                                                                                                                                                                                            |
-| `STUDIO_MCP_WATCH_ANSWERS`     | `all`                   | Canlı izleme sayfasından yanıt: `all` her açık soru; `no-environment` ortam onayı dışındakiler; `off` hiçbiri (soru sayfada görünür, yanıt sohbetten verilir). İzleme bağlantısını elinde tutan soruyu da yanıtlayabilir; bağlantıyı paylaşacaksanız daraltın. |
+The UI is currently in Turkish.
 
-## Araçlar
+**Live watch page.** Every tool that starts a run returns a `watchUrl`. The page shows the browser (or device) frame the agent is working on, what it is doing right now, the latest steps and the scenario counts; when the run waits for an answer, the question appears on the page.
 
-| Araç                | Girdi                                           | Studio çağrısı                                                                                                                                                                                                       |
-| ------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_environments` | —                                               | `GET /api/environments`                                                                                                                                                                                              |
-| `list_agents`       | —                                               | `GET /api/agents`                                                                                                                                                                                                    |
-| `run_test`          | `criterion`, `environment`, `agentId?`, `role?` | `POST /api/conversations` — metin: `"{criterion} — {environment} ortamında[, {role} hesabıyla] koş."`; `clientRequestId` her çağrıda yeni uuid. `conversationId` ve oluştuysa (en çok ~3 sn beklenir) `runId` döner. |
-| `get_run_status`    | `conversationId?` veya `runId?`                 | `GET /api/test-runs?conversationId=` ile en yeni koşu bulunur; detail + summary + assertions birleştirilir → `{status, verdict, verdictSource, criteria[{…, source}], steps, durationMs, …}`                         |
-| `get_report`        | `runId`                                         | detail + summary + assertions + evidence özeti                                                                                                                                                                       |
-| `studio_health`     | —                                               | `GET /api/health`                                                                                                                                                                                                    |
+<p align="center">
+  <img src="docs/screenshots/watch-dark.png" alt="Live watch page, dark theme: the browser frame of a running test on the left, the current step, recent steps and scenario counts on the right" width="900">
+</p>
+<p align="center">
+  <img src="docs/screenshots/watch-light.png" alt="Live watch page, light theme, same layout" width="900">
+</p>
 
-Notlar:
+**Connect your Claude account.** With a personal key, the first run opens this card (or the fallback page): paste the token from `claude setup-token`; it goes straight to Studio and never passes through the chat.
 
-- `run_test` her çağrıda **yeni bir konuşma/koşu başlatır** (idempotent değildir). Ortam kimlikle değil, metindeki adıyla çözülür; `environment` için `list_environments` çıktısındaki `name` değerini verin.
-- `get_run_status` çıktısında `status` = koşunun `state` alanı, `verdict` = `result` alanı (koşu bitmeden `null`). `verdictSource`, ölçütlerin `verdictSource` değerlerinden türetilir (tekse o değer, birden çoksa `"mixed"`; ayrıntı `verdictSources`). Her ölçütün `source` alanı Studio'nun `verdictSource`'udur; doğrulamaların kaynağı `assertionSources` içindedir.
-- Konuşmanın birden çok koşusu varsa en yenisi döner, diğerleri `otherRunIds` içindedir. Henüz koşu yoksa `status: "no_run_yet"` döner.
-- Studio hataları (4xx/5xx, erişilemezlik, zaman aşımı) `isError: true` araç sonucu olarak, Studio'nun hata iletisiyle döner.
-- **HTML rapor her dönüşte.** `run_test`, `run_jira_test`, `get_run_status` ve `get_report` dönüşünde `reportUrl` (koşu raporu; koşu henüz yoksa konuşmanın birleşik raporu), `conversationReportUrl` ve koşu bir Jira işine bağlıysa `jiraReportUrl` (o işin bütün koşularının birleşik raporu) bulunur. Araç açıklamaları istemciye bağlantıyı kullanıcıya göstermesini söyler.
-- **Bulgular ve iş sonu soruları.** `get_run_status` ve `get_report` dönüşünde `findings` (önem etiketiyle) ve, koşu bittiyse ve bir Jira işine bağlıysa, `nextActions` bulunur: `jira_comment` (rapor yorumu taslağı), `jira_bugs` (hata kaydı taslakları; güvenlik bulguları, test hataları ve doğrulanamayanlar girmez), `security_handoff` (güvenlik bulgusu varsa: hata kaydı yerine güvenlik ekibine iletme önerisi). Her soruda `requiresExplicitApproval: true` ve `writer: "client"` vardır: **bu sunucu Jira'ya yazmaz**; istemci taslağı kullanıcıya gösterir, kullanıcı açıkça onaylarsa kendi Jira bağlantısıyla gönderir.
-- **Önem etiketi kuralla türetilir**; Studio kaydında önem alanı yoktur. Kural `src/findings.ts` içinde ve her raporun "Sınırlamalar" bölümünde yazılıdır. Etiket etkiyi ölçmez.
+<p align="center">
+  <img src="docs/screenshots/connect-account.png" alt="The Connect your Claude account page: a single masked token field and a save button" width="560">
+</p>
 
-## İstemcideki model taşıyıcı değildir
+**Self-registration.** With an invite code, a teammate gets a personal key and a ready-to-paste Claude Desktop configuration.
 
-Kurallar (hangi adres, hangi işlem, gizli girdiler) Studio'da tanımlıdır ve orada uygulanır. Bu sunucu, istemcideki modelin (ör. Claude Desktop) test metnini yeniden yazmasına ya da gizli bir değeri taşımasına gerek bırakmayacak biçimde kuruludur:
+<p align="center">
+  <img src="docs/screenshots/register.png" alt="The registration page: e-mail and invite code fields" width="420">
+  <img src="docs/screenshots/register-done.png" alt="The page after registration: a ready Claude Desktop configuration with a copy button and the setup steps (example key, not a real one)" width="420">
+</p>
 
-| Araç / uç                                                                       | Ne yapar                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_test_templates`                                                           | `STUDIO_MCP_TEMPLATES_DIR` içindeki şablonları listeler (`name`, `title`, `params`). Metni döndürmez.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `run_test_template` (`template`, `environment`, `params?`, `agentId?`, `role?`) | Metni dosyadan okur, yalnız `{{ad}}` boşluklarını doldurur ve `POST /api/conversations` ile olduğu gibi gönderir. Eksik ya da fazladan değer hatadır. `{{secret:AD}}` boşluk sayılmaz, Studio'ya aynen gider. Dönüşte metin yer almaz.                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `send_message` (`conversationId`, `text`, `questionId?`)                        | Kullanıcının sözünü süren konuşmaya olduğu gibi iletir (`POST /api/conversations/:id/messages`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `get_run_status` → `openQuestions`                                              | Koşu kullanıcıdan yanıt beklerken açık soruları döndürür (`GET /api/conversations/:id/workspace`). Gizli girdi isteyen soruda `codeEntryUrl` vardır.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `answer_question` (`questionId`, `answer`, `itemId?`)                           | Soruyu yanıtlar (`POST /api/questions/:id/answer`). Değer dönüşte yer almaz.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `stop_run` (`conversationId?`, `runId?`)                                        | Süren koşuyu / konuşmanın süren yanıtını durdurur (`POST /api/conversations/:id/cancel`). `send_message` süren yanıt varken reddedildiği için durdurmanın yolu budur.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `ask_user` (`questionId`, `itemId?`) + `ui://jarqa-studio/soru-karti.html`      | Soru kartı (MCP Apps, `io.modelcontextprotocol/ui`): soruyu sohbetin içinde gösterir; kullanıcı yanıtı karta yazar, kart yanıtı yalnız görünümlere açık `submit_answer` aracıyla (`_meta.ui.visibility: ["app"]`) Studio'ya iletir. Yanıt, modelin yazdığı bir araç çağrısından geçmez. Kart açılınca `card_opened` (yalnız görünümlere açık) ile bunu bildirir; `get_run_status` her açık soruda `card` alanını döner (`not_asked` / `pending` / `shown` / `not_shown`). Kart göstermeyen istemcide (terminal / CLI) `not_shown` görülür ve model soruyu sohbette sorup `answer_question` ile iletir. Üç yol da açıktır: kart, canlı izleme sayfası, sohbet; `/kod` bağlantısı da durur. |
-| `GET` / `POST /kod/:jeton`                                                      | "Kod gir" sayfası: kullanıcı değeri buraya yazar, değer doğrudan Studio'ya gider; sohbete, araç çağrısına ve bu sunucunun günlüğüne girmez.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `GET /w/:runId`, `GET /f/:runId`                                                | Canlı izleme: `watchUrl` (koşu başlatan araçların ve `get_run_status`'un dönüşünde) koşu sürerken Studio'nun son karesini (`GET /api/test-runs/:id/frame`; JPEG ya da PNG) saniyede bir yenileyen sayfayı açar. Sayfada ajanın o an ne yaptığı (adım, sabit eşlemeyle okunur cümleye çevrilir: `src/step-text.ts`), son adımlar ve senaryo sayıları görünür. Koşu kullanıcıdan yanıt beklerken soru sayfada çıkar ve `POST /w/:runId/answer` ile oradan yanıtlanır (aynı imza; yalnız o koşunun açık sorusu; değer yanıta ve günlüğe yazılmaz). İkisi de imzalı ve sürelidir; kare adresi ana belirteçle açılmaz. Kare olduğu gibi gösterilir (gizleme uygulanmaz).                       |
+## Environment variables
 
-"Kod gir" bağlantısı yetkinin kendisidir (ana belirteç istenmez): 192 bit rastgele, tek soruya bağlı, süreli (`STUDIO_MCP_CODE_LINK_TTL_SEC`), tek kullanımlık, en çok 5 başarısız gönderim. Biletler yalnız bellektedir; sunucu yeniden başlarsa bağlantılar geçersiz olur. Soran artık beklemiyorsa (`waiting` yok) değer **iletilmez**: yanıt koşuyu yeniden başlatırdı ve tek kullanımlık kodun formu çoktan kapanmıştır.
+| Variable                       | Default                 | Description                                                                                                                                                                                                                                              |
+| ------------------------------ | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `STUDIO_MCP_TOKEN`             | (required)              | The shared Bearer token. The server does not start without it. It is never written to a file or logged.                                                                                                                                                  |
+| `STUDIO_BASE`                  | `http://127.0.0.1:8901` | Base address of Studio's REST API.                                                                                                                                                                                                                       |
+| `STUDIO_MCP_PORT`              | `8925`                  | Listening port (the address is always `127.0.0.1`).                                                                                                                                                                                                      |
+| `STUDIO_TIMEOUT_MS`            | `30000`                 | Timeout of each request to Studio.                                                                                                                                                                                                                       |
+| `PUBLIC_BASE`                  | `http://127.0.0.1:8925` | Base of the report addresses in tool results (`reportUrl` …) and of the registration page's configuration; behind a tunnel, the outside address.                                                                                                         |
+| `REPORT_LINK_TTL_DAYS`         | `30`                    | How long a report link stays valid (days). Image / video addresses on the page are valid for 24 hours and renew when the page reloads.                                                                                                                   |
+| `STUDIO_MCP_TEMPLATES_DIR`     | (none)                  | Directory of saved test templates (`<name>.md`). Without it the template tools return an empty list.                                                                                                                                                     |
+| `STUDIO_MCP_INSTRUCTIONS_FILE` | (none)                  | A context note for this installation (which environment, on whose authority). Appended to the server's `instructions`.                                                                                                                                   |
+| `STUDIO_MCP_CODE_LINK_TTL_SEC` | `900`                   | How long an "enter code" link stays valid (seconds).                                                                                                                                                                                                     |
+| `STUDIO_MCP_WATCH_ANSWERS`     | `all`                   | Answering from the live watch page: `all` every open question; `no-environment` all but environment approvals; `off` none (the question is shown, the answer is given in chat). Whoever holds the watch link can answer; narrow this if you share links. |
+| `STUDIO_MCP_KEYS_FILE`         | (none)                  | File of personal keys: `[{ "user": "…", "sha256": "…", "role": "admin" \| "user" }]`. Only SHA-256 digests are stored. Re-read when it changes. Needs `STUDIO_MCP_IDENTITY_SECRET`.                                                                      |
+| `STUDIO_MCP_IDENTITY_SECRET`   | (none)                  | Secret shared with Studio (at least 16 characters; start Studio with the same value). Lets this server name the person a request is for.                                                                                                                 |
+| `STUDIO_MCP_INVITE_FILE`       | (none)                  | File holding the **SHA-256 digest** of the invite code. When set, `/kayit` (registration) is open. Created and renewed by `scripts/davet-kodu.mjs`. Ignored unless personal keys are on.                                                                 |
+| `STUDIO_MCP_TRUST_PROXY`       | (off)                   | `1`: behind a reverse proxy / tunnel, read the client address from `X-Forwarded-For` (so the registration rate limit works per client).                                                                                                                  |
 
-Sınır: sunucu açıklaması ve araç tanımları istemcideki modele bağlam verir, onu bağlamaz. Model bir aracı çağırmayı yine de reddedebilir; o durumda aynı iş Studio arayüzünden başlatılır.
+## Tools
 
-## HTTP uçları
+| Tool                     | Input                                           | Studio call                                                                                                                                                                                       |
+| ------------------------ | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_environments`      | —                                               | `GET /api/environments`                                                                                                                                                                           |
+| `list_agents`            | —                                               | `GET /api/agents`                                                                                                                                                                                 |
+| `run_test`               | `criterion`, `environment`, `agentId?`, `role?` | `POST /api/conversations`; a new `clientRequestId` on every call. Returns `conversationId` and, if it exists by then (waits up to about 3 s), `runId`.                                            |
+| `run_jira_test`          | `jira_key`, `environment`, …                    | Starts the run for a Jira issue (Studio reads the issue through its own Jira connection).                                                                                                         |
+| `get_run_status`         | `conversationId?` or `runId?`                   | Finds the newest run with `GET /api/test-runs?conversationId=`; merges detail + summary + assertions → `{status, verdict, verdictSource, criteria[{…, source}], steps, durationMs, knowledge, …}` |
+| `get_report`             | `runId`                                         | detail + summary + assertions + evidence summary                                                                                                                                                  |
+| `connect_claude_account` | —                                               | The "Connect your Claude account" card and the account's state (personal keys only).                                                                                                              |
+| `studio_health`          | —                                               | `GET /api/health`                                                                                                                                                                                 |
 
-- `POST /mcp` — MCP (JSON-RPC). `Accept: application/json, text/event-stream` gerekir.
-- `GET /r/:runId` — koşu raporu (HTML): özet ve hüküm, öne çıkan bulgular (beklenen ↔ ölçülen), kabul kriterleri kapsam tablosu, koşulamayan senaryolar, adımlar (küçük görselle), **bütün** ekran görüntüleri, video ve adım zaman damgalarından bölüm listesi, doğrulamalar, künye, sınırlamalar. Açık / koyu tema, telefonda tek sütun, saatler TSİ.
-- `GET /c/:conversationId` ve `GET /j/:JIRA-ANAHTARI` — birleşik rapor: bir konuşmanın ya da bir Jira işinin bütün koşuları tek sayfada (en yeni 20 koşu).
-- `GET /m/:evidenceId` — rapor sayfasının görsel ve video kaynağı. Yalnız görsel (png, jpeg, webp, gif) ve video (mp4, webm, quicktime, ogg) verir; bayt aralığı (`Range`) destekler (Studio desteklemediği için video burada bellekte tutulur). Hassas işaretli ve kayıp kanıt için sayfada adres üretilmez.
-- **Bağlantı güvenliği.** Rapor ve medya adresleri `?e=<bitiş>&k=<imza>` taşır: imza tek bir hedefe (o koşu, o konuşma, o iş ya da o kanıt dosyası) bağlıdır ve sürelidir; **ana belirteç adrese girmez**, bu yüzden bağlantıyı paylaşmak MCP'yi paylaşmak değildir. Kapsamlı bağlantıyla açılan sayfa daha geniş rapora bağlantı göstermez. `/m` yalnız imzalı adresle açılır (ana belirteç yetmez). Eski `?token=<STUDIO_MCP_TOKEN>` ve `?by=conversation` bağlantıları ile `Authorization: Bearer` başlığı rapor sayfalarında çalışmaya devam eder; yeni bağlantı üretirken kullanılmaz. Belirteç değişirse bütün eski bağlantılar geçersiz olur.
-- `GET /health` — bu sunucunun sağlığı + Studio `/api/health` yanıtı (Studio'ya ulaşılamazsa 502).
-- `GET|DELETE /mcp` — 405 (oturum yok).
-- Belirteçsiz/yanlış belirteçli her istek — 401.
+Notes:
 
-## Elle deneme
+- `run_test` **starts a new conversation / run on every call** (it is not idempotent). The environment is resolved by its name in the text, not by id; pass the `name` from `list_environments`.
+- In `get_run_status`, `status` is the run's `state` and `verdict` its `result` (`null` until the run ends). `verdictSource` is derived from the criteria's `verdictSource` values (that value if there is one, `"mixed"` if several; details in `verdictSources`).
+- If a conversation has several runs the newest is returned and the others are in `otherRunIds`. With no run yet, `status: "no_run_yet"`.
+- Studio errors (4xx / 5xx, unreachable, timeout) come back as an `isError: true` tool result with Studio's own message.
+- **An HTML report with every result.** `run_test`, `run_jira_test`, `get_run_status` and `get_report` return `reportUrl` (the run's report; the conversation's combined report while there is no run yet), `conversationReportUrl` and, when the run belongs to a Jira issue, `jiraReportUrl` (the combined report of all runs of that issue). The tool descriptions tell the client to show the link to the user.
+- **Findings and end-of-work questions.** `get_run_status` and `get_report` return `findings` (with a severity label) and, when the run has ended and belongs to a Jira issue, `nextActions`: `jira_comment`, `jira_bugs`, `security_handoff`. Each carries `requiresExplicitApproval: true` and `writer: "client"`: **this server does not write to Jira**; the client shows the draft and sends it with its own Jira connection only if the user explicitly approves.
+- **The severity label is derived by rule**; Studio's record has no severity field. The rule is in `src/findings.ts` and in each report's "Limitations" section. The label does not measure impact.
+- **Knowledge settings of the run.** `knowledge` in `get_run_status` / `get_report`, and the "Bilgi:" line of the HTML report, say which knowledge banks and privacy mode the run started with, and whether they were the conversation's own or the global default.
+
+## Personal keys and Claude accounts
+
+By default there is one shared token: everybody who has it works as the machine (Studio uses the machine's own Claude sign-in). Personal keys give each person their own key **and their own Claude account**:
+
+```sh
+# 1) A secret shared by Studio and this server (16+ characters); start BOTH with it:
+#    STUDIO_MCP_IDENTITY_SECRET=<secret>
+# 2) A key for a person; it is printed once, the file stores only its digest:
+node apps/mcp/scripts/anahtar-uret.mjs ~/.studio-mcp-keys.json ada@example.com
+# 3) Start this server with STUDIO_MCP_KEYS_FILE=~/.studio-mcp-keys.json
+```
+
+- A request with a personal key reaches Studio in that person's name. Their runs use **their** Claude account, never the machine's and never somebody else's.
+- Until the person has connected an account, `run_test`, `run_test_template`, `run_jira_test` and `send_message` do not start anything; they return `started: false, reason: "claude_account_required"` and point the model at `connect_claude_account`.
+- `connect_claude_account` opens a card (MCP Apps, `ui://jarqa-studio/claude-hesabi.html`) where the person pastes the token from `claude setup-token`. The token goes from the card to Studio through app-only tools (`save_claude_account`, `remove_claude_account`); it never passes through a tool call written by the model, the chat, or this server's log. Studio checks the token with a short real call before storing it; an API key is refused (subscription tokens only).
+- Clients that cannot show cards get a one-time link instead: `GET /hesap/<ticket>` (bound to the person, expiring, at most five failed attempts).
+- From 30 days before the token expires, results carry a `claudeAccountWarning`.
+- `anahtar-uret.mjs <file> <user> --yenile` replaces a person's key, `--kaldir` removes it. The file is re-read on change; no restart is needed.
+- The shared token keeps working as before and names nobody.
+
+### Invite-code registration and the user role
+
+People can get their own key without asking the owner for one each time:
+
+```sh
+# Create / renew the invite code. The code is written only to the second file (mode 0600), never printed.
+node apps/mcp/scripts/davet-kodu.mjs ~/.studio-mcp-invite.sha256 ~/studio-invite-code.txt
+# Start this server with STUDIO_MCP_INVITE_FILE=~/.studio-mcp-invite.sha256 (plus the settings above)
+```
+
+A person opens `<PUBLIC_BASE>/kayit`, enters their e-mail and the invite code, and gets a personal key **shown once**, with a ready `mcp-remote` configuration for Claude Desktop and the setup steps.
+
+- Running the script again invalidates the old code at once (no restart); keys already issued keep working. Deleting the digest file closes registration.
+- Limits: 5 wrong codes per client address in 15 minutes (50 in total), then 429. An e-mail that already has a key **does not get a second one** from the page (renew with `anahtar-uret.mjs … --yenile`; the role is kept). The e-mail's format is checked; there is no domain restriction. The code and the key never appear in a URL or in the log.
+- The e-mail is **not verified**: identity is knowing the invite code. Hand the code only to people you would hand a key to.
+- **Roles.** `role` in the keys file is `admin` (default; keys made by hand with `anahtar-uret.mjs`) or `user` (keys from registration; also `--rol user`). A `user` can run tests and sees only the runs, reports and questions of conversations they started. Studio opens only the endpoints this server needs for that (settings, knowledge settings, skills, providers and other people's work are refused: 403 / 404). A `user` key does not open report pages by itself (they use the signed links the tools return for their own runs) and is not given the Jira combined report link. The shared token and `admin` keys are unchanged.
+- **Order matters:** the role is enforced by Studio. Upgrade Studio first, then this server; an older Studio does not know the role header and would treat a registered user as an admin.
+
+## The model in the client is not a carrier
+
+The rules (which address, which operation, secret inputs) are defined and enforced in Studio. This server is built so that the model in the client does not need to rewrite a test text or carry a secret value:
+
+| Tool / endpoint                                                                 | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_test_templates`                                                           | Lists the templates in `STUDIO_MCP_TEMPLATES_DIR` (`name`, `title`, `params`). Does not return the text.                                                                                                                                                                                                                                                                                                                                                                                        |
+| `run_test_template` (`template`, `environment`, `params?`, `agentId?`, `role?`) | Reads the text from the file, fills only the `{{name}}` blanks and sends it as it is. A missing or extra value is an error. `{{secret:NAME}}` is not a blank; it goes to Studio unchanged. The result does not contain the text.                                                                                                                                                                                                                                                                |
+| `send_message` (`conversationId`, `text`, `questionId?`)                        | Passes the user's words to the running conversation as they are.                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `get_run_status` → `openQuestions`                                              | While the run waits for the user, returns the open questions. A question asking for a secret input has a `codeEntryUrl`.                                                                                                                                                                                                                                                                                                                                                                        |
+| `answer_question` (`questionId`, `answer`, `itemId?`)                           | Answers the question. The value is not in the result.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `stop_run` (`conversationId?`, `runId?`)                                        | Stops the running run / the conversation's running reply.                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `ask_user` (`questionId`, `itemId?`) + `ui://jarqa-studio/soru-karti.html`      | Question card (MCP Apps, `io.modelcontextprotocol/ui`): shows the question inside the chat; the user types the answer into the card and the card sends it to Studio with the app-only `submit_answer` tool. The answer does not pass through a tool call written by the model. In a client that shows no cards (terminal / CLI) the model asks in chat and uses `answer_question`.                                                                                                              |
+| `GET` / `POST /kod/:ticket`                                                     | "Enter code" page: the user types the value here and it goes straight to Studio; it does not enter the chat, a tool call, or this server's log.                                                                                                                                                                                                                                                                                                                                                 |
+| `GET /w/:runId`, `GET /f/:runId`                                                | Live watch: `watchUrl` opens a page that refreshes Studio's latest frame once a second, with what the agent is doing (steps are turned into readable sentences by a fixed mapping: `src/step-text.ts`), the latest steps and the scenario counts, laid out to fill the window. An open question appears on the page and can be answered there (`POST /w/:runId/answer`; same signature, only that run's open question). Both are signed and expiring. The frame is shown as it is (no masking). |
+
+The "enter code" link is the authority itself (no token is asked): 192 random bits, bound to one question, expiring, single-use, at most 5 failed submissions. Tickets live in memory only; they are void after a restart.
+
+Limit: the server's description and tool definitions give the client's model context; they do not bind it. The model may still decline to call a tool; the same work can then be started from Studio's own UI.
+
+## HTTP endpoints
+
+- `POST /mcp`: MCP (JSON-RPC). Needs `Accept: application/json, text/event-stream`.
+- `GET /r/:runId`: the run's report (HTML): summary and verdict, highlighted findings (expected ↔ measured), acceptance-criteria coverage, scenarios that could not run, steps (with thumbnails), **all** screenshots, video with chapters from step timestamps, assertions, run details, limitations. Light / dark theme, single column on a phone.
+- `GET /c/:conversationId` and `GET /j/:JIRA-KEY`: combined report of all runs of a conversation or a Jira issue (newest 20).
+- `GET /m/:evidenceId`: image and video source of the report page (png, jpeg, webp, gif; mp4, webm, quicktime, ogg), with byte ranges. No address is produced for evidence marked sensitive or lost.
+- `GET` / `POST /hesap/:ticket`: fallback page for connecting a Claude account. The ticket is the authority.
+- `GET` / `POST /kayit`: invite-code registration. No Bearer; the invite code is the authority. 404 without `STUDIO_MCP_INVITE_FILE`.
+- **Link safety.** Report and media addresses carry `?e=<expiry>&k=<signature>`: the signature is bound to one target (that run, conversation, issue or evidence file) and expires; **the token is never in an address**, so sharing a link is not sharing the MCP server. A page opened with a scoped link shows no link to a wider report. `/m` opens only with a signed address. If the token changes, all old links become invalid.
+- `GET /health`: this server's health plus Studio's `/api/health` (502 if Studio is unreachable).
+- `GET|DELETE /mcp`: 405 (no sessions).
+- Any request without a valid token or key: 401.
+
+## Trying it by hand
 
 ```sh
 curl -s http://127.0.0.1:8925/health -H "Authorization: Bearer $STUDIO_MCP_TOKEN"
@@ -93,23 +166,23 @@ curl -s -X POST http://127.0.0.1:8925/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_environments","arguments":{}}}'
 ```
 
-## ngrok ile yayımlama
+## Publishing through a tunnel
 
 ```sh
 ngrok http 8925
 ```
 
-MCP adresi: `https://<ngrok-alanı>/mcp`, başlık: `Authorization: Bearer <STUDIO_MCP_TOKEN>`.
+MCP address: `https://<tunnel-domain>/mcp`, header: `Authorization: Bearer <STUDIO_MCP_TOKEN or a personal key>`. Set `PUBLIC_BASE` to the outside address and, for registration, `STUDIO_MCP_TRUST_PROXY=1`.
 
-- Tünel açıldığında sunucu internetten erişilebilir olur ve `run_test` gerçek koşu başlatır; tek koruma Bearer belirtecidir. Uzun, rastgele bir belirteç kullanın (ör. `openssl rand -hex 32`) ve `test-token` gibi bir değerle tünel açmayın.
-- Sunucu `Host` başlığını denetlemez (ngrok alan adıyla gelen istekler bu yüzden çalışır).
-- İstemci yalnız OAuth destekliyor ve özel başlık gönderemiyorsa bu sunucuya bağlanamaz; OAuth desteği yoktur.
+- Once the tunnel is open the server is reachable from the internet and `run_test` starts real runs; the token (or key) is the only protection. Use a long random token (for example `openssl rand -hex 32`).
+- The server does not check the `Host` header (which is why requests arriving with the tunnel's domain work).
+- A client that supports only OAuth and cannot send a custom header cannot connect; there is no OAuth support.
 
-## Bir MCP istemcisine bağlama (ör. Claude Desktop)
+## Connecting an MCP client (for example Claude Desktop)
 
-Özel başlık gönderebilen her MCP istemcisi doğrudan bağlanır: adres `https://<dış-adres>/mcp`, başlık `Authorization: Bearer <STUDIO_MCP_TOKEN>`.
+Any MCP client that can send a custom header connects directly: address `https://<outside-address>/mcp`, header `Authorization: Bearer <token or personal key>`.
 
-Yalnız yerel (stdio) sunucu tanımlayabilen istemcilerde `mcp-remote` köprüsü kullanılabilir. Claude Desktop için `claude_desktop_config.json` örneği:
+Clients that can only define local (stdio) servers can use the `mcp-remote` bridge (needs Node.js 18 or newer). For Claude Desktop, `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`):
 
 ```json
 {
@@ -119,16 +192,16 @@ Yalnız yerel (stdio) sunucu tanımlayabilen istemcilerde `mcp-remote` köprüs�
       "args": [
         "-y",
         "mcp-remote",
-        "https://<dış-adres>/mcp",
+        "https://<outside-address>/mcp",
         "--header",
-        "Authorization:${STUDIO_MCP_AUTH}"
+        "Authorization:${JARQA_AUTH}"
       ],
-      "env": { "STUDIO_MCP_AUTH": "Bearer <STUDIO_MCP_TOKEN>" }
+      "env": { "JARQA_AUTH": "Bearer <token or personal key>" }
     }
   }
 }
 ```
 
-Belirteç bu dosyada düz metin durur; dosyayı paylaşmayın ve belirteci yalnız bu iş için üretin. Yapılandırmayı değiştirdikten sonra istemciyi yeniden başlatın.
+The registration page produces exactly this, filled in. The key sits in this file in plain text; do not share the file. Restart the client completely after changing the configuration.
 
-Soru kartı (`ask_user`) yalnız MCP Apps arayüz uzantısını (`io.modelcontextprotocol/ui`) destekleyen istemcilerde kart olarak görünür; diğerlerinde araç metin döner ve `answer_question` ile "kod gir" bağlantısı kullanılır.
+The cards (`ask_user`, `connect_claude_account`) appear as cards only in clients that support the MCP Apps UI extension (`io.modelcontextprotocol/ui`); elsewhere the tools return text, and the "enter code" and `/hesap` links are used.

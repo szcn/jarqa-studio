@@ -1,7 +1,7 @@
 import { readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import type BetterSqlite3 from 'better-sqlite3';
-import type { Evidence, RunLimits } from '@studio/contracts';
+import type { Evidence, RunKnowledge, RunLimits } from '@studio/contracts';
 import { DEFAULT_EXECUTION_CONFIG, guardsOf } from '../config.ts';
 import type { Config } from '../config.ts';
 import { NotFoundError } from '../errors.ts';
@@ -63,6 +63,8 @@ export interface ExecutionOptions {
    * inject an in-memory store). Without it environments have no vault.
    */
   secretStore?: SecretStore;
+  /** K-359: the knowledge settings in force for a conversation; written on its runs' records. */
+  knowledgeOf?(conversationId: string): RunKnowledge | null;
 }
 
 /**
@@ -190,6 +192,7 @@ export function createExecution(options: ExecutionOptions): Execution {
     browser: options.browser,
     http: options.http,
     dataDir: options.dataDir,
+    ...(options.knowledgeOf ? { knowledgeOf: options.knowledgeOf } : {}),
     probe: options.probe ?? httpProbe,
     cancelAgentRun: options.cancelAgentRun,
     ...(options.onRunEnded ? { onRunEnded: options.onRunEnded } : {}),

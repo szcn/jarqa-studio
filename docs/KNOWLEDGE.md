@@ -270,18 +270,19 @@ Etkin kip: konuşmanın açık seçimi > skill'lerin kipi (katı olan kazanır: 
 
 **İzlenebilirlik:** "belge → etkilenen testler": son plan sürümlerindeki senaryolar, belgeyi kullanan ajan çalıştırmaları, onların zincirinde açılan test koşuları (`test_runs.agent_run_id`). "senaryo → belgeler": senaryonun dayanağı ve belgeleri.
 
-| Uç                                                                  | İş                                                                                                    |
-| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `GET/PUT /api/knowledge/settings`                                   | Genel varsayılan (açık/kapalı, kip, alan, alan adı, kaynak, banka)                                    |
-| `GET/PUT /api/knowledge/conversations/:id`                          | Konuşmanın ayarı (`{inherit:true}` varsayılana döner), kip, kullanılan kaynaklar, son akış            |
-| `GET /api/knowledge/skills`, `PUT /api/knowledge/skills/:name`      | Skill başına kip (`null` kaldırır); GET bütün etkin skill'leri verir (kipsiz: `null`)                 |
-| `GET /api/knowledge/gateway/status`                                 | Sağlık, profil, izinli bankalar, eşitleme sayıları, sınırlar                                          |
-| `GET /api/knowledge/gateway/banks[?conversationId=][&privacyMode=]` | İzinli bankalar ve ajanlara açıklıkları; `privacyMode` kaydedilmemiş kipi önizler                     |
-| `GET /api/knowledge/gateway/document?bank=&documentId=`             | Belge (yerel kullanıcıya, olduğu gibi)                                                                |
-| `POST /api/knowledge/recall` · `reflect` · `explore`                | Bilgi ekranı sorgusu, yetkili reflect, ikisi birden; isteğe bağlı `queryId`; istemci vazgeçerse durur |
-| `GET /api/knowledge/usage?conversationId=\|agentRunId=`             | Kullanılan kaynaklar (kimlik ve sayı)                                                                 |
-| `GET /api/knowledge/trace/document?documentId=&bank=`               | Belge → senaryolar, ajan çalıştırmaları, test koşuları                                                |
-| `GET /api/knowledge/trace/scenario?draftId=&scenarioId=`            | Senaryo → dayanak ve belgeler                                                                         |
+| Uç                                                                  | İş                                                                                                                                                                                                             |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET/PUT /api/knowledge/settings`                                   | Genel varsayılan (açık/kapalı, kip, alan, alan adı, kaynak, banka)                                                                                                                                             |
+| `GET/PUT /api/knowledge/conversations/:id`                          | Konuşmanın ayarı (`{inherit:true}` varsayılana döner), kip, kullanılan kaynaklar, son akış                                                                                                                     |
+| `POST /api/conversations` → `knowledge`                             | Konuşmayla birlikte verilen ayar (genel ayarla aynı şema, kısmi): konuşmayı açan işlemin içinde, ilk turdan önce yazılır; genel ayara dokunmaz. Koşu kaydı başladığı andaki ayarı taşır (`TestRun.knowledge`). |
+| `GET /api/knowledge/skills`, `PUT /api/knowledge/skills/:name`      | Skill başına kip (`null` kaldırır); GET bütün etkin skill'leri verir (kipsiz: `null`)                                                                                                                          |
+| `GET /api/knowledge/gateway/status`                                 | Sağlık, profil, izinli bankalar, eşitleme sayıları, sınırlar                                                                                                                                                   |
+| `GET /api/knowledge/gateway/banks[?conversationId=][&privacyMode=]` | İzinli bankalar ve ajanlara açıklıkları; `privacyMode` kaydedilmemiş kipi önizler                                                                                                                              |
+| `GET /api/knowledge/gateway/document?bank=&documentId=`             | Belge (yerel kullanıcıya, olduğu gibi)                                                                                                                                                                         |
+| `POST /api/knowledge/recall` · `reflect` · `explore`                | Bilgi ekranı sorgusu, yetkili reflect, ikisi birden; isteğe bağlı `queryId`; istemci vazgeçerse durur                                                                                                          |
+| `GET /api/knowledge/usage?conversationId=\|agentRunId=`             | Kullanılan kaynaklar (kimlik ve sayı)                                                                                                                                                                          |
+| `GET /api/knowledge/trace/document?documentId=&bank=`               | Belge → senaryolar, ajan çalıştırmaları, test koşuları                                                                                                                                                         |
+| `GET /api/knowledge/trace/scenario?draftId=&scenarioId=`            | Senaryo → dayanak ve belgeler                                                                                                                                                                                  |
 
 Olaylar: `knowledge.activity`, `knowledge.usage.changed`, `knowledge.settings.changed`.
 

@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { GraphTaskId, Id, Json, Timestamp } from './common.ts';
 import { DefinitionName } from './definition.ts';
 import { Verdict } from './status.ts';
+import { RunKnowledge } from './knowledge-settings.ts';
 
 /** Koşunun yaşam döngüsü. Sonuçtan ayrıdır: `completed` "geçti" demek değildir. */
 export const RunState = z.enum([
@@ -691,6 +692,11 @@ export const TestRun = z.object({
   graphId: Id.nullable().optional(),
   graphTaskId: GraphTaskId.nullable().optional(),
   dataScope: RunDataScope.nullable().optional(),
+  /**
+   * K-359 (eklemeli): koşu başlarken geçerli bilgi ayarı (bankalar, gizlilik kipi …). Şirket
+   * bilgisi kapalıysa, konuşmasız koşuda ve eski kayıtlarda yok.
+   */
+  knowledge: RunKnowledge.nullable().optional(),
   createdAt: Timestamp,
   startedAt: Timestamp.nullable(),
   finishedAt: Timestamp.nullable(),

@@ -240,41 +240,54 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const credentials = options.credentials ?? secretBackend.entry('anthropic-api-key');
     // K-342 (pod): people behind the company sign-in and each one's own Claude account.
     const identity = new IdentityStore(database.sqlite);
+    // K-358: personal accounts exist in a pod and, locally, when Studio's MCP server may name
+    // the person (`STUDIO_MCP_IDENTITY_SECRET`).
+    const personalAccounts = config.deployment === 'pod' || config.delegateSecret !== undefined;
+    let claudeCode: ClaudeCodeProvider | null = null;
     const claudeAccounts = new ClaudeAccounts({
       store: identity,
       secrets: options.environmentSecrets ?? keyedSecrets,
+      // A token Claude refuses is not stored. Only with the real provider (tests inject theirs).
+      verify: async (token) => (claudeCode === null ? 'unknown' : claudeCode.probeToken(token)),
     });
+    if (!options.providers)
+      claudeCode = new ClaudeCodeProvider({
+        workDir: path.join(config.dataDir, 'workspaces', 'chat'),
+        appVersion: SERVER_VERSION,
+        ...(process.env.STUDIO_CLAUDE_PATH
+          ? { executablePath: process.env.STUDIO_CLAUDE_PATH }
+          : {}),
+        onDiagnostic: (message) => logger.debug({ provider: 'claude-local' }, message),
+        ...(config.defaultModel !== undefined ? { defaultModel: config.defaultModel } : {}),
+        ...(personalAccounts
+          ? {
+              accounts: {
+                ...(config.deployment === 'pod' ? {} : { machineDiscovery: true }),
+                forTurn: async (conversationId) => {
+                  // The conversation's acting person; work outside a conversation (a
+                  // connection test) belongs to whoever is asking now.
+                  const userId = identity.actorOfTurn(conversationId) ?? currentActor()?.id;
+                  if (userId === undefined) {
+                    // K-358 (local): nobody in particular: the machine's own sign-in.
+                    if (config.deployment !== 'pod') return { machine: true as const };
+                    return {
+                      missing:
+                        'Bu işi kimin başlattığı belirlenemedi; Claude hesabı seçilemiyor. İşi arayüzden yeniden başlatın.',
+                    };
+                  }
+                  const found = await claudeAccounts.tokenOf(userId);
+                  return 'token' in found ? { token: found.token, userId } : found;
+                },
+                forDiscovery: () => claudeAccounts.anyToken(),
+                used: (userId) => claudeAccounts.used(userId),
+                rejected: (userId) => claudeAccounts.rejected(userId),
+              },
+            }
+          : {}),
+      });
     const providers = new ProviderRegistry({
       providers: options.providers ?? [
-        new ClaudeCodeProvider({
-          workDir: path.join(config.dataDir, 'workspaces', 'chat'),
-          appVersion: SERVER_VERSION,
-          ...(process.env.STUDIO_CLAUDE_PATH
-            ? { executablePath: process.env.STUDIO_CLAUDE_PATH }
-            : {}),
-          onDiagnostic: (message) => logger.debug({ provider: 'claude-local' }, message),
-          ...(config.deployment === 'pod'
-            ? {
-                accounts: {
-                  forTurn: async (conversationId) => {
-                    // The conversation's acting person; work outside a conversation (a
-                    // connection test) belongs to whoever is asking now.
-                    const userId = identity.actorOfTurn(conversationId) ?? currentActor()?.id;
-                    if (userId === undefined)
-                      return {
-                        missing:
-                          'Bu işi kimin başlattığı belirlenemedi; Claude hesabı seçilemiyor. İşi arayüzden yeniden başlatın.',
-                      };
-                    const found = await claudeAccounts.tokenOf(userId);
-                    return 'token' in found ? { token: found.token, userId } : found;
-                  },
-                  forDiscovery: () => claudeAccounts.anyToken(),
-                  used: (userId) => claudeAccounts.used(userId),
-                  rejected: (userId) => claudeAccounts.rejected(userId),
-                },
-              }
-            : {}),
-        }),
+        claudeCode as ClaudeCodeProvider,
         new AnthropicApiProvider({ credentials }),
       ],
       defaultKind: 'claude-local',
@@ -389,6 +402,12 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
     const execution = createExecution({
       sqlite: database.sqlite,
+      // K-359: the run record says which knowledge settings the run started with.
+      knowledgeOf: (conversationId) => {
+        if (!knowledge) return null;
+        const effective = knowledge.gateway.effective(conversationId);
+        return { settings: effective.settings, inherited: effective.inherited };
+      },
       bus,
       logger,
       config,

@@ -18,6 +18,7 @@ import { Id, Json, Timestamp } from './common.ts';
 import { RerunMissingVersionMode, RerunPlan, ReportReasonCode, ReportVerdict } from './report.ts';
 import { Conversation, CONVERSATION_TITLE_MAX, Message, MESSAGE_TEXT_MAX } from './conversation.ts';
 import { ProviderKind, ProviderStatus } from './provider.ts';
+import { UpdateKnowledgeSettingsRequest } from './knowledge-gateway.ts';
 import { DefinitionIssue, DefinitionMarkdown, DefinitionName } from './definition.ts';
 import { SkillBundle, SkillDocument, SkillEditOp, SkillSummary } from './skill.ts';
 import {
@@ -392,6 +393,13 @@ export const CreateConversationRequest = z.object({
   model: z.string().max(200).optional(),
   /** Konuşmayı yürütecek ajan. Verilmezse varsayılan yönlendirici; null ise ajansız düz sohbet. */
   agentId: DefinitionName.nullable().optional(),
+  /**
+   * K-359: yalnız bu konuşmanın bilgi ayarı (genel ayarla aynı şema, kısmi; en az bir alan).
+   * Konuşmayla birlikte, ilk tur başlamadan yazılır; konuşmanın bütün koşuları ve alt ajanları
+   * bu ayarla çalışır, genel ayara dokunulmaz. Verilmezse genel ayar geçerlidir. Şirket bilgisi
+   * kapalıyken verilirse 409 `knowledge_disabled`.
+   */
+  knowledge: UpdateKnowledgeSettingsRequest.optional(),
 });
 export type CreateConversationRequest = z.infer<typeof CreateConversationRequest>;
 

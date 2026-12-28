@@ -46,12 +46,23 @@ export class ClaudeAccounts {
   readonly #store: IdentityStore;
   readonly #secrets: JiraSecretStore;
   readonly #now: () => Date;
+  readonly #verify: ((token: string) => Promise<'ok' | 'rejected' | 'unknown'>) | undefined;
   readonly #listeners = new Set<() => void>();
 
-  constructor(options: { store: IdentityStore; secrets: JiraSecretStore; now?: () => Date }) {
+  constructor(options: {
+    store: IdentityStore;
+    secrets: JiraSecretStore;
+    now?: () => Date;
+    /**
+     * K-358: a short trial call with the token before it is stored. `rejected` refuses the
+     * save; `unknown` (Claude could not be asked just now) stores it: the first run decides.
+     */
+    verify?: (token: string) => Promise<'ok' | 'rejected' | 'unknown'>;
+  }) {
     this.#store = options.store;
     this.#secrets = options.secrets;
     this.#now = options.now ?? (() => new Date());
+    this.#verify = options.verify;
   }
 
   /** Called after an account was saved or removed (no value is passed). */
@@ -102,6 +113,12 @@ export class ClaudeAccounts {
       throw new ValidationError(
         [{ path: 'body.token', message: 'Güvenli kasa yok' }],
         'Bu sunucuda güvenli kasa yok; jeton saklanamaz',
+      );
+    if (this.#verify !== undefined && (await this.#verify(token)) === 'rejected')
+      refuse(
+        'body.token',
+        'rejected',
+        'Claude bu jetonu kabul etmedi. `claude setup-token` ile yeni bir jeton alıp yeniden deneyin.',
       );
     await this.#secrets.set(account(userId), token);
     this.#store.saveAccount(userId, now.toISOString(), expiresAt);

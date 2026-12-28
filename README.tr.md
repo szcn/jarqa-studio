@@ -18,6 +18,30 @@ Depo hiçbir test verisi, hesap ya da bilgi deposu içeriğiyle gelmez; ortamlar
 
 <p align="center"><img src="docs/assets/features.svg" alt="Dokuz özellik. Çekirdek: Skill Mode, uzman ajanlar, kanıta dayalı sonuç, raporlar, test ortamları, MCP sunucusu. İsteğe bağlı: Jira, bilgi tabanı (Hindsight), mobil." width="900"></p>
 
+## Ekran görüntüleri
+
+Görüntülerin hepsi, bu depodaki örnek uygulama **Pazar** üzerinde yapılmış gerçek koşulardandır.
+
+<p align="center">
+  <img src="docs/screenshots/skill-mode.png" alt="Skill Mode: solda sohbet ve orkestratörün kararı, sağda UI Test Expert ajanının skill'lerini ve araç çağrılarını gösteren çalışma alanı" width="900">
+</p>
+
+**Skill Mode.** Solda sohbet, sağda ajanın gerçekten yaptıklarını izleyen çalışma alanı.
+
+<p align="center">
+  <img src="docs/screenshots/report.png" alt="Biten bir koşu: bir test geçti, biri engellendi; her doğrulamada beklenen ve gerçekleşen değer ile kanıt bağlantısı" width="900">
+</p>
+
+**Koşu sonucu.** Testler ve sonuçları (burada biri geçti, biri engellendi); her doğrulama beklenen ve gerçekleşen değeriyle, kanıtıyla.
+
+<p align="center">
+  <img src="docs/screenshots/environments.png" alt="Ortamlar: yalnız okumaya kilitli bir üretim ortamı ve yazmaya açık bir test ortamı" width="900">
+</p>
+
+**Ortamlar.** Her ortamın adresi ve yazma politikası; üretim her zaman yalnız okunur.
+
+MCP sunucusunun canlı izleme ve hesap sayfaları: [`apps/mcp/README.md`](apps/mcp/README.md#what-you-see) (İngilizce).
+
 ## Gereksinimler
 
 - Node.js 26 ya da üstü
@@ -54,16 +78,17 @@ JIRA_MOCK_PORT=8904 ./pnpm jira-mock # yalnız izinli portlarda (8902, 8903, 890
 
 Hepsi isteğe bağlıdır; `.env.example` dosyasını `.env` olarak kopyalayıp değiştirebilirsiniz. Tablo temel ayarları sayar; ötekiler ilgili belgede ve `apps/server/src/config.ts` içinde açıklanır.
 
-| Değişken                   | Varsayılan  | Açıklama                                                                                                                                                                                                                                    |
-| -------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `STUDIO_HOST`              | `127.0.0.1` | Sunucunun bağlandığı adres. Dış adres için `STUDIO_ALLOW_REMOTE=1` gerekir.                                                                                                                                                                 |
-| `STUDIO_ALLOWED_HOSTS`     | —           | Uzak kipte (`STUDIO_ALLOW_REMOTE=1`) tarayıcının kullanabileceği ad/adresler (virgülle). Geri döngü ve `STUDIO_HOST` (joker değilse) her zaman geçer; `0.0.0.0` / `::` ile zorunludur. Başka `Host` başlığı 403 alır (DNS yeniden bağlama). |
-| `STUDIO_ALLOWED_ORIGINS`   | —           | Ek tarayıcı kökenleri (virgülle, tam köken). Boşsa geliştirme arayüzünün kökeni kabul edilir.                                                                                                                                               |
-| `STUDIO_PORT`              | `8901`      | Sunucu portu                                                                                                                                                                                                                                |
-| `STUDIO_WEB_PORT`          | `8900`      | Geliştirme arayüzü portu                                                                                                                                                                                                                    |
-| `STUDIO_DATA_DIR`          | `./storage` | Veritabanı, tanımlar, kanıt ve loglar                                                                                                                                                                                                       |
-| `STUDIO_LOG_LEVEL`         | `info`      | Log düzeyi                                                                                                                                                                                                                                  |
-| `STUDIO_KNOWLEDGE_ENABLED` | kapalı      | Bilgi deposu modülü (Hindsight; ayrı kurulur). Adres `STUDIO_KNOWLEDGE_URL` (yalnız loopback, ör. `http://127.0.0.1:8928`). API anahtarı burada kabul edilmez, yalnız işletim sistemi anahtarlığında durur. Ayrıntı: `docs/KNOWLEDGE.md`.   |
+| Değişken                   | Varsayılan        | Açıklama                                                                                                                                                                                                                                    |
+| -------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `STUDIO_HOST`              | `127.0.0.1`       | Sunucunun bağlandığı adres. Dış adres için `STUDIO_ALLOW_REMOTE=1` gerekir.                                                                                                                                                                 |
+| `STUDIO_ALLOWED_HOSTS`     | —                 | Uzak kipte (`STUDIO_ALLOW_REMOTE=1`) tarayıcının kullanabileceği ad/adresler (virgülle). Geri döngü ve `STUDIO_HOST` (joker değilse) her zaman geçer; `0.0.0.0` / `::` ile zorunludur. Başka `Host` başlığı 403 alır (DNS yeniden bağlama). |
+| `STUDIO_ALLOWED_ORIGINS`   | —                 | Ek tarayıcı kökenleri (virgülle, tam köken). Boşsa geliştirme arayüzünün kökeni kabul edilir.                                                                                                                                               |
+| `STUDIO_PORT`              | `8901`            | Sunucu portu                                                                                                                                                                                                                                |
+| `STUDIO_WEB_PORT`          | `8900`            | Geliştirme arayüzü portu                                                                                                                                                                                                                    |
+| `STUDIO_DATA_DIR`          | `./storage`       | Veritabanı, tanımlar, kanıt ve loglar                                                                                                                                                                                                       |
+| `STUDIO_LOG_LEVEL`         | `info`            | Log düzeyi                                                                                                                                                                                                                                  |
+| `STUDIO_DEFAULT_MODEL`     | `claude-opus-5-6` | Koşu model belirtmediğinde kullanılan model (Claude Code'unuz listeliyorsa). `none`: seçimi Claude Code'a bırakır.                                                                                                                          |
+| `STUDIO_KNOWLEDGE_ENABLED` | kapalı            | Bilgi deposu modülü (Hindsight; ayrı kurulur). Adres `STUDIO_KNOWLEDGE_URL` (yalnız loopback, ör. `http://127.0.0.1:8928`). API anahtarı burada kabul edilmez, yalnız işletim sistemi anahtarlığında durur. Ayrıntı: `docs/KNOWLEDGE.md`.   |
 
 Veritabanı `storage/studio.db`, loglar `storage/logs/server.log` altındadır. Sıfırlamak için sunucuyu durdurup `storage/` içeriğini silin.
 
@@ -77,7 +102,7 @@ Hiçbiri temel kullanım için gerekmez.
 - **Jira.** Bağlantılar ekranından kendi Jira sitenizi ve API belirtecinizi tanımlarsınız; okuma, koşuyu işe bağlama ve onaya bağlı yazma. Ayrıntı: `docs/JIRA.md`.
 - **Dış MCP sunucuları.** Bağlantılar → "Dış MCP sunucuları" ile kendi MCP sunucularınızı (ör. bir veritabanı sorgu sunucusu) ajanlara verebilirsiniz. Ayrıntı: `docs/EXECUTION.md` → "Dış MCP bağlantıları".
 - **Mobil test.** `mobile-test-expert` ajanı iOS/Android uygulamasını bir mobil otomasyon MCP sunucusu üzerinden, bu makinede açık bir simülatör ya da emülatörde sürer. Mobil MCP sunucusunu ve test uygulamasını (simülatör derlemesi ya da APK) siz sağlarsınız; depo ikisini de içermez.
-- **Uzaktan kullanım (MCP sarmalayıcı).** `apps/mcp`, Studio'nun yerel API'sini bir MCP sunucusu olarak sunar; bir MCP istemcisinden koşu başlatıp raporu okuyabilirsiniz. Belirteç ve tünel kurulumu: `apps/mcp/README.md`.
+- **Uzaktan kullanım (MCP sarmalayıcı).** `apps/mcp`, Studio'nun yerel API'sini bir MCP sunucusu olarak sunar; bir MCP istemcisinden koşu başlatıp raporu okuyabilirsiniz. İsteğe bağlı kişisel anahtarlarla her ekip arkadaşı kendi anahtarını ve kendi Claude hesabını kullanır (hesap sohbetteki karttan bağlanır); davet kodlu kayıt sayfasıyla kişi anahtarını kendisi alır ve sınırlı kullanıcı rolüyle çalışır. Belirteç, anahtarlar ve tünel kurulumu: `apps/mcp/README.md` (İngilizce).
 
 ## Test
 

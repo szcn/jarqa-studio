@@ -6,6 +6,31 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Default model: `STUDIO_DEFAULT_MODEL` (default `claude-opus-5-6`), used when a run names no
+  model and only if the local Claude Code lists it; `none` leaves the choice to Claude Code.
+- MCP server: personal keys (`STUDIO_MCP_KEYS_FILE`, digests only; `scripts/anahtar-uret.mjs`).
+  A request with a personal key reaches Studio in that person's name and runs with that person's
+  own Claude account.
+- MCP server: "Connect your Claude account" card (MCP Apps) and the `/hesap/<ticket>` fallback
+  page. The token goes straight to Studio, is checked with a short real call, and never passes
+  through the chat or a model-written tool call.
+- MCP server: invite-code registration page (`/kayit`, `scripts/davet-kodu.mjs`) that issues a
+  personal key once, with a ready Claude Desktop configuration; rate-limited.
+- A `user` role for registered keys: runs tests and sees only their own conversations, runs and
+  reports. Enforced by Studio with an endpoint allow-list and ownership checks.
+- Knowledge settings per conversation at creation time (`POST /api/conversations` `knowledge`),
+  stored before the first turn; each run records the knowledge settings it started with
+  (`TestRun.knowledge`, shown in MCP results and in the HTML report).
+- MCP live watch page: full-window layout that follows the window size.
+
+### Changed
+
+- `apps/mcp/README.md` is now in English.
+- Knowledge settings schema moved to `packages/contracts/src/knowledge-settings.ts` (same names
+  re-exported from `knowledge-gateway.ts`).
+
 ## [0.1.0] - 2026-12-28
 
 ### Added

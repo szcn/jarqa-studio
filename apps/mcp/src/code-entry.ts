@@ -119,7 +119,7 @@ button{margin-top:16px;width:100%;font:inherit;font-weight:600;padding:12px;bord
 .err{color:var(--err)}.ok{color:var(--ok)}small{display:block;margin-top:16px;color:var(--mut)}
 `;
 
-function shell(title: string, body: string): string {
+export function shell(title: string, body: string): string {
   return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${STYLE}</style></head><body><main><div class="card">${body}</div></main></body></html>`;
 }
 

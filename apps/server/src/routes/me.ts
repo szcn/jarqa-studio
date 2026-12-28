@@ -21,19 +21,20 @@ export function registerMeRoutes(
 
   const actorOf = (request: FastifyRequest): Actor => {
     // Locally there is no person and no personal account: the machine's own sign-in is used.
-    if (!pod || request.actor === null)
+    // K-358: a request Studio's MCP server makes for a named person has one, locally too.
+    if (request.actor === null)
       throw new NotFoundError('Kişisel Claude hesabı yalnız ortak kurulumda (pod) kullanılır');
     return request.actor;
   };
 
   app.get(BASE, async (request): Promise<DeploymentFacts> => {
     const actor = request.actor;
-    const account = pod && actor !== null ? await accounts.status(actor.id) : null;
+    const account = actor !== null ? await accounts.status(actor.id) : null;
     return {
       mode: pod ? 'pod' : 'local',
       identity: { required: pod, present: actor !== null, user: actor },
       provider: {
-        tokenRequired: pod,
+        tokenRequired: pod || actor !== null,
         tokenPresent: account?.state === 'connected',
         account,
       },

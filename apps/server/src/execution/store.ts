@@ -9,6 +9,7 @@ import type {
   EvidenceType,
   RecordedAction,
   RunDataScope,
+  RunKnowledge,
   RunInstruction,
   RunStep,
   Target,
@@ -370,6 +371,9 @@ export class RunStore {
       ...(row.data_scope_json !== null && row.data_scope_json !== undefined
         ? { dataScope: json<RunDataScope>(row.data_scope_json) }
         : {}),
+      ...(row.knowledge_json !== null && row.knowledge_json !== undefined
+        ? { knowledge: json<RunKnowledge>(row.knowledge_json) }
+        : {}),
       createdAt: row.created_at as string,
       startedAt,
       finishedAt,
@@ -385,8 +389,8 @@ export class RunStore {
     this.#run(
       `INSERT INTO test_runs (id, conversation_id, agent_run_id, title, task, mode, rerun_of, state,
          agents_json, skills_json, environment_json, browser_json, limits_json, current_agent_id, created_at,
-         graph_id, graph_task_id, data_scope_json, reverify_round)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         graph_id, graph_task_id, data_scope_json, reverify_round, knowledge_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       run.id,
       run.conversationId,
       run.agentRunId,
@@ -406,6 +410,7 @@ export class RunStore {
       run.graphTaskId ?? null,
       run.dataScope ? JSON.stringify(run.dataScope) : null,
       extra.reverifyRound ?? null,
+      run.knowledge ? JSON.stringify(run.knowledge) : null,
     );
   }
 

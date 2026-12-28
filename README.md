@@ -36,19 +36,43 @@ A local, chat-driven QA workspace. Specialist agents plan the test, drive a real
 <details>
 <summary>Feature details</summary>
 
-|                               |                                                                                                                                                                                                                                                                          |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Skill Mode**                | One screen: the conversation on the left, a workspace on the right that follows the agents' real state.                                                                                                                                                                  |
-| **Specialist agents**         | Planner and executor agents with a fixed tool catalogue; built-in agents and skills live in `library/`.                                                                                                                                                                  |
-| **Evidence-based verdicts**   | Every check records its evidence; the server, not the model, decides the result.                                                                                                                                                                                         |
-| **Reports**                   | Step-by-step reports with screenshots and run history.                                                                                                                                                                                                                   |
-| **Test environments**         | You name each environment, its base URL, allowed origins and whether writes are allowed. Agents stay inside the allowed origins; `production` environments run read-only.                                                                                                |
-| **Jira (optional)**           | Read issues as test input; draft comments and defects. Writing to a real Jira site is off by default (`STUDIO_JIRA_WRITE=1` turns it on) and always needs your approval.                                                                                                 |
-| **Knowledge base (optional)** | Connect a [Hindsight](docs/KNOWLEDGE.md) service so agents can recall product rules, with per-source privacy policies.                                                                                                                                                   |
-| **Mobile (optional)**         | Plug in a mobile automation MCP server (for example `@mobilenext/mobile-mcp`) with Android SDK or Xcode.                                                                                                                                                                 |
-| **MCP server**                | Drive Studio from any MCP client (for example Claude Desktop or Claude Code): list environments, start a run, watch it live in the browser, read the report, and answer the agent's questions from the chat or from the live page. See [`apps/mcp`](apps/mcp/README.md). |
+|                               |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Skill Mode**                | One screen: the conversation on the left, a workspace on the right that follows the agents' real state.                                                                                                                                                                                                                                                                                                                                                                            |
+| **Specialist agents**         | Planner and executor agents with a fixed tool catalogue; built-in agents and skills live in `library/`.                                                                                                                                                                                                                                                                                                                                                                            |
+| **Evidence-based verdicts**   | Every check records its evidence; the server, not the model, decides the result.                                                                                                                                                                                                                                                                                                                                                                                                   |
+| **Reports**                   | Step-by-step reports with screenshots and run history.                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| **Test environments**         | You name each environment, its base URL, allowed origins and whether writes are allowed. Agents stay inside the allowed origins; `production` environments run read-only.                                                                                                                                                                                                                                                                                                          |
+| **Jira (optional)**           | Read issues as test input; draft comments and defects. Writing to a real Jira site is off by default (`STUDIO_JIRA_WRITE=1` turns it on) and always needs your approval.                                                                                                                                                                                                                                                                                                           |
+| **Knowledge base (optional)** | Connect a [Hindsight](docs/KNOWLEDGE.md) service so agents can recall product rules, with per-source privacy policies.                                                                                                                                                                                                                                                                                                                                                             |
+| **Mobile (optional)**         | Plug in a mobile automation MCP server (for example `@mobilenext/mobile-mcp`) with Android SDK or Xcode.                                                                                                                                                                                                                                                                                                                                                                           |
+| **MCP server**                | Drive Studio from any MCP client (for example Claude Desktop or Claude Code): list environments, start a run, watch it live in the browser, read the report, and answer the agent's questions from the chat or from the live page. Optional personal keys give each teammate their own key and their own Claude account (connected from a card in the chat), and an invite-code page lets them register themselves with a limited user role. See [`apps/mcp`](apps/mcp/README.md). |
 
 </details>
+
+## Screenshots
+
+The UI is currently in Turkish. Every screenshot is from a real run against **Pazar**, the fixture app in this repository.
+
+<p align="center">
+  <img src="docs/screenshots/skill-mode.png" alt="Skill Mode: the conversation on the left with the orchestrator's verdict, and on the right the workspace showing the UI Test Expert's skills and tool calls" width="900">
+</p>
+
+**Skill Mode.** The conversation on the left, the workspace on the right following what the agent actually did.
+
+<p align="center">
+  <img src="docs/screenshots/report.png" alt="A finished run: one test passed, one blocked; each assertion shows expected and actual values with a link to its evidence" width="900">
+</p>
+
+**Run result.** Tests with their outcome (here: one passed, one blocked), and every assertion with expected and actual values and its evidence.
+
+<p align="center">
+  <img src="docs/screenshots/environments.png" alt="Environments: a production environment locked to read-only and a test environment where writes are allowed" width="900">
+</p>
+
+**Environments.** Each environment has its address and write policy; production is always read-only.
+
+The MCP server's live watch page and account pages are shown in [`apps/mcp/README.md`](apps/mcp/README.md#what-you-see).
 
 ## Requirements
 
@@ -92,12 +116,13 @@ Then, in Skill Mode, try something like: _"Test Pazar at http://127.0.0.1:8890: 
 
 Everything is optional. Copy `.env.example` to `.env` and adjust. The main settings:
 
-| Variable                 | Default     | Description                                                                             |
-| ------------------------ | ----------- | --------------------------------------------------------------------------------------- |
-| `STUDIO_HOST`            | `127.0.0.1` | Address the server binds to. A non-loopback address also needs `STUDIO_ALLOW_REMOTE=1`. |
-| `STUDIO_PORT`            | `8901`      | Server port                                                                             |
-| `STUDIO_ALLOWED_HOSTS`   | —           | In remote mode, the host names the browser may use (comma-separated).                   |
-| `STUDIO_ALLOWED_ORIGINS` | —           | Extra browser origins (comma-separated, full origins).                                  |
+| Variable                 | Default           | Description                                                                                              |
+| ------------------------ | ----------------- | -------------------------------------------------------------------------------------------------------- |
+| `STUDIO_HOST`            | `127.0.0.1`       | Address the server binds to. A non-loopback address also needs `STUDIO_ALLOW_REMOTE=1`.                  |
+| `STUDIO_PORT`            | `8901`            | Server port                                                                                              |
+| `STUDIO_ALLOWED_HOSTS`   | —                 | In remote mode, the host names the browser may use (comma-separated).                                    |
+| `STUDIO_ALLOWED_ORIGINS` | —                 | Extra browser origins (comma-separated, full origins).                                                   |
+| `STUDIO_DEFAULT_MODEL`   | `claude-opus-5-6` | Model used when a run names none, if your Claude Code lists it. `none` leaves the choice to Claude Code. |
 
 All other settings are documented next to the feature they belong to and in `apps/server/src/config.ts`.
 

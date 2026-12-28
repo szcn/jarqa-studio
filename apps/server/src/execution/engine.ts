@@ -33,6 +33,7 @@ import type {
   RerunRequest,
   RunDataScope,
   RunInstruction,
+  RunKnowledge,
   RunLimits,
   RunState,
   RunStep,
@@ -185,6 +186,8 @@ export interface ExecutionEngineOptions {
    * agent's own verdict is the result (`verdictSource: 'agent'`).
    */
   guards?: (() => 'off' | 'on') | undefined;
+  /** K-359: the knowledge settings in force for a conversation; written on its runs' records. */
+  knowledgeOf?(conversationId: string): RunKnowledge | null;
 }
 
 export const DEFAULT_RUN_HOLD_LIMIT_MS = 120 * 60 * 1000;
@@ -1687,6 +1690,7 @@ export class ExecutionEngine implements RunTools {
         ? { graphId: input.graph.graphId, graphTaskId: input.graph.graphTaskId }
         : {}),
       ...(input.scope ? { dataScope: input.scope } : {}),
+      ...this.#knowledgeOf(input.conversationId),
       createdAt: new Date().toISOString(),
       startedAt: null,
       finishedAt: null,
@@ -1697,6 +1701,17 @@ export class ExecutionEngine implements RunTools {
       input.reverifyRound !== undefined ? { reverifyRound: input.reverifyRound } : {},
     );
     return run;
+  }
+
+  /** K-359: what the run record says about knowledge; nothing when it cannot be told. */
+  #knowledgeOf(conversationId: string | null): { knowledge?: RunKnowledge } {
+    if (conversationId === null || !this.#o.knowledgeOf) return {};
+    try {
+      const knowledge = this.#o.knowledgeOf(conversationId);
+      return knowledge ? { knowledge } : {};
+    } catch {
+      return {};
+    }
   }
 
   #dropParked(conversationId: string, entry: ParkedSecrets): void {

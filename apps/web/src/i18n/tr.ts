@@ -840,6 +840,7 @@ export const tr = {
         api_key: 'Bu bir API anahtarı. Burada yalnız `claude setup-token` jetonu kabul edilir.',
         malformed: 'Bu bir `claude setup-token` jetonu biçiminde değil.',
         expired: 'Verilen bitiş tarihi geçmişte.',
+        rejected: 'Claude bu jetonu kabul etmedi. `claude setup-token` ile yeni bir jeton al.',
         unreachable: 'Jeton şu an kaydedilemedi; birazdan tekrar dene.',
       },
     },

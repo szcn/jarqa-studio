@@ -9,6 +9,11 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 export interface Actor {
   id: string;
   name: string;
+  /**
+   * K-360 (local, personal MCP keys): an ordinary user, registered with an invite code. Reaches
+   * only what Studio's MCP server needs for running tests, and only their own conversations.
+   */
+  restricted?: boolean;
 }
 
 const storage = new AsyncLocalStorage<Actor>();

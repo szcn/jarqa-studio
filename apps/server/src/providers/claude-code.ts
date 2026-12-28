@@ -507,6 +507,11 @@ export interface ClaudeCodeProviderOptions {
   appVersion: string;
   onDiagnostic?: (message: string) => void;
   /**
+   * K-357 (`STUDIO_DEFAULT_MODEL`): the model of a turn that names none. Used only when Claude
+   * Code itself lists it (`resolveDefaultModel`); otherwise Claude Code's own default decides.
+   */
+  defaultModel?: string;
+  /**
    * K-342 (pod): whose Claude subscription a turn uses. Absent = the machine's own sign-in
    * (local). The token reaches only that turn's Claude Code process (`CLAUDE_CODE_OAUTH_TOKEN`)
    * and is masked out of everything the turn emits.
@@ -515,8 +520,16 @@ export interface ClaudeCodeProviderOptions {
 }
 
 export interface ClaudeAccountSource {
-  /** The token for a turn (`TurnInput.conversationId`), or why there is none (user-facing). */
-  forTurn(conversationId: string): Promise<{ token: string; userId: string } | { missing: string }>;
+  /**
+   * The token for a turn (`TurnInput.conversationId`), or why there is none (user-facing).
+   * `machine` (K-358, local with personal MCP keys): the turn is nobody's in particular and uses
+   * the machine's own sign-in, as a local turn always did.
+   */
+  forTurn(
+    conversationId: string,
+  ): Promise<{ token: string; userId: string } | { missing: string } | { machine: true }>;
+  /** K-358: discovery (version, models) asks with the machine's own sign-in, not a saved token. */
+  machineDiscovery?: boolean;
   /** Any usable token, to ask the CLI which models exist; null when nobody has saved one. */
   forDiscovery(): Promise<string | null>;
   /** A turn with this person's token ended normally / was refused by Claude. */
@@ -525,6 +538,23 @@ export interface ClaudeAccountSource {
 }
 
 export const ACCOUNT_TOKEN_MASK = '[claude-jetonu]';
+
+/**
+ * K-357: the configured default model as Claude Code knows it, or null when it does not (an
+ * unknown id is never sent: the installed Claude Code's own default decides then). A model is
+ * known by its own id (`opus`) or by what an id resolves to (`claude-opus-5-6`). Before the
+ * first discovery (`models` null) the configured id is trusted.
+ */
+export function resolveDefaultModel(
+  configured: string | undefined,
+  models: readonly ProviderModel[] | null,
+): string | null {
+  if (configured === undefined || configured === '') return null;
+  if (models === null) return configured;
+  return models.some((m) => m.id === configured || m.resolvedModel === configured)
+    ? configured
+    : null;
+}
 
 /** Replaces the token in every string of an event (tool output, text, error). */
 function withoutToken(event: RuntimeEvent, token: string): RuntimeEvent {
@@ -759,7 +789,7 @@ export class ClaudeCodeProvider implements AIProvider {
     // K-342 (pod): there is no machine sign-in; discovery borrows any saved personal token.
     const accounts = this.#options.accounts;
     let env = this.#env;
-    if (accounts) {
+    if (accounts && accounts.machineDiscovery !== true) {
       const token = await accounts.forDiscovery();
       if (token === null)
         return {
@@ -819,7 +849,8 @@ export class ClaudeCodeProvider implements AIProvider {
         authMethod,
         subscriptionType,
         models,
-        defaultModel: models[0]?.id ?? null,
+        defaultModel:
+          resolveDefaultModel(this.#options.defaultModel, models) ?? models[0]?.id ?? null,
         detail:
           authMethod === 'api_key'
             ? 'Claude Code bir API anahtarıyla giriş yapmış; kullanım API hesabına faturalanır.'
@@ -878,6 +909,54 @@ export class ClaudeCodeProvider implements AIProvider {
     }
   }
 
+  /**
+   * K-358: is this subscription token accepted? One short call with the smallest model, in a
+   * process that gets the token and nothing else of the turn machinery (no tools, no session).
+   * `rejected` only when Claude itself refuses the token; anything else that goes wrong (no
+   * network, a rate limit, a timeout) is `unknown`, and the caller decides.
+   */
+  async probeToken(token: string, timeoutMs = 45_000): Promise<'ok' | 'rejected' | 'unknown'> {
+    const exe = this.#executable ?? this.#locate();
+    if (exe === null) return 'unknown';
+    this.#executable = exe;
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), timeoutMs);
+    const q = query({
+      prompt: 'ok',
+      options: {
+        ...this.#baseOptions({ ...this.#env, CLAUDE_CODE_OAUTH_TOKEN: token }),
+        abortController: abort,
+        persistSession: false,
+        model: 'haiku',
+        maxTurns: 1,
+        allowedTools: [],
+        systemPrompt: 'Yalnız ok yaz.',
+      },
+    });
+    try {
+      for await (const message of q) {
+        if (message.type === 'assistant' && message.error !== undefined)
+          return ERROR_MAP[message.error]?.code === 'authentication_required'
+            ? 'rejected'
+            : 'unknown';
+        if (message.type === 'result') {
+          if (message.subtype === 'success' && !message.is_error) return 'ok';
+          const text =
+            'result' in message && typeof message.result === 'string' ? message.result : '';
+          return classifyFailure(text).code === 'authentication_required' ? 'rejected' : 'unknown';
+        }
+      }
+      return 'unknown';
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      return classifyFailure(text).code === 'authentication_required' ? 'rejected' : 'unknown';
+    } finally {
+      clearTimeout(timer);
+      abort.abort();
+      q.close();
+    }
+  }
+
   async *stream(input: TurnInput): AsyncGenerator<RuntimeEvent> {
     const accounts = this.#options.accounts;
     if (!accounts) {
@@ -886,6 +965,10 @@ export class ClaudeCodeProvider implements AIProvider {
     }
     // K-342 (pod): the turn runs with the acting person's own token, or not at all.
     const account = await accounts.forTurn(input.conversationId);
+    if ('machine' in account) {
+      yield* this.#turn(input);
+      return;
+    }
     if ('missing' in account) {
       yield {
         type: 'error',
@@ -982,6 +1065,9 @@ export class ClaudeCodeProvider implements AIProvider {
       return ext !== null && Object.hasOwn(launched, ext.server);
     };
     const env = this.#turnEnv.get(input) ?? this.#env;
+    // K-357: a turn that names no model gets Studio's default, when Claude Code knows it.
+    const model =
+      input.model ?? resolveDefaultModel(this.#options.defaultModel, this.#models?.items ?? null);
     const options: Options = {
       ...this.#baseOptions(env),
       ...profileSdkOptions,
@@ -996,7 +1082,7 @@ export class ClaudeCodeProvider implements AIProvider {
         : {}),
       abortController: abort,
       persistSession: !input.ephemeral,
-      ...(input.model !== null ? { model: input.model } : {}),
+      ...(model !== null ? { model } : {}),
       ...(attempt.resume !== null ? { resume: attempt.resume } : {}),
       ...(attempt.resume !== null && attempt.resumeAt !== null
         ? { resumeSessionAt: attempt.resumeAt }

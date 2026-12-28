@@ -22,7 +22,14 @@ import type {
   MessageListResponse,
 } from '@studio/contracts';
 import type { StudioContext } from '../context.ts';
-import { ConflictError, NotFoundError, parseOrThrow, ValidationError } from '../errors.ts';
+import {
+  AppError,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  parseOrThrow,
+  ValidationError,
+} from '../errors.ts';
 
 const ConversationParams = z.object({ id: Id });
 const MessageParams = z.object({ id: Id, messageId: Id });
@@ -54,6 +61,10 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: StudioCont
   /** K-342 (pod): the conversation's next model call runs with this person's Claude account. */
   const actsIn = (request: FastifyRequest, conversationId: string): void => {
     if (request.actor !== null) ctx.identity.setConversationActor(conversationId, request.actor.id);
+    // K-358 (local with personal MCP keys): a message nobody in particular sent (the web app,
+    // the shared MCP token) runs with the machine's own sign-in, not the last person's token.
+    else if (ctx.config.delegateSecret !== undefined)
+      ctx.identity.clearConversationActor(conversationId);
   };
 
   const requireConversation = (id: string): Conversation => {
@@ -75,8 +86,25 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: StudioCont
   });
 
   app.post(BASE, async (request, reply) => {
-    const body = parseOrThrow(CreateConversationRequest, request.body, 'body');
-    const created = await engine.create(body);
+    const { knowledge, ...body } = parseOrThrow(CreateConversationRequest, request.body, 'body');
+    // K-360: knowledge settings are a setting; an ordinary user does not choose them.
+    if (knowledge !== undefined && request.actor?.restricted === true)
+      throw new ForbiddenError('Bilgi ayarı kayıtlı kullanıcıya kapalı.');
+    // K-359: this conversation's own knowledge settings, stored with it before the first turn.
+    if (knowledge !== undefined && !ctx.knowledge)
+      throw new AppError(
+        'knowledge_disabled',
+        409,
+        'Şirket bilgisi kapalı (STUDIO_KNOWLEDGE_ENABLED).',
+      );
+    const gstore = ctx.knowledge?.gateway.store;
+    const created = await engine.create(
+      body,
+      knowledge !== undefined && gstore
+        ? (conversationId) =>
+            gstore.setConversationOverrides(conversationId, knowledge, new Date().toISOString())
+        : undefined,
+    );
     actsIn(request, created.conversation.id);
     return reply.code(202).send(created);
   });

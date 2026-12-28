@@ -880,6 +880,24 @@ async function guarded(id: string, fn: () => Promise<ReportResult>): Promise<Rep
  * Koşu raporunu üretir. `id` koşu kimliğidir; `byConversation` doğruysa konuşma kimliği
  * sayılır ve o konuşmanın en yeni koşusu raporlanır (eski bağlantılar için).
  */
+/**
+ * K-359: koşunun başladığı bilgi ayarı, tek satır: seçili bankalar (boş = izinli hepsi), kip ve
+ * ayarın konuşmaya mı özgü yoksa genel mi olduğu. Kayıtta yoksa boş.
+ */
+export function knowledgeLine(
+  knowledge: Json | null | undefined,
+  t: (v: unknown) => string = (v) => escapeHtml(String(v ?? '')),
+): string {
+  const s = knowledge?.settings as Json | undefined;
+  if (!s) return '';
+  const banks: unknown[] = Array.isArray(s.banks) ? s.banks : [];
+  const what =
+    s.enabled === false
+      ? 'kapalı'
+      : `${banks.length > 0 ? banks.map(String).join(', ') : 'izinli bütün bankalar'} · ${String(s.privacyMode ?? '')}`;
+  return `<span><b>Bilgi:</b> <span class="mono">${t(what)}</span> (${knowledge?.inherited === true ? 'genel ayar' : 'konuşmaya özel'})</span>`;
+}
+
 export async function buildReport(
   id: string,
   opts: ReportOptions,
@@ -1293,6 +1311,7 @@ ${ch.items
     device ? `<span><b>Cihaz:</b> ${t(device)}</span>` : '',
     run.jiraKey ? `<span><b>Jira:</b> <span class="mono">${t(run.jiraKey)}</span></span>` : '',
     run.mode ? `<span><b>Kip:</b> <span class="mono">${t(run.mode)}</span></span>` : '',
+    knowledgeLine(run.knowledge, t),
     run.startedAt || run.createdAt
       ? `<span><b>Tarih:</b> ${t(fmtDate(run.startedAt ?? run.createdAt))}</span>`
       : '',

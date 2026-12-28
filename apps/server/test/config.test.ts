@@ -31,6 +31,7 @@ describe('config', () => {
       // K-352: a skill-mode question waits ten minutes for its answer inside the call.
       askWaitMs: 600_000,
       externalToolMs: 300_000,
+      defaultModel: 'claude-opus-5-6',
       allowedOrigins: ['http://127.0.0.1:8900', 'http://localhost:8900'],
       jiraTestMode: false,
       jiraGatewayBase: 'https://api.atlassian.com',
