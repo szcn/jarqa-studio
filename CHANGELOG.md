@@ -24,6 +24,11 @@ All notable changes to this project are documented here. The format follows
   stored before the first turn; each run records the knowledge settings it started with
   (`TestRun.knowledge`, shown in MCP results and in the HTML report).
 - MCP live watch page: full-window layout that follows the window size.
+- Vault first: before `user.ask` or `task.needs_input` opens a secret question, the vault the run
+  can use is read again. An item whose name the vault holds (same name, any case) is not asked;
+  the tool returns the `{{secret:NAME}}` reference instead, and the run (in skill mode its
+  browsers too) gets the entry at that moment. Nothing changes when no vault or no such name is
+  known.
 
 ### Changed
 

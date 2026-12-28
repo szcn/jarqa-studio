@@ -431,6 +431,17 @@ export interface RunTools {
   } | null;
 
   /**
+   * K-361 (vault first): the vault the asking run can use RIGHT NOW, read again. A live run: its
+   * environment's vault is read and the entries the run does not hold yet join its in-memory
+   * vault (a name it holds stays: an answered secret wins, K-320). No live run: the vault of the
+   * environments `text` (the run's own request) targets, as the skill-mode fast path reads it
+   * (#514). Null when neither is known. Memory only; the caller hands out names, never a value.
+   */
+  vaultNow?(
+    lookup: RunLookup & { text?: string | undefined },
+  ): Promise<Array<[string, string]> | null>;
+
+  /**
    * K-330b: the skill's own result file (`out/**\/sonuc.json`), at the end of the skill-mode
    * agent run. Its verdict becomes the run's agent verdict (the original label stays in the
    * notes); its scenarios become the run's cases, as the agent's verdicts, when the run has no

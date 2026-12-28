@@ -82,10 +82,12 @@ import type { SkillSessionPlan } from './skill-session.ts';
 import { AskWaiters } from './ask-wait.ts';
 import {
   requestIssueText,
+  restartBrowsersWithVault,
   withVaultRestart,
   writeAccountsFile,
   type SkillVaultPlan,
 } from './skill-vault.ts';
+import { VAULT_FIRST_TOOLS, withVaultFirst, type VaultFirstPort } from './vault-first.ts';
 import { DEFAULT_SKILL_DENY_PATHS } from '../providers/credential-guard.ts';
 import type { SkillSessionControl } from '../providers/types.ts';
 import type { SecretsPipe, SkillModeSettings, SkillWorkspace } from './skill-workspace.ts';
@@ -1029,6 +1031,8 @@ export class AgentRuntime implements AgentTurns {
     // no vault, the prompt lists the environments. #509: every start of a server reads its pipe
     // (only that server may), so a restart keeps the vault.
     const execution = this.#execution;
+    // K-361: the text the target environment is read from (the request, then its Jira issue too).
+    let vaultText = input.input;
     const vaultPlan: Promise<SkillVaultPlan> | null =
       workspace !== null && skillSettings !== undefined && execution !== null
         ? (async (): Promise<SkillVaultPlan> => {
@@ -1046,10 +1050,8 @@ export class AgentRuntime implements AgentTurns {
               conversationId,
               input.signal,
             ).catch(() => '');
-            const found = execution.skillEnvironmentVault?.({
-              conversationId,
-              text: issue === '' ? input.input : `${input.input}\n${issue}`,
-            });
+            if (issue !== '') vaultText = `${input.input}\n${issue}`;
+            const found = execution.skillEnvironmentVault?.({ conversationId, text: vaultText });
             if (!found) return { source: 'none', environments: [], entries: [] };
             const entries = await found.values.catch(() => [] as Array<[string, string]>);
             return {
@@ -1149,7 +1151,7 @@ export class AgentRuntime implements AgentTurns {
     /** #509: the names the browsers hold; the session's control once it runs. */
     const served: { names: readonly string[] } = { names: [] };
     let sessionControl: SkillSessionControl | null = null;
-    const tools =
+    const restartable =
       workspace !== null && pipes.length > 0 && execution !== null
         ? builtAndBudgeted.map((spec) =>
             spec.id !== 'run.start'
@@ -1178,6 +1180,89 @@ export class AgentRuntime implements AgentTurns {
         return [];
       }
     })();
+    // K-361 (vault first): a secret question is asked only for what the vault does not hold. The
+    // vault is read again at that moment (a secret stored after this run started is in it); what
+    // it holds reaches the run before the tool says "use it": the live run's vault (engine), and
+    // in skill mode the reference table and, for a name the browsers do not have, their pipes
+    // (the browser servers restart, as after `run.start`, #509).
+    /** The vault as read by the last secret question (memory only; gone with the turn). */
+    let vaultNow: Array<[string, string]> = [];
+    /** Where the plan's vault came from (for `hesaplar.md`). */
+    let planned: Pick<SkillVaultPlan, 'source' | 'environments'> | null = null;
+    const skillDir = workspace?.dir ?? null;
+    const vaultFirst: VaultFirstPort | null =
+      execution !== null && execution.vaultNow !== undefined
+        ? {
+            names: async () => {
+              const entries = await execution.vaultNow!({
+                conversationId,
+                graph: graphTask,
+                text: vaultText,
+              });
+              vaultNow = entries ?? [];
+              return entries === null ? null : entries.map(([name]) => name);
+            },
+            onHeld: (info) =>
+              this.#logger.info(
+                { runId, agentId: definition.id, ...info },
+                'secret question answered from the vault',
+              ),
+            ...(skillDir !== null
+              ? {
+                  adopted: async (names: readonly string[]): Promise<string> => {
+                    const entries = vaultNow;
+                    for (const [name, value] of entries) planValues.set(name, value);
+                    const have = new Set(served.names);
+                    if (pipes.length === 0 || names.every((name) => have.has(name))) return '';
+                    const note = await restartBrowsersWithVault(
+                      {
+                        pipes,
+                        servers: browserServers,
+                        served,
+                        control: () => sessionControl,
+                        onRestart: (info) =>
+                          this.#logger.info(
+                            { runId, agentId: definition.id, ...info },
+                            'skill-mode browser servers restarted with the vault read again',
+                          ),
+                      },
+                      entries,
+                      'güncel kasayla',
+                    );
+                    try {
+                      const live = execution.activeFor({ conversationId, graph: graphTask });
+                      writeAccountsFile(
+                        skillDir,
+                        {
+                          source: live ? 'run' : (planned?.source ?? 'environment'),
+                          environments: live
+                            ? [{ name: live.environment.name, baseUrl: live.environment.baseUrl }]
+                            : (planned?.environments ?? []),
+                          entries,
+                        },
+                        environments,
+                      );
+                    } catch (err) {
+                      this.#logger.warn(
+                        { runId, errorName: err instanceof Error ? err.name : typeof err },
+                        'skill-mode accounts file could not be written',
+                      );
+                    }
+                    return (
+                      note ??
+                      'Tarayıcı sunucuları yeniden başlatılamadı (oturum henüz hazır değil); tarayıcıda bu adla giriş çalışmayabilir.'
+                    );
+                  },
+                }
+              : {}),
+          }
+        : null;
+    const tools =
+      vaultFirst === null
+        ? restartable
+        : restartable.map((spec) =>
+            VAULT_FIRST_TOOLS.includes(spec.id) ? withVaultFirst(spec, vaultFirst) : spec,
+          );
     const promptInput = (plan: SkillVaultPlan | null): Parameters<typeof buildSystemPrompt>[0] => ({
       definition,
       skills,
@@ -1588,6 +1673,7 @@ export class AgentRuntime implements AgentTurns {
       workspace !== null && vaultPlan !== null
         ? async (): Promise<TurnProfile> => {
             const plan = await vaultPlan;
+            planned = { source: plan.source, environments: plan.environments };
             served.names = plan.entries.map(([name]) => name);
             for (const [name, value] of plan.entries) planValues.set(name, value);
             try {

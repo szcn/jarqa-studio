@@ -876,6 +876,104 @@ describe('#508: the K-330b fast path starts Playwright MCP with the environment 
     }
   });
 
+  it('K-361: a secret stored in the vault after the run started is not asked; the run and its browsers get it', async () => {
+    const LATE = 'Synth-Late-7781';
+    const { app, provider, launched } = await setup(
+      {},
+      {
+        'ui-test-expert': agentMd('ui-test-expert', {
+          title: 'UI Test Expert',
+          tools: ['run.start', 'run.case', 'run.finish', 'user.ask'],
+          skills: ['form-validation'],
+          capabilities: ['ui_testing'],
+          tasks: ['ui_test'],
+        }),
+      },
+    );
+    const restarts: string[] = [];
+    const seen: {
+      prompt?: string;
+      put?: number;
+      before?: unknown;
+      known?: { text: string; isError?: boolean } | null;
+      late?: { text: string; isError?: boolean } | null;
+      restartsAfterKnown?: number;
+      after?: unknown;
+      read?: string;
+      accounts?: string;
+    } = {};
+    provider.script = async function* (input): AsyncGenerator<RuntimeEvent> {
+      yield { type: 'session', sessionId: null, mode: 'new' };
+      const skill = input.profile!.skillMode!;
+      skill.onSession!({
+        restartMcpServer: async (name) => {
+          restarts.push(name);
+        },
+      });
+      seen.prompt = input.profile!.systemPrompt;
+      yield* callTool(input, 'run.start', { title: 'Giriş', baseUrl: BASE_URL });
+      // The run's copy of the vault is taken; the user stores an account now (the 28.12 case).
+      const environment = app.studio.execution.environments
+        .list()
+        .find((e) => e.baseUrl === BASE_URL)!;
+      const put = await app.inject({
+        method: 'PUT',
+        url: `/api/environments/${environment.id}/secrets/late_account`,
+        payload: { value: LATE },
+      });
+      seen.put = put.statusCode;
+      seen.before = skill.resolveSecrets!('{{secret:late_account}}');
+      // A name the run already has: no question, and nothing to restart.
+      seen.known = yield* callTool(input, 'user.ask', {
+        questions: [{ text: 'Belirteç', kind: 'secret', secretName: 'SYNTH_TOKEN' }],
+      });
+      seen.restartsAfterKnown = restarts.length;
+      seen.late = yield* callTool(input, 'user.ask', {
+        questions: [{ text: 'Hesabın parolası', kind: 'secret', secretName: 'LATE_ACCOUNT' }],
+      });
+      seen.after = skill.resolveSecrets!('{{secret:late_account}}');
+      seen.read = await readAsServer(launched[0]!.secretsFile!);
+      seen.accounts = readFileSync(path.join(skill.cwd, 'hesaplar.md'), 'utf8');
+      yield* callTool(input, 'run.finish', { summary: 'bitti', verdict: 'passed' });
+      yield { type: 'text', text: 'tamam' };
+      yield { type: 'done', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+    };
+    const sent = await createDone(app, 'http://shop.test formunu test et', {
+      agentId: 'ui-test-expert',
+    });
+
+    expect(seen.put).toBe(204);
+    expect(seen.prompt).not.toContain('late_account');
+    expect(seen.before).toEqual({ unknown: 'late_account' });
+    expect(seen.known!.isError).toBeFalsy();
+    expect(seen.known!.text).toContain('`{{secret:synth_token}}` (istediğin ad: SYNTH_TOKEN)');
+    expect(seen.restartsAfterKnown).toBe(0);
+    // The late one: not asked either; the run has it and the browsers were restarted with it.
+    expect(seen.late!.isError).toBeFalsy();
+    expect(seen.late!.text).toContain('Soru sorulmadı');
+    expect(seen.late!.text).toContain('`{{secret:late_account}}` (istediğin ad: LATE_ACCOUNT)');
+    expect(seen.late!.text).toContain('yeniden başlatıldı');
+    expect(app.studio.agents.questions.listByConversation(sent.conversation.id)).toEqual([]);
+    expect(restarts).toEqual(['playwright', 'playwright-mobil']);
+    expect(seen.after).toEqual({ text: LATE });
+    expect(seen.read).toContain(`late_account='${LATE}'`);
+    expect(seen.accounts).toContain('late_account');
+    // No value in what the model, the file or a stored record gets.
+    for (const text of [seen.known!.text, seen.late!.text, seen.accounts!]) {
+      expect(text).not.toContain(LATE);
+      expect(text).not.toContain(SECRET);
+    }
+    expect(JSON.stringify(provider.calls)).not.toContain(LATE);
+    expect(
+      (
+        await app.inject({
+          method: 'GET',
+          url: `/api/agent-runs?conversationId=${sent.conversation.id}`,
+        })
+      ).body,
+    ).not.toContain(LATE);
+  });
+
   it('#514: no target named: no vault, the prompt lists the environments to ask about', async () => {
     const { app, provider, launched } = await setup();
     const seen: { prompt?: string; read?: string; accounts?: string } = {};

@@ -3512,6 +3512,25 @@ export class ExecutionEngine implements RunTools {
     };
   }
 
+  async vaultNow(
+    lookup: RunLookup & { text?: string | undefined },
+  ): Promise<Array<[string, string]> | null> {
+    const run = this.activeFor(lookup);
+    const live = run ? this.#live.get(run.id) : undefined;
+    if (live && !live.ended) {
+      for (const [name, value] of await this.#environmentSecrets(live.environment.id))
+        if (value !== '' && !live.ended && !live.vault.has(name)) live.vault.set(name, value);
+      return this.skillSecrets(live.id);
+    }
+    if (lookup.text === undefined) return null;
+    const found = this.skillEnvironmentVault({
+      conversationId: lookup.conversationId,
+      text: lookup.text,
+    });
+    if (!found) return null;
+    return found.values.catch(() => null);
+  }
+
   importSkillResult(
     runId: string,
     result: Parameters<NonNullable<RunTools['importSkillResult']>>[1],

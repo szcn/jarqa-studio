@@ -1118,6 +1118,80 @@ describe('task.needs_input (K-246)', () => {
       { kind: 'secret', secretName: 'PAROLA', options: [] },
     ]);
   });
+
+  it("K-361: a secret the named environment's vault holds is not asked; the rest is", async () => {
+    const VALUE = 'Synth-Vault-5530';
+    const sink: Array<{ text: string; isError?: boolean } | null> = [];
+    const r = await rig(
+      {
+        s: (input) =>
+          (async function* () {
+            yield { type: 'session', sessionId: null, mode: 'new' } as RuntimeEvent;
+            sink.push(
+              yield* callTool(input, 'task.needs_input', {
+                reason: 'giriş',
+                questions: [
+                  { text: 'Hesabın kullanıcı adı', kind: 'secret', secretName: 'HESAP_A_USER' },
+                  { text: 'Hesabın parolası', kind: 'secret', secretName: 'HESAP_A' },
+                ],
+              }),
+            );
+            sink.push(
+              yield* callTool(input, 'task.needs_input', {
+                reason: 'giriş',
+                questions: [
+                  { text: 'Hesabın parolası', kind: 'secret', secretName: 'HESAP_A' },
+                  { text: 'Tek kullanımlık kod', kind: 'secret', secretName: 'OTP_KODU' },
+                ],
+              }),
+            );
+            yield { type: 'text', text: 'kod istendi' } as RuntimeEvent;
+            yield { type: 'done', stopReason: 'end_turn', usage: null } as RuntimeEvent;
+          })(),
+      },
+      [
+        submit(spec([task('s', 'req-analyst', { title: 'http://shop.test girişini incele' })])),
+        { text: 'bitti' },
+      ],
+    );
+    const environment = await r.app.studio.execution.environments.create({
+      name: 'Mağaza',
+      baseUrl: 'http://shop.test',
+      extraOrigins: [],
+      kind: 'test',
+      allowWrites: false,
+    });
+    for (const [name, value] of [
+      ['hesap_a', VALUE],
+      ['hesap_a_user', 'alici.synth'],
+    ] as const) {
+      const put = await r.app.inject({
+        method: 'PUT',
+        url: `/api/environments/${environment.id}/secrets/${name}`,
+        payload: { value },
+      });
+      expect(put.statusCode, put.body).toBe(204);
+    }
+    const sent = await create(r.app, 'çalıştır');
+    const graph = await settled(
+      r.app,
+      (await onlyGraph(r.app, sent.conversation.id)).id,
+      'waiting_for_input',
+    );
+    // Both in the vault: nothing was asked, the call did not use the task's one request.
+    expect(sink[0]!.isError).toBeFalsy();
+    expect(sink[0]!.text).toContain('Soru sorulmadı');
+    expect(sink[0]!.text).toContain('`{{secret:hesap_a_user}}` (istediğin ad: HESAP_A_USER)');
+    expect(sink[0]!.text).toContain('`{{secret:hesap_a}}` (istediğin ad: HESAP_A)');
+    // One of two in the vault: the question has the other item only.
+    expect(sink[1]!.isError).toBeFalsy();
+    expect(sink[1]!.text).toContain('sorulmadı, kasada var: `{{secret:hesap_a}}`');
+    const questions = r.app.studio.agents.questions.listByConversation(sent.conversation.id);
+    expect(questions).toHaveLength(1);
+    expect(questions[0]!.id).toBe(taskIn(graph, 's').questionId);
+    expect(questions[0]!.questions).toMatchObject([{ kind: 'secret', secretName: 'OTP_KODU' }]);
+    expect(JSON.stringify([sink, r.provider.calls])).not.toContain(VALUE);
+  });
 });
 
 /* ------------------------------------------------------------- routes */
