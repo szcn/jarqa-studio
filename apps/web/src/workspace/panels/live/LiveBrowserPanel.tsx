@@ -57,6 +57,11 @@ function useNow(active: boolean): number {
  * (the server sends a frame only when the picture changes). A sensitive frame is not drawn
  * until the user asks. Nothing here is animated or invented.
  */
+/** How often a working skill-mode run is asked for its frame (the rate its browser writes one). */
+const SKILL_FRAME_POLL_MS = 1000;
+/** …and every this many turns while it has no frame yet (each such read answers 404). */
+const SKILL_FRAME_EMPTY_EVERY = 3;
+
 export default function LiveBrowserPanel({ panel }: WorkspacePanelProps) {
   const { runId, stepId } = panel.target;
   if (runId === undefined) {
@@ -70,6 +75,8 @@ function LiveBrowser({ runId, stepId }: { runId: string; stepId?: string }) {
   const loopRef = useRef<FrameLoop | null>(null);
   const online = useConnection(isOnline);
   const connected = useConnection((connection) => deriveStatus(connection) === 'connected');
+  // Guards off = executors work in skill mode (K-330); null while the server has not said.
+  const skillMode = useConnection((connection) => connection.serverGuards === 'off');
   const detail = useTestRun(runId);
   const runState = detail.data?.run.state;
   const meta = detail.data?.frame ?? null;
@@ -109,6 +116,26 @@ function LiveBrowser({ runId, stepId }: { runId: string; stepId?: string }) {
   useEffect(() => {
     if (online && frameExpected) loopRef.current?.refresh();
   }, [runId, online, connected, runState, frameExpected, metaSequence]);
+
+  // K-355: in skill mode the browser is the agent's own (Playwright MCP) or a device, not the
+  // engine's. The run detail then names no frame and no `run.frame` notice is ever sent: the
+  // picture exists only behind `GET …/frame` (captured when asked). So the panel asks, about
+  // once a second while the run works, and once more for the frame an ended run left behind.
+  const skillFrames = skillMode && detailKnown && meta === null;
+  const working = runState !== undefined && !isRunTerminal(runState);
+  useEffect(() => {
+    if (!online || !skillFrames) return undefined;
+    loopRef.current?.refresh();
+    if (!working) return undefined;
+    let tick = 0;
+    const timer = setInterval(() => {
+      tick += 1;
+      // Until the run has a picture (no browser yet, or an API-only run) it is asked less often.
+      const empty = loopRef.current?.getState().frame === null;
+      if (!empty || tick % SKILL_FRAME_EMPTY_EVERY === 0) loopRef.current?.refresh();
+    }, SKILL_FRAME_POLL_MS);
+    return () => clearInterval(timer);
+  }, [runId, online, skillFrames, working]);
 
   const { frame } = state;
   const now = useNow(frame !== null);

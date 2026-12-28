@@ -31,6 +31,12 @@ All notable changes to this project are documented here. The format follows
 - Knowledge settings schema moved to `packages/contracts/src/knowledge-settings.ts` (same names
   re-exported from `knowledge-gateway.ts`).
 
+### Fixed
+
+- Web: the live browser panel now shows the browser of a skill-mode run (guards off). The frame
+  was served by `GET /api/test-runs/:id/frame` but the panel only followed the run detail and
+  `run.frame` notices, which a skill-mode run has neither of.
+
 ## [0.1.0] - 2026-12-28
 
 ### Added

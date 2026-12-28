@@ -263,6 +263,52 @@ describe('live browser panel', () => {
     expect(frameReads).toBe(1);
   });
 
+  // K-355: a skill-mode run's browser is Playwright MCP's, so the engine has no frame for it
+  // (`frame: null`) and announces none; the picture exists only behind `GET …/frame`.
+  it('reads the frame of a skill-mode run without a notice, and follows it while the run works', async () => {
+    useConnection.setState({ serverGuards: 'off' });
+    hasFrame = false;
+    mount();
+
+    await waitFor(() => expect(image()?.getAttribute('src')).toBe('blob:kare-1'));
+    expect(root().dataset.live).toBe('true');
+
+    frame = () => frameResponse(2);
+    await waitFor(() => expect(root().dataset.sequence).toBe('2'), { timeout: 4000 });
+  });
+
+  it('reads the last frame of a skill-mode run that ended, once', async () => {
+    useConnection.setState({ serverGuards: 'off' });
+    hasFrame = false;
+    runState = 'completed';
+    mount();
+
+    await waitFor(() => expect(image()?.getAttribute('src')).toBe('blob:kare-1'));
+    expect(root().dataset.live).toBe('false');
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(frameReads).toBe(1);
+  });
+
+  it('keeps the empty state of a skill-mode run that has opened no browser', async () => {
+    useConnection.setState({ serverGuards: 'off' });
+    hasFrame = false;
+    frame = () => apiError(404, 'not_found');
+    mount();
+
+    expect(await screen.findByTestId('live-empty')).toBeTruthy();
+    await waitFor(() => expect(frameReads).toBeGreaterThan(0));
+    expect(screen.getByTestId('live-empty')).toBeTruthy();
+    expect(image()).toBeNull();
+
+    // Asked again, less often than a run with a picture; the browser's first frame is then drawn.
+    await new Promise((resolve) => setTimeout(resolve, 2200));
+    expect(frameReads).toBe(1);
+    frame = () => frameResponse(1);
+    await waitFor(() => expect(image()?.getAttribute('src')).toBe('blob:kare-1'), {
+      timeout: 4000,
+    });
+  });
+
   it('does not draw a sensitive frame until the user asks', async () => {
     frame = () => frameResponse(1, { sensitive: true });
     const { user } = mount();
