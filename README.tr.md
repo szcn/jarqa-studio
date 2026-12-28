@@ -23,7 +23,7 @@ Depo hiçbir test verisi, hesap ya da bilgi deposu içeriğiyle gelmez; ortamlar
 - Node.js 26 ya da üstü
 - macOS. Başka işletim sisteminde denenmedi.
 - Gerçek model için kurulu ve giriş yapılmış Claude Code (≥ 2.1.248). Yoksa uygulama yine açılır, Bağlantılar ekranı durumu gösterir; ileti gönderilemez.
-- Uçtan uca testler için Chromium: `./pnpm exec playwright install chromium`
+- Test takımı (tarayıcı motoru ve uçtan uca testler) için Chromium: `./pnpm exec playwright install chromium`
 
 pnpm'i ayrıca kurmanız gerekmez: depodaki `./pnpm` betiği sabit sürümü (12.30.1) `.tools/` altına kendisi kurar.
 

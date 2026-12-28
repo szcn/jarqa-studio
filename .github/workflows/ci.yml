@@ -29,8 +29,8 @@ jobs:
           - os: ubuntu-latest
             experimental: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 26
       - name: Install
@@ -39,5 +39,8 @@ jobs:
         run: ./pnpm typecheck
       - name: Lint
         run: ./pnpm lint
+      - name: Install Chromium for Playwright
+        # Browser-engine unit and integration tests launch a real headless Chromium.
+        run: ./pnpm exec playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
       - name: Unit and integration tests
         run: ./pnpm test

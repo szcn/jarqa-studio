@@ -55,7 +55,7 @@ A local, chat-driven QA workspace. Specialist agents plan the test, drive a real
 - Node.js 26 or newer
 - macOS (other systems have not been tested yet)
 - For real model calls: Claude Code (≥ 2.1.248) installed and signed in. Without it the app still opens and the Connections screen shows the state, but messages cannot be sent.
-- For end-to-end tests: Chromium — `./pnpm exec playwright install chromium`
+- For the test suite (browser-engine and end-to-end tests): Chromium — `./pnpm exec playwright install chromium`
 
 You do not need to install pnpm: the bundled `./pnpm` script installs the pinned version into `.tools/`.
 

@@ -22,7 +22,7 @@
 
 `./pnpm test` dört Vitest projesinin hepsini (`contracts`, `web`, `server`, `mcp`), `./pnpm test:unit` yalnız `contracts` ve `web` projelerini koşar. Tek dosya: `./pnpm exec vitest run <yol>`; tek E2E dosyası ya da testi: `./pnpm test:e2e tests/e2e/<dosya>` ve `-g "<ad>"`.
 
-Uçtan uca testler için Chromium bir kez kurulur: `./pnpm exec playwright install chromium`.
+Tarayıcı motoru testleri ve uçtan uca testler için Chromium bir kez kurulur: `./pnpm exec playwright install chromium`.
 
 ## Kurallar
 
