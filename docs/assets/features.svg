@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 450" width="960" height="450" role="img" aria-labelledby="t d">
+<title id="t">JARQA Studio features</title>
+<desc id="d">Nine features: Skill Mode: Chat on the left, a live workspace on the right that follows the agents' real state.; Specialist agents: Planner and executor agents with a fixed tool catalogue; built-ins live in library/.; Evidence-based verdicts: Every check records its evidence; the server, not the model, decides the result.; Reports: Step-by-step reports with screenshots, video and run history.; Test environments: Named environments, allowed origins and a write policy; production runs read-only.; MCP server: Start runs, watch them live and answer the agent's questions from any MCP client.; Jira (optional): Issues as test input; comments and defects are drafted and written only with your approval.; Knowledge base (optional): Connect Hindsight so agents recall product rules, with per-source privacy.; Mobile (optional): Plug in a mobile automation MCP server with the Android SDK or Xcode.</desc>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#15171c"/><stop offset="1" stop-color="#0c0e12"/></linearGradient>
+<radialGradient id="halo" cx=".5" cy="0" r=".9"><stop offset="0" stop-color="#f2404f" stop-opacity=".10"/><stop offset="1" stop-color="#f2404f" stop-opacity="0"/></radialGradient>
+<pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="1" fill="#f2404f" opacity=".022"/></pattern>
+<filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="soft" x="-30%" y="-60%" width="160%" height="220%"><feGaussianBlur stdDeviation="8"/></filter>
+</defs>
+<rect width="960" height="450" rx="22" fill="url(#bg)"/>
+<rect width="960" height="450" rx="22" fill="url(#halo)"/>
+<rect width="960" height="450" rx="22" fill="url(#scan)"/>
+<rect x=".5" y=".5" width="959" height="449" rx="21.5" fill="none" stroke="#2a2d34"/>
+<text x="32" y="32" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="11" letter-spacing="2" fill="#f5606d" opacity=".8">FEATURES</text>
+<text x="928" y="32" text-anchor="end" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="11" letter-spacing="2" fill="#8b909a">CORE · OPTIONAL</text>
+<rect x="32" y="52" width="288" height="112" rx="14" fill="#1c1f25" stroke="#2a2d34" />
+<circle cx="54" cy="79" r="4" fill="#f2404f"><animate attributeName="opacity" dur="6s" begin="0.0s" repeatCount="indefinite" values="1;.25;1"/></circle>
+<text x="68" y="84" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="15" font-weight="650" fill="#eceef2">Skill Mode</text>
+<text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#c3c7cf"><tspan x="54" y="112.0">Chat on the left, a live workspace on</tspan><tspan x="54" y="129.0">the right that follows the agents'</tspan><tspan x="54" y="146.0">real state.</tspan></text>
+<rect x="336" y="52" width="288" height="112" rx="14" fill="#1c1f25" stroke="#2a2d34" />
+<circle cx="358" cy="79" r="4" fill="#6cb4ee"><animate attributeName="opacity" dur="6s" begin="2.0s" repeatCount="indefinite" values="1;.25;1"/></circle>
+<text x="372" y="84" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="15" font-weight="650" fill="#eceef2">Specialist agents</text>
+<text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#c3c7cf"><tspan x="358" y="112.0">Planner and executor agents with a</tspan><tspan x="358" y="129.0">fixed tool catalogue; built-ins live</tspan><tspan x="358" y="146.0">in library/.</tspan></text>
+<rect x="640" y="52" width="288" height="112" rx="14" fill="#1c1f25" stroke="#2a2d34" />
+<circle cx="662" cy="79" r="4" fill="#4cc38a"><animate attributeName="opacity" dur="6s" begin="4.0s" repeatCount="indefinite" values="1;.25;1"/></circle>
+<text x="676" y="84" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="15" font-weight="650" fill="#eceef2">Evidence-based verdicts</text>
+<text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#c3c7cf"><tspan x="662" y="112.0">Every check records its evidence; the</tspan><tspan x="662" y="129.0">server, not the model, decides the</tspan><tspan x="662" y="146.0">result.</tspan></text>
+<rect x="32" y="180" width="288" height="112" rx="14" fill="#1c1f25" stroke="#2a2d34" />
+<circle cx="54" cy="207" r="4" fill="#6cb4ee"><animate attributeName="opacity" dur="6s" begin="0.6s" repeatCount="indefinite" values="1;.25;1"/></circle>
+<text x="68" y="212" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="15" font-weight="650" fill="#eceef2">Reports</text>
+<text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#c3c7cf"><tspan x="54" y="240.0">Step-by-step reports with</tspan><tspan x="54" y="257.0">screenshots, video and run history.</tspan></text>
+<rect x="336" y="180" width="288" height="112" rx="14" fill="#1c1f25" stroke="#2a2d34" />
+<circle cx="358" cy="207" r="4" fill="#e8ad55"><animate attributeName="opacity" dur="6s" begin="2.6s" repeatCount="indefinite" values="1;.25;1"/></circle>
+<text x="372" y="212" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="15" font-weight="650" fill="#eceef2">Test environments</text>
+<text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#c3c7cf"><tspan x="358" y="240.0">Named environments, allowed origins</tspan><tspan x="358" y="257.0">and a write policy; production runs</tspan><tspan x="358" y="274.0">read-only.</tspan></text>
+<rect x="640" y="180" width="288" height="112" rx="14" fill="#1c1f25" stroke="#2a2d34" />
+<circle cx="662" cy="207" r="4" fill="#f2404f"><animate attributeName="opacity" dur="6s" begin="4.6s" repeatCount="indefinite" values="1;.25;1"/></circle>
+<text x="676" y="212" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="15" font-weight="650" fill="#eceef2">MCP server</text>
+<text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#c3c7cf"><tspan x="662" y="240.0">Start runs, watch them live and</tspan><tspan x="662" y="257.0">answer the agent's questions from any</tspan><tspan x="662" y="274.0">MCP client.</tspan></text>
+<rect x="32" y="308" width="288" height="112" rx="14" fill="#15171c" stroke="#2a2d34" stroke-dasharray="4 4"/>
+<circle cx="54" cy="335" r="4" fill="#a3a7b0"><animate attributeName="opacity" dur="6s" begin="1.2s" repeatCount="indefinite" values="1;.25;1"/></circle>
+<text x="68" y="340" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="15" font-weight="650" fill="#eceef2">Jira</text>
+<rect x="242" y="324" width="62" height="20" rx="10" fill="none" stroke="#3a3e46"/><text x="273" y="338" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10" fill="#a3a7b0">optional</text>
+<text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#c3c7cf"><tspan x="54" y="368.0">Issues as test input; comments and</tspan><tspan x="54" y="385.0">defects are drafted and written only</tspan><tspan x="54" y="402.0">with your approval.</tspan></text>
+<rect x="336" y="308" width="288" height="112" rx="14" fill="#15171c" stroke="#2a2d34" stroke-dasharray="4 4"/>
+<circle cx="358" cy="335" r="4" fill="#a3a7b0"><animate attributeName="opacity" dur="6s" begin="3.2s" repeatCount="indefinite" values="1;.25;1"/></circle>
+<text x="372" y="340" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="15" font-weight="650" fill="#eceef2">Knowledge base</text>
+<rect x="546" y="324" width="62" height="20" rx="10" fill="none" stroke="#3a3e46"/><text x="577" y="338" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10" fill="#a3a7b0">optional</text>
+<text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#c3c7cf"><tspan x="358" y="368.0">Connect Hindsight so agents recall</tspan><tspan x="358" y="385.0">product rules, with per-source</tspan><tspan x="358" y="402.0">privacy.</tspan></text>
+<rect x="640" y="308" width="288" height="112" rx="14" fill="#15171c" stroke="#2a2d34" stroke-dasharray="4 4"/>
+<circle cx="662" cy="335" r="4" fill="#a3a7b0"><animate attributeName="opacity" dur="6s" begin="5.2s" repeatCount="indefinite" values="1;.25;1"/></circle>
+<text x="676" y="340" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="15" font-weight="650" fill="#eceef2">Mobile</text>
+<rect x="850" y="324" width="62" height="20" rx="10" fill="none" stroke="#3a3e46"/><text x="881" y="338" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10" fill="#a3a7b0">optional</text>
+<text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#c3c7cf"><tspan x="662" y="368.0">Plug in a mobile automation MCP</tspan><tspan x="662" y="385.0">server with the Android SDK or Xcode.</tspan></text>
+</svg>

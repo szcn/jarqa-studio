@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-labelledby="t d">
+<title id="t">How a JARQA Studio run works</title>
+<desc id="d">Animated run flow: you describe the test in chat; Studio understands and plans it, picks agents and composes skills, runs it in a real browser and over real HTTP, and collects evidence (screenshots, video, requests). A deterministic verifier on the server turns that evidence into pass, fail or inconclusive; the agent's own 'done' is not a verdict. Then the report is written and skill improvements are suggested for review.</desc>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#15171c"/><stop offset="1" stop-color="#0c0e12"/></linearGradient>
+<radialGradient id="halo" cx=".5" cy="0" r=".9"><stop offset="0" stop-color="#f2404f" stop-opacity=".10"/><stop offset="1" stop-color="#f2404f" stop-opacity="0"/></radialGradient>
+<pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="1" fill="#f2404f" opacity=".022"/></pattern>
+<filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="soft" x="-30%" y="-60%" width="160%" height="220%"><feGaussianBlur stdDeviation="8"/></filter>
+</defs>
+<rect width="960" height="400" rx="22" fill="url(#bg)"/>
+<rect width="960" height="400" rx="22" fill="url(#halo)"/>
+<rect width="960" height="400" rx="22" fill="url(#scan)"/>
+<rect x=".5" y=".5" width="959" height="399" rx="21.5" fill="none" stroke="#2a2d34"/>
+<text x="32" y="32" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="11" letter-spacing="2" fill="#f5606d" opacity=".8">CHAT → PLAN → RUN → EVIDENCE → VERDICT</text>
+<text x="928" y="32" text-anchor="end" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="11" letter-spacing="2" fill="#8b909a">THE SERVER DECIDES, NOT THE MODEL</text>
+<path id="route" d="M135,131.0 L825,131.0 L905,131.0 C946,131.0 946,210.0 905,210.0 L70,210.0 C18,210.0 18,289.0 70,289.0 L825,289.0" fill="none" stroke="#3a3e46" stroke-width="1.3" stroke-dasharray="3 5"/>
+<g opacity="0"><animate attributeName="opacity" dur="13.0s" repeatCount="indefinite" keyTimes="0;0.002;0.840;0.842;1" values="0;1;1;0;0"/><circle r="5" fill="#f2404f" filter="url(#glow)"/><circle r="11" fill="#f2404f" opacity=".18"/><animateMotion dur="13.0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.84;1"><mpath href="#route"/></animateMotion></g>
+<rect x="40" y="92" width="190" height="78" rx="14" fill="#6cb4ee" opacity="0" filter="url(#soft)"><animate attributeName="opacity" dur="13.0s" repeatCount="indefinite" keyTimes="0;0.0000;0.0000;0.0600;1" values="0;0;.5;0;0"/></rect>
+<rect x="40" y="92" width="190" height="78" rx="14" fill="#1c1f25" stroke="#2a2d34" stroke-width="1"/>
+<text x="56" y="114" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10" letter-spacing="1.5" fill="#8b909a">01</text>
+<text x="56" y="138" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="16" font-weight="650" fill="#eceef2">Chat</text>
+<text x="56" y="157" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#a3a7b0">describe the test</text>
+<rect x="270" y="92" width="190" height="78" rx="14" fill="#6cb4ee" opacity="0" filter="url(#soft)"><animate attributeName="opacity" dur="13.0s" repeatCount="indefinite" keyTimes="0;0.0644;0.0744;0.1344;1" values="0;0;.5;0;0"/></rect>
+<rect x="270" y="92" width="190" height="78" rx="14" fill="#1c1f25" stroke="#2a2d34" stroke-width="1"/>
+<text x="286" y="114" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10" letter-spacing="1.5" fill="#8b909a">02</text>
+<text x="286" y="138" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="16" font-weight="650" fill="#eceef2">Understand &amp; plan</text>
+<text x="286" y="157" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#a3a7b0">scope · risks · checks</text>
+<rect x="500" y="92" width="190" height="78" rx="14" fill="#6cb4ee" opacity="0" filter="url(#soft)"><animate attributeName="opacity" dur="13.0s" repeatCount="indefinite" keyTimes="0;0.1388;0.1488;0.2088;1" values="0;0;.5;0;0"/></rect>
+<rect x="500" y="92" width="190" height="78" rx="14" fill="#1c1f25" stroke="#2a2d34" stroke-width="1"/>
+<text x="516" y="114" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10" letter-spacing="1.5" fill="#8b909a">03</text>
+<text x="516" y="138" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="16" font-weight="650" fill="#eceef2">Agents + skills</text>
+<text x="516" y="157" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#a3a7b0">planner · executor · SKILL.md</text>
+<rect x="730" y="92" width="190" height="78" rx="14" fill="#6cb4ee" opacity="0" filter="url(#soft)"><animate attributeName="opacity" dur="13.0s" repeatCount="indefinite" keyTimes="0;0.2132;0.2232;0.2832;1" values="0;0;.5;0;0"/></rect>
+<rect x="730" y="92" width="190" height="78" rx="14" fill="#1c1f25" stroke="#2a2d34" stroke-width="1"/>
+<text x="746" y="114" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10" letter-spacing="1.5" fill="#8b909a">04</text>
+<text x="746" y="138" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="16" font-weight="650" fill="#eceef2">Run</text>
+<text x="746" y="157" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#a3a7b0">real browser + real HTTP</text>
+<rect x="40" y="250" width="190" height="78" rx="14" fill="#6cb4ee" opacity="0" filter="url(#soft)"><animate attributeName="opacity" dur="13.0s" repeatCount="indefinite" keyTimes="0;0.6068;0.6168;0.6768;1" values="0;0;.5;0;0"/></rect>
+<rect x="40" y="250" width="190" height="78" rx="14" fill="#1c1f25" stroke="#2a2d34" stroke-width="1"/>
+<text x="56" y="272" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10" letter-spacing="1.5" fill="#8b909a">05</text>
+<text x="56" y="296" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="16" font-weight="650" fill="#eceef2">Evidence</text>
+<text x="56" y="315" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#a3a7b0">screenshots · video · requests</text>
+<rect x="270" y="250" width="190" height="78" rx="14" fill="#f2404f" opacity="0" filter="url(#soft)"><animate attributeName="opacity" dur="13.0s" repeatCount="indefinite" keyTimes="0;0.6812;0.6912;0.7512;1" values="0;0;.5;0;0"/></rect>
+<rect x="270" y="250" width="190" height="78" rx="14" fill="#2a1519" stroke="#f2404f" stroke-width="1.4"/>
+<text x="286" y="272" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10" letter-spacing="1.5" fill="#f5606d">06</text>
+<text x="286" y="296" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="16" font-weight="650" fill="#eceef2">Verifier</text>
+<text x="286" y="315" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#a3a7b0">deterministic · on the server</text>
+<path d="M435,264 L444,268 V275 C444,281 440,285 435,287 C430,285 426,281 426,275 V268 Z" fill="none" stroke="#f2404f" stroke-width="1.4"/><path d="M431,275.5 l3,3 l5.5,-6" fill="none" stroke="#f2404f" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="500" y="250" width="190" height="78" rx="14" fill="#6cb4ee" opacity="0" filter="url(#soft)"><animate attributeName="opacity" dur="13.0s" repeatCount="indefinite" keyTimes="0;0.7556;0.7656;0.8256;1" values="0;0;.5;0;0"/></rect>
+<rect x="500" y="250" width="190" height="78" rx="14" fill="#1c1f25" stroke="#2a2d34" stroke-width="1"/>
+<text x="516" y="272" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10" letter-spacing="1.5" fill="#8b909a">07</text>
+<text x="516" y="296" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="16" font-weight="650" fill="#eceef2">Report</text>
+<text x="516" y="315" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#a3a7b0">step by step, with evidence</text>
+<rect x="730" y="250" width="190" height="78" rx="14" fill="#6cb4ee" opacity="0" filter="url(#soft)"><animate attributeName="opacity" dur="13.0s" repeatCount="indefinite" keyTimes="0;0.8300;0.8400;0.9000;1" values="0;0;.5;0;0"/></rect>
+<rect x="730" y="250" width="190" height="78" rx="14" fill="#1c1f25" stroke="#2a2d34" stroke-width="1"/>
+<text x="746" y="272" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10" letter-spacing="1.5" fill="#8b909a">08</text>
+<text x="746" y="296" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="16" font-weight="650" fill="#eceef2">Skill improvements</text>
+<text x="746" y="315" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#a3a7b0">suggested for your review</text>
+<g><text x="920" y="74" text-anchor="end" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#8b909a">agent: “done” <tspan fill="#a3a7b0">≠ verdict</tspan></text></g>
+<g opacity="0"><animate attributeName="opacity" dur="39.0s" repeatCount="indefinite" keyTimes="0;0.2299;0.2304;0.3313;0.3318;1" values="0;0;1;1;0;0"/><rect x="270" y="344" width="57" height="24" rx="12" fill="#12291f" stroke="#4cc38a" stroke-opacity=".7"/><text x="298.4" y="360" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="11" font-weight="700" letter-spacing="1.2" fill="#4cc38a">PASS</text><text x="337" y="360" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#a3a7b0">every check has evidence</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="39.0s" repeatCount="indefinite" keyTimes="0;0.5632;0.5637;0.6647;0.6652;1" values="0;0;1;1;0;0"/><rect x="270" y="344" width="57" height="24" rx="12" fill="#33181d" stroke="#ff7482" stroke-opacity=".7"/><text x="298.4" y="360" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="11" font-weight="700" letter-spacing="1.2" fill="#ff7482">FAIL</text><text x="337" y="360" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#a3a7b0">a check contradicts the evidence</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="39.0s" repeatCount="indefinite" keyTimes="0;0.8966;0.8971;0.998;0.999;1" values="0;0;1;1;0;0"/><rect x="270" y="344" width="122" height="24" rx="12" fill="#2e2412" stroke="#e8ad55" stroke-opacity=".7"/><text x="331.2" y="360" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="11" font-weight="700" letter-spacing="1.2" fill="#e8ad55">INCONCLUSIVE</text><text x="402" y="360" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#a3a7b0">evidence missing → never a pass</text></g>
+</svg>

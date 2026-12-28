@@ -12,6 +12,12 @@ Sohbetle yönetilen, yerel çalışan bir QA çalışma alanı. Görevi doğal d
 
 Depo hiçbir test verisi, hesap ya da bilgi deposu içeriğiyle gelmez; ortamlarınızı, bağlantılarınızı ve verinizi siz tanımlarsınız.
 
+## Bir koşu nasıl ilerler
+
+<p align="center"><img src="docs/assets/run-flow.svg" alt="Koşu akışı (animasyonlu): testi sohbette anlatırsınız; Studio anlar ve planlar, ajanları seçip skill'leri birleştirir, gerçek tarayıcıda ve gerçek HTTP ile koşar, kanıt toplar. Sunucudaki deterministik doğrulayıcı kanıttan geçti, kaldı ya da sonuçsuz kararını verir; ajanın bitti demesi karar değildir. Ardından rapor yazılır ve skill iyileştirmeleri onayınıza sunulur." width="900"></p>
+
+<p align="center"><img src="docs/assets/features.svg" alt="Dokuz özellik. Çekirdek: Skill Mode, uzman ajanlar, kanıta dayalı sonuç, raporlar, test ortamları, MCP sunucusu. İsteğe bağlı: Jira, bilgi tabanı (Hindsight), mobil." width="900"></p>
+
 ## Gereksinimler
 
 - Node.js 26 ya da üstü
@@ -121,6 +127,15 @@ Depoda çalışan yapay zekâ kodlama araçları için kılavuz: `CLAUDE.md`.
 ## Deneysel özellikler
 
 - **Test hesabı edinme** (`STUDIO_ACCOUNT_ACQUISITION_FILE`): varsayılan kapalıdır ve belirli bir SQL sorgu sarmalayıcısı sözleşmesine göre yazılmıştır; kendi aracınıza uyarlamadan çalışmaz. Ayrıntı: `docs/ARCHITECTURE.md`.
+
+## Yıldız geçmişi
+
+<a href="https://star-history.com/#szcn/jarqa-studio&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=szcn/jarqa-studio&type=Date&theme=dark">
+    <img alt="szcn/jarqa-studio yıldız geçmişi grafiği" src="https://api.star-history.com/svg?repos=szcn/jarqa-studio&type=Date" width="700">
+  </picture>
+</a>
 
 ## Lisans
 

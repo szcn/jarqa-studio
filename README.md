@@ -23,25 +23,18 @@ A local, chat-driven QA workspace. Specialist agents plan the test, drive a real
 
 ## Why JARQA Studio
 
-- **"The agent finished" is not "the test passed."** Agents act and gather evidence; the verdict comes from deterministic checks on that evidence. Missing evidence, an exhausted budget or an overflowing context never turns into a pass.
-- **Real runs only.** No mocked answers, fake agent activity, made-up screenshots or invented metrics at runtime. When something is not connected, the UI says so: _not connected_, _needs configuration_, _blocked_, _not verified_.
-- **Skills you can read.** Test know-how lives in versioned, composable `SKILL.md` files, not in a hidden prompt.
-- **Your machine, your data.** The repository ships with no test data, accounts or knowledge-base content. You define your environments, connections and data.
+<p align="center"><img src="docs/assets/why.svg" alt="Four reasons. Finished is not passed: agents act and collect evidence, deterministic checks on that evidence decide the verdict, and missing evidence, an exhausted budget or an overflowing context never becomes a pass. Real runs only: no mocked answers, fake agent activity, made-up screenshots or invented metrics; when something is not connected, the UI says so. Skills you can read: test know-how lives in versioned, composable SKILL.md files, not in a hidden prompt. Your machine, your data: the repository ships with no test data, accounts or knowledge-base content." width="900"></p>
 
 ## What a run looks like
 
-```mermaid
-flowchart LR
-  A[Chat: describe the test] --> B[Understand & plan]
-  B --> C[Pick agents & compose skills]
-  C --> D[Run: real browser + HTTP]
-  D --> E[Evidence: screenshots, video, requests]
-  E --> F{Deterministic verifier}
-  F -->|pass / fail / inconclusive| G[Report]
-  G --> H[Suggest skill improvements]
-```
+<p align="center"><img src="docs/assets/run-flow.svg" alt="Animated run flow: describe the test in chat; Studio understands and plans it, picks agents and composes skills, runs it in a real browser and over real HTTP, and collects evidence. A deterministic verifier on the server turns the evidence into pass, fail or inconclusive; the agent's own done is not a verdict. Then the report is written and skill improvements are suggested for review." width="900"></p>
 
 ## Features
+
+<p align="center"><img src="docs/assets/features.svg" alt="Nine features. Core: Skill Mode, specialist agents, evidence-based verdicts, reports, test environments, MCP server. Optional: Jira, knowledge base (Hindsight), mobile." width="900"></p>
+
+<details>
+<summary>Feature details</summary>
 
 |                               |                                                                                                                                                                                                                                                                          |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -54,6 +47,8 @@ flowchart LR
 | **Knowledge base (optional)** | Connect a [Hindsight](docs/KNOWLEDGE.md) service so agents can recall product rules, with per-source privacy policies.                                                                                                                                                   |
 | **Mobile (optional)**         | Plug in a mobile automation MCP server (for example `@mobilenext/mobile-mcp`) with Android SDK or Xcode.                                                                                                                                                                 |
 | **MCP server**                | Drive Studio from any MCP client (for example Claude Desktop or Claude Code): list environments, start a run, watch it live in the browser, read the report, and answer the agent's questions from the chat or from the live page. See [`apps/mcp`](apps/mcp/README.md). |
+
+</details>
 
 ## Requirements
 
@@ -164,6 +159,15 @@ JARQA Studio's own code is MIT. Dependencies are downloaded at install time unde
 ## Contributing
 
 Issues and pull requests are welcome. Please keep the invariant rules in [`docs/PRODUCT.md`](docs/PRODUCT.md) intact: no fake runs, no verdict without evidence.
+
+## Star history
+
+<a href="https://star-history.com/#szcn/jarqa-studio&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=szcn/jarqa-studio&type=Date&theme=dark">
+    <img alt="Star history chart for szcn/jarqa-studio" src="https://api.star-history.com/svg?repos=szcn/jarqa-studio&type=Date" width="700">
+  </picture>
+</a>
 
 ## License
 

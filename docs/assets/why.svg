@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 392" width="960" height="392" role="img" aria-labelledby="t d">
+<title id="t">Why JARQA Studio</title>
+<desc id="d">Four reasons: Finished is not passed: Agents act and collect evidence. Deterministic checks on that evidence decide the verdict — missing evidence, an exhausted budget or an overflowing context never becomes a pass.; Real runs only: No mocked answers, fake agent activity, made-up screenshots or invented metrics. When something isn't connected, the UI says so: not connected, blocked, not verified.; Skills you can read: Test know-how lives in versioned, composable SKILL.md files you can open, diff and improve — not in a hidden prompt.; Your machine, your data: Ships with no test data, accounts or knowledge content. It binds to loopback; you define environments, connections and data.</desc>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#15171c"/><stop offset="1" stop-color="#0c0e12"/></linearGradient>
+<radialGradient id="halo" cx=".5" cy="0" r=".9"><stop offset="0" stop-color="#f2404f" stop-opacity=".10"/><stop offset="1" stop-color="#f2404f" stop-opacity="0"/></radialGradient>
+<pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="1" fill="#f2404f" opacity=".022"/></pattern>
+<filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="soft" x="-30%" y="-60%" width="160%" height="220%"><feGaussianBlur stdDeviation="8"/></filter>
+</defs>
+<rect width="960" height="392" rx="22" fill="url(#bg)"/>
+<rect width="960" height="392" rx="22" fill="url(#halo)"/>
+<rect width="960" height="392" rx="22" fill="url(#scan)"/>
+<rect x=".5" y=".5" width="959" height="391" rx="21.5" fill="none" stroke="#2a2d34"/>
+<text x="32" y="32" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="11" letter-spacing="2" fill="#f5606d" opacity=".8">WHY JARQA STUDIO</text>
+<text x="928" y="32" text-anchor="end" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="11" letter-spacing="2" fill="#8b909a">EVIDENCE FIRST</text>
+<rect x="32" y="52" width="436" height="148" rx="16" fill="#1c1f25" stroke="#2a2d34"/>
+<rect x="32" y="70" width="3" height="112" rx="1.5" fill="#f2404f"><animate attributeName="opacity" dur="8s" begin="0s" repeatCount="indefinite" values=".35;1;.35"/></rect>
+<circle cx="72" cy="92" r="18" fill="#f2404f" opacity=".12"/><text x="72" y="98" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="16" font-weight="700" fill="#f2404f">≠</text>
+<text x="104" y="98" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="17" font-weight="650" fill="#eceef2">Finished is not passed</text>
+<text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#c3c7cf"><tspan x="56" y="128.0">Agents act and collect evidence. Deterministic checks on</tspan><tspan x="56" y="145.0">that evidence decide the verdict — missing evidence, an</tspan><tspan x="56" y="162.0">exhausted budget or an overflowing context never becomes a</tspan><tspan x="56" y="179.0">pass.</tspan></text>
+<rect x="492" y="52" width="436" height="148" rx="16" fill="#1c1f25" stroke="#2a2d34"/>
+<rect x="492" y="70" width="3" height="112" rx="1.5" fill="#6cb4ee"><animate attributeName="opacity" dur="8s" begin="2s" repeatCount="indefinite" values=".35;1;.35"/></rect>
+<circle cx="532" cy="92" r="18" fill="#6cb4ee" opacity=".12"/><text x="532" y="98" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="16" font-weight="700" fill="#6cb4ee">●</text>
+<text x="564" y="98" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="17" font-weight="650" fill="#eceef2">Real runs only</text>
+<text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#c3c7cf"><tspan x="516" y="128.0">No mocked answers, fake agent activity, made-up</tspan><tspan x="516" y="145.0">screenshots or invented metrics. When something isn't</tspan><tspan x="516" y="162.0">connected, the UI says so: not connected, blocked, not</tspan><tspan x="516" y="179.0">verified.</tspan></text>
+<rect x="32" y="218" width="436" height="148" rx="16" fill="#1c1f25" stroke="#2a2d34"/>
+<rect x="32" y="236" width="3" height="112" rx="1.5" fill="#4cc38a"><animate attributeName="opacity" dur="8s" begin="4s" repeatCount="indefinite" values=".35;1;.35"/></rect>
+<circle cx="72" cy="258" r="18" fill="#4cc38a" opacity=".12"/><text x="72" y="264" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="16" font-weight="700" fill="#4cc38a">{}</text>
+<text x="104" y="264" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="17" font-weight="650" fill="#eceef2">Skills you can read</text>
+<text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#c3c7cf"><tspan x="56" y="294.0">Test know-how lives in versioned, composable SKILL.md</tspan><tspan x="56" y="311.0">files you can open, diff and improve — not in a hidden</tspan><tspan x="56" y="328.0">prompt.</tspan></text>
+<rect x="492" y="218" width="436" height="148" rx="16" fill="#1c1f25" stroke="#2a2d34"/>
+<rect x="492" y="236" width="3" height="112" rx="1.5" fill="#e8ad55"><animate attributeName="opacity" dur="8s" begin="6s" repeatCount="indefinite" values=".35;1;.35"/></rect>
+<circle cx="532" cy="258" r="18" fill="#e8ad55" opacity=".12"/><text x="532" y="264" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="16" font-weight="700" fill="#e8ad55">⌂</text>
+<text x="564" y="264" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="17" font-weight="650" fill="#eceef2">Your machine, your data</text>
+<text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="12.5" fill="#c3c7cf"><tspan x="516" y="294.0">Ships with no test data, accounts or knowledge content. It</tspan><tspan x="516" y="311.0">binds to loopback; you define environments, connections</tspan><tspan x="516" y="328.0">and data.</tspan></text>
+</svg>
