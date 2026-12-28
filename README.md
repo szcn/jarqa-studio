@@ -50,6 +50,18 @@ A local, chat-driven QA workspace. Specialist agents plan the test, drive a real
 
 </details>
 
+## UI, API and security tests
+
+<p align="center"><img src="docs/assets/test-types.svg" alt="Three kinds of test in one workspace: UI tests in a real browser (UI Test Expert), API tests over real HTTP (API Test Expert) and read-only security checks (Security QA Expert). Each check records evidence and the server decides the verdict." width="900"></p>
+
+One workspace, one verdict rule. The UI Test Expert drives a real browser, the API Test Expert sends real HTTP requests, and the Security QA Expert runs read-only checks. Every check keeps its evidence; the server decides pass or fail. A mobile expert is available when you plug in a mobile automation server.
+
+## User acceptance testing with a skill
+
+<p align="center"><img src="docs/assets/uat-story.svg" alt="User acceptance testing in four steps: import a UAT skill and Studio validates it; bind it to the UI Test Expert; ask for UAT in the chat with the acceptance criteria; the run checks one scenario per criterion and ends with a sign-off view and a recommendation." width="900"></p>
+
+Skills teach agents how your team works. Import a `SKILL.md` folder, bind it to an agent, and ask in plain words. The example in [`docs/examples/uat-skill`](docs/examples/uat-skill) runs UAT the way a business owner would: one scenario per acceptance criterion, evidence for each, and an accept or reject recommendation.
+
 ## Screenshots
 
 The UI is currently in Turkish. Every screenshot is from a real run against **Pazar**, the fixture app in this repository.
@@ -71,6 +83,48 @@ The UI is currently in Turkish. Every screenshot is from a real run against **Pa
 </p>
 
 **Environments.** Each environment has its address and write policy; production is always read-only.
+
+<p align="center">
+  <img src="docs/screenshots/agents.png" alt="Agents: built-in specialist agents such as API Test Expert, Business Domain Expert and Evidence & Report Analyst, each with its role, assigned skills and last run" width="900">
+</p>
+
+**Agents.** Built-in specialists, each with its own instructions, skills and allowed tools. Duplicate one to make it yours.
+
+<p align="center">
+  <img src="docs/screenshots/agent-create.png" alt="Agent editor, Skills tab: a custom Checkout Test Expert with skills such as Acceptance Criteria Coverage and API Functional Testing ticked" width="900">
+</p>
+
+**Your own agent.** A custom agent and the skills bound to it; the definition is validated before it is saved.
+
+<p align="center">
+  <img src="docs/screenshots/skills.png" alt="Skills library: 21 built-in skills such as Acceptance Criteria Coverage, Accessibility Review and API Contract Validation, each valid with its version and step count" width="900">
+</p>
+
+**Skills.** Every skill is a real `SKILL.md` file on disk, compatible with Claude's skill format.
+
+<p align="center">
+  <img src="docs/screenshots/skill-import.png" alt="An imported skill, Checkout Flow Testing: metadata, workflow step count, tags and task types, with an 'imported' notice" width="900">
+</p>
+
+**Importing a skill.** Studio validates the folder and shows its metadata, workflow and the tasks it applies to.
+
+<p align="center">
+  <img src="docs/screenshots/api-run.png" alt="An API run against the Pazar fixture: passed and verified on the server, the API Test Expert with its skills, and the list of real HTTP requests it sent" width="900">
+</p>
+
+**API run.** The API Test Expert's real requests, with method, status and timing.
+
+<p align="center">
+  <img src="docs/screenshots/api-run-matrix.png" alt="Test matrix of the API run: four tests passed, and each assertion with expected and actual values and the HTTP request as evidence" width="900">
+</p>
+
+**Test matrix.** Every assertion with expected and actual values, linked to the request that proves it.
+
+<p align="center">
+  <img src="docs/screenshots/security-run.png" alt="A security run: two read-only checks passed, session-only endpoints refuse requests without a session and search does not reflect unescaped input, each with its evidence" width="900">
+</p>
+
+**Security run.** Read-only checks, here session refusal and search reflection, each with its evidence.
 
 The MCP server's live watch page and account pages are shown in [`apps/mcp/README.md`](apps/mcp/README.md#what-you-see).
 

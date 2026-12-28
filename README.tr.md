@@ -18,6 +18,18 @@ Depo hiçbir test verisi, hesap ya da bilgi deposu içeriğiyle gelmez; ortamlar
 
 <p align="center"><img src="docs/assets/features.svg" alt="Dokuz özellik. Çekirdek: Skill Mode, uzman ajanlar, kanıta dayalı sonuç, raporlar, test ortamları, MCP sunucusu. İsteğe bağlı: Jira, bilgi tabanı (Hindsight), mobil." width="900"></p>
 
+## UI, API ve güvenlik testleri
+
+<p align="center"><img src="docs/assets/test-types.svg" alt="Tek çalışma alanında üç test türü: gerçek tarayıcıda UI testi (UI Test Expert), gerçek HTTP ile API testi (API Test Expert) ve yalnız okuyan güvenlik denetimleri (Security QA Expert). Her denetim kanıtını kaydeder, sonucu sunucu verir." width="900"></p>
+
+Tek çalışma alanı, tek sonuç kuralı. UI Test Expert gerçek tarayıcıyı, API Test Expert gerçek HTTP isteklerini kullanır; Security QA Expert yalnız okuyan denetimler yapar. Her denetim kanıtını saklar; geçti ya da kaldı kararını sunucu verir. Bir mobil otomasyon sunucusu bağlanınca mobil uzman da kullanılabilir.
+
+## Skill ile kullanıcı kabul testi (UAT)
+
+<p align="center"><img src="docs/assets/uat-story.svg" alt="Dört adımda kullanıcı kabul testi: UAT skill'i içe aktarılır ve doğrulanır; UI Test Expert'e atanır; sohbette kabul kriterleriyle UAT istenir; koşu her kriter için bir senaryo sınar ve onay görünümü ile bir öneriyle biter." width="900"></p>
+
+Skill'ler ajanlara ekibinizin çalışma biçimini öğretir. Bir `SKILL.md` klasörünü içe aktarın, bir ajana atayın ve düz cümleyle isteyin. [`docs/examples/uat-skill`](docs/examples/uat-skill) altındaki örnek, UAT'yi iş sahibinin yapacağı gibi koşar: her kabul kriteri için bir senaryo, her biri için kanıt ve kabul ya da ret önerisi.
+
 ## Ekran görüntüleri
 
 Görüntülerin hepsi, bu depodaki örnek uygulama **Pazar** üzerinde yapılmış gerçek koşulardandır.
@@ -39,6 +51,48 @@ Görüntülerin hepsi, bu depodaki örnek uygulama **Pazar** üzerinde yapılmı
 </p>
 
 **Ortamlar.** Her ortamın adresi ve yazma politikası; üretim her zaman yalnız okunur.
+
+<p align="center">
+  <img src="docs/screenshots/agents.png" alt="Ajanlar: API Test Expert, Business Domain Expert, Evidence & Report Analyst gibi yerleşik uzman ajanlar; her birinin rolü, atanmış skill'leri ve son çalıştırması" width="900">
+</p>
+
+**Ajanlar.** Her biri kendi yönergesi, skill'leri ve izinli araçlarıyla çalışan yerleşik uzmanlar. Çoğaltıp kendinize uyarlayabilirsiniz.
+
+<p align="center">
+  <img src="docs/screenshots/agent-create.png" alt="Ajan düzenleyici, Skill'ler sekmesi: Acceptance Criteria Coverage ve API Functional Testing gibi skill'leri işaretli özel bir Checkout Test Expert" width="900">
+</p>
+
+**Kendi ajanınız.** Özel bir ajan ve ona atanmış skill'ler; tanım kaydedilmeden önce doğrulanır.
+
+<p align="center">
+  <img src="docs/screenshots/skills.png" alt="Skill kütüphanesi: Acceptance Criteria Coverage, Accessibility Review, API Contract Validation gibi 21 yerleşik skill, her biri geçerli, sürümü ve adım sayısıyla" width="900">
+</p>
+
+**Skill'ler.** Her skill diskte gerçek bir `SKILL.md` dosyasıdır; Claude'un skill biçimiyle uyumludur.
+
+<p align="center">
+  <img src="docs/screenshots/skill-import.png" alt="İçe aktarılmış bir skill, Checkout Flow Testing: üst verisi, iş akışı adım sayısı, etiketleri ve görev türleri, 'içe aktarıldı' bildirimiyle" width="900">
+</p>
+
+**Skill içe aktarma.** Studio klasörü doğrular; üst veriyi, iş akışını ve hangi görevlerde kullanılacağını gösterir.
+
+<p align="center">
+  <img src="docs/screenshots/api-run.png" alt="Pazar örnek uygulamasına API koşusu: geçti ve sunucuda doğrulandı; API Test Expert, skill'leri ve gönderdiği gerçek HTTP istekleri" width="900">
+</p>
+
+**API koşusu.** API Test Expert'in gönderdiği gerçek istekler; yöntem, durum kodu ve süre.
+
+<p align="center">
+  <img src="docs/screenshots/api-run-matrix.png" alt="API koşusunun test matrisi: dört test geçti; her doğrulama beklenen ve gerçekleşen değeri ve kanıt olarak HTTP isteğiyle" width="900">
+</p>
+
+**Test matrisi.** Her doğrulama beklenen ve gerçekleşen değeriyle, onu kanıtlayan isteğe bağlı.
+
+<p align="center">
+  <img src="docs/screenshots/security-run.png" alt="Güvenlik koşusu: iki salt okur denetim geçti; oturum isteyen uçlar oturumsuz isteği reddediyor ve arama kaçışsız girdiyi yansıtmıyor; her biri kanıtıyla" width="900">
+</p>
+
+**Güvenlik koşusu.** Yalnız okuyan denetimler (burada oturum reddi ve aramada yansıma), her biri kanıtıyla.
 
 MCP sunucusunun canlı izleme ve hesap sayfaları: [`apps/mcp/README.md`](apps/mcp/README.md#what-you-see) (İngilizce).
 

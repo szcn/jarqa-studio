@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 460" width="960" height="460" role="img" aria-labelledby="t d">
+<title id="t">User acceptance testing with a skill</title>
+<desc id="d">User acceptance testing in four steps: import a UAT skill (a SKILL.md folder) and Studio validates it; bind it to the UI Test Expert; ask for UAT in the chat with the acceptance criteria; the run checks one scenario per criterion in a real browser and ends with a sign-off view: each criterion with its result and evidence, and a recommendation (here: reject, one criterion failed).</desc>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#15171c"/><stop offset="1" stop-color="#0c0e12"/></linearGradient>
+<radialGradient id="halo" cx=".5" cy="0" r=".9"><stop offset="0" stop-color="#f2404f" stop-opacity=".10"/><stop offset="1" stop-color="#f2404f" stop-opacity="0"/></radialGradient>
+<pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="1" fill="#f2404f" opacity=".022"/></pattern>
+<filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="soft" x="-30%" y="-60%" width="160%" height="220%"><feGaussianBlur stdDeviation="8"/></filter>
+</defs>
+<rect width="960" height="460" rx="22" fill="url(#bg)"/>
+<rect width="960" height="460" rx="22" fill="url(#halo)"/>
+<rect width="960" height="460" rx="22" fill="url(#scan)"/>
+<rect x=".5" y=".5" width="959" height="459" rx="21.5" fill="none" stroke="#2a2d34"/>
+<text x="32" y="32" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="11" letter-spacing="2" fill="#f5606d" opacity=".8">SKILL → AGENT → CHAT → SIGN-OFF</text>
+<text x="928" y="32" text-anchor="end" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="11" letter-spacing="2" fill="#8b909a">EXAMPLE: docs/examples/uat-skill</text>
+<rect x="32" y="60" width="213" height="250" rx="14" fill="#1c1f25" stroke="#2a2d34"/>
+<rect x="32" y="60" width="213" height="250" rx="14" fill="none" stroke="#f2404f" stroke-width="1.5" opacity="0"><animate attributeName="opacity" dur="14.0s" repeatCount="indefinite" keyTimes="0;0.001;0.030;0.200;1" values="0;0;1;0;0"/></rect>
+<circle cx="60" cy="90" r="13" fill="#2a1519" stroke="#f2404f"/><text x="60" y="95" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="12" fill="#f5606d">1</text>
+<text x="82" y="95" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="15" font-weight="650" fill="#eceef2">Import a skill</text>
+<text x="52" y="126" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" letter-spacing="1" fill="#8b909a">SKILLS → IMPORT</text>
+<rect x="46" y="142" width="185" height="150" rx="10" fill="#0c0e12" stroke="#22252b"/>
+<text x="58" y="172" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#c3c7cf" opacity="0" xml:space="preserve">user-acceptance-testing/<animate attributeName="opacity" dur="14.0s" repeatCount="indefinite" keyTimes="0;0.036;0.056;0.97;1" values="0;0;1;1;0"/></text>
+<text x="58" y="206" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#c3c7cf" opacity="0" xml:space="preserve">  SKILL.md<animate attributeName="opacity" dur="14.0s" repeatCount="indefinite" keyTimes="0;0.079;0.099;0.97;1" values="0;0;1;1;0"/></text>
+<text x="58" y="240" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#4cc38a" opacity="0" xml:space="preserve">✓ valid · 0 errors<animate attributeName="opacity" dur="14.0s" repeatCount="indefinite" keyTimes="0;0.121;0.141;0.97;1" values="0;0;1;1;0"/></text>
+<path d="M247,185.0 l12,0" stroke="#3a3e46" stroke-width="1.3"/><path d="M255,181.0 l4,4 l-4,4" fill="none" stroke="#3a3e46" stroke-width="1.3"/>
+<rect x="261" y="60" width="213" height="250" rx="14" fill="#1c1f25" stroke="#2a2d34"/>
+<rect x="261" y="60" width="213" height="250" rx="14" fill="none" stroke="#f2404f" stroke-width="1.5" opacity="0"><animate attributeName="opacity" dur="14.0s" repeatCount="indefinite" keyTimes="0;0.214;0.244;0.414;1" values="0;0;1;0;0"/></rect>
+<circle cx="289" cy="90" r="13" fill="#2a1519" stroke="#f2404f"/><text x="289" y="95" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="12" fill="#f5606d">2</text>
+<text x="311" y="95" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="15" font-weight="650" fill="#eceef2">Bind it to an agent</text>
+<text x="281" y="126" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" letter-spacing="1" fill="#8b909a">AGENTS → UI TEST EXPERT</text>
+<rect x="275" y="142" width="185" height="150" rx="10" fill="#0c0e12" stroke="#22252b"/>
+<text x="287" y="172" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#4cc38a" opacity="0" xml:space="preserve">☑ User Acceptance Testing<animate attributeName="opacity" dur="14.0s" repeatCount="indefinite" keyTimes="0;0.250;0.270;0.97;1" values="0;0;1;1;0"/></text>
+<text x="287" y="206" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#4cc38a" opacity="0" xml:space="preserve">☑ Evidence Collection<animate attributeName="opacity" dur="14.0s" repeatCount="indefinite" keyTimes="0;0.293;0.313;0.97;1" values="0;0;1;1;0"/></text>
+<text x="287" y="240" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#4cc38a" opacity="0" xml:space="preserve">saved · revision 2<animate attributeName="opacity" dur="14.0s" repeatCount="indefinite" keyTimes="0;0.336;0.356;0.97;1" values="0;0;1;1;0"/></text>
+<path d="M476,185.0 l12,0" stroke="#3a3e46" stroke-width="1.3"/><path d="M484,181.0 l4,4 l-4,4" fill="none" stroke="#3a3e46" stroke-width="1.3"/>
+<rect x="490" y="60" width="213" height="250" rx="14" fill="#1c1f25" stroke="#2a2d34"/>
+<rect x="490" y="60" width="213" height="250" rx="14" fill="none" stroke="#f2404f" stroke-width="1.5" opacity="0"><animate attributeName="opacity" dur="14.0s" repeatCount="indefinite" keyTimes="0;0.429;0.459;0.629;1" values="0;0;1;0;0"/></rect>
+<circle cx="518" cy="90" r="13" fill="#2a1519" stroke="#f2404f"/><text x="518" y="95" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="12" fill="#f5606d">3</text>
+<text x="540" y="95" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="15" font-weight="650" fill="#eceef2">Ask for UAT in chat</text>
+<text x="510" y="126" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" letter-spacing="1" fill="#8b909a">PLAIN WORDS</text>
+<rect x="504" y="142" width="185" height="150" rx="10" fill="#0c0e12" stroke="#22252b"/>
+<text x="516" y="172" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#c3c7cf" opacity="0" xml:space="preserve">Run UAT for the coupon<animate attributeName="opacity" dur="14.0s" repeatCount="indefinite" keyTimes="0;0.464;0.484;0.97;1" values="0;0;1;1;0"/></text>
+<text x="516" y="206" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#c3c7cf" opacity="0" xml:space="preserve">field on staging.<animate attributeName="opacity" dur="14.0s" repeatCount="indefinite" keyTimes="0;0.507;0.527;0.97;1" values="0;0;1;1;0"/></text>
+<text x="516" y="240" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#c3c7cf" opacity="0" xml:space="preserve">AC-1 · AC-2 · AC-3<animate attributeName="opacity" dur="14.0s" repeatCount="indefinite" keyTimes="0;0.550;0.570;0.97;1" values="0;0;1;1;0"/></text>
+<path d="M705,185.0 l12,0" stroke="#3a3e46" stroke-width="1.3"/><path d="M713,181.0 l4,4 l-4,4" fill="none" stroke="#3a3e46" stroke-width="1.3"/>
+<rect x="719" y="60" width="213" height="250" rx="14" fill="#1c1f25" stroke="#2a2d34"/>
+<rect x="719" y="60" width="213" height="250" rx="14" fill="none" stroke="#f2404f" stroke-width="1.5" opacity="0"><animate attributeName="opacity" dur="14.0s" repeatCount="indefinite" keyTimes="0;0.643;0.673;0.843;1" values="0;0;1;0;0"/></rect>
+<circle cx="747" cy="90" r="13" fill="#2a1519" stroke="#f2404f"/><text x="747" y="95" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="12" fill="#f5606d">4</text>
+<text x="769" y="95" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="15" font-weight="650" fill="#eceef2">Get a sign-off view</text>
+<text x="739" y="126" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" letter-spacing="1" fill="#8b909a">EVIDENCE PER CRITERION</text>
+<rect x="733" y="142" width="185" height="150" rx="10" fill="#0c0e12" stroke="#22252b"/>
+<text x="745" y="172" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#4cc38a" opacity="0" xml:space="preserve">AC-1 lowers total  PASS<animate attributeName="opacity" dur="14.0s" repeatCount="indefinite" keyTimes="0;0.679;0.699;0.97;1" values="0;0;1;1;0"/></text>
+<text x="745" y="206" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#4cc38a" opacity="0" xml:space="preserve">AC-2 shows error   PASS<animate attributeName="opacity" dur="14.0s" repeatCount="indefinite" keyTimes="0;0.721;0.741;0.97;1" values="0;0;1;1;0"/></text>
+<text x="745" y="240" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="10.5" fill="#ff7482" opacity="0" xml:space="preserve">AC-3 kept on back  FAIL<animate attributeName="opacity" dur="14.0s" repeatCount="indefinite" keyTimes="0;0.764;0.784;0.97;1" values="0;0;1;1;0"/></text>
+<g opacity="0"><animate attributeName="opacity" dur="14.0s" repeatCount="indefinite" keyTimes="0;0.829;0.859;0.97;1" values="0;0;1;1;0"/><rect x="32" y="332" width="896" height="92" rx="14" fill="#33181d" stroke="#ff7482" stroke-opacity=".5"/><text x="54" y="359" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="11" letter-spacing="2" fill="#ff7482">RECOMMENDATION · REJECT</text><text font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="13" fill="#c3c7cf"><tspan x="54" y="382.0">AC-3 failed: the coupon is lost when the user goes back to the cart. A defect draft with steps, expected, actual and the screenshot</tspan><tspan x="54" y="401.0">is attached. The business owner signs off.</tspan></text></g>
+</svg>
