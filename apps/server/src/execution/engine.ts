@@ -45,6 +45,7 @@ import type {
 import { AppError, ConflictError, NotFoundError, ValidationError } from '../errors.ts';
 import type { EventBus } from '../events/bus.ts';
 import type { Logger } from '../logger.ts';
+import { vaultNameFor } from '../agents/vault-first.ts';
 import { ensurePrivateDir } from '../paths.ts';
 import { redactKeepLines } from '../providers/redact.ts';
 import { ExecutionRefusal } from './engine-api.ts';
@@ -55,6 +56,7 @@ import type {
   AssertionEnvelope,
   CaseInput,
   InputReceipt,
+  VaultTarget,
   ParallelLimits,
   ReverifyOutcome,
   ReverifyRefusedCode,
@@ -179,6 +181,10 @@ export interface ExecutionEngineOptions {
     values(environmentId: string): Promise<Map<string, string>>;
     /** #508: names already read in this process (synchronous, for the executor's prompt). */
     knownNames?(environmentId: string): string[];
+    /** K-369: an answered secret is stored (and, when the answer is taken back, restored). */
+    names?(environmentId: string): Promise<string[]>;
+    set?(environmentId: string, name: string, value: string): Promise<void>;
+    delete?(environmentId: string, name: string): Promise<boolean>;
   };
   /**
    * K-330 (`STUDIO_GUARDS`): read on every decision; absent = `on`. `off`: the environment's
@@ -3305,14 +3311,59 @@ export class ExecutionEngine implements RunTools {
         allowWrites: approved.allowWrites && approved.kind !== 'production',
       });
     }
+    // K-369: a durable secret is also written to the vault of the environment it was asked for.
+    // The run gets it under the vault's name too: a run that started with the old value of that
+    // entry goes on with the new one.
+    const entries = new Map<string, string>();
+    const secrets = this.#o.environmentSecrets;
+    for (const answer of answers) {
+      if (answer.kind !== 'secret' || answer.secretName === undefined) continue;
+      if (answer.saveTo === undefined || !secrets?.set) continue;
+      const found = await this.#vaultEntry(answer.saveTo, answer.secretName);
+      if (found === null) continue;
+      const { environment, entry, overwrites } = found;
+      try {
+        const before = overwrites ? (await secrets.values(environment.id)).get(entry) : undefined;
+        await secrets.set(environment.id, entry, answer.value);
+        undo.push(() => {
+          const back =
+            before === undefined
+              ? (secrets.delete?.(environment.id, entry) ?? Promise.resolve(false))
+              : secrets.set!(environment.id, entry, before);
+          void back.catch((err: unknown) =>
+            this.#o.logger.error(
+              { questionId, reason: err instanceof Error ? err.name : 'error' },
+              'a vault entry could not be put back',
+            ),
+          );
+        });
+        (receipt.saved ??= []).push({
+          id: answer.id,
+          environmentId: environment.id,
+          environmentName: environment.name,
+          entry,
+          overwrote: overwrites,
+        });
+        entries.set(answer.id, entry);
+      } catch (err) {
+        // Never the value: only that it could not be stored. The run still gets the answer.
+        this.#o.logger.warn(
+          { questionId, reason: err instanceof Error ? err.name : 'error' },
+          'an answered secret could not be stored in the environment vault',
+        );
+      }
+    }
     // FAZ 8 (#381, K-300): a graph task's secret is the graph's: every task run of it (live now
     // or started later) gets it, the conversation's own run does not.
     const asker = this.#store.questionGraph(questionId);
     if (asker !== null) {
       const values = new Map<string, string>();
       for (const answer of answers)
-        if (answer.kind === 'secret' && answer.secretName !== undefined)
+        if (answer.kind === 'secret' && answer.secretName !== undefined) {
           values.set(answer.secretName, answer.value);
+          const entry = entries.get(answer.id);
+          if (entry !== undefined) values.set(entry, answer.value);
+        }
       if (values.size > 0) {
         // Bound to the environment the task already runs against, when it has one.
         const ran = this.#store.listGraphRuns(asker.graphId, asker.graphTaskId)[0];
@@ -3336,9 +3387,13 @@ export class ExecutionEngine implements RunTools {
       if (answer.kind !== 'secret' || answer.secretName === undefined) continue;
       const name = answer.secretName;
       if (live) {
-        const had = live.vault.has(name);
-        live.vault.set(name, answer.value);
-        if (!had) undo.push(() => live.vault.delete(name));
+        const entry = entries.get(answer.id);
+        for (const key of entry !== undefined && entry !== name ? [name, entry] : [name]) {
+          const had = live.vault.has(key);
+          const old = had ? live.vault.resolve(`{{secret:${key}}}`) : '';
+          live.vault.set(key, answer.value);
+          undo.push(() => (had ? live.vault.set(key, old) : live.vault.delete(key)));
+        }
       } else parked.set(name, answer.value);
     }
     if (parked.size > 0 && conversationId !== null) {
@@ -3511,6 +3566,49 @@ export class ExecutionEngine implements RunTools {
       names: [...names].sort(),
       values,
     };
+  }
+
+  /** K-369: the environment (never production) and the entry an answered secret is stored as. */
+  async #vaultEntry(
+    environmentId: string,
+    secretName: string,
+  ): Promise<{ environment: Environment; entry: string; overwrites: boolean } | null> {
+    const secrets = this.#o.environmentSecrets;
+    if (!secrets?.set || !secrets.names) return null;
+    let environment: Environment | undefined;
+    try {
+      environment = this.#o.environments.list().find((e) => e.id === environmentId);
+    } catch {
+      return null;
+    }
+    if (!environment || environment.kind === 'production') return null;
+    try {
+      const names = await secrets.names(environment.id);
+      const held = vaultNameFor(secretName, names);
+      return { environment, entry: held ?? secretName.toLowerCase(), overwrites: held !== null };
+    } catch {
+      return null;
+    }
+  }
+
+  async vaultTarget(
+    asker: { runId: string } | { graphId: string; graphTaskId: string },
+    secretName: string,
+  ): Promise<VaultTarget | null> {
+    const run =
+      'runId' in asker
+        ? this.#store.getRun(asker.runId)
+        : this.#store.listGraphRuns(asker.graphId, asker.graphTaskId)[0];
+    if (!run) return null;
+    const found = await this.#vaultEntry(run.environment.id, secretName);
+    return found === null
+      ? null
+      : {
+          environmentId: found.environment.id,
+          environmentName: found.environment.name,
+          entry: found.entry,
+          overwrites: found.overwrites,
+        };
   }
 
   async vaultNow(

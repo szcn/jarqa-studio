@@ -96,6 +96,41 @@ function SecretDestination({
   );
 }
 
+/**
+ * K-369: whether the value is kept. The server wrote the target with the item (the environment
+ * and the entry's name); an entry of that name is overwritten and the card says so before the
+ * user types. A one-time code is never kept.
+ */
+function SecretVaultNote({ item }: { item: QuestionItem }) {
+  if (item.oneTime === true)
+    return (
+      <p className="text-xs text-fg-muted" data-testid="secret-vault" data-vault="one_time">
+        {t('questions.secret.vaultOneTime')}
+      </p>
+    );
+  if (item.vault === undefined) return null;
+  const { environmentName: environment, entry, overwrites } = item.vault;
+  return (
+    <div
+      className="flex min-w-0 flex-col gap-0.5 text-xs text-fg-body"
+      data-testid="secret-vault"
+      data-vault={overwrites ? 'overwrite' : 'save'}
+    >
+      {item.rejected === true ? (
+        <p className="text-fg-muted" data-testid="secret-vault-rejected">
+          {t('questions.secret.vaultRejected')}
+        </p>
+      ) : null}
+      <p className="break-words">
+        {t(overwrites ? 'questions.secret.vaultOverwrite' : 'questions.secret.vaultSave', {
+          environment,
+          entry,
+        })}
+      </p>
+    </div>
+  );
+}
+
 function SecretField({
   item,
   testRunId,
@@ -156,6 +191,7 @@ function SecretField({
         data-testid="secret-input"
       />
       <SecretDestination item={item} testRunId={testRunId} graph={graph} />
+      <SecretVaultNote item={item} />
     </div>
   );
 }
@@ -394,6 +430,10 @@ export function SecretQuestionCard({ question }: QuestionCardProps) {
 
   const locked = busy !== null;
   const hasSecret = question.questions.some((item) => item.kind === 'secret');
+  // K-369: the note under the fields must not say "kept in memory only" when a value is stored.
+  const savesToVault = question.questions.some(
+    (item) => item.kind === 'secret' && item.oneTime !== true && item.vault !== undefined,
+  );
   return (
     <form
       className="flex min-w-0 flex-col gap-3"
@@ -451,7 +491,9 @@ export function SecretQuestionCard({ question }: QuestionCardProps) {
       )}
       {hasSecret ? (
         <p className="text-xs text-fg-muted" data-testid="secret-hint">
-          {graph ? (
+          {savesToVault ? (
+            t('questions.secret.hintVault')
+          ) : graph ? (
             t('questions.secret.graphHint')
           ) : (
             <>

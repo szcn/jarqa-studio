@@ -396,6 +396,23 @@ export const AgentQuestion = z.object({
           .string()
           .regex(/^[A-Z][A-Z0-9_]{0,39}$/)
           .optional(),
+        /**
+         * K-369 (eklemeli). `oneTime`: tek kullanımlık kod (SSO / e-posta kodu); kasaya hiç
+         * yazılmaz, her seferinde sorulur. `rejected`: ajan, kasadaki değerle giriş reddedildiği
+         * için aynı adı yeniden soruyor. `vault`: sunucunun yazdığı hedef; yanıt bu ortamın
+         * kasasına `entry` adıyla da yazılır (`overwrites`: o ad kasada var, üzerine yazılır).
+         * Alan yoksa değer yalnız koşuya gider.
+         */
+        oneTime: z.boolean().optional(),
+        rejected: z.boolean().optional(),
+        vault: z
+          .object({
+            environmentId: z.string().max(100),
+            environmentName: z.string().max(200),
+            entry: z.string().max(64),
+            overwrites: z.boolean(),
+          })
+          .optional(),
         environment: z
           .object({
             baseUrl: z.url().max(300),
@@ -510,6 +527,9 @@ export const DelegateNeedsInput = z.strictObject({
           .string()
           .regex(/^[A-Z][A-Z0-9_]{0,39}$/)
           .optional(),
+        /** K-369: tek kullanımlık kod (kasaya yazılmaz) / kasadaki değer reddedildi. */
+        oneTime: z.boolean().optional(),
+        rejected: z.boolean().optional(),
         environment: z
           .strictObject({ baseUrl: z.url().max(300), wantsWrites: z.boolean() })
           .optional(),

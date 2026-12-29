@@ -11,7 +11,12 @@ import type {
   TestRun,
 } from '@studio/contracts';
 import { ExecutionRefusal } from '../src/execution/engine-api.ts';
-import type { InputReceipt, RunCaller, RunTools } from '../src/execution/engine-api.ts';
+import type {
+  InputReceipt,
+  RunCaller,
+  RunTools,
+  VaultTarget,
+} from '../src/execution/engine-api.ts';
 import type {
   ActResult,
   HttpExchange,
@@ -45,6 +50,8 @@ export class FakeRunTools implements RunTools {
     answers: Parameters<RunTools['resumeAfterInput']>[1];
   }> = [];
   readonly waiting: Array<{ runId: string; questionId: string }> = [];
+  /** K-369: secret name → where its answer is stored as well. */
+  readonly vaultTargets = new Map<string, VaultTarget>();
   readonly ended: Array<{ agentRunId: string; outcome: string; reason: string | null }> = [];
   /** Registered environments (base URLs). Anything else is `environment_unknown`. */
   readonly environments = new Set<string>(['http://127.0.0.1:8930']);
@@ -710,7 +717,23 @@ export class FakeRunTools implements RunTools {
     const waiting = this.waiting.find((entry) => entry.questionId === questionId);
     const run = waiting ? this.runs.get(waiting.runId) : undefined;
     if (run && run.state === 'waiting_for_input') run.state = 'running';
-    return Promise.resolve({ approvals, rollback: () => {} });
+    const saved: NonNullable<InputReceipt['saved']> = [];
+    for (const answer of answers) {
+      const target = answer.secretName ? this.vaultTargets.get(answer.secretName) : undefined;
+      if (answer.saveTo !== undefined && target)
+        saved.push({
+          id: answer.id,
+          environmentId: target.environmentId,
+          environmentName: target.environmentName,
+          entry: target.entry,
+          overwrote: target.overwrites,
+        });
+    }
+    return Promise.resolve({ approvals, rollback: () => {}, saved });
+  }
+
+  vaultTarget(_asker: unknown, secretName: string): Promise<VaultTarget | null> {
+    return Promise.resolve(this.vaultTargets.get(secretName) ?? null);
   }
 
   async agentRunEnded(

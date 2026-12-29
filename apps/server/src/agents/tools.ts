@@ -12,7 +12,7 @@ import { DefinitionConflictError } from '../definitions/errors.ts';
 import { defuse } from './target-text.ts';
 import { AppError, ForbiddenError } from '../errors.ts';
 import type { EventBus } from '../events/bus.ts';
-import type { RunTools } from '../execution/engine-api.ts';
+import type { RunTools, VaultTarget } from '../execution/engine-api.ts';
 import type { ToolResult, ToolSpec } from '../providers/types.ts';
 import type { AgentService } from './catalog.ts';
 import { planIssues } from './drafts.ts';
@@ -152,6 +152,14 @@ const AskItem = z.object({
     .regex(/^[A-Z][A-Z0-9_]{0,39}$/)
     .optional()
     .describe('secret: kasadaki ad, ör. PAROLA'),
+  oneTime: z
+    .boolean()
+    .optional()
+    .describe('secret: tek kullanımlık kod (SSO / e-posta kodu); kasaya kaydedilmez'),
+  rejected: z
+    .boolean()
+    .optional()
+    .describe('secret: kasadaki değerle giriş reddedildi; yeni değer kasadakinin üzerine yazılır'),
   baseUrl: z.url().max(300).optional().describe('environment: onay istenen adres'),
   wantsWrites: z.boolean().optional().describe('environment: veri değiştirme izni de isteniyor'),
   approvesSave: z
@@ -864,7 +872,7 @@ export function buildTools(
         : {
             id: 'user.ask',
             description:
-              "Kullanıcıya yapılandırılmış soru sorar (1–6 soru). `kind: 'text'` (varsayılan): seçenekli ya da serbest metin. `kind: 'secret'` + `secretName` (BÜYÜK_HARF): parola, belirteç gibi gizli girdi; değer sana ASLA gösterilmez, canlı koşunun kasasına girer ve araç girdilerinde `{{secret:AD}}` olarak kullanılır (canlı koşu gerekir). Sormadan önce Studio kasaya yeniden bakar: adı kasada olan gizli girdi SORULMAZ, araç sonucu kullanacağın `{{secret:AD}}` başvurusunu döndürür. `kind: 'environment'` + `baseUrl` + `wantsWrites`: bir adresi test ortamı olarak kullanma (ve gerekiyorsa veri değiştirme) onayı. `approvesSave: { kind, name }`: bu sohbetteki geçerli taslağın kaydına onay sorusu, çağrının TEK sorusu olarak; seçenekleri sunucu koyar (Kaydet / Kaydetme), `skill.save` / `agent.save` yalnız Kaydet yanıtından sonra kaydeder. Çağırdıktan sonra yanıtı bitir ve kullanıcının yanıtını bekle." +
+              "Kullanıcıya yapılandırılmış soru sorar (1–6 soru). `kind: 'text'` (varsayılan): seçenekli ya da serbest metin. `kind: 'secret'` + `secretName` (BÜYÜK_HARF): parola, belirteç gibi gizli girdi; değer sana ASLA gösterilmez, canlı koşunun kasasına girer ve araç girdilerinde `{{secret:AD}}` olarak kullanılır (canlı koşu gerekir). Yanıt koşunun ortam kasasına da kaydedilir (sonraki koşularda sorulmaz). Sormadan önce Studio kasaya yeniden bakar: adı kasada olan gizli girdi SORULMAZ, araç sonucu kullanacağın `{{secret:AD}}` başvurusunu döndürür. İki istisna: `oneTime: true` (tek kullanımlık kod: SSO / e-posta doğrulama kodu) her seferinde sorulur ve kasaya kaydedilmez; `rejected: true` yalnız kasadaki değerle giriş GERÇEKTEN reddedildiyse (sayfa 'parola hatalı' dedi) kullanılır: aynı ad yeniden sorulur, yeni değer kasadakinin üzerine yazılır, sen de yanıttan sonra `{{secret:SORDUĞUN_AD}}` başvurusunu kullanırsın. `kind: 'environment'` + `baseUrl` + `wantsWrites`: bir adresi test ortamı olarak kullanma (ve gerekiyorsa veri değiştirme) onayı. `approvesSave: { kind, name }`: bu sohbetteki geçerli taslağın kaydına onay sorusu, çağrının TEK sorusu olarak; seçenekleri sunucu koyar (Kaydet / Kaydetme), `skill.save` / `agent.save` yalnız Kaydet yanıtından sonra kaydeder. Çağırdıktan sonra yanıtı bitir ve kullanıcının yanıtını bekle." +
               (deps.askWait !== undefined && deps.askWait.ms > 0
                 ? ` Skill kipi: araç yanıtı ${Math.round(deps.askWait.ms / 60_000)} dakikaya kadar BEKLER ve kullanıcının yanıtını sonuç olarak döndürür; o zaman çalıştırman kesilmez (tarayıcın, sayfan ve oturumun yerinde kalır), kaldığın yerden sür. Sürede yanıt gelmezse araç bunu söyler; o zaman yanıtını bitir.`
                 : ''),
@@ -971,6 +979,16 @@ export function buildTools(
               const names = items.flatMap((q) => (q.kind === 'secret' ? [q.secretName!] : []));
               if (new Set(names).size !== names.length)
                 return fail('Soru sorulmadı: aynı `secretName` iki kez istenemez.');
+              // K-369: where a durable secret is stored as well (the card says so). A one-time
+              // code has no target; neither has a secret whose environment has no vault.
+              const vaults = new Map<number, VaultTarget>();
+              for (const [index, q] of items.entries()) {
+                if (q.kind !== 'secret' || q.oneTime === true || !liveRun) continue;
+                const target = await Promise.resolve()
+                  .then(() => execution?.vaultTarget?.({ runId: liveRun.id }, q.secretName!))
+                  .catch(() => null);
+                if (target) vaults.set(index, target);
+              }
               const question: AgentQuestion = {
                 id: randomUUID(),
                 conversationId,
@@ -990,7 +1008,14 @@ export function buildTools(
                     multiple: kind === 'text' && !approval ? (q.multiple ?? false) : false,
                     kind,
                     ...(approval ? { approval } : {}),
-                    ...(kind === 'secret' ? { secretName: q.secretName! } : {}),
+                    ...(kind === 'secret'
+                      ? {
+                          secretName: q.secretName!,
+                          ...(q.oneTime === true ? { oneTime: true } : {}),
+                          ...(q.rejected === true ? { rejected: true } : {}),
+                          ...(vaults.has(index) ? { vault: vaults.get(index)! } : {}),
+                        }
+                      : {}),
                     ...(kind === 'environment'
                       ? {
                           environment: {

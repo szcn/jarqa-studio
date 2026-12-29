@@ -150,11 +150,34 @@ export interface AssertionEnvelope extends StepEnvelope {
 }
 
 /**
+ * K-369: where a durable secret answered on a question card is stored: the vault of the
+ * environment the asking run works against. `entry` is the name in that vault (the entry that
+ * differs only by case when there is one, else the asked name in lower case).
+ */
+export interface VaultTarget {
+  environmentId: string;
+  environmentName: string;
+  entry: string;
+  overwrites: boolean;
+}
+
+/**
  * `resumeAfterInput` ne yaptıysa geri alır (yanıtı taşıyan ileti gönderilemediyse): verilen
  * sırlar kasadan çıkar, ortam onayı geri alınır, koşu yeniden soruyu bekler.
  */
 export interface InputReceipt {
   rollback(): void;
+  /**
+   * K-369: ortam kasasına da yazılan gizli yanıtlar (soru maddesi kimliğiyle). Yazılamayan ya da
+   * yazılması istenmeyen yanıt burada yer almaz. Değer taşımaz.
+   */
+  saved?: {
+    id: string;
+    environmentId: string;
+    environmentName: string;
+    entry: string;
+    overwrote: boolean;
+  }[];
   /**
    * `environment` yanıtlarının GERÇEK sonucu (soru maddesi kimliğiyle): ortam kayıtlı ve
    * yazma izni şu. Onaylanamayan adres burada yer almaz; `resumeAfterInput` onu reddeder.
@@ -367,6 +390,8 @@ export interface RunTools {
       value: string;
       secretName?: string;
       baseUrl?: string;
+      /** K-369: also store this secret in that environment's vault (the environment's id). */
+      saveTo?: string;
     }[],
     /**
      * `dismissed`: soru yanıtsız kapatıldı; onu bekleyen koşu gerekçesiyle kapatılır.
@@ -440,6 +465,16 @@ export interface RunTools {
   vaultNow?(
     lookup: RunLookup & { text?: string | undefined },
   ): Promise<Array<[string, string]> | null>;
+
+  /**
+   * K-369: the vault an answered secret of this asker would be stored in: the environment of the
+   * run (or of the graph task's latest run). Null: no such run, a production environment, or no
+   * vault on this machine; the answer then reaches the run only. Names only, never a value.
+   */
+  vaultTarget?(
+    asker: { runId: string } | { graphId: string; graphTaskId: string },
+    secretName: string,
+  ): Promise<VaultTarget | null>;
 
   /**
    * K-330b: the skill's own result file (`out/**\/sonuc.json`), at the end of the skill-mode

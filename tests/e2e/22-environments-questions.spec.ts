@@ -674,9 +674,16 @@ test.describe('secret input', () => {
     const card = page.getByTestId('run-question-card');
     await expect(card.getByTestId('secret-question')).toBeVisible();
     await expect(card).toContainText(`${TARGET_EMAIL} hesabının parolası gerekiyor.`);
-    await expect(card.getByTestId('secret-hint')).toContainText(
-      'Bu değer sohbete, kayıtlara ve diske yazılmaz.',
+    // K-369: the answer is also stored in the environment's vault, and the card says so before
+    // anything is typed (the entry's name is the asked name in lower case).
+    await expect(card.getByTestId('secret-vault')).toHaveAttribute('data-vault', 'save');
+    await expect(card.getByTestId('secret-vault')).toContainText(
+      'kasasına `parola` adıyla kaydedilir',
     );
+    await expect(card.getByTestId('secret-hint')).toContainText(
+      'Bu değer sohbete ve kayıtlara yazılmaz.',
+    );
+    if (process.env.STUDIO_E2E_SHOT) await card.screenshot({ path: process.env.STUDIO_E2E_SHOT });
     const input = card.getByTestId('secret-input');
     await expect(input).toHaveAttribute('type', 'password');
     await expect(input).toHaveAttribute('autocomplete', 'new-password');
@@ -703,6 +710,12 @@ test.describe('secret input', () => {
     await expect(barResult(page)).toHaveAttribute('data-result', 'passed');
     // It travelled exactly once, in the body of the one request that answers the question.
     expect(secretRequests).toEqual(['POST /api/questions/:id/answer']);
+    // K-369: the environment's vault now holds the entry (its name; the value is never listed).
+    const vault = await getJson<{ items: { name: string }[] }>(
+      `${studio.url}/api/environments/${run.environment.id}/secrets`,
+    );
+    expect(JSON.stringify(vault)).toContain('"parola"');
+    expect(JSON.stringify(vault)).not.toContain(SECRET);
 
     // Everything the run recorded, looked at: steps, checks, evidence, the frame, the chat.
     const steps = await serverSteps(studio.url, run.id);

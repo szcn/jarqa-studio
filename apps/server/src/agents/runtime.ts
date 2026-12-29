@@ -16,6 +16,7 @@ import { ToolCallOutcome, ToolErrorCode } from '@studio/contracts';
 import { AppError, ConflictError, NotFoundError, ValidationError } from '../errors.ts';
 import type { EventBus } from '../events/bus.ts';
 import type { InputReceipt, RunGraphBinding, RunTools } from '../execution/engine-api.ts';
+import { currentActor } from '../identity/actor.ts';
 import { REFERENCE, SecretVault, secretRefs } from '../execution/secrets.ts';
 import { allowsExternalModel } from '../jira/policy.ts';
 import { withoutQaResults } from '../jira/qa-results.ts';
@@ -2495,6 +2496,10 @@ export class AgentRuntime implements AgentTurns {
     const resume: Parameters<RunTools['resumeAfterInput']>[1] = [];
     /** Lines (by position) that report an environment approval, written from its real result. */
     const approvals = new Map<number, { id: string; baseUrl: string }>();
+    /** K-369: lines (by position) of the secrets to store, written from what really happened. */
+    const saves = new Map<number, { id: string; name: string }>();
+    // K-360: an ordinary (MCP) user's answer reaches the run only, never the shared vault.
+    const mayStore = currentActor()?.restricted !== true;
     for (const [index, answer] of answers.entries())
       if (!question.questions.some((item) => item.id === answer.id))
         invalid.push({
@@ -2517,13 +2522,21 @@ export class AgentRuntime implements AgentTurns {
           invalid.push({ path, message: 'Gizli girdi boş olamaz' });
           continue;
         }
+        // K-369: a durable secret is stored in the vault the item names; a one-time code never.
+        const vault = item.oneTime === true ? undefined : item.vault;
         resume.push({
           id: item.id,
           kind: 'secret',
           value: answer.value,
           secretName: item.secretName,
+          ...(vault !== undefined && mayStore ? { saveTo: vault.environmentId } : {}),
         });
-        lines.push(`Gizli girdi verildi: ${item.secretName}`);
+        if (vault !== undefined) saves.set(lines.length, { id: item.id, name: item.secretName });
+        lines.push(
+          item.oneTime === true
+            ? `Tek kullanımlık kod verildi: ${item.secretName} (kasaya kaydedilmez)`
+            : `Gizli girdi verildi: ${item.secretName}`,
+        );
       } else if (item.kind === 'environment') {
         if (!ENVIRONMENT_DECISIONS.includes(answer.value) || item.environment === undefined) {
           invalid.push({ path, message: 'Ortam yanıtı allow, allow_read_only ya da deny olmalı' });
@@ -2585,6 +2598,13 @@ export class AgentRuntime implements AgentTurns {
           );
         lines[position] =
           `Ortam onaylandı: ${asked.baseUrl} (${done.allowWrites ? 'veri değiştirmeye izin var' : 'yalnız okuma'})`;
+      }
+      // K-369: "stored" is said only for what the vault really took.
+      for (const [position, asked] of saves) {
+        const done = receipt?.saved?.find((entry) => entry.id === asked.id);
+        lines[position] = done
+          ? `Gizli girdi verildi: ${asked.name} ("${done.environmentName}" kasasında \`${done.entry}\` ${done.overwrote ? 'güncellendi' : 'olarak kaydedildi'})`
+          : `Gizli girdi verildi: ${asked.name} (kasaya kaydedilmedi: yalnız bu koşuda kullanılır)`;
       }
       if (graphPort) {
         // K-246: the task takes the answer first (it refuses when it no longer waits), then the

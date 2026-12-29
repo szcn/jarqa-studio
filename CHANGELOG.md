@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A secret answered on a question card is also stored in the vault of the environment the
+  asking run works against (an entry of that name is overwritten; the card says so first).
+  One-time codes (`oneTime`) are never stored; a restricted user's answer reaches the run only.
+  `rejected: true` lets an agent ask again for a secret the vault holds when the stored value
+  was refused at sign-in.
 - Default model: `STUDIO_DEFAULT_MODEL` (default `claude-opus-5-6`), used when a run names no
   model and only if the local Claude Code lists it; `none` leaves the choice to Claude Code.
 - MCP server: personal keys (`STUDIO_MCP_KEYS_FILE`, digests only; `scripts/anahtar-uret.mjs`).

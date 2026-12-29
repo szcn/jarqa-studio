@@ -10,6 +10,10 @@
  * hold leaves the call exactly as it was. The match is the name itself, whatever the case; another
  * entry of the same account (the `_user` pair) is another name and is never guessed. No value
  * passes through here: names in, references out.
+ *
+ * K-369: two items are asked whatever the vault holds. `rejected: true`: the agent signed in with
+ * the stored value and it was refused; the user gives a new one, which replaces the entry.
+ * `oneTime: true`: a one-time code is asked every time.
  */
 import type { ToolSpec } from '../providers/types.ts';
 
@@ -47,7 +51,13 @@ export function vaultNameFor(asked: string, names: readonly string[]): string | 
 
 const secretNameOf = (item: unknown): string | null => {
   if (item === null || typeof item !== 'object') return null;
-  const { kind, secretName } = item as { kind?: unknown; secretName?: unknown };
+  const { kind, secretName, rejected, oneTime } = item as {
+    kind?: unknown;
+    secretName?: unknown;
+    rejected?: unknown;
+    oneTime?: unknown;
+  };
+  if (rejected === true || oneTime === true) return null;
   return kind === 'secret' && typeof secretName === 'string' && secretName.trim() !== ''
     ? secretName.trim()
     : null;
@@ -57,7 +67,7 @@ const reference = (held: { asked: string; name: string }): string =>
   `\`{{secret:${held.name}}}\`${held.asked !== held.name ? ` (istediğin ad: ${held.asked})` : ''}`;
 
 const HOW =
-  'Değerini göremezsin: araç girdilerinde bu başvuruyu olduğu gibi yaz; değeri tahmin etme, kullanıcıdan da isteme.';
+  'Değerini göremezsin: araç girdilerinde bu başvuruyu olduğu gibi yaz; değeri tahmin etme, kullanıcıdan da isteme. Yalnız bu değerle giriş gerçekten reddedilirse aynı adı `rejected: true` ile yeniden sor (yeni değer kasadakinin üzerine yazılır).';
 
 /** `user.ask` / `task.needs_input` with the vault looked at first. */
 export function withVaultFirst(spec: ToolSpec, port: VaultFirstPort): ToolSpec {

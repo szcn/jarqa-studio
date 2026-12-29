@@ -71,7 +71,7 @@ import {
 } from './criteria.ts';
 import type { EventBus } from '../events/bus.ts';
 import type { GraphKnowledgePort } from '../knowledge/flow.ts';
-import type { RunGraphBinding } from '../execution/engine-api.ts';
+import type { RunGraphBinding, VaultTarget } from '../execution/engine-api.ts';
 import { scopesOverlap } from '../execution/data-scope.ts';
 import type { Logger } from '../logger.ts';
 import { executorSlots } from './policy.ts';
@@ -115,6 +115,11 @@ export interface GraphExecutionPort {
   forgetGraphSecrets?(graphId: string): void;
   /** K-348: the requirement / criterion ids the run's cases are linked to. */
   coveredRequirements?(runId: string): string[];
+  /** K-369: the vault an answered secret of this task would be stored in (names only). */
+  vaultTarget?(
+    asker: { graphId: string; graphTaskId: string },
+    secretName: string,
+  ): Promise<VaultTarget | null>;
 }
 
 /** Evidence ids a task keeps (`GraphTask.evidence.ids`); the rest is read from the run. */
@@ -265,6 +270,8 @@ interface LiveGraph {
     {
       runId: string;
       input: DelegateNeedsInput;
+      /** K-369: where each durable secret item (by position) is stored as well. */
+      vaults?: Map<number, VaultTarget>;
       /** K-352: already asked (the run waited for the answer and none came in time). */
       question?: AgentQuestion;
       /** K-352: the answer came after the wait ended, before the run did. */
@@ -1577,7 +1584,7 @@ export class GraphScheduler implements GraphQuestionPort {
       live.cancelReason === null &&
       (run.status === 'completed' || run.status === 'failed')
     )
-      question = need.question ?? this.#ask(graphId, taskId, run, need.input);
+      question = need.question ?? this.#ask(graphId, taskId, run, need.input, need.vaults);
     // K-352: asked while running and the task does not go on to wait for it (stopped, or the
     // wait ended otherwise): nobody will read the answer, so the question closes.
     const orphan = asked !== undefined && question?.id !== asked.id ? asked : null;
@@ -1737,6 +1744,22 @@ export class GraphScheduler implements GraphQuestionPort {
     );
     if (new Set(names).size !== names.length)
       return fail('Soru sorulmadı: aynı `secretName` iki kez istenemez.');
+    // K-369: where a durable secret is stored as well: the vault of the environment the task's
+    // run works against (the card says so). A one-time code has no target.
+    const vaults = new Map<number, VaultTarget>();
+    for (const [index, item] of parsed.data.questions.entries()) {
+      if (item.kind !== 'secret' || item.secretName === undefined || item.oneTime === true)
+        continue;
+      const target = await Promise.resolve()
+        .then(() =>
+          this.#execution?.vaultTarget?.(
+            { graphId: ref.graphId, graphTaskId: ref.taskId },
+            item.secretName!,
+          ),
+        )
+        .catch(() => null);
+      if (target) vaults.set(index, target);
+    }
     // QA #418: the address check waited; the attempt may have ended (or another request of it
     // been kept) meanwhile. A stale request would block the task's next attempt.
     if (live.cancelReason !== null || live.runs.get(ref.taskId)?.runId !== runId)
@@ -1751,11 +1774,12 @@ export class GraphScheduler implements GraphQuestionPort {
         ref.taskId,
         { id: runId, agentId: task.agentId },
         parsed.data,
+        vaults,
       );
       if (question !== null)
         return this.#waitForAnswer(ref, runId, parsed.data, question, waitMs, signal);
     }
-    live.needs.set(ref.taskId, { runId, input: parsed.data });
+    live.needs.set(ref.taskId, { runId, input: parsed.data, vaults });
     return {
       text: 'İstek kaydedildi. Bu çalıştırma bittiğinde soru kullanıcıya üst ajan üzerinden sorulur; yanıt gelince bu görev yanıtla ve özetinle yeni bir denemede yeniden başlar, öteki görevler beklemez. Şimdi DUR: başka araç çağırma, yanıtını tek kısa cümleyle bitir; yanıtı tahmin etme.',
     };
@@ -1814,6 +1838,7 @@ export class GraphScheduler implements GraphQuestionPort {
     taskId: string,
     run: Pick<AgentRun, 'id' | 'agentId'>,
     input: DelegateNeedsInput,
+    vaults?: Map<number, VaultTarget>,
   ): AgentQuestion | null {
     const graph = this.get(graphId);
     const context = this.#store.context(graphId);
@@ -1832,7 +1857,12 @@ export class GraphScheduler implements GraphQuestionPort {
           multiple: kind === 'text' ? item.multiple : false,
           kind,
           ...(kind === 'secret' && item.secretName !== undefined
-            ? { secretName: item.secretName }
+            ? {
+                secretName: item.secretName,
+                ...(item.oneTime === true ? { oneTime: true } : {}),
+                ...(item.rejected === true ? { rejected: true } : {}),
+                ...(vaults?.has(index) ? { vault: vaults.get(index)! } : {}),
+              }
             : {}),
           ...(kind === 'environment' && item.environment
             ? {

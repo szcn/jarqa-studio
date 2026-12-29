@@ -173,6 +173,49 @@ describe('secret input', () => {
     );
   });
 
+  it('K-369: says whether the value is kept: saved, overwritten, or a one-time code', () => {
+    const base = secretQuestion().questions[0]!;
+    const withItem = (extra: object) =>
+      secretQuestion('q-secret', { questions: [{ ...base, ...extra }] });
+    const vault = {
+      environmentId: 'e1',
+      environmentName: 'Mağaza test',
+      entry: 'test_parola',
+      overwrites: false,
+    };
+    const names = { environment: 'Mağaza test', entry: 'test_parola' };
+    mountCard(withItem({ vault }));
+    expect(screen.getByTestId('secret-vault').getAttribute('data-vault')).toBe('save');
+    expect(screen.getByTestId('secret-vault').textContent).toBe(
+      t('questions.secret.vaultSave', names),
+    );
+    expect(screen.getByTestId('secret-hint').textContent).toBe(t('questions.secret.hintVault'));
+    cleanup();
+
+    mountCard(withItem({ vault: { ...vault, overwrites: true }, rejected: true }));
+    const overwrite = screen.getByTestId('secret-vault');
+    expect(overwrite.getAttribute('data-vault')).toBe('overwrite');
+    expect(overwrite.textContent).toContain(t('questions.secret.vaultOverwrite', names));
+    expect(screen.getByTestId('secret-vault-rejected').textContent).toBe(
+      t('questions.secret.vaultRejected'),
+    );
+    cleanup();
+
+    // A one-time code is never kept, whatever target the item carries.
+    mountCard(withItem({ oneTime: true, vault }));
+    expect(screen.getByTestId('secret-vault').getAttribute('data-vault')).toBe('one_time');
+    expect(screen.getByTestId('secret-vault').textContent).toBe(t('questions.secret.vaultOneTime'));
+    expect(screen.getByTestId('secret-hint').textContent).not.toContain(
+      t('questions.secret.hintVault'),
+    );
+    cleanup();
+
+    // No target: as before, the value reaches the run only and the card promises nothing else.
+    mountCard(secretQuestion());
+    expect(screen.queryByTestId('secret-vault')).toBeNull();
+    expect(screen.getByTestId('secret-hint').textContent).toContain(t('questions.secret.hint'));
+  });
+
   it('says where the value goes: the stored environment of the run, not the address the item names', async () => {
     useConnection.setState({ ...initialConnectionState, health: 'ok', bootId: 'b' });
     const stored = 'http://127.0.0.1:8777';

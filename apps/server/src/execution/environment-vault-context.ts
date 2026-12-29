@@ -62,7 +62,7 @@ export function environmentVaultContributor(
         {
           title: 'Ortam kasaları (gizli girdi adları)',
           text: [
-            'Bu kayıtlı test ortamlarının kasasında aşağıdaki gizli girdiler hazır. Değerlerini göremezsin; o ortamda açılan her koşunun (grafik görevleri dahil) kasasına kendiliğinden girerler. Koşu araçlarının girdilerinde yalnız bu başvurularla kullan (ör. parola alanına `{{secret:AD}}`); bu adlar için kullanıcıdan gizli girdi isteme, değeri düz metin yazma. Test hesaplarının kullanıcı adı gizli değildir, olduğu gibi yaz; parolayı yalnız başvurusuyla. Grafik görevinin `dataScope.environmentId` alanına ortamın adını değil kimliğini yaz.',
+            'Bu kayıtlı test ortamlarının kasasında aşağıdaki gizli girdiler hazır. Değerlerini göremezsin; o ortamda açılan her koşunun (grafik görevleri dahil) kasasına kendiliğinden girerler. Koşu araçlarının girdilerinde yalnız bu başvurularla kullan (ör. parola alanına `{{secret:AD}}`); bu adlar için kullanıcıdan gizli girdi isteme, değeri düz metin yazma (tek istisna: kasadaki değerle giriş gerçekten reddedildiyse aynı adı `rejected: true` ile yeniden sor; yeni değer kasadakinin üzerine yazılır). Test hesaplarının kullanıcı adı gizli değildir, olduğu gibi yaz; parolayı yalnız başvurusuyla. Grafik görevinin `dataScope.environmentId` alanına ortamın adını değil kimliğini yaz.',
             ...lines,
           ].join('\n'),
           sources: [],

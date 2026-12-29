@@ -2257,6 +2257,15 @@ export const tr = {
         'Grafik sorusu: değer bu görev grafiğinin kasasına girer ve grafiğin çalışan koşularına verilir; sohbetin kendi koşusuna verilmez.',
       graphHint:
         'Bu değer sohbete, kayıtlara ve diske yazılmaz. Yalnız bu görev grafiğinin belleğinde tutulur ve grafik kapanınca silinir.',
+      /* K-369: yanıt ortam kasasına da yazılır (varsayılan); tek kullanımlık kod yazılmaz. */
+      vaultSave:
+        '"{environment}" ortamının kasasına `{entry}` adıyla kaydedilir; sonraki koşularda sorulmaz.',
+      vaultOverwrite:
+        '"{environment}" ortamının kasasında `{entry}` zaten var: yeni değer onun ÜZERİNE yazılır.',
+      vaultRejected: 'Ajan, kasadaki değerle girişin reddedildiğini bildirdi.',
+      vaultOneTime: 'Tek kullanımlık kod: kasaya kaydedilmez, her seferinde sorulur.',
+      hintVault:
+        'Bu değer sohbete ve kayıtlara yazılmaz. Koşunun belleğine ve yukarıda adı geçen ortam kasasına yazılır; kasadan Ortamlar ekranında silebilirsin.',
       givenNote: 'Gizli girdi verildi. Değer burada gösterilmez.',
       /* FAZ 8 (#381, K-300): yanıtlanmış grafik sorusunun gizli girdisi. */
       graphAnsweredNote:
