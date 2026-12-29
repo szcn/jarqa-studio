@@ -292,6 +292,21 @@ export const KnowledgeSourceOptions = z.object({
    */
   codeDocs: z.enum(['auto', 'always', 'off']).default('auto'),
   /**
+   * Yalnız `git`: koddan belge üretiminde servisin dosyaları bu kalıplara uyanlarla sınırlanır
+   * (boşsa hepsi). `exclude` ile birlikte bir alanı dosya adına göre seçmeye yarar
+   * (`*Ticket*`: yolunun bir parçası buna uyan her dosya). Doğrudan belgeleri etkilemez.
+   */
+  codeInclude: z.array(GlobPattern).max(50).default([]),
+  /**
+   * Yalnız `git`: AYRINTILI kip (`codegen-detail.ts`). Her tür için servisin eşleşen satırlarının
+   * TAMAMI sığan parçalara bölünür; her parçaya eksiksiz (kısa değil) bir belge
+   * (`<tür>/<NN>.md`), birden çok parça varsa parçalardan üretilen bir özet (`<tür>.md`) yazılır.
+   * Hiçbir belge 12 000 karakteri aşmaz: uzun yanıt sayfalara bölünür (`….p2.md`). 96 000 bayttan
+   * büyük kod dosyaları da okunur (1 MiB'a kadar). Varsayılan kapalı: kapalıyken üretim, belge
+   * kimlikleri ve önbellek anahtarları eskisiyle aynıdır.
+   */
+  codeDetail: z.boolean().default(false),
+  /**
    * K-205, yalnız döküm kaynakları: süzgeç dışındaki kayıtlar sayılmaz (henüz alınmamış sayılır,
    * silinmiş değil). Süzgeç daraltılınca bankada kalan süzgeç dışı belgeler `deleteHeld` olur;
    * yalnız `allowMassDelete` onayıyla silinir. Kısıtlanan kayıt yine her durumda bankadan çıkar.

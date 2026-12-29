@@ -24,6 +24,12 @@ All notable changes to this project are documented here. The format follows
   stored before the first turn; each run records the knowledge settings it started with
   (`TestRun.knowledge`, shown in MCP results and in the HTML report).
 - MCP live watch page: full-window layout that follows the window size.
+- Knowledge from code: detailed mode (`options.codeDetail`, off by default). Every matching line
+  of a service is packed into parts that fit the model (`STUDIO_KNOWLEDGE_CODEGEN_PART_CHARS`),
+  each part becomes a document and a summary document is written from the parts; long answers are
+  split into pages an agent can read whole. `options.codeInclude` limits the files read. C# / Razor
+  patterns, non-UTF-8 (windows-1254) sources, and files up to 1 MiB are read. The secret mask no
+  longer hides the line number of a code citation.
 - QA Orchestrator 2.12.0: a security job that must be executed is split without asking. The
   Security QA Expert designs the checks; the API and / or UI expert runs them in a dependent
   graph task. The executing task and its tests are titled "Güvenlik:" (security). A review

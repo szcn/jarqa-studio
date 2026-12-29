@@ -152,7 +152,10 @@ export function detectServices(
   files: readonly ServiceFile[],
   docs: readonly string[],
   collection: string,
+  /** Extensions counted as code besides `CODE_EXTENSIONS` (the detailed mode adds Razor views). */
+  extraExtensions: ReadonlySet<string> = new Set(),
 ): Service[] {
+  const isCode = (ext: string): boolean => CODE_EXTENSIONS.has(ext) || extraExtensions.has(ext);
   const dirOf = (p: string): string => path.posix.dirname(p).replace(/^\.$/, '');
   const dirs = new Set<string>();
   for (const file of files)
@@ -162,9 +165,7 @@ export function detectServices(
   if (
     !dirs.has('') &&
     (dirs.size === 0 ||
-      files.some(
-        (f) => CODE_EXTENSIONS.has(path.posix.extname(f.path).toLowerCase()) && !under(f.path),
-      ))
+      files.some((f) => isCode(path.posix.extname(f.path).toLowerCase()) && !under(f.path)))
   )
     dirs.add('');
   const ordered = [...dirs].sort((a, b) => b.length - a.length);
@@ -185,8 +186,7 @@ export function detectServices(
     const ext = path.posix.extname(base).toLowerCase();
     if (MANIFEST_FILES.has(base) && dirOf(file.path) === service.dir) service.manifests.push(file);
     else if (README.test(base) && dirOf(file.path) === service.dir) service.readme = file;
-    else if (CODE_EXTENSIONS.has(ext))
-      (isTestPath(file.path) ? service.tests : service.code).push(file);
+    else if (isCode(ext)) (isTestPath(file.path) ? service.tests : service.code).push(file);
   }
   for (const doc of docs) {
     const service = services.get(owner(doc));
@@ -230,7 +230,7 @@ export const CLAUDE_EXCERPT_BUDGET = 120_000;
  */
 export const EXCERPT_SELECTION_VERSION = 2;
 
-const KIND_PATTERNS: Record<Exclude<CodeDocKind, 'overview'>, RegExp> = {
+export const KIND_PATTERNS: Record<Exclude<CodeDocKind, 'overview'>, RegExp> = {
   'business-rules':
     /\b(?:rule|kural|limit|max|min|must|cannot|only|allowed|exceed|throw|status|state|published|policy|quota|count|if\s*\()|>=|<=/i,
   'api-contracts':
@@ -245,13 +245,13 @@ const KIND_PATTERNS: Record<Exclude<CodeDocKind, 'overview'>, RegExp> = {
     /(?:describe\(|\bit\(|test\(|@Test|Scenario|expect\(|assert|should|rejects|toThrow)/,
 };
 
-const DECLARATION =
+export const DECLARATION =
   /^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+|data\s+|public\s+|private\s+|internal\s+)*(?:class|interface|enum|object|function|fun|def|type|const\s+\w+\s*=\s*(?:new|\(|async))\b/;
 const ENTRY = /(?:^|\/)(?:index|main|app|server|application|Application|Main)\.[a-z]+$/i;
 /** Files that declare HTTP endpoints: first in line for `api-contracts`. */
 const API_FILE = /(?:Controller|Endpoints?|Routes?|Router|RouteConfig|Resource|Handler)\.[a-z]+$/;
 
-function numbered(file: SourceText, start: number, end: number, lines: string[]): string {
+export function numbered(file: SourceText, start: number, end: number, lines: string[]): string {
   const body = lines
     .slice(start - 1, end)
     .map((line, i) => `${start + i}| ${line}`)
@@ -517,6 +517,11 @@ const REF = /([A-Za-z0-9_][A-Za-z0-9_./-]*\.[A-Za-z0-9]+):(\d+)(?:\s*[-–]\s*(\
 export function postProcess(
   raw: string,
   refs: readonly ExcerptRef[],
+  /**
+   * `spanning` (the detailed mode): a range whose first and last line are both excerpt lines of the
+   * file is accepted even when lines between them were not shown (it runs over two windows).
+   */
+  options: { spanning?: boolean } = {},
 ): { body: string; checked: number; invalid: number } {
   let text = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   const fenced = /^```(?:markdown|md)?\s*\n([\s\S]*?)\n```\s*$/i.exec(text);
@@ -537,9 +542,11 @@ export function postProcess(
     const start = Number(a);
     const end = b ? Number(b) : start;
     const file = resolve(cited);
-    const ok = refs.some(
-      (r) => r.path === file && start >= r.start && end <= r.end && start <= end,
-    );
+    const shown = (line: number): boolean =>
+      refs.some((r) => r.path === file && line >= r.start && line <= r.end);
+    const ok =
+      refs.some((r) => r.path === file && start >= r.start && end <= r.end && start <= end) ||
+      (options.spanning === true && start <= end && shown(start) && shown(end));
     if (ok) return whole;
     invalid += 1;
     return `${whole} (doğrulanamadı)`;
@@ -617,6 +624,24 @@ export interface CachedDoc {
   body: string;
   refsChecked: number;
   refsInvalid: number;
+  /** Detailed mode (`codegen-detail.ts`): what the rendered pages need besides the body. */
+  detail?: CachedDetail;
+}
+
+/** The detailed-mode part of a cached document. */
+export interface CachedDetail {
+  /** 0 = the kind's top document (the only one, or the summary of the parts); n = part n. */
+  unit: number;
+  /** Parts the kind was split into when this was written (0: nothing matched). */
+  parts: number;
+  /** Short label of what the unit covers (first … last file), for the title. */
+  label: string;
+  /** The closing "## Kapsam" section (without the page line). */
+  coverage: string;
+  /** Characters of excerpts (a part) or of part documents (a summary) the model was given. */
+  inputChars: number;
+  /** Model calls it took (a summary over many parts is written in rounds). */
+  calls: number;
 }
 
 export function codegenKey(input: {

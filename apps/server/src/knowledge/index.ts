@@ -87,6 +87,10 @@ export interface AdapterDefaults {
   allowGenerate: () => Promise<boolean>;
   /** K-317: cache model ids whose documents are reused (the local model's, when Claude writes). */
   codeFallbackModels?: readonly string[];
+  /** Detailed mode: excerpt characters per part (`STUDIO_KNOWLEDGE_CODEGEN_PART_CHARS`). */
+  detailPartChars?: number;
+  /** Detailed mode: the error code of a failed code-model call (logged; never content). */
+  onCodeModelError?: (code: string) => void;
   gitReader?: GitReader;
 }
 
@@ -102,6 +106,10 @@ export function defaultAdapters(options: AdapterDefaults): SourceAdapter[] {
       cache: options.codegenCache,
       allowGenerate: options.allowGenerate,
       ...(options.codeFallbackModels ? { fallbackModels: options.codeFallbackModels } : {}),
+      ...(options.detailPartChars === undefined
+        ? {}
+        : { detailPartChars: options.detailPartChars }),
+      ...(options.onCodeModelError ? { onModelError: options.onCodeModelError } : {}),
       ...(options.gitReader ? { reader: options.gitReader } : {}),
     }),
   ];
@@ -198,6 +206,8 @@ export function createKnowledge(options: {
       ...((codeModel.backend ?? 'ollama') !== 'ollama'
         ? { codeFallbackModels: [cacheModelId(local)] }
         : {}),
+      ...(generator.partChars === undefined ? {} : { detailPartChars: generator.partChars }),
+      onCodeModelError: (code) => logger.warn({ code }, 'code model call failed'),
       ...(overrides.gitRunner ? { gitReader: new GitReader(overrides.gitRunner) } : {}),
     }),
   );

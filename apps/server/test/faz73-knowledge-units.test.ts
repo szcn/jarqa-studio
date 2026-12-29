@@ -5,7 +5,15 @@ import { estimateCost, MEASURED, shortCost } from '../src/knowledge/estimate.ts'
 import { excludedName, globToRegExp, matchesAny } from '../src/knowledge/files.ts';
 import { HindsightClient, KnowledgeServiceError } from '../src/knowledge/hindsight.ts';
 import { isRestricted, splitFrontMatter } from '../src/knowledge/markdown.ts';
-import { prepareForKnowledge, switchesOf } from '../src/knowledge/mask.ts';
+import { CODE_EXTENSIONS } from '../src/knowledge/codegen.ts';
+import { DETAIL_EXTENSIONS } from '../src/knowledge/codegen-detail.ts';
+import { sanitizeJiraText } from '../src/jira/text.ts';
+import {
+  CITATION_EXTENSIONS,
+  prepareForKnowledge,
+  restoreCitationLines,
+  switchesOf,
+} from '../src/knowledge/mask.ts';
 import { retainedHash } from '../src/knowledge/metadata.ts';
 import { parseProfileLines, profileStatus, ProfileWatch } from '../src/knowledge/profile.ts';
 
@@ -41,6 +49,111 @@ describe('ingest masking (K-187)', () => {
     expect(personal.text).toContain('sk-proj-');
     const both = prepareForKnowledge(DOC, { secrets: true, personal: true });
     expect(both.text).not.toMatch(/sk-proj-|ali@ornek|0532 123/);
+  });
+
+  describe('the line numbers of a code citation are not a secret', () => {
+    const TOKEN = 'ghp_' + 'q'.repeat(36);
+    const CITED = [
+      '## Kurallar',
+      '',
+      '1. Anahtar süresi dolmuşsa hata döner. (TicketPhoneTokenService.cs:72-77)',
+      '2. `TicketPhoneTokenDto.cs:5`, **ITicketPhoneTokenService.cs:6** | (Auth/TokenService.ts:10–12; parça 02).',
+      '3. Parola kuralı (PasswordHelper.cs:10 - 20) ve anahtar (ApiKey.cs:33).',
+      '4. Sıradan dosya (TicketService.cs:120).',
+      `5. token: ${TOKEN} (TokenClient.cs:8)`,
+      '6. password: Hunter2-Xy9 ve secret=qwertyuiop12',
+      '7. authToken = "zzSECRETzz9" (TokenStore.cs:44)',
+      '8. Token.cs:abcSECRETdef sonra (Token.cs:12)',
+      '9. pin: 123456, secrets.yaml:1234, Token.cs:123456, Token.cs:5/abcdef',
+    ].join('\n');
+
+    it('citations keep their lines; real tokens and passwords are still masked', () => {
+      const out = prepareForKnowledge(CITED, { secrets: true, personal: false });
+      for (const kept of [
+        '(TicketPhoneTokenService.cs:72-77)',
+        '`TicketPhoneTokenDto.cs:5`',
+        '**ITicketPhoneTokenService.cs:6** |',
+        '(Auth/TokenService.ts:10–12; parça 02)',
+        '(PasswordHelper.cs:10 - 20)',
+        '(ApiKey.cs:33)',
+        '(TicketService.cs:120)',
+        '(TokenClient.cs:8)',
+        '(TokenStore.cs:44)',
+        '(Token.cs:12)',
+      ])
+        expect(out.text).toContain(kept);
+      // The secrets themselves: every one is still masked.
+      for (const secret of [TOKEN, 'Hunter2-Xy9', 'qwertyuiop12', 'zzSECRETzz9', 'abcSECRETdef'])
+        expect(out.text).not.toContain(secret);
+      expect(out.text).toContain('token: ••••••');
+      expect(out.text).toContain('password: ••••••');
+      expect(out.text).toContain('authToken = "••••••"');
+      expect(out.text).toContain('Token.cs:•••••• sonra');
+      // Not a citation: no code file, more than 5 digits, or more than line numbers was masked.
+      expect(out.text).toContain('pin: ••••••');
+      expect(out.text).toContain('secrets.yaml:••••••');
+      expect(out.text).not.toContain('Token.cs:123456');
+      expect(out.text).not.toContain('abcdef');
+      // Only real secrets are counted.
+      expect(out.found.secrets).toBe(9);
+    });
+
+    it('differs from the cleaner alone only by line numbers put back in place of a mask', () => {
+      const cleaner = sanitizeJiraText(CITED, 96_000, { personalData: false }).text;
+      const out = prepareForKnowledge(CITED, { secrets: true, personal: false }).text;
+      expect(out).not.toBe(cleaner);
+      // Walk both: wherever they differ, the cleaner has a mask and the result has line numbers.
+      const pieces = cleaner.split('••••••');
+      let rest = out;
+      const restored: string[] = [];
+      for (const [i, piece] of pieces.entries()) {
+        expect(rest.startsWith(piece)).toBe(true);
+        rest = rest.slice(piece.length);
+        if (i === pieces.length - 1) break;
+        if (rest.startsWith('••••••')) rest = rest.slice(6);
+        else {
+          const next = pieces[i + 1]!;
+          const end = next === '' ? rest.search(/[^0-9\s–`*_.|-]/) : rest.indexOf(next);
+          restored.push(rest.slice(0, end));
+          rest = rest.slice(end);
+        }
+      }
+      expect(rest).toBe('');
+      // Nine of the ten citations name a file the cleaner takes for a key (not `TicketService.cs`).
+      expect(restored.length).toBe(9);
+      for (const value of restored)
+        expect(value).toMatch(/^\d{1,5}(\s*[-–]\s*\d{1,5})?[`*_.|]{0,3}$/);
+    });
+
+    it('nothing is restored when the text around a masked value is not the citation', () => {
+      // The same file name with a secret value, and no citation of it anywhere.
+      const text = 'Token.cs:hunter2secret ve PasswordHelper.cs:Parola123x';
+      expect(restoreCitationLines(text, sanitizeJiraText(text, 9000).text)).toBe(
+        sanitizeJiraText(text, 9000).text,
+      );
+      // A citation in the original whose place in the masked text carries other text.
+      expect(restoreCitationLines('x (Token.cs:12) y', 'başka (Token.cs:••••••) y')).toBe(
+        'başka (Token.cs:••••••) y',
+      );
+      expect(restoreCitationLines('x (Token.cs:12) y', 'x (Token.cs:••••••) z')).toBe(
+        'x (Token.cs:••••••) z',
+      );
+      expect(restoreCitationLines('x (Token.cs:12) y', 'x (Token.cs:••••••) y')).toBe(
+        'x (Token.cs:12) y',
+      );
+    });
+
+    it('covers the extensions the code generator writes documents from', () => {
+      for (const ext of [...CODE_EXTENSIONS, ...DETAIL_EXTENSIONS])
+        expect(CITATION_EXTENSIONS).toContain(ext.slice(1));
+      // Data and configuration formats are not citations: `name: value` there may be a secret.
+      for (const ext of ['json', 'yaml', 'yml', 'env', 'properties', 'config', 'xml', 'toml'])
+        expect(CITATION_EXTENSIONS).not.toContain(ext);
+    });
+
+    it('maskSecrets off: the text is not touched', () => {
+      expect(prepareForKnowledge(CITED, switchesOf({})).text).toBe(CITED);
+    });
   });
 
   it('hidden characters always go', () => {

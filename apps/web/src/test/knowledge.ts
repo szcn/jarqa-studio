@@ -33,6 +33,8 @@ export function knowledgeSource(over: Partial<KnowledgeSource> = {}): KnowledgeS
       maskSecrets: false,
       maskPersonalData: false,
       codeDocs: 'auto',
+      codeInclude: [],
+      codeDetail: false,
       stripCodeBlocks: false,
       cards: false,
     },

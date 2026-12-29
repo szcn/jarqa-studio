@@ -243,6 +243,8 @@ const SOURCE = (kind: 'jira' | 'confluence', dir: string): AdapterSource => ({
     stripCodeBlocks: false,
     cards: false,
     codeDocs: 'auto',
+    codeInclude: [],
+    codeDetail: false,
     maskPersonalData: false,
   },
 });

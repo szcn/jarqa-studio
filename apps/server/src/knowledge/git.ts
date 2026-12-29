@@ -32,7 +32,7 @@
 import path from 'node:path';
 import { KnowledgeLogicalArea } from '@studio/contracts';
 import type { KnowledgeExcludedFile, KnowledgeFilePreview } from '@studio/contracts';
-import { SourceError } from './adapter.ts';
+import { SourceError, sha256 } from './adapter.ts';
 import type {
   AdapterSource,
   Enumeration,
@@ -47,6 +47,7 @@ import {
   CODEGEN_SYSTEM,
   cachedLabel,
   cacheModelId,
+  CodegenError,
   codegenKey,
   coverageNote,
   EXCERPT_BUDGET,
@@ -61,14 +62,43 @@ import {
   provenanceMetadata,
   selectExcerpts,
 } from './codegen.ts';
+import {
+  DETAIL_EXTENSIONS,
+  DETAIL_FILE_BYTES_MAX,
+  DETAIL_PART_BUDGET,
+  DETAIL_SUMMARY_INPUT,
+  DETAIL_SYSTEM,
+  SUMMARY_SYSTEM,
+  compactFiles,
+  detailDocumentName,
+  citationsOf,
+  detailEmptyKey,
+  detailMergeKey,
+  detailPartKey,
+  detailSourceHash,
+  detailPrompt,
+  detailTitle,
+  mergeBatches,
+  partCoverage,
+  qualifyCitations,
+  settleCitations,
+  partLabel,
+  planDetail,
+  renderDetailPages,
+  summaryCoverage,
+  summaryPrompt,
+} from './codegen-detail.ts';
+import type { DetailPage, DetailPlan, MergeItem, PartCitations } from './codegen-detail.ts';
 import type {
   CachedDoc,
   CodeDocKind,
   CodegenCache,
   CodeModel,
+  ExcerptRef,
   Provenance,
   Service,
   ServiceFile,
+  ServiceTexts,
   SourceText,
 } from './codegen.ts';
 import {
@@ -92,8 +122,8 @@ const RELATIVE_MAX = 500;
 /** Most tree entries considered; past it the enumeration is incomplete (nothing deleted). */
 export const TREE_MAX = 50_000;
 /** Most files (and bytes) of one service read to write its documents. */
-const SERVICE_FILES_MAX = 300;
-const SERVICE_BYTES_MAX = 4 * 1024 * 1024;
+export const SERVICE_FILES_MAX = 1000;
+export const SERVICE_BYTES_MAX = 16 * 1024 * 1024;
 /** Directories of build output and vendored code: never read. */
 export const BUILD_DIRECTORIES = new Set([
   'node_modules',
@@ -158,9 +188,13 @@ export function classifyPath(
 type Locator =
   | { t: 'doc'; path: string }
   | { t: 'gen'; kind: CodeDocKind; dir: string }
+  | { t: 'det'; kind: CodeDocKind; unit: number; page: number; dir: string }
   | { t: 'chg'; key: string };
 
 const genLocator = (kind: CodeDocKind, dir: string): string => `/gen/${kind}/${dir}`;
+/** Detailed mode: `/gend/<kind>/<unit>/<page>/<service dir>` (unit 0 = the kind's top document). */
+const detailLocator = (kind: CodeDocKind, unit: number, page: number, dir: string): string =>
+  `/gend/${kind}/${unit}/${page}/${dir}`;
 
 function parseLocator(raw: string): Locator {
   const unsafe = (p: string): boolean => p.split('/').some((part) => part === '..' || part === '.');
@@ -168,6 +202,18 @@ function parseLocator(raw: string): Locator {
     const key = raw.slice('/chg/'.length);
     if (!ISSUE_KEY.test(key)) throw new SourceError('item_unreadable');
     return { t: 'chg', key };
+  }
+  if (raw.startsWith('/gend/')) {
+    const [kind = '', unit = '', page = '', ...rest] = raw.slice('/gend/'.length).split('/');
+    const dir = rest.join('/');
+    if (
+      !(CODE_DOC_KINDS as readonly string[]).includes(kind) ||
+      !/^\d{1,4}$/.test(unit) ||
+      !/^[1-9]\d{0,3}$/.test(page) ||
+      unsafe(dir)
+    )
+      throw new SourceError('item_unreadable');
+    return { t: 'det', kind: kind as CodeDocKind, unit: Number(unit), page: Number(page), dir };
   }
   if (raw.startsWith('/gen/')) {
     const rest = raw.slice('/gen/'.length);
@@ -206,8 +252,34 @@ export interface GitAdapterOptions {
    * `model` writes a new one: the local model's, when Claude writes. Keeps them `unchanged`.
    */
   fallbackModels?: readonly string[];
+  /**
+   * Detailed mode: most characters of excerpts per part (`STUDIO_KNOWLEDGE_CODEGEN_PART_CHARS`,
+   * default `DETAIL_PART_BUDGET`); never more than the model's own excerpt budget.
+   */
+  detailPartChars?: number;
+  /** Detailed mode: told the error code of a failed model call (for the log; never content). */
+  onModelError?: (code: string) => void;
   reader?: GitReader;
   now?: () => Date;
+}
+
+/** What the detailed mode knows of one service at one commit (kept between calls of a run). */
+interface DetailContext {
+  memo: string;
+  service: Service;
+  budget: number;
+  /** Files of the service that were not read (too large, over the count / byte limit, binary). */
+  unread: number;
+  objects: Map<string, string>;
+  plans: Map<CodeDocKind, DetailPlan>;
+}
+
+/** One unit of a kind in the detailed mode: its cache key and what it is written from. */
+interface DetailUnit {
+  kind: CodeDocKind;
+  unit: number;
+  parts: number;
+  key: string;
 }
 
 interface Snapshot {
@@ -237,6 +309,16 @@ function decode(bytes: Buffer): string | null {
   }
 }
 
+/**
+ * The detailed mode also reads the source files that are not UTF-8: old C# files saved in the Turkish Windows code
+ * page (their comments and messages hold ş, ğ, ı, İ). Without this such a file is left out of every document.
+ */
+const legacyDecoder = new TextDecoder('windows-1254');
+function decodeLegacy(bytes: Buffer): string | null {
+  if (bytes.includes(0)) return null;
+  return decode(bytes) ?? legacyDecoder.decode(bytes);
+}
+
 export class GitAdapter implements SourceAdapter {
   readonly kind = 'git' as const;
   readonly locations = ['directory'] as const;
@@ -247,6 +329,8 @@ export class GitAdapter implements SourceAdapter {
   /** The last history scan (per repository, commit and key list): fetches reuse it. */
   #changeMemo: { key: string; value: Promise<{ sets: ChangeSet[]; complete: boolean }> } | null =
     null;
+  /** Detailed mode: the last services read and planned (a run asks for the same one repeatedly). */
+  #detailMemo: { memo: string; value: Promise<DetailContext> }[] = [];
 
   constructor(options: GitAdapterOptions) {
     this.#o = options;
@@ -305,10 +389,12 @@ export class GitAdapter implements SourceAdapter {
   }
 
   #services(source: AdapterSource, snap: Snapshot): Service[] {
+    const only = source.options.codeInclude ?? [];
     return detectServices(
-      snap.files,
+      only.length === 0 ? snap.files : snap.files.filter((f) => matchesAny(f.path, only)),
       snap.docs.map((d) => d.entry.path),
       this.#collection(source),
+      source.options.codeDetail ? DETAIL_EXTENSIONS : undefined,
     );
   }
 
@@ -395,6 +481,38 @@ export class GitAdapter implements SourceAdapter {
       for (const service of this.#services(source, snap)) {
         if (mode === 'auto' && service.docCount > 0) continue;
         if (service.code.length === 0 && service.tests.length === 0) continue;
+        if (source.options.codeDetail) {
+          const base = `git/${collection}/${CODE_DOCS_PREFIX}/${service.name}`;
+          const ctx = await this.#detail(snap, service, signal);
+          for (const kind of CODE_DOC_KINDS)
+            for (const unit of this.#detailUnits(ctx, kind)) {
+              // Pages are known once the unit is written; until then it is one document.
+              const cached = this.#o.cache.get(unit.key);
+              const pages = cached ? this.#detailPages(collection, ctx, unit, cached) : null;
+              for (let page = 1; page <= (pages?.length ?? 1); page += 1) {
+                const documentId = `${base}/${detailDocumentName(kind, unit.unit, unit.parts, page)}`;
+                if (ids.has(documentId)) continue;
+                ids.add(documentId);
+                derived.push({
+                  documentId,
+                  locator: detailLocator(kind, unit.unit, page, service.dir),
+                  updatedAt: null,
+                  // Page 1 keeps its hash when the unit turns out to have more pages.
+                  sourceHash: detailSourceHash({
+                    key: unit.key,
+                    page,
+                    written: cached?.detail?.coverage ?? null,
+                    coverage: this.#detailCoverage(ctx, unit),
+                  }),
+                  title:
+                    pages?.[page - 1]?.title ??
+                    detailTitle({ service: service.name, ...unit, label: '' }),
+                  derived: true,
+                });
+              }
+            }
+          continue;
+        }
         for (const kind of CODE_DOC_KINDS) {
           const documentId = `git/${collection}/${CODE_DOCS_PREFIX}/${service.name}/${kind}.md`;
           // A file of that name in the repository itself wins.
@@ -447,6 +565,7 @@ export class GitAdapter implements SourceAdapter {
   ): Promise<FetchResult> {
     const locator = parseLocator(entry.locator);
     if (locator.t === 'chg') return this.#change(source, locator, signal);
+    if (locator.t === 'det') return this.#generatedDetail(source, locator, signal);
     return locator.t === 'doc'
       ? this.#direct(source, locator, signal)
       : this.#generated(source, locator, signal);
@@ -586,15 +705,29 @@ export class GitAdapter implements SourceAdapter {
 
   /* ---------------------------------------------------------- generated */
 
-  async #readService(repo: RepoHead, service: Service, max: number, signal: AbortSignal) {
+  async #readService(
+    repo: RepoHead,
+    service: Service,
+    max: number,
+    signal: AbortSignal | undefined,
+    /** Counts the files that are skipped (the detailed mode reports them). */
+    skipped?: { count: number },
+  ) {
     let bytes = 0;
     const read = async (files: ServiceFile[]): Promise<SourceText[]> => {
       const out: SourceText[] = [];
-      for (const file of files) {
-        if (out.length >= SERVICE_FILES_MAX || bytes + file.size > SERVICE_BYTES_MAX) break;
-        if (file.size > max) continue;
-        const raw = decode(await this.#reader.blob(repo, file.object, max, signal));
-        if (raw === null) continue;
+      for (const [index, file] of files.entries()) {
+        if (out.length >= SERVICE_FILES_MAX || bytes + file.size > SERVICE_BYTES_MAX) {
+          if (skipped) skipped.count += files.length - index;
+          break;
+        }
+        const blob =
+          file.size > max ? null : await this.#reader.blob(repo, file.object, max, signal);
+        const raw = blob === null ? null : skipped ? decodeLegacy(blob) : decode(blob);
+        if (raw === null) {
+          if (skipped) skipped.count += 1;
+          continue;
+        }
         bytes += file.size;
         out.push({ path: file.path, text: maskCodeSecrets(raw) });
       }
@@ -719,6 +852,460 @@ export class GitAdapter implements SourceAdapter {
         updatedAt: cached.generatedAt,
         area: CODE_DOC_AREAS[l.kind],
         extra: provenanceMetadata(provenance),
+      },
+    };
+  }
+
+  /* ----------------------------------------------------------- detailed */
+
+  #detailBudget(): number {
+    return Math.min(
+      this.#o.model.excerptBudget ?? EXCERPT_BUDGET,
+      this.#o.detailPartChars ?? DETAIL_PART_BUDGET,
+    );
+  }
+
+  /**
+   * The service's files, read and planned for every kind (`planDetail`). Kept for the last few
+   * services: enumerating and every fetch of a run ask for the same one.
+   */
+  #detail(
+    snap: Snapshot,
+    service: Service,
+    signal: AbortSignal | undefined,
+  ): Promise<DetailContext> {
+    const budget = this.#detailBudget();
+    const files = [
+      ...service.manifests,
+      ...service.code,
+      ...service.tests,
+      ...(service.readme ? [service.readme] : []),
+    ];
+    const memo = sha256(
+      JSON.stringify([
+        snap.repo.dir,
+        snap.repo.commit,
+        service.dir,
+        budget,
+        files.map((f) => `${f.path}\0${f.object}`),
+      ]),
+    );
+    const hit = this.#detailMemo.find((m) => m.memo === memo);
+    if (hit) return hit.value;
+    const value = (async (): Promise<DetailContext> => {
+      const skipped = { count: 0 };
+      const texts: ServiceTexts = await this.#readService(
+        snap.repo,
+        service,
+        DETAIL_FILE_BYTES_MAX,
+        signal,
+        skipped,
+      );
+      return {
+        memo,
+        service,
+        budget,
+        unread: skipped.count,
+        objects: new Map(files.map((f) => [f.path, f.object])),
+        plans: new Map(CODE_DOC_KINDS.map((kind) => [kind, planDetail(kind, texts, budget)])),
+      };
+    })();
+    // A failed read (an aborted run) is not kept: the next call reads again.
+    value.catch(() => {
+      this.#detailMemo = this.#detailMemo.filter((m) => m.memo !== memo);
+    });
+    this.#detailMemo = [{ memo, value }, ...this.#detailMemo].slice(0, 4);
+    return value;
+  }
+
+  /** The units of a kind, parts first: the summary is written from them. */
+  #detailUnits(ctx: DetailContext, kind: CodeDocKind): DetailUnit[] {
+    const plan = ctx.plans.get(kind);
+    const service = ctx.service;
+    const parts = plan?.parts ?? [];
+    if (parts.length === 0)
+      return [{ kind, unit: 0, parts: 0, key: detailEmptyKey({ kind, service }) }];
+    const model = cacheModelId(this.#o.model);
+    const keys = parts.map((part) =>
+      detailPartKey({ model, kind, service, budget: ctx.budget, part, objects: ctx.objects }),
+    );
+    if (keys.length === 1) return [{ kind, unit: 0, parts: 1, key: keys[0]! }];
+    return [
+      ...keys.map((key, i) => ({ kind, unit: i + 1, parts: keys.length, key })),
+      {
+        kind,
+        unit: 0,
+        parts: keys.length,
+        key: detailMergeKey({ model, kind, service, role: 'summary', from: keys }),
+      },
+    ];
+  }
+
+  /**
+   * The "## Kapsam" section of a unit, from the current state of the area. It is not part of the
+   * unit's cache key (the model's text does not depend on it): a unit whose lines did not change
+   * keeps its text, and its coverage still follows the area (`detailSourceHash`).
+   */
+  #detailCoverage(ctx: DetailContext, unit: DetailUnit): string {
+    const plan = ctx.plans.get(unit.kind);
+    const parts = plan?.parts ?? [];
+    if (!plan || parts.length === 0) return '';
+    if (unit.unit > 0 || parts.length === 1) {
+      const part = parts[unit.unit > 0 ? unit.unit - 1 : 0];
+      return part
+        ? partCoverage({
+            part,
+            parts: parts.length,
+            matchedFiles: plan.matchedFiles,
+            unread: ctx.unread,
+          })
+        : '';
+    }
+    return summaryCoverage({
+      parts: parts.length,
+      matchedFiles: plan.matchedFiles,
+      unread: ctx.unread,
+    });
+  }
+
+  #detailPages(
+    collection: string,
+    ctx: DetailContext,
+    unit: DetailUnit,
+    cached: CachedDoc,
+  ): DetailPage[] {
+    return renderDetailPages({
+      title: detailTitle({
+        service: ctx.service.name,
+        kind: unit.kind,
+        unit: unit.unit,
+        parts: unit.parts,
+        label: cached.detail?.label ?? '',
+      }),
+      note: GENERATED_NOTE[cached.backend ?? 'ollama'],
+      repository: collection,
+      commit: cached.commit,
+      files: cached.sourceFiles,
+      domain: domainOf(ctx.service.name),
+      generatedAt: cached.generatedAt,
+      generator: cachedLabel(cached),
+      body: cached.body,
+      // Not the cached text: what the area looks like NOW (unread files, parts, matching files).
+      coverage: this.#detailCoverage(ctx, unit),
+      nameOf: (page) =>
+        path.posix.basename(detailDocumentName(unit.kind, unit.unit, unit.parts, page)),
+    });
+  }
+
+  /** One model call: the profile guard first, the answer cleaned and its citations checked. */
+  async #write(
+    input: { system: string; prompt: string },
+    refs: readonly ExcerptRef[],
+    signal: AbortSignal,
+    /** Applied to the answer before its citations are checked (a summary: `settleCitations`). */
+    settle: (answer: string) => string = (answer) => answer,
+  ): Promise<{ body: string; checked: number; invalid: number }> {
+    // K-183 (`deny`): checked right before the model sees company code. K-317 (`allow`): open.
+    if (!(await this.#o.allowGenerate())) throw new SourceError('profile_not_local');
+    let answer: string;
+    try {
+      answer = await this.#o.model.generate(input, signal);
+    } catch (err) {
+      // The model's error code only (`model_rate_limited` …), never content.
+      const code = err instanceof CodegenError ? err.message.slice(0, 60) : 'model_failed';
+      this.#o.onModelError?.(code);
+      throw new SourceError('item_unreadable', `code model failed: ${code}`);
+    }
+    const processed = postProcess(settle(answer), refs, { spanning: true });
+    if (processed.body.replace(/\s+/g, '').length < 15)
+      throw new SourceError('item_unreadable', 'code model answer empty');
+    return processed;
+  }
+
+  /**
+   * The summary of a kind, from its part documents. What does not fit one call is condensed in
+   * rounds (each round's documents are cached, so a failed last call does not redo them).
+   */
+  async #summarize(
+    collection: string,
+    snap: Snapshot,
+    ctx: DetailContext,
+    kind: CodeDocKind,
+    items: (MergeItem & { key: string })[],
+    refs: readonly ExcerptRef[],
+    signal: AbortSignal,
+    settle: (answer: string) => string,
+  ): Promise<{
+    body: string;
+    checked: number;
+    invalid: number;
+    inputChars: number;
+    calls: number;
+  }> {
+    const model = this.#o.model;
+    const service = ctx.service;
+    let current = items;
+    let calls = 0;
+    let inputChars = 0;
+    for (;;) {
+      const batches = mergeBatches(current, DETAIL_SUMMARY_INPUT);
+      if (batches.length <= 1 || batches.length === current.length) {
+        const out = await this.#write(
+          {
+            system: SUMMARY_SYSTEM,
+            prompt: summaryPrompt({
+              kind,
+              service: service.name,
+              repository: collection,
+              items: current,
+              final: true,
+            }),
+          },
+          refs,
+          signal,
+          settle,
+        );
+        inputChars += current.reduce((n, item) => n + item.body.length, 0);
+        return { ...out, inputChars, calls: calls + 1 };
+      }
+      const next: (MergeItem & { key: string })[] = [];
+      for (const batch of batches) {
+        const key = detailMergeKey({
+          model: cacheModelId(model),
+          kind,
+          service,
+          role: 'round',
+          from: batch.map((item) => item.key),
+        });
+        let round = this.#o.cache.get(key);
+        if (!round) {
+          const started = Date.now();
+          const out = await this.#write(
+            {
+              system: SUMMARY_SYSTEM,
+              prompt: summaryPrompt({
+                kind,
+                service: service.name,
+                repository: collection,
+                items: batch,
+                final: false,
+              }),
+            },
+            refs,
+            signal,
+            settle,
+          );
+          const size = batch.reduce((n, item) => n + item.body.length, 0);
+          calls += 1;
+          inputChars += size;
+          round = {
+            v: 1,
+            key,
+            kind,
+            service: service.name,
+            model: model.model,
+            backend: model.backend ?? 'ollama',
+            label: model.label,
+            commit: snap.repo.commit,
+            generatedAt: this.#now().toISOString(),
+            durationMs: Date.now() - started,
+            sourceFiles: [],
+            sourceRefs: [],
+            body: out.body,
+            refsChecked: out.checked,
+            refsInvalid: out.invalid,
+            detail: {
+              unit: -1,
+              parts: batch.length,
+              label: '',
+              coverage: '',
+              inputChars: size,
+              calls: 1,
+            },
+          };
+          this.#o.cache.put(round);
+        }
+        const first = batch[0]!.heading.split(' — ')[0]!;
+        const last = batch[batch.length - 1]!.heading.split(' — ')[0]!;
+        next.push({ key, heading: `ara özet: ${first} – ${last}`, body: round.body });
+      }
+      current = next;
+    }
+  }
+
+  /** The cached document of a unit; written now when it is not there yet. */
+  async #detailUnit(
+    collection: string,
+    snap: Snapshot,
+    ctx: DetailContext,
+    unit: DetailUnit,
+    signal: AbortSignal,
+  ): Promise<CachedDoc> {
+    const hit = this.#o.cache.get(unit.key);
+    if (hit) return hit;
+    const model = this.#o.model;
+    const plan = ctx.plans.get(unit.kind);
+    const parts = plan?.parts ?? [];
+    const started = Date.now();
+    const base = {
+      v: 1 as const,
+      key: unit.key,
+      kind: unit.kind,
+      service: ctx.service.name,
+      model: model.model,
+      backend: model.backend ?? ('ollama' as const),
+      label: model.label,
+      commit: snap.repo.commit,
+    };
+    let doc: CachedDoc;
+    if (!plan || parts.length === 0) {
+      doc = {
+        ...base,
+        generatedAt: this.#now().toISOString(),
+        durationMs: 0,
+        sourceFiles: [],
+        sourceRefs: [],
+        body: EMPTY_BODIES[unit.kind],
+        refsChecked: 0,
+        refsInvalid: 0,
+        detail: { unit: 0, parts: 0, label: '', coverage: '', inputChars: 0, calls: 0 },
+      };
+    } else if (unit.unit > 0 || parts.length === 1) {
+      const part = parts[unit.unit > 0 ? unit.unit - 1 : 0];
+      if (!part) throw new SourceError('item_unreadable');
+      const out = await this.#write(
+        {
+          system: DETAIL_SYSTEM,
+          prompt: detailPrompt({
+            kind: unit.kind,
+            service: ctx.service.name,
+            repository: collection,
+            part,
+            parts: parts.length,
+          }),
+        },
+        part.refs,
+        signal,
+      );
+      doc = {
+        ...base,
+        generatedAt: this.#now().toISOString(),
+        durationMs: Date.now() - started,
+        sourceFiles: part.files,
+        sourceRefs: part.refs.map((r) => `${r.path}:${r.start}-${r.end}`),
+        body: out.body,
+        refsChecked: out.checked,
+        refsInvalid: out.invalid,
+        detail: {
+          unit: unit.unit,
+          parts: parts.length,
+          label: partLabel(part),
+          coverage: this.#detailCoverage(ctx, unit),
+          inputChars: part.text.length,
+          calls: 1,
+        },
+      };
+    } else {
+      const units = this.#detailUnits(ctx, unit.kind).filter((u) => u.unit > 0);
+      const width = Math.max(2, String(parts.length).length);
+      const items: (MergeItem & { key: string })[] = [];
+      // A bare file name is unique in its part, not always in the area: the summary gets (and, if
+      // the model drops them again, is given back) the folders that tell such files apart.
+      const area = [...new Set(parts.flatMap((p) => p.files))];
+      const cited: PartCitations[] = [];
+      for (const u of units) {
+        const written = await this.#detailUnit(collection, snap, ctx, u, signal);
+        // A citation marked in a part is checked again in the summary: not marked twice.
+        const body = written.body.replaceAll(' (doğrulanamadı)', '');
+        cited.push(citationsOf(body, written.sourceFiles));
+        items.push({
+          key: u.key,
+          heading: `parça ${String(u.unit).padStart(width, '0')}/${parts.length} — ${compactFiles(written.sourceFiles, 600)}`,
+          body: qualifyCitations(body, written.sourceFiles, area),
+        });
+      }
+      const out = await this.#summarize(
+        collection,
+        snap,
+        ctx,
+        unit.kind,
+        items,
+        parts.flatMap((p) => p.refs),
+        signal,
+        (answer) => settleCitations(answer, cited, area),
+      );
+      doc = {
+        ...base,
+        generatedAt: this.#now().toISOString(),
+        durationMs: Date.now() - started,
+        sourceFiles: [...new Set(parts.flatMap((p) => p.files))],
+        sourceRefs: [],
+        body: out.body,
+        refsChecked: out.checked,
+        refsInvalid: out.invalid,
+        detail: {
+          unit: 0,
+          parts: parts.length,
+          label: '',
+          coverage: this.#detailCoverage(ctx, unit),
+          inputChars: out.inputChars,
+          calls: out.calls,
+        },
+      };
+    }
+    this.#o.cache.put(doc);
+    return doc;
+  }
+
+  async #generatedDetail(
+    source: AdapterSource,
+    l: Extract<Locator, { t: 'det' }>,
+    signal: AbortSignal,
+  ): Promise<FetchResult> {
+    const collection = this.#collection(source);
+    const snap = await this.#snapshot(source, signal);
+    const service = this.#services(source, snap).find((s) => s.dir === l.dir);
+    if (!service || !source.options.codeDetail) return { ok: false, skip: 'invalid' };
+    const ctx = await this.#detail(snap, service, signal);
+    const unit = this.#detailUnits(ctx, l.kind).find((u) => u.unit === l.unit);
+    if (!unit) return { ok: false, skip: 'invalid' };
+    const cached = await this.#detailUnit(collection, snap, ctx, unit, signal);
+    const pages = this.#detailPages(collection, ctx, unit, cached);
+    const page = pages[l.page - 1];
+    // A page the document no longer has (it was rewritten shorter).
+    if (!page) return { ok: false, skip: 'invalid' };
+    const provenance: Provenance = {
+      repository: collection,
+      commit: cached.commit,
+      sourceFiles: cached.sourceFiles,
+      sourceRefs: cached.sourceRefs,
+      domain: domainOf(service.name),
+      generatedAt: cached.generatedAt,
+      generator: cachedLabel(cached),
+      verification: 'unverified',
+    };
+    return {
+      ok: true,
+      markdown: page.markdown,
+      meta: {
+        title: page.title,
+        sourceUrl: null,
+        project: collection,
+        domain: provenance.domain,
+        version: null,
+        commit: cached.commit,
+        updatedAt: cached.generatedAt,
+        area: CODE_DOC_AREAS[l.kind],
+        extra: {
+          ...provenanceMetadata(provenance),
+          detail_unit:
+            unit.unit === 0
+              ? unit.parts > 1
+                ? `summary of ${unit.parts} parts`
+                : 'single'
+              : `part ${unit.unit}/${unit.parts}`,
+          detail_page: `${l.page}/${pages.length}`,
+        },
       },
     };
   }

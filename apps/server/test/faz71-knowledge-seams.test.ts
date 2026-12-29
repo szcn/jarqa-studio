@@ -454,7 +454,12 @@ describe('STUDIO_KNOWLEDGE_* placeholders (K-163)', () => {
       codegen: { url: 'http://127.0.0.1:11434', model: 'gemma3:12b', timeoutMs: 600_000 },
       // K-317 (owner, 21.12): code may go through Claude by default; Claude writes code docs.
       codeExternal: true,
-      codeGenerator: { backend: 'claude', claudeModel: 'sonnet', claudeExcerptChars: 120_000 },
+      codeGenerator: {
+        backend: 'claude',
+        claudeModel: 'sonnet',
+        claudeExcerptChars: 120_000,
+        partChars: 60_000,
+      },
       // FAZ 7.4 (K-227): the gateway's limits and the K-222 guard switch.
       gateway: {
         recallTimeoutMs: 30_000,

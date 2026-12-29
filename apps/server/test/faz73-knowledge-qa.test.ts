@@ -477,6 +477,8 @@ describe('markdown fetch never leaves the source directory (QA)', () => {
         maskSecrets: false,
         maskPersonalData: false,
         codeDocs: 'auto',
+        codeInclude: [],
+        codeDetail: false,
       },
     };
     const signal = new AbortController().signal;

@@ -275,6 +275,11 @@ export interface KnowledgeConfig {
     claudeModel: string;
     /** `STUDIO_KNOWLEDGE_CODEGEN_CLAUDE_EXCERPT_CHARS`: excerpt characters per document (120 000). */
     claudeExcerptChars?: number;
+    /**
+     * `STUDIO_KNOWLEDGE_CODEGEN_PART_CHARS`: the detailed mode's excerpt characters per part
+     * (source option `codeDetail`; 5 000 – 200 000, default 60 000).
+     */
+    partChars?: number;
   };
   /**
    * FAZ 7.4 bilgi geçidi (`docs/KNOWLEDGE.md` "Bilgi geçidi"). Optional so hand-built configs
@@ -539,6 +544,12 @@ const EnvSchema = z.object({
     .min(5_000)
     .max(400_000)
     .default(120_000),
+  STUDIO_KNOWLEDGE_CODEGEN_PART_CHARS: z.coerce
+    .number()
+    .int()
+    .min(5_000)
+    .max(200_000)
+    .default(60_000),
   /** Read only to be refused: the key lives in the keychain (K-163). */
   STUDIO_KNOWLEDGE_API_KEY: z.string().optional(),
   /* FAZ 7.4: the knowledge gateway */
@@ -877,6 +888,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         backend: codeBackend,
         claudeModel: e.STUDIO_KNOWLEDGE_CODEGEN_CLAUDE_MODEL,
         claudeExcerptChars: e.STUDIO_KNOWLEDGE_CODEGEN_CLAUDE_EXCERPT_CHARS,
+        partChars: e.STUDIO_KNOWLEDGE_CODEGEN_PART_CHARS,
       },
       gateway: {
         recallTimeoutMs: e.STUDIO_KNOWLEDGE_RECALL_TIMEOUT_MS,
