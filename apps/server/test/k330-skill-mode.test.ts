@@ -876,9 +876,9 @@ describe('#508: the K-330b fast path starts Playwright MCP with the environment 
     }
   });
 
-  it('K-361: a secret stored in the vault after the run started is not asked; the run and its browsers get it', async () => {
+  it('K-361: a secret stored in the vault after the run started is not asked; the run types it by reference, its browsers stay', async () => {
     const LATE = 'Synth-Late-7781';
-    const { app, provider, launched } = await setup(
+    const { app, provider } = await setup(
       {},
       {
         'ui-test-expert': agentMd('ui-test-expert', {
@@ -899,8 +899,7 @@ describe('#508: the K-330b fast path starts Playwright MCP with the environment 
       late?: { text: string; isError?: boolean } | null;
       restartsAfterKnown?: number;
       after?: unknown;
-      read?: string;
-      accounts?: string;
+      masked?: string;
     } = {};
     provider.script = async function* (input): AsyncGenerator<RuntimeEvent> {
       yield { type: 'session', sessionId: null, mode: 'new' };
@@ -932,8 +931,8 @@ describe('#508: the K-330b fast path starts Playwright MCP with the environment 
         questions: [{ text: 'Hesabın parolası', kind: 'secret', secretName: 'LATE_ACCOUNT' }],
       });
       seen.after = skill.resolveSecrets!('{{secret:late_account}}');
-      seen.read = await readAsServer(launched[0]!.secretsFile!);
-      seen.accounts = readFileSync(path.join(skill.cwd, 'hesaplar.md'), 'utf8');
+      // What the browser echoes after typing it is masked before the model sees it (K-354).
+      seen.masked = skill.mask!(`fill('${LATE}')`);
       yield* callTool(input, 'run.finish', { summary: 'bitti', verdict: 'passed' });
       yield { type: 'text', text: 'tamam' };
       yield { type: 'done', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
@@ -948,18 +947,19 @@ describe('#508: the K-330b fast path starts Playwright MCP with the environment 
     expect(seen.known!.isError).toBeFalsy();
     expect(seen.known!.text).toContain('`{{secret:synth_token}}` (istediğin ad: SYNTH_TOKEN)');
     expect(seen.restartsAfterKnown).toBe(0);
-    // The late one: not asked either; the run has it and the browsers were restarted with it.
+    // The late one: not asked either. The run has it; the browsers are NOT restarted (their pages
+    // stay): the value is put in place from the reference as a typing call leaves (K-354).
     expect(seen.late!.isError).toBeFalsy();
     expect(seen.late!.text).toContain('Soru sorulmadı');
     expect(seen.late!.text).toContain('`{{secret:late_account}}` (istediğin ad: LATE_ACCOUNT)');
-    expect(seen.late!.text).toContain('yeniden başlatıldı');
+    expect(seen.late!.text).toContain('`browser_type`');
+    expect(seen.late!.text).toContain('yeniden başlatılmadı');
     expect(app.studio.agents.questions.listByConversation(sent.conversation.id)).toEqual([]);
-    expect(restarts).toEqual(['playwright', 'playwright-mobil']);
+    expect(restarts).toEqual([]);
     expect(seen.after).toEqual({ text: LATE });
-    expect(seen.read).toContain(`late_account='${LATE}'`);
-    expect(seen.accounts).toContain('late_account');
+    expect(seen.masked).not.toContain(LATE);
     // No value in what the model, the file or a stored record gets.
-    for (const text of [seen.known!.text, seen.late!.text, seen.accounts!]) {
+    for (const text of [seen.known!.text, seen.late!.text]) {
       expect(text).not.toContain(LATE);
       expect(text).not.toContain(SECRET);
     }
@@ -972,6 +972,70 @@ describe('#508: the K-330b fast path starts Playwright MCP with the environment 
         })
       ).body,
     ).not.toContain(LATE);
+  });
+
+  it('K-361: before any test run: the late secret is typed by reference too, and masked in what the browser echoes', async () => {
+    const LATE = 'Synth-Late-9902';
+    const { app, provider } = await setup(
+      {},
+      {
+        'ui-test-expert': agentMd('ui-test-expert', {
+          title: 'UI Test Expert',
+          tools: ['run.start', 'run.case', 'run.finish', 'user.ask'],
+          skills: ['form-validation'],
+          capabilities: ['ui_testing'],
+          tasks: ['ui_test'],
+        }),
+      },
+    );
+    const restarts: string[] = [];
+    const seen: {
+      live?: boolean;
+      asked?: { text: string; isError?: boolean } | null;
+      after?: unknown;
+      masked?: string;
+      known?: string;
+    } = {};
+    provider.script = async function* (input): AsyncGenerator<RuntimeEvent> {
+      yield { type: 'session', sessionId: null, mode: 'new' };
+      const skill = input.profile!.skillMode!;
+      skill.onSession!({
+        restartMcpServer: async (name) => {
+          restarts.push(name);
+        },
+      });
+      const environment = app.studio.execution.environments
+        .list()
+        .find((e) => e.baseUrl === BASE_URL)!;
+      await app.inject({
+        method: 'PUT',
+        url: `/api/environments/${environment.id}/secrets/late_account`,
+        payload: { value: LATE },
+      });
+      seen.live = app.studio.execution.store.listRuns({ limit: 5 }).length > 0;
+      seen.asked = yield* callTool(input, 'user.ask', {
+        questions: [{ text: 'Hesabın parolası', kind: 'secret', secretName: 'LATE_ACCOUNT' }],
+      });
+      seen.after = skill.resolveSecrets!('{{secret:late_account}}');
+      seen.masked = skill.mask!(`fill('${LATE}')`);
+      // What the browsers got when they started is not rewritten (they mask it themselves).
+      seen.known = skill.mask!(`fill('${SECRET}')`);
+      yield { type: 'text', text: 'tamam' };
+      yield { type: 'done', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+    };
+    const sent = await createDone(app, 'http://shop.test formunu test et', {
+      agentId: 'ui-test-expert',
+    });
+    expect(seen.live).toBe(false);
+    expect(seen.asked!.isError).toBeFalsy();
+    expect(seen.asked!.text).toContain('`{{secret:late_account}}` (istediğin ad: LATE_ACCOUNT)');
+    expect(seen.asked!.text).toContain('yeniden başlatılmadı');
+    expect(seen.asked!.text).not.toContain(LATE);
+    expect(app.studio.agents.questions.listByConversation(sent.conversation.id)).toEqual([]);
+    expect(restarts).toEqual([]);
+    expect(seen.after).toEqual({ text: LATE });
+    expect(seen.masked).toBe("fill('{{secret:late_account}}')");
+    expect(seen.known).toBe(`fill('${SECRET}')`);
   });
 
   it('#514: no target named: no vault, the prompt lists the environments to ask about', async () => {

@@ -151,56 +151,6 @@ export function writeAccountsFile(
   });
 }
 
-/** What a restart of the skill-mode browser servers needs. */
-export interface BrowserVaultRestart {
-  pipes: readonly SecretsPipe[];
-  servers: readonly string[];
-  /** The names the browsers already have (updated after a restart). */
-  served: { names: readonly string[] };
-  control: () => SkillSessionControl | null;
-  onRestart?: ((info: { servers: number; failed: number; names: number }) => void) | undefined;
-}
-
-/**
- * #509: the pipes get `entries` and the browser servers are restarted (each reads its pipe
- * again). Returns what the agent is told: the names it can type, or that a restart failed
- * (never hidden). Null when the session cannot restart a server yet (nothing was changed).
- * `vault`: how the note names the vault ("bu koşunun kasasıyla").
- */
-export async function restartBrowsersWithVault(
-  input: BrowserVaultRestart,
-  entries: Array<[string, string]>,
-  vault: string,
-): Promise<string | null> {
-  const control = input.control();
-  if (control === null) return null;
-  let names: string[] = [];
-  for (const pipe of input.pipes) names = pipe.update(entries);
-  input.served.names = names;
-  const outcomes = await Promise.all(
-    input.servers.map(
-      async (server) =>
-        (await within(
-          control.restartMcpServer(server).then(() => true),
-          60_000,
-        )) === true,
-    ),
-  );
-  const failed = outcomes.filter((ok) => !ok).length;
-  input.onRestart?.({ servers: input.servers.length, failed, names: names.length });
-  const { accounts, others } = vaultAccounts(entries);
-  const list = [
-    ...accounts.map(
-      (a) =>
-        `${a.name}: kullanıcı adı \`${a.user}\` (alana \`${a.name}${PUBLIC_ENTRY_SUFFIX}\`)${a.password !== null ? `, parola alanına \`${a.password}\`` : ''}`,
-    ),
-    ...others.map((name) => `\`${name}\``),
-  ].join('; ');
-  return failed === 0
-    ? `Tarayıcı sunucuları (${input.servers.map((s) => `\`${s}\``).join(', ')}) ${vault} yeniden başlatıldı; açık sayfalar kapandı. Tarayıcıda alana değer yerine ADI yaz: ${list}.`
-    : `Tarayıcı sunucuları ${vault} yeniden başlatılamadı (${failed}/${input.servers.length}); tarayıcıda adla giriş çalışmayabilir. Gizli girdi adları: ${list}.`;
-}
-
 /**
  * #509 + #514: `run.start` of a skill-mode executor. When the run it opened holds secrets the
  * browsers did not get (no target environment at the start, or another one), the pipes get the
@@ -209,9 +159,15 @@ export async function restartBrowsersWithVault(
  */
 export function withVaultRestart(
   spec: ToolSpec,
-  input: BrowserVaultRestart & {
+  input: {
+    pipes: readonly SecretsPipe[];
+    servers: readonly string[];
     /** The live test run's vault, after `run.start` opened it. */
     runVault: () => Array<[string, string]>;
+    /** The names the browsers already have (updated here after a restart). */
+    served: { names: readonly string[] };
+    control: () => SkillSessionControl | null;
+    onRestart?: ((info: { servers: number; failed: number; names: number }) => void) | undefined;
   },
 ): ToolSpec {
   return {
@@ -219,7 +175,8 @@ export function withVaultRestart(
     run: async (args) => {
       const result = await spec.run(args);
       if (result.isError === true || input.pipes.length === 0) return result;
-      if (input.control() === null) return result;
+      const control = input.control();
+      if (control === null) return result;
       let entries: Array<[string, string]>;
       try {
         entries = input.runVault();
@@ -228,8 +185,33 @@ export function withVaultRestart(
       }
       const have = new Set(input.served.names);
       if (entries.length === 0 || entries.every(([name]) => have.has(name))) return result;
-      const note = await restartBrowsersWithVault(input, entries, 'bu koşunun kasasıyla');
-      return note === null ? result : { ...result, text: `${result.text}\n\n${note}` };
+      let names: string[] = [];
+      for (const pipe of input.pipes) names = pipe.update(entries);
+      input.served.names = names;
+      const outcomes = await Promise.all(
+        input.servers.map(
+          async (server) =>
+            (await within(
+              control.restartMcpServer(server).then(() => true),
+              60_000,
+            )) === true,
+        ),
+      );
+      const failed = outcomes.filter((ok) => !ok).length;
+      input.onRestart?.({ servers: input.servers.length, failed, names: names.length });
+      const { accounts, others } = vaultAccounts(entries);
+      const list = [
+        ...accounts.map(
+          (a) =>
+            `${a.name}: kullanıcı adı \`${a.user}\` (alana \`${a.name}${PUBLIC_ENTRY_SUFFIX}\`)${a.password !== null ? `, parola alanına \`${a.password}\`` : ''}`,
+        ),
+        ...others.map((name) => `\`${name}\``),
+      ].join('; ');
+      const note =
+        failed === 0
+          ? `Tarayıcı sunucuları (${input.servers.map((s) => `\`${s}\``).join(', ')}) bu koşunun kasasıyla yeniden başlatıldı; açık sayfalar kapandı. Tarayıcıda alana değer yerine ADI yaz: ${list}.`
+          : `Tarayıcı sunucuları bu koşunun kasasıyla yeniden başlatılamadı (${failed}/${input.servers.length}); tarayıcıda adla giriş çalışmayabilir. Gizli girdi adları: ${list}.`;
+      return { ...result, text: `${result.text}\n\n${note}` };
     },
   };
 }

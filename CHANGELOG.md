@@ -26,9 +26,10 @@ All notable changes to this project are documented here. The format follows
 - MCP live watch page: full-window layout that follows the window size.
 - Vault first: before `user.ask` or `task.needs_input` opens a secret question, the vault the run
   can use is read again. An item whose name the vault holds (same name, any case) is not asked;
-  the tool returns the `{{secret:NAME}}` reference instead, and the run (in skill mode its
-  browsers too) gets the entry at that moment. Nothing changes when no vault or no such name is
-  known.
+  the tool returns the `{{secret:NAME}}` reference instead, and the run gets the entry at that
+  moment. In skill mode the run's browsers are not restarted: an entry they did not start with is
+  typed by reference (`browser_type`, `browser_fill_form`), as an answered secret is. Nothing
+  changes when no vault or no such name is known.
 
 ### Changed
 

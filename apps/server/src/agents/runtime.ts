@@ -16,7 +16,7 @@ import { ToolCallOutcome, ToolErrorCode } from '@studio/contracts';
 import { AppError, ConflictError, NotFoundError, ValidationError } from '../errors.ts';
 import type { EventBus } from '../events/bus.ts';
 import type { InputReceipt, RunGraphBinding, RunTools } from '../execution/engine-api.ts';
-import { REFERENCE, secretRefs } from '../execution/secrets.ts';
+import { REFERENCE, SecretVault, secretRefs } from '../execution/secrets.ts';
 import { allowsExternalModel } from '../jira/policy.ts';
 import { withoutQaResults } from '../jira/qa-results.ts';
 import type { JiraToolPort } from '../jira/tools.ts';
@@ -82,7 +82,6 @@ import type { SkillSessionPlan } from './skill-session.ts';
 import { AskWaiters } from './ask-wait.ts';
 import {
   requestIssueText,
-  restartBrowsersWithVault,
   withVaultRestart,
   writeAccountsFile,
   type SkillVaultPlan,
@@ -1183,12 +1182,13 @@ export class AgentRuntime implements AgentTurns {
     // K-361 (vault first): a secret question is asked only for what the vault does not hold. The
     // vault is read again at that moment (a secret stored after this run started is in it); what
     // it holds reaches the run before the tool says "use it": the live run's vault (engine), and
-    // in skill mode the reference table and, for a name the browsers do not have, their pipes
-    // (the browser servers restart, as after `run.start`, #509).
+    // in skill mode the reference table too. A name the browsers did not get when they started is
+    // typed by reference (K-354: the value is put in place as the typing call leaves, and masked
+    // in what the browser echoes); the browsers are not restarted, their pages stay.
     /** The vault as read by the last secret question (memory only; gone with the turn). */
     let vaultNow: Array<[string, string]> = [];
-    /** Where the plan's vault came from (for `hesaplar.md`). */
-    let planned: Pick<SkillVaultPlan, 'source' | 'environments'> | null = null;
+    /** The entries handed over that the browsers do not mask themselves (not in their pipes). */
+    const lateVault = new SecretVault();
     const skillDir = workspace?.dir ?? null;
     const vaultFirst: VaultFirstPort | null =
       execution !== null && execution.vaultNow !== undefined
@@ -1210,48 +1210,16 @@ export class AgentRuntime implements AgentTurns {
             ...(skillDir !== null
               ? {
                   adopted: async (names: readonly string[]): Promise<string> => {
-                    const entries = vaultNow;
-                    for (const [name, value] of entries) planValues.set(name, value);
                     const have = new Set(served.names);
-                    if (pipes.length === 0 || names.every((name) => have.has(name))) return '';
-                    const note = await restartBrowsersWithVault(
-                      {
-                        pipes,
-                        servers: browserServers,
-                        served,
-                        control: () => sessionControl,
-                        onRestart: (info) =>
-                          this.#logger.info(
-                            { runId, agentId: definition.id, ...info },
-                            'skill-mode browser servers restarted with the vault read again',
-                          ),
-                      },
-                      entries,
-                      'güncel kasayla',
+                    const late = vaultNow.filter(
+                      ([name]) => names.includes(name) && !have.has(name),
                     );
-                    try {
-                      const live = execution.activeFor({ conversationId, graph: graphTask });
-                      writeAccountsFile(
-                        skillDir,
-                        {
-                          source: live ? 'run' : (planned?.source ?? 'environment'),
-                          environments: live
-                            ? [{ name: live.environment.name, baseUrl: live.environment.baseUrl }]
-                            : (planned?.environments ?? []),
-                          entries,
-                        },
-                        environments,
-                      );
-                    } catch (err) {
-                      this.#logger.warn(
-                        { runId, errorName: err instanceof Error ? err.name : typeof err },
-                        'skill-mode accounts file could not be written',
-                      );
-                    }
-                    return (
-                      note ??
-                      'Tarayıcı sunucuları yeniden başlatılamadı (oturum henüz hazır değil); tarayıcıda bu adla giriş çalışmayabilir.'
-                    );
+                    for (const [name, value] of vaultNow) planValues.set(name, value);
+                    for (const [name, value] of late) lateVault.set(name, value);
+                    if (pipes.length === 0 || late.length === 0) return '';
+                    // No restart (the pages and the session stay): the typing tools of the
+                    // run's own browsers take the reference, as for an answered secret (K-354).
+                    return `Tarayıcıda ${late.map(([name]) => `\`${name}\``).join(', ')} için alana ADI değil başvuruyu yaz (\`{{secret:AD}}\`; yalnız \`browser_type\` ve \`browser_fill_form\` alır): bu girdi tarayıcı başladıktan sonra kasaya eklendi. Tarayıcı yeniden başlatılmadı; sayfaların ve oturumun yerinde.`;
                   },
                 }
               : {}),
@@ -1656,9 +1624,12 @@ export class AgentRuntime implements AgentTurns {
               mask: (text: string): string => {
                 const testRunId = liveTestRun();
                 const execution = this.#execution;
-                return testRunId !== null && execution?.maskFor
-                  ? execution.maskFor(testRunId, text)
-                  : text;
+                // K-361: also what a secret question took from the vault with no run live.
+                return lateVault.mask(
+                  testRunId !== null && execution?.maskFor
+                    ? execution.maskFor(testRunId, text)
+                    : text,
+                );
               },
             },
           }
@@ -1673,7 +1644,6 @@ export class AgentRuntime implements AgentTurns {
       workspace !== null && vaultPlan !== null
         ? async (): Promise<TurnProfile> => {
             const plan = await vaultPlan;
-            planned = { source: plan.source, environments: plan.environments };
             served.names = plan.entries.map(([name]) => name);
             for (const [name, value] of plan.entries) planValues.set(name, value);
             try {
