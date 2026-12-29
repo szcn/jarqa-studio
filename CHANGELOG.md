@@ -58,6 +58,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Knowledge recall: a question's time limit now grows with the number of banks it has to ask
+  (`STUDIO_KNOWLEDGE_RECALL_TIMEOUT_MS` covers two banks, each further bank adds half of it, at
+  most four times), and the bank that answered longest ago is asked first. With many banks
+  attached, the banks at the end of the queue were never asked. A caller with its own limit (the
+  context step) keeps it.
 - MCP server: a question with several items can be answered. The watch page, the question card
   and `answer_question` sent one item at a time, which Studio refuses (all items of a question
   must arrive in one request). They now show every item in one form and send them together; a

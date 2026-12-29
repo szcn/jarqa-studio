@@ -88,6 +88,16 @@ import type { DocRow, KnowledgeStore, SourceRow } from './store.ts';
  * another, and every bank waits for the slowest).
  */
 export const DEFAULT_RECALL_PARALLEL = 1;
+/**
+ * K-367: the time limit of one question, by the number of banks it still has to ask (answers in
+ * the cache cost nothing). Banks are asked one after another, so one fixed limit starves the
+ * banks at the end of the queue as soon as more are attached: `limit` covers two banks, every
+ * further bank adds half of it, and the whole never exceeds four times `limit`.
+ */
+export function questionTimeLimit(limit: number, banksToAsk: number): number {
+  const extra = Math.max(0, banksToAsk - 2);
+  return Math.min(limit * 4, limit + (extra * limit) / 2);
+}
 /** A bank is not started with less time left than this (or half the limit if smaller). */
 export const MIN_BANK_MS = 2_000;
 /**
@@ -355,6 +365,9 @@ export class KnowledgeGateway {
   /** Identical bank recalls in flight share one Hindsight request. */
   readonly #inflight = new Map<string, Inflight>();
   readonly #gate: Gate;
+  /** K-367: the question (a running count) in which each bank last answered. */
+  readonly #answeredAt = new Map<string, number>();
+  #turn = 0;
   #attached: { at: number; banks: string[] } | null = null;
   /** K-244: Hindsight's reachability as last seen (status or recall); null: not yet seen. */
   #available: boolean | null = null;
@@ -787,7 +800,12 @@ export class KnowledgeGateway {
      * all under ONE time limit for the question: a bank gets what is left of it, a bank not
      * started in time is skipped, and the banks already answered are kept.
      */
-    const limit = input.timeLimitMs ?? this.#o.limits.recallTimeoutMs;
+    // K-367: the limit grows with the banks still to be asked (cached answers are free).
+    const toAsk = chosen.filter(
+      (e) => this.#cached(e.bank, queryText, tags, budget) === null,
+    ).length;
+    // A caller that names its own limit keeps it (the context step waits no longer than that).
+    const limit = input.timeLimitMs ?? questionTimeLimit(this.#o.limits.recallTimeoutMs, toAsk);
     const deadline = started + limit;
     // #334: the time limit counts from the question, not from a bank's turn at the gate (shared
     // with every other run): a bank still queued or still answering at the deadline is let go.
@@ -961,11 +979,19 @@ export class KnowledgeGateway {
     };
     // Queue order is the gate's order: documents and Jira alternate, so a time limit that runs out
     // still leaves an answer from each kind when it can.
-    const order: BankEntry[] = [];
+    const alternating: BankEntry[] = [];
     for (let i = 0; i < Math.max(otherBanks.length, jiraBanks.length); i += 1) {
-      if (otherBanks[i]) order.push(otherBanks[i]!);
-      if (jiraBanks[i]) order.push(jiraBanks[i]!);
+      if (otherBanks[i]) alternating.push(otherBanks[i]!);
+      if (jiraBanks[i]) alternating.push(jiraBanks[i]!);
     }
+    // K-367: before that, the banks that answered longest ago (or never) go first, so a limit
+    // that runs out does not leave the same banks out question after question. Banks that last
+    // answered together keep the alternating order.
+    const turnOf = (e: BankEntry): number => this.#answeredAt.get(e.bank) ?? 0;
+    const order = alternating
+      .map((entry, index) => ({ entry, index }))
+      .sort((a, b) => turnOf(a.entry) - turnOf(b.entry) || a.index - b.index)
+      .map((item) => item.entry);
     const asked = new Map(order.map((entry) => [entry.bank, ask(entry)]));
     const group = async (banks: BankEntry[], name: KnowledgeStage): Promise<void> => {
       if (banks.length === 0) {
@@ -1002,6 +1028,9 @@ export class KnowledgeGateway {
         queries,
         chosen.map((c) => c.bank),
       );
+    // K-367: who answered in this question (one turn for all of them).
+    this.#turn += 1;
+    for (const bank of answers.keys()) this.#answeredAt.set(bank, this.#turn);
     // K-244: one answer from Hindsight shows it reachable; else a connection failure, or attached
     // banks that could not be listed, show it unreachable.
     if (reached) this.#seen(true);

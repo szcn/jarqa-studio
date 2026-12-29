@@ -24,6 +24,7 @@ import {
   CONTEXT_QUERY_MAX,
   docKindOf,
   normalizeQuery,
+  questionTimeLimit,
   recallQuery,
 } from '../src/knowledge/gateway.ts';
 import { CODE_BLOCK_PLACEHOLDER, stripCodeBlocks } from '../src/knowledge/local-guard.ts';
@@ -477,6 +478,106 @@ describe('recall scheduling and tiers', () => {
     // Hindsight was not asked for the skipped bank.
     expect(ctx.hs.recalls(JIRA)).toHaveLength(0);
     expect(docIds(r)).toContain(README);
+  });
+
+  /** K-367: more attached document banks, each with one matching document. */
+  const moreBanks = (ctx: Ctx, count: number): string[] =>
+    Array.from({ length: count }, (_, i) => {
+      const bank = `ext-zz-docs-${String(i + 1)}`;
+      const id = `git/extra-${String(i + 1)}/README.md`;
+      ctx.hs.banks.set(bank, {
+        settings: {},
+        docs: new Map([
+          [
+            id,
+            {
+              id,
+              text: `Favoriler ek belgesi ${String(i + 1)}.`,
+              context: null,
+              metadata: { source_type: 'git' },
+              tags: [],
+              timestamp: null,
+            },
+          ],
+        ]),
+      });
+      return bank;
+    });
+
+  it('K-367: the time limit of a question grows with the banks it asks (half the limit per bank beyond two, at most four times)', () => {
+    expect(questionTimeLimit(30_000, 0)).toBe(30_000);
+    expect(questionTimeLimit(30_000, 1)).toBe(30_000);
+    expect(questionTimeLimit(30_000, 2)).toBe(30_000);
+    expect(questionTimeLimit(30_000, 3)).toBe(45_000);
+    expect(questionTimeLimit(30_000, 7)).toBe(105_000);
+    expect(questionTimeLimit(30_000, 8)).toBe(120_000);
+    expect(questionTimeLimit(30_000, 40)).toBe(120_000);
+    expect(questionTimeLimit(600, 6)).toBe(1800);
+  });
+
+  it('K-367: six banks that together need more than the limit of two are all asked; the last one is not left out', async () => {
+    const ctx = await setup({ gateway: { recallTimeoutMs: 600 } });
+    const extra = moreBanks(ctx, 4);
+    ctx.hs.recallDelayMs = 150; // 6 x 150 ms = 900 ms: over 600, within 1800
+    const r = await agentRecall(ctx, 'company_and_code_derived', { maxResults: 30 });
+    expect(Object.fromEntries(r.banks.map((b) => [b.bank, b.status]))).toEqual({
+      [CODE]: 'ok',
+      [JIRA]: 'ok',
+      ...Object.fromEntries(extra.map((bank) => [bank, 'ok'])),
+    });
+    expect(r.status).toBe('ok');
+    expect(docIds(r)).toContain('git/extra-4/README.md');
+    // Answers already cached do not lengthen the next question: it is back to the plain limit.
+    ctx.hs.recallDelayMs = 450;
+    const started = Date.now();
+    const again = await agentRecall(ctx, 'company_and_code_derived', { maxResults: 30 });
+    expect(again.cached).toBe(true);
+    expect(Date.now() - started).toBeLessThan(300);
+  });
+
+  it('K-367: a caller that names its own time limit keeps it (the context step does not wait longer)', async () => {
+    const ctx = await setup({ gateway: { recallTimeoutMs: 600 } });
+    moreBanks(ctx, 4);
+    ctx.hs.recallDelayMs = 150;
+    const started = Date.now();
+    const r = await agentRecall(ctx, 'company_and_code_derived', {
+      maxResults: 30,
+      timeLimitMs: 600,
+    });
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(r.status).toBe('partial');
+    expect(r.banks.filter((b) => b.status === 'ok').length).toBeGreaterThanOrEqual(2);
+    // The banks it did not reach lead the next question.
+    const next = await agentRecall(ctx, 'company_and_code_derived', {
+      maxResults: 30,
+      timeLimitMs: 600,
+      query: 'favoriler ek',
+    });
+    const left = r.banks.filter((b) => b.status !== 'ok').map((b) => b.bank);
+    const answered = next.banks.filter((b) => b.status === 'ok').map((b) => b.bank);
+    expect(left.length).toBeGreaterThan(0);
+    expect(answered.length).toBeGreaterThan(0);
+    // Whoever answers now was left out before: nobody is asked twice while another waits.
+    for (const bank of answered) expect(left).toContain(bank);
+  });
+
+  it('K-367: a bank left out of one question goes first in the next, so the same bank is not left out every time', async () => {
+    const ctx = await setup({ gateway: { recallTimeoutMs: 600 } });
+    ctx.hs.recallDelayMs = 450;
+    const statuses = (r: { banks: { bank: string; status: string }[] }) =>
+      Object.fromEntries(r.banks.map((b) => [b.bank, b.status]));
+    const first = await agentRecall(ctx, 'company_and_code_derived', { maxResults: 30 });
+    expect(statuses(first)).toEqual({ [CODE]: 'ok', [JIRA]: 'skipped' });
+    const second = await agentRecall(ctx, 'company_and_code_derived', {
+      maxResults: 30,
+      query: 'favoriler kuralı',
+    });
+    expect(statuses(second)).toEqual({ [JIRA]: 'ok', [CODE]: 'skipped' });
+    const third = await agentRecall(ctx, 'company_and_code_derived', {
+      maxResults: 30,
+      query: 'favoriler servisi',
+    });
+    expect(statuses(third)).toEqual({ [CODE]: 'ok', [JIRA]: 'skipped' });
   });
 
   it('#334: the time limit counts from the question; a bank queued behind another caller is let go on time', async () => {

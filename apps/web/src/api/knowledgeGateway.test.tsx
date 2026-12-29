@@ -408,7 +408,7 @@ describe('knowledge gateway hooks', () => {
 
   it('gives a recall and a synthesis the server’s limit plus a margin, and names slowness', () => {
     expect(recallDeadlineMs(undefined)).toBe(35_000);
-    expect(recallDeadlineMs({ recallTimeoutMs: 30_000 })).toBe(40_000);
+    expect(recallDeadlineMs({ recallTimeoutMs: 30_000 })).toBe(130_000);
     expect(recallDeadlineMs({ recallTimeoutMs: 3_000 })).toBe(35_000);
     expect(reflectDeadlineMs({ reflectTimeoutMs: 120_000 })).toBe(130_000);
     expect(knowledgeSlowness(new ApiClientError('timeout', 'x'))).toBe('slow');

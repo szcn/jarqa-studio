@@ -437,11 +437,14 @@ export function useKnowledgeReflect() {
 /** A margin over the server's own limit: its answer (even "timeout") comes before ours. */
 const ASK_MARGIN_MS = 10_000;
 
-/** The client deadline of a recall (`/explore` without synthesis) given the server's limit. */
+/**
+ * The client deadline of a recall (`/explore` without synthesis) given the server's limit. K-367:
+ * the server lets a question that asks many banks take up to four times its limit.
+ */
 export function recallDeadlineMs(limits: { recallTimeoutMs: number } | undefined): number {
   return limits === undefined
     ? KNOWLEDGE_REMOTE_TIMEOUT_MS
-    : Math.max(KNOWLEDGE_REMOTE_TIMEOUT_MS, limits.recallTimeoutMs + ASK_MARGIN_MS);
+    : Math.max(KNOWLEDGE_REMOTE_TIMEOUT_MS, limits.recallTimeoutMs * 4 + ASK_MARGIN_MS);
 }
 
 /** The client deadline of a synthesis given the server's limit. */
