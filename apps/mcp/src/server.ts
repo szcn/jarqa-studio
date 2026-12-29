@@ -1,9 +1,25 @@
 import { readFileSync } from 'node:fs';
-import { createApp } from './app.js';
+import { createApp, normalBasePath } from './app.js';
 import { inviteFromFile, keysFromFile } from './personal-keys.js';
 
-const HOST = '127.0.0.1';
+// K-371: varsayılan yalnız bu makine. Başka bir adrese (kümede 0.0.0.0) bağlanmak açık ayar ister.
+const HOST = process.env.STUDIO_MCP_HOST || '127.0.0.1';
+const LOOPBACK_HOSTS = ['127.0.0.1', '::1', 'localhost'];
+if (!LOOPBACK_HOSTS.includes(HOST) && process.env.STUDIO_MCP_ALLOW_REMOTE !== '1') {
+  console.error(
+    `STUDIO_MCP_HOST=${HOST} bu makinenin dışına açar; bilerek yapılıyorsa STUDIO_MCP_ALLOW_REMOTE=1 verin.`,
+  );
+  process.exit(1);
+}
 const PORT = Number(process.env.STUDIO_MCP_PORT ?? 8925);
+/** K-371: yol öneki (ör. /mcp); boşsa önek yok. */
+let BASE_PATH = '';
+try {
+  BASE_PATH = normalBasePath(process.env.STUDIO_MCP_BASE_PATH);
+} catch (err) {
+  console.error(`STUDIO_MCP_BASE_PATH: ${err instanceof Error ? err.message : 'geçersiz'}`);
+  process.exit(1);
+}
 const STUDIO_BASE = (process.env.STUDIO_BASE ?? 'http://127.0.0.1:8901').replace(/\/+$/, '');
 const TOKEN = process.env.STUDIO_MCP_TOKEN ?? '';
 const days = (name: string, fallback: number): number => {
@@ -46,7 +62,9 @@ const app = createApp({
   token: TOKEN,
   timeoutMs: Number(process.env.STUDIO_TIMEOUT_MS ?? 30_000),
   // Rapor bağlantılarının (reportUrl) tabanı; tünel / ters vekil arkasında dış adres verilir.
-  publicBase: process.env.PUBLIC_BASE ?? `http://${HOST}:${PORT}`,
+  // K-371: yol öneki varsa dış adres öneki İÇERİR (ör. https://studio.ornek.com/mcp).
+  publicBase: process.env.PUBLIC_BASE ?? `http://${HOST}:${PORT}${BASE_PATH}`,
+  basePath: BASE_PATH,
   linkTtlSec: Math.round(days('REPORT_LINK_TTL_DAYS', 30) * 86_400),
   mediaTtlSec: 86_400,
   codeLinkTtlSec: Number(process.env.STUDIO_MCP_CODE_LINK_TTL_SEC) || undefined,
@@ -68,7 +86,9 @@ const app = createApp({
 const httpServer = app.listen(PORT, HOST, () => {
   // the one start-up line of this process
   // eslint-disable-next-line no-console
-  console.log(`jarqa-studio-mcp dinliyor: http://${HOST}:${PORT}/mcp  (Studio: ${STUDIO_BASE})`);
+  console.log(
+    `jarqa-studio-mcp dinliyor: http://${HOST}:${PORT}${BASE_PATH || '/mcp'}  (Studio: ${STUDIO_BASE})`,
+  );
 });
 httpServer.on('error', (err: NodeJS.ErrnoException) => {
   console.error(`Dinleme başarısız (${HOST}:${PORT}): ${err.code ?? err.message}`);

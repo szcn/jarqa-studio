@@ -7,6 +7,7 @@ import { queryClient, ServerFactsProvider, useDeployment, useServerFacts } from 
 import { Button, Dialog, Panel, Select, toast } from '../ds';
 import { useConnection } from '../connection/monitor';
 import { ClaudeAccountSettings } from './ClaudeAccountSettings';
+import { McpKeySettings } from './McpKeySettings';
 import { GuardsSetting } from './GuardsSetting';
 import { t, type MessageKey } from '../i18n';
 import { formatNumber, mod } from '../lib/format';
@@ -117,6 +118,9 @@ function SettingsPageContent() {
       {claudeAccount ? (
         <ClaudeAccountSettings account={claudeAccount} onChanged={() => void deployment.reload()} />
       ) : null}
+      {/* K-371: only where a person is signed in (a shared installation); it hides itself when
+          the server says no key can be issued here. */}
+      {facts?.identity.present ? <McpKeySettings /> : null}
 
       <Panel flush title={t('settings.appearance')}>
         <SettingRow

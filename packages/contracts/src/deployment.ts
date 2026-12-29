@@ -49,6 +49,24 @@ export const ClaudeAccountStatus = z.object({
 });
 export type ClaudeAccountStatus = z.infer<typeof ClaudeAccountStatus>;
 
+/**
+ * K-371: kişinin kendi MCP anahtarı (`GET /api/me/mcp-key`). `available`: bu kurulumda
+ * arayüzden anahtar üretilebiliyor (ortak kurulum + anahtar dosyası ayarlı). Anahtarın kendisi
+ * hiçbir zaman okunamaz; yalnız üretildiği anda bir kez döner (`McpKeyIssued`).
+ */
+export const McpKeyStatus = z.object({
+  available: z.boolean(),
+  present: z.boolean(),
+  createdAt: Timestamp.nullable(),
+  /** MCP sunucusunun adresi (Claude'a eklenecek); ayarlı değilse null. */
+  url: z.string().max(500).nullable(),
+});
+export type McpKeyStatus = z.infer<typeof McpKeyStatus>;
+
+/** `POST /api/me/mcp-key` (201): yeni anahtar; kişinin önceki web anahtarı geçersiz olur. */
+export const McpKeyIssued = McpKeyStatus.extend({ key: z.string().min(20).max(200) });
+export type McpKeyIssued = z.infer<typeof McpKeyIssued>;
+
 /** `PUT /api/me/claude-account`. Yanıt: `ClaudeAccountStatus`. */
 export const SaveClaudeAccountRequest = z.object({
   /** `claude setup-token` çıktısı. Boşluklar kırpılır. */

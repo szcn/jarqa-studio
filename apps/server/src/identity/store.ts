@@ -115,6 +115,13 @@ export class IdentityStore {
     return row?.id ?? null;
   }
 
+  /** K-371: what the sign-in sent for this person (lower case). Server-side use only. */
+  identityOf(userId: string): string | null {
+    const row = this.#sqlite.prepare('SELECT identity FROM users WHERE id = ?').get(userId) as
+      { identity: string } | undefined;
+    return row?.identity ?? null;
+  }
+
   account(userId: string): ClaudeAccountRow | null {
     return (
       (this.#sqlite.prepare('SELECT * FROM claude_accounts WHERE user_id = ?').get(userId) as

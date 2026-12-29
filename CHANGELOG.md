@@ -8,6 +8,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The MCP server can run beside Studio on a shared installation (pod), under a path of Studio's
+  own address: `STUDIO_MCP_BASE_PATH=/mcp` puts every endpoint and in-page address under the
+  prefix (the prefix itself is the MCP endpoint; anything outside answers 404), and
+  `STUDIO_MCP_HOST` (with `STUDIO_MCP_ALLOW_REMOTE=1`) sets the listening address. An empty
+  prefix behaves as before.
+- Settings → "MCP anahtarım": on a shared installation a signed-in person issues, renews and
+  removes their own MCP key (`GET/POST/DELETE /api/me/mcp-key`). The key is shown once; only
+  its digest is written to the MCP server's keys file (`STUDIO_MCP_KEYS_FILE`,
+  `STUDIO_MCP_PUBLIC_URL`). Keys added to the file by hand are never touched.
+- In a pod Studio accepts its MCP server's delegate headers only from the loopback socket and
+  with the shared secret (`STUDIO_MCP_IDENTITY_SECRET`); a delegate request that fails either is
+  refused and never falls back to the sign-in. Pages behind a signed link reach a short
+  read-only list of routes (plus a question's answer) and nothing else.
+- The container image also builds the MCP server (second container, same image);
+  `deploy/pod.example.yaml` shows it.
 - `scripts/pod-export.ts --with-claude-tokens` also carries each person's Claude token, sealed
   under the pod key (off by default; the report names people and counts, never a value).
   `--map <local identity>=<e-mail>` rewrites a user's identity in the copy so the person who

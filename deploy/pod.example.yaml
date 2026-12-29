@@ -52,6 +52,15 @@ spec:
             # - name: STUDIO_PROXY_SECRET
             #   valueFrom:
             #     secretKeyRef: { name: jarqa-studio, key: proxy-secret }
+            # K-371: Studio'nun MCP sunucusu (aşağıdaki ikinci kap) ile ortak ayarlar. Üçü birlikte
+            # verilir; verilmezse Ayarlar'da "MCP anahtarım" görünmez.
+            # - name: STUDIO_MCP_IDENTITY_SECRET
+            #   valueFrom:
+            #     secretKeyRef: { name: jarqa-studio, key: mcp-identity-secret }
+            # - name: STUDIO_MCP_KEYS_FILE
+            #   value: /data/mcp/keys.json
+            # - name: STUDIO_MCP_PUBLIC_URL
+            #   value: https://studio.example.com/mcp
             # Şirket bilgisi (Hindsight) aynı pod'da yan kap olarak çalışıyorsa:
             # - name: STUDIO_KNOWLEDGE_ENABLED
             #   value: "1"
@@ -72,6 +81,51 @@ spec:
           resources:
             requests: { cpu: '1', memory: 2Gi }
             limits: { memory: 8Gi }
+        # K-371: Studio'nun MCP sunucusu. Aynı imaj, başka komut; Studio'ya pod içinden (geri
+        # döngü) ulaşır, /data diskini paylaşır (kişisel anahtarların özetleri /data/mcp/keys.json).
+        # Dışarıya <Studio adresi>/mcp yolundan açılır; bu yolun önünde şirket girişi (SSO)
+        # OLMAZ: kimlik, kişinin Ayarlar'dan ürettiği anahtardır (Authorization: Bearer).
+        # Giriş vekilinde: /mcp ve /mcp/* → 8925, uzun zaman aşımı (≥ 1 saat), yanıt arabelleği kapalı.
+        # - name: mcp
+        #   image: REGISTRY/jarqa-studio:TAG
+        #   args: ['node', 'apps/mcp/dist/server.js']
+        #   ports:
+        #     - containerPort: 8925
+        #   env:
+        #     - name: STUDIO_BASE
+        #       value: http://127.0.0.1:8901
+        #     - name: STUDIO_MCP_HOST
+        #       value: 0.0.0.0
+        #     - name: STUDIO_MCP_ALLOW_REMOTE
+        #       value: '1'
+        #     - name: STUDIO_MCP_PORT
+        #       value: '8925'
+        #     - name: STUDIO_MCP_BASE_PATH
+        #       value: /mcp
+        #     - name: PUBLIC_BASE
+        #       value: https://studio.example.com/mcp
+        #     - name: STUDIO_MCP_KEYS_FILE
+        #       value: /data/mcp/keys.json
+        #     - name: STUDIO_MCP_TRUST_PROXY
+        #       value: '1'
+        #     # Studio kabındakiyle AYNI değer.
+        #     - name: STUDIO_MCP_IDENTITY_SECRET
+        #       valueFrom:
+        #         secretKeyRef: { name: jarqa-studio, key: mcp-identity-secret }
+        #     # Rapor bağlantılarının imza anahtarı da bundan türer: değişirse eski bağlantılar ölür.
+        #     - name: STUDIO_MCP_TOKEN
+        #       valueFrom:
+        #         secretKeyRef: { name: jarqa-studio, key: mcp-token }
+        #   volumeMounts:
+        #     - name: data
+        #       mountPath: /data
+        #   # /mcp/health anahtar ister; kap yoklaması port düzeyinde yapılır.
+        #   readinessProbe:
+        #     tcpSocket: { port: 8925 }
+        #     periodSeconds: 10
+        #   resources:
+        #     requests: { cpu: 100m, memory: 128Mi }
+        #     limits: { memory: 512Mi }
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -86,5 +140,10 @@ metadata:
 spec:
   selector: { app: jarqa-studio }
   ports:
-    - port: 80
+    - name: http
+      port: 80
       targetPort: 8901
+    # K-371: MCP kabı açıksa giriş vekili /mcp yolunu buraya yollar.
+    # - name: mcp
+    #   port: 8925
+    #   targetPort: 8925

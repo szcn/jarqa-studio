@@ -39,13 +39,22 @@ export interface Config {
    */
   proxySecret?: string;
   /**
-   * K-358 (`STUDIO_MCP_IDENTITY_SECRET`, local only, at least 16 characters): the shared secret
+   * K-358 (`STUDIO_MCP_IDENTITY_SECRET`, at least 16 characters; K-371: in a pod too, there only
+   * from the loopback socket, i.e. from the MCP server's container of the same pod): the shared secret
    * with which Studio's own MCP server may say WHO a request is for (`x-studio-delegate-secret`
    * + `x-studio-delegate-user`). Such a request runs on that person's behalf and its model calls
    * use that person's own Claude token. A request without the two headers is the machine's own
    * (the installed Claude Code's sign-in), as before.
    */
   delegateSecret?: string;
+  /**
+   * K-371 (`STUDIO_MCP_KEYS_FILE`): the personal-key file of Studio's MCP server (digests only),
+   * on the disk both share. With it, a signed-in person issues their own MCP key in Settings and
+   * Studio writes its digest there; the MCP server reads the file again when it changes.
+   */
+  mcpKeysFile?: string;
+  /** K-371 (`STUDIO_MCP_PUBLIC_URL`): the MCP server's address as people add it to Claude. */
+  mcpPublicUrl?: string;
   /**
    * G-05 (`STUDIO_ALLOWED_HOSTS`): with `allowRemote`, the host names (besides loopback and a
    * non-wildcard `host`) a request's `Host` header may carry. DNS-rebinding defence stays on in
@@ -441,6 +450,13 @@ const EnvSchema = z.object({
     .default('x-forwarded-email'),
   STUDIO_PROXY_SECRET: z.string().trim().min(16).max(500).optional(),
   STUDIO_MCP_IDENTITY_SECRET: z.string().trim().min(16).max(500).optional(),
+  STUDIO_MCP_KEYS_FILE: z.string().trim().min(1).max(1000).optional(),
+  STUDIO_MCP_PUBLIC_URL: z
+    .string()
+    .trim()
+    .max(500)
+    .regex(/^https?:\/\/[^\s]+$/)
+    .optional(),
   /** Only used to derive the default of STUDIO_ALLOWED_ORIGINS (the dev web server). */
   STUDIO_WEB_PORT: z.coerce.number().int().min(1).max(65535).default(8900),
   /** Comma-separated exact origins, e.g. `http://127.0.0.1:8900,http://localhost:8900`. */
@@ -785,8 +801,14 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     libraryDir: path.resolve(REPO_ROOT, e.STUDIO_LIBRARY_DIR),
     allowRemote: e.STUDIO_ALLOW_REMOTE,
     ...(e.STUDIO_SECRET_STORE === 'file' ? { secretStore: 'file' as const } : {}),
-    ...(e.STUDIO_DEPLOYMENT !== 'pod' && e.STUDIO_MCP_IDENTITY_SECRET !== undefined
+    ...(e.STUDIO_MCP_IDENTITY_SECRET !== undefined
       ? { delegateSecret: e.STUDIO_MCP_IDENTITY_SECRET }
+      : {}),
+    ...(e.STUDIO_MCP_KEYS_FILE !== undefined
+      ? { mcpKeysFile: path.resolve(REPO_ROOT, e.STUDIO_MCP_KEYS_FILE) }
+      : {}),
+    ...(e.STUDIO_MCP_PUBLIC_URL !== undefined
+      ? { mcpPublicUrl: e.STUDIO_MCP_PUBLIC_URL.replace(/\/+$/, '') }
       : {}),
     ...(e.STUDIO_DEPLOYMENT === 'pod'
       ? {

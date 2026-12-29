@@ -809,6 +809,27 @@ export const tr = {
     syncLocal: 'Yalnızca bu tarayıcıda saklandı',
     syncIdle: 'Değişiklik yok',
     serverUnknown: 'Sunucuya ulaşılamıyor',
+    /* K-371: kişinin kendi MCP anahtarı (ortak kurulumda, giriş yapmışken). */
+    mcpKey: {
+      title: 'MCP anahtarım',
+      body: "Claude Desktop ya da Claude Code'dan bu Studio'da test koşturmak için kişisel anahtarın. Anahtarla başlattığın koşular burada, senin geçmişinde görünür.",
+      state: { absent: 'Anahtar yok', present: 'Anahtar var' },
+      createdAt: 'Üretildi: {time}',
+      urlLabel: 'MCP adresi',
+      urlMissing: 'MCP adresi bu kurulumda ayarlanmamış; kurulum sahibine sor.',
+      issue: 'Anahtar üret',
+      renew: 'Yeni anahtar üret',
+      renewNote:
+        "Yeni anahtar üretince eskisi çalışmaz; Claude'daki bağlantını yeni anahtarla güncellemen gerekir.",
+      remove: 'Anahtarı kaldır',
+      keyLabel: 'Anahtarın',
+      once: "Bu anahtar yalnız şimdi gösterilir; saklanmaz ve bir daha okunamaz. Kopyalayıp Claude'daki bağlantıya `Authorization: Bearer <anahtar>` başlığı olarak ekle.",
+      done: 'Tamam, kopyaladım',
+      issued: 'MCP anahtarın üretildi',
+      removed: 'MCP anahtarın kaldırıldı',
+      issueFailed: 'Anahtar üretilemedi',
+      removeFailed: 'Anahtar kaldırılamadı',
+    },
     claude: {
       title: 'Claude hesabım',
       state: {

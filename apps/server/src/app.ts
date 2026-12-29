@@ -690,7 +690,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     });
 
     registerSystemRoutes(app, ctx);
-    registerMeRoutes(app, { config, accounts: claudeAccounts });
+    registerMeRoutes(app, { config, accounts: claudeAccounts, identity });
     registerSkillKnowledgeRoutes(app, {
       origin: config.knowledge?.enabled ? config.knowledge.url : null,
       apiKey: () => secretBackend.entry(KNOWLEDGE_KEYCHAIN_ACCOUNT).get(),

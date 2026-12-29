@@ -39,13 +39,13 @@ const ALICE = as('ayse.yilmaz@example.test');
 const BOB = as('bora@example.test');
 
 describe('K-358: configuration', () => {
-  it('the delegate secret is local only and at least 16 characters', () => {
+  it('the delegate secret is at least 16 characters (K-371: read in a pod too)', () => {
     expect(loadConfig({}).delegateSecret).toBeUndefined();
     expect(loadConfig({ STUDIO_MCP_IDENTITY_SECRET: SECRET }).delegateSecret).toBe(SECRET);
     expect(() => loadConfig({ STUDIO_MCP_IDENTITY_SECRET: 'kisa' })).toThrow();
     expect(
       loadConfig({ STUDIO_DEPLOYMENT: 'pod', STUDIO_MCP_IDENTITY_SECRET: SECRET }).delegateSecret,
-    ).toBeUndefined();
+    ).toBe(SECRET);
   });
 });
 

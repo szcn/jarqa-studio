@@ -1,6 +1,8 @@
 import {
   ClaudeAccountStatus,
   DeploymentFacts,
+  McpKeyIssued,
+  McpKeyStatus,
   type SaveClaudeAccountRequest,
 } from '@studio/contracts';
 import { createApiClient, type ApiClientOptions } from './client';
@@ -16,6 +18,7 @@ import { createApiClient, type ApiClientOptions } from './client';
 export type DeploymentApi = ReturnType<typeof createDeploymentApi>;
 
 const ACCOUNT_PATH = '/api/me/claude-account';
+const MCP_KEY_PATH = '/api/me/mcp-key';
 
 export function createDeploymentApi(options: ApiClientOptions = {}) {
   const request = createApiClient(options).request;
@@ -41,6 +44,15 @@ export function createDeploymentApi(options: ApiClientOptions = {}) {
 
     /** Removes the saved token. 204. */
     removeClaudeAccount: () => requestEmpty(ACCOUNT_PATH, { method: 'DELETE' }),
+
+    /** K-371: whether the viewer can issue their own MCP key here, and whether they have one. */
+    mcpKey: () => request(McpKeyStatus, MCP_KEY_PATH),
+
+    /** K-371: a new key (the earlier one stops working). The key is in this answer only. */
+    issueMcpKey: () => request(McpKeyIssued, MCP_KEY_PATH, { method: 'POST' }),
+
+    /** K-371: removes the viewer's key. 204. */
+    removeMcpKey: () => requestEmpty(MCP_KEY_PATH, { method: 'DELETE' }),
   };
 }
 

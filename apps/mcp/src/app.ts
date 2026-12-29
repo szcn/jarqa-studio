@@ -90,6 +90,29 @@ export interface AppConfig {
     { keysFile: string; invite: () => string | null; limiter?: AttemptLimiter } | undefined;
   /** Ters vekil arkasında istemci adresi `X-Forwarded-For`'dan okunur (kayıt hız sınırı için). */
   trustProxy?: boolean | undefined;
+  /**
+   * K-371: yol öneki (ör. `/mcp`). Verilirse bütün uçlar bu yolun altındadır (MCP ucu
+   * önekin kendisi, ayrıca `<önek>/mcp`) ve önek dışındaki yollar 404 döner: MCP, Studio ile aynı alan adında bir
+   * yolun altında sunulabilir. `publicBase` öneki İÇERİR. Boş = önek yok (eskisi gibi).
+   */
+  basePath?: string | undefined;
+}
+
+/** Studio'nun aynı alan adındaki kendi yolları: önek bunlarla başlayamaz. */
+const RESERVED_PREFIXES = ['/api', '/oauth2', '/assets'];
+
+/**
+ * K-371: öneki biçimler (`mcp`, `/mcp/` → `/mcp`; boş ya da `/` → önek yok). Harf, rakam,
+ * tire ve alt çizgiden oluşan parçalar dışındaki her şeyi ve Studio'nun kendi yollarını reddeder.
+ */
+export function normalBasePath(raw: string | undefined): string {
+  const trimmed = (raw ?? '').trim().replace(/\/+$/, '');
+  if (trimmed === '') return '';
+  const path = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  if (!/^(\/[A-Za-z0-9_-]+)+$/.test(path)) throw new Error(`yol öneki geçersiz: ${raw} (ör. /mcp)`);
+  if (RESERVED_PREFIXES.some((taken) => path === taken || path.startsWith(`${taken}/`)))
+    throw new Error(`yol öneki Studio'nun kendi yoluyla çakışıyor: ${path}`);
+  return path;
 }
 
 /**
@@ -121,12 +144,20 @@ export function createApp(cfg: AppConfig): express.Express {
   const TOKEN = cfg.token;
   const STUDIO_TIMEOUT_MS = cfg.timeoutMs;
   const PUBLIC_BASE = cfg.publicBase.replace(/\/+$/, '');
+  /** K-371: sayfaların kendi içinde kullandığı (kökten başlayan) adreslerin başı. */
+  const BASE_PATH = normalBasePath(cfg.basePath);
 
   /** K-358: isteği yapan kişi (kişisel anahtarla geldiyse). Ortak anahtarda boştur. */
   const callers = new AsyncLocalStorage<{ user: string; role: KeyRole }>();
   const callerUser = (): string | null => callers.getStore()?.user ?? null;
   /** K-360: davet koduyla kayıt olmuş kişi (yalnız kendi koşuları; ayar yok). */
   const restrictedCaller = (): boolean => callers.getStore()?.role === 'user';
+  /**
+   * K-371: kişisiz istek (imzalı bağlantının arkasındaki sayfa, kare, kanıt). Ortak kurulumdaki
+   * Studio bu başlıkla yalnız o sayfaların okuduğunu açar; yereldeki Studio başlığa bakmaz.
+   */
+  const serviceHeader = (user: string | null = null): Record<string, string> =>
+    user === null && cfg.identitySecret ? { 'x-studio-delegate-service': cfg.identitySecret } : {};
   /** Studio'ya giden başlıklar; kişi varsa onun adına (ortak sırla birlikte). */
   const studioHeaders = (hasBody: boolean, user: string | null = callerUser()) => ({
     accept: 'application/json',
@@ -141,6 +172,7 @@ export function createApp(cfg: AppConfig): express.Express {
             : {}),
         }
       : {}),
+    ...serviceHeader(user),
   });
 
   // ---------------------------------------------------------------------------
@@ -576,7 +608,7 @@ export function createApp(cfg: AppConfig): express.Express {
   const signer = makeSigner(TOKEN);
   const ttl = { pageSec: cfg.linkTtlSec, mediaSec: cfg.mediaTtlSec };
   const absLinks = makeLinks(signer, PUBLIC_BASE, ttl);
-  const relLinks = makeLinks(signer, '', ttl);
+  const relLinks = makeLinks(signer, BASE_PATH, ttl);
   const mask = makeMasker(cfg.identitySecret ? [TOKEN, cfg.identitySecret] : [TOKEN]);
 
   const jiraOf = (run: Json): string | null =>
@@ -2012,9 +2044,11 @@ export function createApp(cfg: AppConfig): express.Express {
     const { e, k } = req.query;
     const signed =
       typeof e === 'string' && typeof k === 'string' ? `e=${enc(e)}&k=${enc(k)}` : null;
-    const self = signed ? `/w/${enc(runId)}?${signed}&s=1` : `${relLinks.watch(runId)}&s=1`;
+    const self = signed
+      ? `${BASE_PATH}/w/${enc(runId)}?${signed}&s=1`
+      : `${relLinks.watch(runId)}&s=1`;
     const answerUrl = signed
-      ? `/w/${enc(runId)}/answer?${signed}`
+      ? `${BASE_PATH}/w/${enc(runId)}/answer?${signed}`
       : relLinks.watch(runId).replace(/\?/, '/answer?');
     const page = renderWatchPage({
       runId,
@@ -2037,6 +2071,7 @@ export function createApp(cfg: AppConfig): express.Express {
       const after = typeof req.query.after === 'string' && /^\d{1,12}$/.test(req.query.after);
       const query = after ? `?after=${String(req.query.after)}` : '';
       const up = await fetch(`${STUDIO_BASE}/api/test-runs/${enc(runId)}/frame${query}`, {
+        headers: serviceHeader(),
         signal: AbortSignal.timeout(STUDIO_TIMEOUT_MS),
       });
       if (up.status === 304) {
@@ -2078,6 +2113,7 @@ export function createApp(cfg: AppConfig): express.Express {
       let hit = videoCache.get(id);
       if (!hit) {
         const up = await fetch(`${STUDIO_BASE}/api/evidence/${enc(id)}/content`, {
+          headers: serviceHeader(),
           signal: AbortSignal.timeout(Math.max(STUDIO_TIMEOUT_MS, 120_000)),
         });
         const type = (up.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
@@ -2190,5 +2226,19 @@ export function createApp(cfg: AppConfig): express.Express {
     });
   });
 
-  return app;
+  if (BASE_PATH === '') return app;
+  // K-371: her şey önekin altında; önek dışındaki yol hiçbir uca ulaşmaz.
+  const outer = express();
+  outer.disable('x-powered-by');
+  if (cfg.trustProxy) outer.set('trust proxy', 1);
+  // Önekin kendisi MCP ucudur (`<adres>/mcp`); `<önek>/mcp` de aynı uca gider.
+  outer.use(BASE_PATH, (req, _res, next) => {
+    if (req.path === '/') req.url = `/mcp${req.url.slice(req.path.length)}`;
+    next();
+  });
+  outer.use(BASE_PATH, app);
+  outer.use((_req, res) => {
+    res.status(404).json({ error: 'not_found' });
+  });
+  return outer;
 }

@@ -1,10 +1,17 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { API_PREFIX, SaveClaudeAccountRequest } from '@studio/contracts';
-import type { ClaudeAccountStatus, DeploymentFacts } from '@studio/contracts';
+import type {
+  ClaudeAccountStatus,
+  DeploymentFacts,
+  McpKeyIssued,
+  McpKeyStatus,
+} from '@studio/contracts';
 import type { Config } from '../config.ts';
 import { NotFoundError, parseOrThrow } from '../errors.ts';
 import type { Actor } from '../identity/actor.ts';
 import type { ClaudeAccounts } from '../identity/claude-accounts.ts';
+import { McpKeys } from '../identity/mcp-keys.ts';
+import type { IdentityStore } from '../identity/store.ts';
 
 const BASE = `${API_PREFIX}/me`;
 
@@ -14,10 +21,21 @@ const BASE = `${API_PREFIX}/me`;
  */
 export function registerMeRoutes(
   app: FastifyInstance,
-  options: { config: Config; accounts: ClaudeAccounts },
+  options: { config: Config; accounts: ClaudeAccounts; identity?: IdentityStore },
 ): void {
-  const { config, accounts } = options;
+  const { config, accounts, identity } = options;
   const pod = config.deployment === 'pod';
+  // K-371: issuing one's own MCP key needs a sign-in (pod) and the file the MCP server reads.
+  const mcpKeys =
+    pod && config.mcpKeysFile !== undefined ? new McpKeys({ file: config.mcpKeysFile }) : null;
+  const mcpUrl = config.mcpPublicUrl ?? null;
+  /** The signed-in person's identity, as the MCP server will name them to Studio. */
+  const keyOwner = (request: FastifyRequest): { keys: McpKeys; identity: string } => {
+    const who = request.actor !== null ? (identity?.identityOf(request.actor.id) ?? null) : null;
+    if (mcpKeys === null || who === null)
+      throw new NotFoundError('Bu kurulumda arayüzden MCP anahtarı üretilemiyor');
+    return { keys: mcpKeys, identity: who };
+  };
 
   const actorOf = (request: FastifyRequest): Actor => {
     // Locally there is no person and no personal account: the machine's own sign-in is used.
@@ -55,6 +73,38 @@ export function registerMeRoutes(
 
   app.delete(`${BASE}/claude-account`, async (request, reply) => {
     await accounts.remove(actorOf(request).id);
+    return reply.code(204).send();
+  });
+
+  // K-371: the person's own MCP key. The key is in the answer of the POST and nowhere else.
+  app.get(`${BASE}/mcp-key`, async (request): Promise<McpKeyStatus> => {
+    const who = request.actor !== null ? (identity?.identityOf(request.actor.id) ?? null) : null;
+    if (mcpKeys === null || who === null)
+      return { available: false, present: false, createdAt: null, url: null };
+    return {
+      available: true,
+      present: mcpKeys.has(who),
+      createdAt: mcpKeys.createdAt(who),
+      url: mcpUrl,
+    };
+  });
+
+  app.post(`${BASE}/mcp-key`, async (request, reply): Promise<McpKeyIssued> => {
+    const owner = keyOwner(request);
+    const issued = owner.keys.issue(owner.identity);
+    reply.code(201);
+    return {
+      available: true,
+      present: true,
+      createdAt: issued.createdAt,
+      url: mcpUrl,
+      key: issued.key,
+    };
+  });
+
+  app.delete(`${BASE}/mcp-key`, async (request, reply) => {
+    const owner = keyOwner(request);
+    owner.keys.revoke(owner.identity);
     return reply.code(204).send();
   });
 }

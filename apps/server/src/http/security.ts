@@ -9,6 +9,7 @@ import type { Config } from '../config.ts';
 import type { StudioContext } from '../context.ts';
 import { ForbiddenError, IdentityRequiredError, NotFoundError } from '../errors.ts';
 import { runAs } from '../identity/actor.ts';
+import type { Actor } from '../identity/actor.ts';
 import type { IdentityStore } from '../identity/store.ts';
 
 const SAFE_REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -230,6 +231,33 @@ export function registerSecurity(
         route.startsWith(`${API_PREFIX}/skill-mode/`)
       )
         return done();
+      // K-371: Studio's own MCP server showing a page behind a link it signed: nobody is named.
+      // The shared secret, from the loopback socket only; it reaches only what those pages read
+      // (and a question's answer).
+      if (
+        config.delegateSecret !== undefined &&
+        request.headers['x-studio-delegate-service'] !== undefined &&
+        !namesDelegate(request)
+      ) {
+        const actor = fromLoopback(request)
+          ? serviceActor(request, config.delegateSecret)
+          : new IdentityRequiredError();
+        if (actor instanceof Error) return done(actor);
+        request.actor = actor;
+        return runAs(actor, done);
+      }
+      // K-371: Studio's own MCP server, a container of this pod, names the person as it does
+      // locally (K-358): the shared secret, from the loopback socket only. A request that
+      // carries the delegate headers and is not that is refused: it never becomes whoever the
+      // sign-in beside the headers says.
+      if (config.delegateSecret !== undefined && namesDelegate(request)) {
+        const actor = fromLoopback(request)
+          ? delegateActor(request, config.delegateSecret, identity)
+          : new IdentityRequiredError();
+        if (actor instanceof Error) return done(actor);
+        request.actor = actor;
+        return runAs(actor, done);
+      }
       if (
         config.proxySecret !== undefined &&
         !sameSecret(request.headers['x-studio-proxy-secret'], config.proxySecret)
@@ -248,24 +276,86 @@ export function registerSecurity(
   else if (config.delegateSecret !== undefined) {
     const secret = config.delegateSecret;
     app.addHook('onRequest', (request, _reply, done) => {
-      const given = request.headers['x-studio-delegate-secret'];
-      const named = request.headers['x-studio-delegate-user'];
-      if (given === undefined && named === undefined) return done();
-      if (!sameSecret(given, secret)) return done(new IdentityRequiredError());
-      const known = typeof named === 'string' && identity ? identity.resolve(named) : null;
-      if (known === null || !identity) return done(new IdentityRequiredError());
-      // K-360: an ordinary user (registered with an invite code). Anything but `user` is the
-      // full access a personal key always had.
-      const role = request.headers['x-studio-delegate-role'];
-      const actor = role === 'user' ? { ...known, restricted: true } : known;
-      if (actor.restricted === true) {
-        const refusal = restrictedRefusal(request, identity, actor.id);
-        if (refusal !== null) return done(refusal);
-      }
+      if (!namesDelegate(request)) return done();
+      const actor = delegateActor(request, secret, identity);
+      if (actor instanceof Error) return done(actor);
       request.actor = actor;
       runAs(actor, done);
     });
   }
+}
+
+/** K-358: does the request carry (either of) the headers with which the MCP server names a person? */
+const namesDelegate = (request: FastifyRequest): boolean =>
+  request.headers['x-studio-delegate-secret'] !== undefined ||
+  request.headers['x-studio-delegate-user'] !== undefined;
+
+/**
+ * K-371: is the request's SOCKET the loopback? In a pod only a process of the same pod (the MCP
+ * server's container) connects from there; what comes through the ingress has the ingress's
+ * address. Forwarding headers are not read: they are the client's word.
+ */
+function fromLoopback(request: FastifyRequest): boolean {
+  const address = request.raw.socket.remoteAddress ?? '';
+  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
+}
+
+/**
+ * K-371: what Studio's MCP server may reach in a pod when it names nobody: the reads behind its
+ * report and watch pages (it checked the signed link before asking) and the answer to a question
+ * asked on those pages. By route pattern. It cannot start, list, change or configure anything.
+ */
+const SERVICE_ROUTES = new Set([
+  'GET /api/health',
+  'GET /api/test-runs',
+  'GET /api/test-runs/:id',
+  'GET /api/test-runs/:id/steps',
+  'GET /api/test-runs/:id/assertions',
+  'GET /api/test-runs/:id/evidence',
+  'GET /api/test-runs/:id/summary',
+  'GET /api/test-runs/:id/frame',
+  'GET /api/evidence/:id/content',
+  'GET /api/conversations/:id',
+  'GET /api/conversations/:id/workspace',
+  'GET /api/questions/:id',
+  'POST /api/questions/:id/answer',
+]);
+
+/** The stand-in for the MCP server itself. `restricted`: an answer it carries is not kept (K-369). */
+const SERVICE_ACTOR: Actor = { id: 'mcp-service', name: 'MCP', restricted: true };
+
+function serviceActor(request: FastifyRequest, secret: string): Actor | Error {
+  if (!sameSecret(request.headers['x-studio-delegate-service'], secret))
+    return new IdentityRequiredError();
+  const pattern = request.routeOptions.url;
+  if (pattern === undefined || !SERVICE_ROUTES.has(`${request.method} ${pattern}`))
+    return new ForbiddenError('Bu işlem MCP sunucusunun kişisiz isteğine kapalı.');
+  return SERVICE_ACTOR;
+}
+
+/**
+ * K-358: the person a delegate request is for, or the refusal. Both headers, the shared secret
+ * and a usable name; an ordinary user (K-360) only on the routes open to one.
+ */
+function delegateActor(
+  request: FastifyRequest,
+  secret: string,
+  identity: IdentityStore | undefined,
+): Actor | Error {
+  const named = request.headers['x-studio-delegate-user'];
+  if (!sameSecret(request.headers['x-studio-delegate-secret'], secret))
+    return new IdentityRequiredError();
+  const known = typeof named === 'string' && identity ? identity.resolve(named) : null;
+  if (known === null || !identity) return new IdentityRequiredError();
+  // K-360: an ordinary user (registered with an invite code). Anything but `user` is the
+  // full access a personal key always had.
+  const role = request.headers['x-studio-delegate-role'];
+  const actor: Actor = role === 'user' ? { ...known, restricted: true } : known;
+  if (actor.restricted === true) {
+    const refusal = restrictedRefusal(request, identity, actor.id);
+    if (refusal !== null) return refusal;
+  }
+  return actor;
 }
 
 /**
