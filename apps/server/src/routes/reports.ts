@@ -38,7 +38,9 @@ export function registerReportRoutes(app: FastifyInstance, ctx: StudioContext): 
     `jarqa-rapor-${id.replace(/[^A-Za-z0-9-]/g, '').slice(0, 36)}.${extension}`;
 
   /** Environments, agents and skills that occur in recorded runs (filter options). */
-  app.get(`${BASE}/facets`, async (): Promise<TestRunFacets> => reports.facets());
+  app.get(`${BASE}/facets`, async (request): Promise<TestRunFacets> =>
+    reports.facets(ctx.ownership.viewer(request)),
+  );
 
   /** The report as the application shows it. */
   app.get(`${BASE}/:id/report`, async (request, reply) => {

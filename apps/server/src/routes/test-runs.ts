@@ -120,7 +120,7 @@ export function registerTestRunRoutes(app: FastifyInstance, ctx: StudioContext):
   app.get(BASE, async (request): Promise<TestRunListResponse> => {
     const query = parseOrThrow(TestRunListQuery, request.query, 'query');
     try {
-      const page = ctx.reports.list(query);
+      const page = ctx.reports.list(query, ctx.ownership.viewer(request));
       return {
         items: page.items,
         nextCursor: page.nextCursor,

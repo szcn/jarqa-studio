@@ -403,7 +403,7 @@ describe('K-342: the provider runs a turn with the acting person’s token', () 
 });
 
 describe('K-342: who acts in a conversation', () => {
-  it('the sender of the latest message; the creator is kept; requests carry their person', async () => {
+  it('the sender of the latest message is its creator; nobody else writes in it; requests carry their person', async () => {
     const { chat, rid } = await import('./chat-helpers.ts');
     const { currentActor } = await import('../src/identity/actor.ts');
     const { waitFor } = await import('./helpers.ts');
@@ -436,16 +436,20 @@ describe('K-342: who acts in a conversation', () => {
     expect(app.studio.identity.actorOfTurn(conversationId)).toBe(await id(ALICE));
     expect(during).toEqual(['ayse.yilmaz']);
 
-    const second = await send(`/api/conversations/${conversationId}/messages`, BOB, 'ben de');
+    // K-373: on a shared installation a conversation is its creator's alone; somebody else's
+    // message is refused as if the conversation did not exist, and nothing changes.
+    const other = await send(`/api/conversations/${conversationId}/messages`, BOB, 'ben de');
+    expect(other.statusCode, other.body).toBe(404);
+    const second = await send(`/api/conversations/${conversationId}/messages`, ALICE, 'devam');
     expect(second.statusCode, second.body).toBe(202);
     await waitFor(idle);
-    expect(app.studio.identity.actorOfTurn(conversationId)).toBe(await id(BOB));
-    expect(during).toEqual(['ayse.yilmaz', 'bora']);
+    expect(app.studio.identity.actorOfTurn(conversationId)).toBe(await id(ALICE));
+    expect(during).toEqual(['ayse.yilmaz', 'ayse.yilmaz']);
     expect(app.studio.identity.actorOfTurn('run-does-not-exist')).toBeNull();
     const row = app.studio.database.sqlite
       .prepare('SELECT created_by, actor_user_id FROM conversations WHERE id = ?')
       .get(conversationId) as { created_by: string; actor_user_id: string };
-    expect(row).toEqual({ created_by: await id(ALICE), actor_user_id: await id(BOB) });
+    expect(row).toEqual({ created_by: await id(ALICE), actor_user_id: await id(ALICE) });
   });
 });
 

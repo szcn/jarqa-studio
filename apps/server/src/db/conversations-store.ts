@@ -9,6 +9,7 @@ import type {
   ProviderKind,
 } from '@studio/contracts';
 import type { ConversationsTable, MessagesTable } from './schema.ts';
+import { currentActor } from '../identity/actor.ts';
 
 type ConversationRow = ConversationsTable & { message_count: number };
 
@@ -132,10 +133,20 @@ export class ConversationStore {
   }): void {
     this.#sqlite
       .prepare(
-        `INSERT INTO conversations (id, title, title_source, provider_kind, model, agent_id, created_at, updated_at)
-         VALUES (?, ?, 'auto', ?, ?, ?, ?, ?)`,
+        `INSERT INTO conversations (id, title, title_source, provider_kind, model, agent_id, created_at, updated_at, created_by)
+         VALUES (?, ?, 'auto', ?, ?, ?, ?, ?, ?)`,
       )
-      .run(c.id, c.title, c.providerKind, c.model, c.agentId ?? null, c.now, c.now);
+      // K-373: a conversation is its creator's from the start (nobody's when the machine's own).
+      .run(
+        c.id,
+        c.title,
+        c.providerKind,
+        c.model,
+        c.agentId ?? null,
+        c.now,
+        c.now,
+        currentActor()?.id ?? null,
+      );
   }
 
   getConversation(id: string): ConversationRecord | undefined {
@@ -149,9 +160,15 @@ export class ConversationStore {
     archived: boolean;
     limit: number;
     cursor?: { updatedAt: string; id: string };
+    /** K-373: only this person's (shared installation); absent: everything. */
+    ownerId?: string;
   }): Conversation[] {
     const where = [`c.archived_at IS ${options.archived ? 'NOT NULL' : 'NULL'}`];
     const params: unknown[] = [];
+    if (options.ownerId !== undefined) {
+      where.push('c.created_by = ?');
+      params.push(options.ownerId);
+    }
     if (options.cursor) {
       where.push('(c.updated_at, c.id) < (?, ?)');
       params.push(options.cursor.updatedAt, options.cursor.id);

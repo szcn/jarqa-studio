@@ -42,6 +42,7 @@ import { KnowledgeGateway } from '../knowledge/gateway.ts';
 import type { RecallResult } from '../knowledge/gateway.ts';
 import type { UsageRow } from '../knowledge/gateway-store.ts';
 import { KnowledgeServiceError } from '../knowledge/hindsight.ts';
+import { narrowed } from '../identity/ownership.ts';
 
 const KNOWLEDGE = `${API_PREFIX}/knowledge`;
 
@@ -486,7 +487,12 @@ export function registerKnowledgeGatewayRoutes(app: FastifyInstance, ctx: Studio
     return {
       documentId: query.documentId,
       document: g.store.documentInfo(query.documentId, query.bank),
-      scenarios: g.store.scenarioLinksForDocument(query.documentId, query.bank).map((l) => ({
+      scenarios: narrowed(
+        request,
+        'conversation',
+        g.store.scenarioLinksForDocument(query.documentId, query.bank),
+        (l) => l.conversationId,
+      ).map((l) => ({
         conversationId: l.conversationId,
         draftId: l.draftId,
         iteration: l.iteration,
@@ -496,8 +502,13 @@ export function registerKnowledgeGatewayRoutes(app: FastifyInstance, ctx: Studio
         basis: l.basis,
         linkedAt: l.linkedAt,
       })),
-      agentRuns: agentRuns.slice(0, 200),
-      testRuns: g.store.testRunsOf([...new Set(usage.map((r) => r.rootRunId))]).slice(0, 200),
+      agentRuns: narrowed(request, 'agentRun', agentRuns, (r) => r.agentRunId).slice(0, 200),
+      testRuns: narrowed(
+        request,
+        'run',
+        g.store.testRunsOf([...new Set(usage.map((r) => r.rootRunId))]),
+        (t) => t.testRunId,
+      ).slice(0, 200),
     };
   });
 

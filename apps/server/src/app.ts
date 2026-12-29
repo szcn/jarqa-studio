@@ -76,6 +76,7 @@ import type { SecretBackend } from './secrets/backend.ts';
 import { currentActor } from './identity/actor.ts';
 import { ClaudeAccounts } from './identity/claude-accounts.ts';
 import { IdentityStore } from './identity/store.ts';
+import { Ownership } from './identity/ownership.ts';
 import { registerDeviceRoutes } from './routes/devices.ts';
 import { registerMeRoutes } from './routes/me.ts';
 import { registerSkillKnowledgeRoutes } from './routes/skill-knowledge.ts';
@@ -244,7 +245,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const keyedSecrets = new KeychainJiraSecrets((account) => secretBackend.entry(account));
     const credentials = options.credentials ?? secretBackend.entry('anthropic-api-key');
     // K-342 (pod): people behind the company sign-in and each one's own Claude account.
-    const identity = new IdentityStore(database.sqlite);
+    const identity = new IdentityStore(database.sqlite, undefined, {
+      // K-373: on a shared installation nobody adopts a conversation that has no owner.
+      claimUnowned: config.deployment !== 'pod',
+    });
+    const ownership = new Ownership(database.sqlite, { enforced: config.deployment === 'pod' });
     // K-358: personal accounts exist in a pod and, locally, when Studio's MCP server may name
     // the person (`STUDIO_MCP_IDENTITY_SECRET`).
     const personalAccounts = config.deployment === 'pod' || config.delegateSecret !== undefined;
@@ -637,6 +642,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
     const ctx: StudioContext = {
       identity,
+      ownership,
       skillFrames,
       config,
       bootId: randomUUID(),

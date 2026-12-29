@@ -9,6 +9,7 @@ import type {
 import type { AccountAcquisitionService } from '../accounts/service.ts';
 import { NotFoundError, parseOrThrow } from '../errors.ts';
 import type { EnvironmentService } from '../execution/environments.ts';
+import { narrowed } from '../identity/ownership.ts';
 
 const BASE = `${API_PREFIX}/account-acquisitions`;
 const Query = z.object({
@@ -33,7 +34,8 @@ export function registerAccountAcquisitionRoutes(
 ): void {
   app.get(BASE, async (request): Promise<AccountAcquisitionListResponse> => {
     const query = parseOrThrow(Query, request.query, 'query');
-    return service.list(query);
+    const found = service.list(query);
+    return { ...found, items: narrowed(request, 'acquisition', found.items, (a) => a.id) };
   });
 
   app.get(`${BASE}/:id`, async (request): Promise<AccountAcquisitionRecord> => {

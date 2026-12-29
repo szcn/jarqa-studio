@@ -75,10 +75,12 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: StudioCont
 
   app.get(BASE, async (request): Promise<ConversationListResponse> => {
     const query = parseOrThrow(ListConversationsQuery, request.query, 'query');
+    const viewer = ctx.ownership.viewer(request);
     const items = store.listConversations({
       archived: query.archived === 'true',
       limit: query.limit + 1,
       ...(query.cursor !== undefined ? { cursor: decodeCursor(query.cursor) } : {}),
+      ...(viewer !== null ? { ownerId: viewer } : {}),
     });
     const hasMore = items.length > query.limit;
     if (hasMore) items.pop();

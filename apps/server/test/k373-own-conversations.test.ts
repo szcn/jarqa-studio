@@ -1,0 +1,514 @@
+/**
+ * K-373 (shared installation, the owner's decision of 29.12.2026): everybody sees only their own
+ * conversations and what comes of them. A conversation nobody owns (from before sign-in existed)
+ * is shown to nobody and is not deleted. Locally nothing changes. Synthetic data only.
+ */
+import { randomUUID } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
+import { EVENTS_WS_PATH } from '@studio/contracts';
+import type { ServerMessage } from '@studio/contracts';
+import { isClassifiedRoute, Ownership, ROUTE_SCOPES } from '../src/identity/ownership.ts';
+import { chat, rid } from './chat-helpers.ts';
+import { listen, onCleanup, waitFor } from './helpers.ts';
+
+const SECRET = 'kume-mcp-ortak-sirri-0123456789';
+const INGRESS = '10.42.0.17';
+const AYSE = 'ayse@example.test';
+const BORA = 'bora@example.test';
+type Who = { headers: Record<string, string>; remoteAddress?: string };
+/** Through the company sign-in (the ingress). */
+const web = (email: string): Who => ({
+  headers: { 'x-forwarded-email': email },
+  remoteAddress: INGRESS,
+});
+/** Through Studio's own MCP server, a container of the same pod (K-371). */
+const mcp = (email: string, role?: string): Who => ({
+  headers: {
+    'x-studio-delegate-secret': SECRET,
+    'x-studio-delegate-user': email,
+    ...(role ? { 'x-studio-delegate-role': role } : {}),
+  },
+});
+const SERVICE: Who = { headers: { 'x-studio-delegate-service': SECRET } };
+
+async function world(pod = true) {
+  const built = await chat({
+    config: pod
+      ? { deployment: 'pod', identityHeader: 'x-forwarded-email', delegateSecret: SECRET }
+      : { delegateSecret: SECRET },
+  });
+  built.provider.script = async function* () {
+    yield { type: 'text', text: 'tamam' };
+    yield { type: 'done', stopReason: 'end_turn', usage: null };
+  };
+  const { app } = built;
+  const sqlite = app.studio.database.sqlite;
+  const call = (method: string, url: string, who: Who, payload?: object) =>
+    app.inject({
+      method: method as 'GET',
+      url,
+      headers: { ...who.headers, ...(payload ? { 'content-type': 'application/json' } : {}) },
+      ...(who.remoteAddress !== undefined ? { remoteAddress: who.remoteAddress } : {}),
+      ...(payload ? { payload } : {}),
+    });
+  const start = async (who: Who): Promise<string> => {
+    const created = await call('POST', '/api/conversations', who, {
+      text: 'merhaba',
+      clientRequestId: rid(),
+    });
+    expect(created.statusCode, created.body).toBe(202);
+    const id = created.json().conversation.id as string;
+    await waitFor(
+      () =>
+        app.studio.stores.conversations.getConversation(id)!.conversation.activeMessageId === null,
+    );
+    return id;
+  };
+  const userId = async (who: Who): Promise<string> =>
+    (await call('GET', '/api/me', who)).json().identity.user.id as string;
+  const now = new Date().toISOString();
+  const seed = {
+    run(conversationId: string | null, agentRunId: string | null = null): string {
+      const id = randomUUID();
+      sqlite
+        .prepare(
+          `INSERT INTO test_runs (id, conversation_id, agent_run_id, title, task, mode, state,
+             environment_json, browser_json, limits_json, created_at)
+           VALUES (?, ?, ?, 'Koşu', 'görev', 'agent', 'completed', '{}', '{}', '{}', ?)`,
+        )
+        .run(id, conversationId, agentRunId, now);
+      return id;
+    },
+    evidence(runId: string): string {
+      const id = randomUUID();
+      sqlite
+        .prepare(
+          `INSERT INTO evidence (id, run_id, case_id, step_id, agent_id, type, title, media_type,
+             size_bytes, sha256, relative_path, missing, sensitive, metadata_json, created_at)
+           VALUES (?, ?, NULL, NULL, NULL, 'log', 'kanıt', 'text/plain', 1, ?, 'yok.txt', 0, 0, '{}', ?)`,
+        )
+        .run(id, runId, '0'.repeat(64), now);
+      return id;
+    },
+    question(conversationId: string): string {
+      const id = randomUUID();
+      sqlite
+        .prepare(
+          `INSERT INTO agent_questions (id, conversation_id, message_id, agent_id, questions_json, status, created_at)
+           VALUES (?, ?, 'm', 'qa-orchestrator', '[]', 'open', ?)`,
+        )
+        .run(id, conversationId, now);
+      return id;
+    },
+    agentRun(conversationId: string | null, createdBy: string | null = null): string {
+      const id = randomUUID();
+      sqlite
+        .prepare(
+          `INSERT INTO agent_runs (id, agent_id, agent_name, agent_revision, conversation_id, task_type,
+             input, status, provider_kind, started_at, created_by)
+           VALUES (?, 'ui-test-expert', 'UI uzmanı', 1, ?, 'chat', '', 'completed', 'claude-local', ?, ?)`,
+        )
+        .run(id, conversationId, now, createdBy);
+      return id;
+    },
+    draft(conversationId: string): string {
+      const id = randomUUID();
+      sqlite
+        .prepare(
+          `INSERT INTO workspace_drafts (id, conversation_id, kind, name, title, content, previous_content,
+             issues_json, valid, status, iteration, updated_at)
+           VALUES (?, ?, 'skill', 'giris-denetimi', 'Giriş', 'içerik', '', '[]', 1, 'draft', 1, ?)`,
+        )
+        .run(id, conversationId, now);
+      return id;
+    },
+    /** A conversation from before sign-in existed: nobody's. */
+    async unowned(): Promise<string> {
+      const id = await start(web('eski@example.test'));
+      sqlite.prepare('UPDATE conversations SET created_by = NULL WHERE id = ?').run(id);
+      return id;
+    },
+  };
+  const ownerOf = (id: string): string | null =>
+    (
+      sqlite.prepare('SELECT created_by AS owner FROM conversations WHERE id = ?').get(id) as {
+        owner: string | null;
+      }
+    ).owner;
+  const listed = async (who: Who): Promise<string[]> => {
+    const res = await call('GET', '/api/conversations', who);
+    expect(res.statusCode, res.body).toBe(200);
+    return (res.json().items as Array<{ id: string }>).map((item) => item.id);
+  };
+  return { app, built, sqlite, call, start, seed, userId, ownerOf, listed };
+}
+
+describe('K-373: a conversation is its creator’s, from the start', () => {
+  it('the list shows only one’s own; nobody’s is shown to nobody and stays stored', async () => {
+    const w = await world();
+    const mine = await w.start(web(AYSE));
+    const theirs = await w.start(web(BORA));
+    const old = await w.seed.unowned();
+    expect(w.ownerOf(mine)).toBe(await w.userId(web(AYSE)));
+    expect((await w.listed(web(AYSE))).sort()).toEqual([mine]);
+    expect((await w.listed(web(BORA))).sort()).toEqual([theirs]);
+    expect(await w.listed(web('yeni@example.test'))).toEqual([]);
+    // Not deleted: all three rows are still there.
+    expect(
+      (w.sqlite.prepare('SELECT count(*) AS n FROM conversations').get() as { n: number }).n,
+    ).toBe(3);
+    expect(w.ownerOf(old)).toBeNull();
+  });
+
+  it('owned when created, before the first turn has run', async () => {
+    const w = await world();
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    w.built.provider.script = async function* () {
+      await held;
+      yield { type: 'done', stopReason: 'end_turn', usage: null };
+    };
+    const created = await w.call('POST', '/api/conversations', web(AYSE), {
+      text: 'merhaba',
+      clientRequestId: rid(),
+    });
+    const id = created.json().conversation.id as string;
+    expect(w.ownerOf(id)).toBe(await w.userId(web(AYSE)));
+    expect(await w.listed(web(AYSE))).toEqual([id]);
+    release();
+  });
+
+  it('nobody adopts a conversation that has no owner', async () => {
+    const w = await world();
+    const old = await w.seed.unowned();
+    const res = await w.call('POST', `/api/conversations/${old}/messages`, web(AYSE), {
+      text: 'benim olsun',
+      clientRequestId: rid(),
+    });
+    expect(res.statusCode).toBe(404);
+    expect(w.ownerOf(old)).toBeNull();
+    // Through the MCP server neither.
+    const viaMcp = await w.call('POST', `/api/conversations/${old}/messages`, mcp(AYSE), {
+      text: 'benim olsun',
+      clientRequestId: rid(),
+    });
+    expect(viaMcp.statusCode).toBe(404);
+    expect(w.ownerOf(old)).toBeNull();
+  });
+
+  it('the person through the MCP server is the person of the web: one sees the other’s work', async () => {
+    const w = await world();
+    const viaMcp = await w.start(mcp(AYSE));
+    const viaWeb = await w.start(web(AYSE));
+    const asUser = await w.start(mcp(AYSE, 'user'));
+    expect((await w.listed(web(AYSE))).sort()).toEqual([viaMcp, viaWeb, asUser].sort());
+    expect((await w.listed(mcp(AYSE))).sort()).toEqual([viaMcp, viaWeb, asUser].sort());
+    expect(await w.listed(web(BORA))).toEqual([]);
+    // An ordinary user (K-360) still reaches only the test routes, and only their own.
+    expect(
+      (await w.call('GET', `/api/conversations/${viaWeb}`, mcp(AYSE, 'user'))).statusCode,
+    ).toBe(200);
+    expect((await w.call('GET', '/api/conversations', mcp(AYSE, 'user'))).statusCode).toBe(403);
+  });
+});
+
+describe('K-373: somebody else’s work, and nobody’s, does not exist', () => {
+  it('every way in answers 404; one’s own passes; nothing is changed', async () => {
+    const w = await world();
+    const ayse = await w.userId(web(AYSE));
+    const mine = await w.start(web(AYSE));
+    const theirs = await w.start(web(BORA));
+    const old = await w.seed.unowned();
+    const things = (conversationId: string) => {
+      const run = w.seed.run(conversationId);
+      return {
+        conversation: conversationId,
+        run,
+        evidence: w.seed.evidence(run),
+        question: w.seed.question(conversationId),
+        agentRun: w.seed.agentRun(conversationId),
+        draft: w.seed.draft(conversationId),
+      };
+    };
+    const own = things(mine);
+    const ways = (t: ReturnType<typeof things>): Array<[string, string, object?]> => [
+      ['GET', `/api/conversations/${t.conversation}`],
+      ['PATCH', `/api/conversations/${t.conversation}`, { title: 'değişti' }],
+      ['DELETE', `/api/conversations/${t.conversation}`],
+      ['GET', `/api/conversations/${t.conversation}/messages`],
+      [
+        'POST',
+        `/api/conversations/${t.conversation}/messages`,
+        { text: 'x', clientRequestId: rid() },
+      ],
+      ['POST', `/api/conversations/${t.conversation}/cancel`],
+      ['GET', `/api/conversations/${t.conversation}/workspace`],
+      ['GET', `/api/conversations/${t.conversation}/workspace-view`],
+      ['GET', `/api/conversations/${t.conversation}/graphs`],
+      ['GET', `/api/conversations/${t.conversation}/compositions`],
+      ['GET', `/api/conversations/${t.conversation}/jira`],
+      ['PUT', `/api/conversations/${t.conversation}/agent`, { agentId: null }],
+      ['GET', `/api/knowledge/conversations/${t.conversation}`],
+      ['GET', `/api/drafts/conv-${t.conversation}`],
+      ['PUT', `/api/drafts/conv-${t.conversation}`, { text: 'x' }],
+      // Indirect: lists and totals narrowed by somebody else's conversation.
+      ['GET', `/api/test-runs?conversationId=${t.conversation}`],
+      ['GET', `/api/agent-runs?conversationId=${t.conversation}`],
+      ['GET', `/api/knowledge/usage?conversationId=${t.conversation}`],
+      ['GET', `/api/knowledge/usage?agentRunId=${t.agentRun}`],
+      ['GET', `/api/event-log?scope=conversation&id=${t.conversation}`],
+      ['GET', `/api/event-log?scope=run&id=${t.run}`],
+      ['GET', `/api/event-log?scope=agent-run&id=${t.agentRun}`],
+      [
+        'POST',
+        '/api/orchestration/select',
+        { task: 'giriş testi', conversationId: t.conversation },
+      ],
+      // Runs and what a run holds.
+      ['GET', `/api/test-runs/${t.run}`],
+      ['GET', `/api/test-runs/${t.run}/steps`],
+      ['GET', `/api/test-runs/${t.run}/assertions`],
+      ['GET', `/api/test-runs/${t.run}/evidence`],
+      ['GET', `/api/test-runs/${t.run}/summary`],
+      ['GET', `/api/test-runs/${t.run}/frame`],
+      ['GET', `/api/test-runs/${t.run}/report`],
+      ['GET', `/api/test-runs/${t.run}/report.json`],
+      ['GET', `/api/test-runs/${t.run}/report.html`],
+      ['GET', `/api/test-runs/${t.run}/snapshot`],
+      ['GET', `/api/test-runs/${t.run}/report/narrative`],
+      ['GET', `/api/test-runs/${t.run}/rerun-plan`],
+      ['GET', `/api/test-runs/${t.run}/reviews`],
+      ['GET', `/api/test-runs/${t.run}/instructions`],
+      ['GET', `/api/test-runs/${t.run}/jira`],
+      ['GET', `/api/test-runs/${own.run}/compare/${t.run}`],
+      ['POST', `/api/test-runs/${t.run}/stop`],
+      ['POST', `/api/test-runs/${t.run}/rerun`, {}],
+      ['POST', '/api/jira/defect-drafts', { runId: t.run, caseId: randomUUID() }],
+      ['GET', `/api/jira/defect-drafts?runId=${t.run}`],
+      // By the id of the thing itself.
+      ['GET', `/api/evidence/${t.evidence}`],
+      ['GET', `/api/evidence/${t.evidence}/content`],
+      ['GET', `/api/questions/${t.question}`],
+      ['POST', `/api/questions/${t.question}/answer`, { answers: [] }],
+      ['POST', `/api/questions/${t.question}/dismiss`],
+      ['GET', `/api/agent-runs/${t.agentRun}`],
+      ['POST', `/api/agent-runs/${t.agentRun}/cancel`],
+      ['GET', `/api/workspace-drafts/${t.draft}`],
+      ['GET', `/api/workspace-drafts/${t.draft}/revisions`],
+      ['PUT', `/api/workspace-drafts/${t.draft}`, { content: 'x' }],
+      ['POST', `/api/workspace-drafts/${t.draft}/discard`],
+      ['GET', `/api/knowledge/trace/scenario?draftId=${t.draft}&scenarioId=S1`],
+    ];
+    const before = w.sqlite
+      .prepare('SELECT id, title, created_by FROM conversations ORDER BY id')
+      .all();
+    for (const other of [things(theirs), things(old)]) {
+      for (const [method, url, payload] of ways(other)) {
+        for (const who of [web(AYSE), mcp(AYSE)]) {
+          const res = await w.call(method, url, who, payload);
+          expect(res.statusCode, `${method} ${url}`).toBe(404);
+        }
+      }
+    }
+    // The same ways, one's own: the gate lets every one through (whatever the route then says
+    // about content this test did not build).
+    const draftOfMine = w.seed.draft(mine);
+    for (const [method, url, payload] of ways({ ...own, draft: draftOfMine })) {
+      if (method === 'DELETE' || url.endsWith('/discard') || url.includes('/compare/')) continue;
+      const res = await w.call(method, url, web(AYSE), payload);
+      const gate = res.statusCode === 404 && res.json().message === 'Not found';
+      expect(gate, `${method} ${url} → ${res.statusCode} ${res.body.slice(0, 120)}`).toBe(false);
+    }
+    // Nothing of anybody else's changed, and nothing was deleted.
+    const after = w.sqlite
+      .prepare('SELECT id, title, created_by FROM conversations ORDER BY id')
+      .all() as Array<{ id: string; title: string; created_by: string | null }>;
+    for (const row of before as typeof after)
+      if (row.id !== mine) expect(after.find((r) => r.id === row.id)).toEqual(row);
+    expect(ayse).toBeTruthy();
+  });
+
+  it('lists and totals count only one’s own runs', async () => {
+    const w = await world();
+    const ayse = await w.userId(web(AYSE));
+    const bora = await w.userId(web(BORA));
+    const mine = await w.start(web(AYSE));
+    const theirs = await w.start(web(BORA));
+    const old = await w.seed.unowned();
+    const myRun = w.seed.run(mine);
+    w.seed.run(theirs);
+    w.seed.run(old);
+    // A run whose conversation was deleted is nobody's.
+    w.seed.run(null);
+    // A trial from the Agents page has no conversation: it is its starter's, and so is its run.
+    const myTrial = w.seed.agentRun(null, ayse);
+    const theirTrial = w.seed.agentRun(null, bora);
+    w.seed.agentRun(null, null);
+    const myTrialRun = w.seed.run(null, myTrial);
+    w.seed.run(null, theirTrial);
+    const inMine = w.seed.agentRun(mine);
+    w.seed.agentRun(theirs);
+
+    const agentRuns = await w.call('GET', '/api/agent-runs', web(AYSE));
+    expect(agentRuns.statusCode, agentRuns.body).toBe(200);
+    const mineOnly = (
+      agentRuns.json().items as Array<{ id: string; conversationId: string | null }>
+    )
+      .filter((r) => r.conversationId === null || r.conversationId === mine)
+      .map((r) => r.id);
+    expect((agentRuns.json().items as unknown[]).length).toBe(mineOnly.length);
+    expect(mineOnly).toEqual(expect.arrayContaining([myTrial, inMine]));
+    expect(mineOnly).not.toContain(theirTrial);
+    expect((await w.call('GET', `/api/agent-runs/${myTrial}`, web(AYSE))).statusCode).toBe(200);
+    expect((await w.call('GET', `/api/agent-runs/${theirTrial}`, web(AYSE))).statusCode).toBe(404);
+
+    const ownership = w.app.studio.ownership;
+    expect(ownership.owns(ayse, 'run', myRun)).toBe(true);
+    expect(ownership.owns(ayse, 'run', myTrialRun)).toBe(true);
+    expect(ownership.owns(bora, 'run', myTrialRun)).toBe(false);
+    const visible = w.sqlite
+      .prepare(
+        `SELECT id FROM test_runs t WHERE EXISTS (SELECT 1 FROM conversations c WHERE c.id = t.conversation_id AND c.created_by = ?)`,
+      )
+      .all(ayse) as Array<{ id: string }>;
+    expect(visible.map((r) => r.id)).toEqual([myRun]);
+    const facets = await w.call('GET', '/api/test-runs/facets', web(AYSE));
+    expect(facets.statusCode, facets.body).toBe(200);
+    expect(facets.json().totalRuns).toBe(2);
+    expect(
+      (await w.call('GET', '/api/test-runs/facets', web('yeni@example.test'))).json().totalRuns,
+    ).toBe(0);
+  });
+
+  it('a page’s own composer draft is kept per person', async () => {
+    const w = await world();
+    const put = await w.call('PUT', '/api/drafts/new-conversation', web(AYSE), { text: 'yarım' });
+    expect(put.statusCode, put.body).toBe(200);
+    expect((await w.call('GET', '/api/drafts/new-conversation', web(AYSE))).json().text).toBe(
+      'yarım',
+    );
+    expect((await w.call('GET', '/api/drafts/new-conversation', web(BORA))).json().text).toBe('');
+    expect((await w.call('GET', '/api/drafts/new-conversation', mcp(AYSE))).json().text).toBe(
+      'yarım',
+    );
+  });
+});
+
+describe('K-373: a signed link still opens (K-371), and it is not a person', () => {
+  it('Studio’s own MCP server reads what a link names, whoever owns it; it lists nothing', async () => {
+    const w = await world();
+    const theirs = await w.start(web(BORA));
+    const old = await w.seed.unowned();
+    for (const id of [theirs, old])
+      expect((await w.call('GET', `/api/conversations/${id}`, SERVICE)).statusCode).toBe(200);
+    expect((await w.call('GET', '/api/conversations', SERVICE)).statusCode).toBe(403);
+  });
+});
+
+describe('K-373: the event stream carries only one’s own', () => {
+  it('events and text deltas of a conversation reach its owner’s stream only; the installation’s reach all', async () => {
+    const w = await world();
+    const port = await listen(w.app);
+    const open = (email: string): Promise<ServerMessage[]> =>
+      new Promise((resolve, reject) => {
+        const socket = new WebSocket(`ws://127.0.0.1:${port}${EVENTS_WS_PATH}`, {
+          headers: { 'x-forwarded-email': email },
+        });
+        onCleanup(() => socket.terminate());
+        const messages: ServerMessage[] = [];
+        socket.on('message', (data) => messages.push(JSON.parse(String(data)) as ServerMessage));
+        socket.once('error', reject);
+        socket.once('open', () => resolve(messages));
+      });
+    const ayse = await open(AYSE);
+    const bora = await open(BORA);
+    await waitFor(() => ayse.length > 0 && bora.length > 0);
+    const mine = await w.start(web(AYSE));
+    const about = (messages: ServerMessage[], id: string): number =>
+      messages.filter((m) => JSON.stringify(m).includes(id)).length;
+    await waitFor(() => about(ayse, mine) > 2);
+    expect(ayse.some((m) => m.kind === 'delta')).toBe(true);
+    expect(about(bora, mine)).toBe(0);
+    expect(bora.some((m) => m.kind === 'delta')).toBe(false);
+    // What is about the installation reaches everybody.
+    w.app.studio.bus.publish({
+      type: 'skill.changed',
+      payload: { name: 'giris-denetimi', revision: 2 },
+    });
+    await waitFor(() => about(ayse, 'giris-denetimi') === 1 && about(bora, 'giris-denetimi') === 1);
+    // A later connection replays only one's own.
+    const late = await open(BORA + '');
+    expect(late).toBeDefined();
+    const replayed = await new Promise<ServerMessage[]>((resolve, reject) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}${EVENTS_WS_PATH}?resumeFrom=0`, {
+        headers: { 'x-forwarded-email': BORA },
+      });
+      onCleanup(() => socket.terminate());
+      const messages: ServerMessage[] = [];
+      socket.on('message', (data) => messages.push(JSON.parse(String(data)) as ServerMessage));
+      socket.once('error', reject);
+      socket.once('open', () => setTimeout(() => resolve(messages), 150));
+    });
+    expect(about(replayed, mine)).toBe(0);
+    expect(about(replayed, 'giris-denetimi')).toBe(1);
+  });
+});
+
+describe('K-373: every route says whose work it reaches', () => {
+  it('no registered API route is missing from the table, and the table names no route that is gone', async () => {
+    const { app } = await world();
+    const registered = new Set(
+      app.routePatterns
+        .filter((route) => !route.startsWith('HEAD ') && !route.startsWith('OPTIONS '))
+        .filter((route) => / \/api(\/|$)/.test(route))
+        // Called by a run's own scripts with the run's token, not by a person.
+        .filter((route) => !route.includes(' /api/skill-mode/')),
+    );
+    expect(registered.size).toBeGreaterThan(150);
+    expect([...registered].filter((route) => !isClassifiedRoute(route)).sort()).toEqual([]);
+    // Routes that exist only with a setting this app was not built with.
+    const optional = (route: string): boolean => / \/api\/(devices|me\/mcp-key)/.test(route);
+    expect(
+      Object.keys(ROUTE_SCOPES)
+        .filter((route) => !registered.has(route) && !optional(route))
+        .sort(),
+    ).toEqual([]);
+  });
+
+  it('a route nobody classified is refused on a shared installation, not served', async () => {
+    const w = await world();
+    w.app.get('/api/yeni-uc/:id', async () => ({ ok: true }));
+    expect((await w.call('GET', `/api/yeni-uc/${randomUUID()}`, web(AYSE))).statusCode).toBe(403);
+  });
+});
+
+describe('K-373: locally nothing changes', () => {
+  it('the machine’s own requests and a personal key see everything, as before', async () => {
+    const w = await world(false);
+    const LOCAL: Who = { headers: {} };
+    const machine = await w.start(LOCAL);
+    const viaKey = await w.start(mcp(AYSE));
+    const asUser = await w.start(mcp(BORA, 'user'));
+    expect(w.ownerOf(machine)).toBeNull();
+    for (const who of [LOCAL, mcp(AYSE)]) {
+      expect((await w.listed(who)).sort()).toEqual([machine, viaKey, asUser].sort());
+      for (const id of [machine, viaKey, asUser])
+        expect((await w.call('GET', `/api/conversations/${id}`, who)).statusCode).toBe(200);
+      expect((await w.call('GET', '/api/test-runs', who)).statusCode).toBe(200);
+      expect((await w.call('GET', '/api/agent-runs', who)).statusCode).toBe(200);
+    }
+    // Locally the first person to write in a conversation nobody owns still becomes its owner.
+    const res = await w.call('POST', `/api/conversations/${machine}/messages`, mcp(AYSE), {
+      text: 'devam',
+      clientRequestId: rid(),
+    });
+    expect(res.statusCode, res.body).toBe(202);
+    expect(w.ownerOf(machine)).toBe(await w.userId(mcp(AYSE)));
+    // And an ordinary user is held to their own, as before (K-360).
+    expect(
+      (await w.call('GET', `/api/conversations/${viaKey}`, mcp(BORA, 'user'))).statusCode,
+    ).toBe(404);
+    expect(new Ownership(w.sqlite, { enforced: false }).enforced).toBe(false);
+  });
+});

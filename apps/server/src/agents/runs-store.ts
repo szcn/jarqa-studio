@@ -1,6 +1,8 @@
 import type BetterSqlite3 from 'better-sqlite3';
 import { DELEGATED_BY_AGENT_MAX } from '@studio/contracts';
 import type { AgentRun, AgentRunStatus, DelegatedUsage, ToolCallRecord } from '@studio/contracts';
+import { currentActor } from '../identity/actor.ts';
+import { visibleAgentRunSql } from '../identity/ownership.ts';
 
 interface RunRow {
   id: string;
@@ -83,8 +85,8 @@ export class RunsStore {
       .prepare(
         `INSERT INTO agent_runs (id, agent_id, agent_name, agent_revision, conversation_id, message_id,
            parent_run_id, task_type, input, status, skills_json, skipped_skills_json, tools_json,
-           provider_kind, model, tool_calls_json, started_at, graph_id, graph_task_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           provider_kind, model, tool_calls_json, started_at, graph_id, graph_task_id, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         run.id,
@@ -106,6 +108,8 @@ export class RunsStore {
         run.startedAt,
         run.graphId ?? null,
         run.graphTaskId ?? null,
+        // K-373: whose a run outside any conversation is (a conversation's run is its owner's).
+        currentActor()?.id ?? null,
       );
   }
 
@@ -116,13 +120,16 @@ export class RunsStore {
   }
 
   /** Newest first. */
-  listByAgent(agentId: string, limit = 50): AgentRun[] {
+  /** `viewer` (K-373): only what this person may see; null: everything. */
+  listByAgent(agentId: string, limit = 50, viewer: string | null = null): AgentRun[] {
+    const mine = viewer === null ? '' : `AND ${visibleAgentRunSql('agent_runs')}`;
     return (
       this.#sqlite
         .prepare(
-          'SELECT * FROM agent_runs WHERE agent_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ?',
+          `SELECT * FROM agent_runs WHERE agent_id = ? ${mine}
+           ORDER BY started_at DESC, rowid DESC LIMIT ?`,
         )
-        .all(agentId, limit) as RunRow[]
+        .all(agentId, ...(viewer === null ? [] : [viewer, viewer]), limit) as RunRow[]
     ).map(toRun);
   }
 
@@ -139,11 +146,12 @@ export class RunsStore {
     ).map(toRun);
   }
 
-  listRecent(limit = 50): AgentRun[] {
+  listRecent(limit = 50, viewer: string | null = null): AgentRun[] {
+    const mine = viewer === null ? '' : `WHERE ${visibleAgentRunSql('agent_runs')}`;
     return (
       this.#sqlite
-        .prepare('SELECT * FROM agent_runs ORDER BY started_at DESC, rowid DESC LIMIT ?')
-        .all(limit) as RunRow[]
+        .prepare(`SELECT * FROM agent_runs ${mine} ORDER BY started_at DESC, rowid DESC LIMIT ?`)
+        .all(...(viewer === null ? [] : [viewer, viewer]), limit) as RunRow[]
     ).map(toRun);
   }
 

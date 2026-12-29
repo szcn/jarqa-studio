@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Shared installation (pod): everybody sees only their own conversations and what comes of
+  them (test runs, reports, evidence, questions, drafts, the event stream). Somebody else's
+  work answers 404; lists and totals are narrowed to the person. A conversation without an
+  owner is shown to nobody and is not deleted. One module decides
+  (`apps/server/src/identity/ownership.ts`): every API route is classified in one table, and a
+  route missing from it is refused on a shared installation. Migration `0029_agent_run_owner`
+  (`agent_runs.created_by`). A local installation is unchanged.
 - Settings → "Android cihaz": connect an Android test device over the network from Studio
   itself (`GET /api/devices/android`, `POST …/connect`, `POST …/disconnect`). Only an IPv4
   address and a port, only inside `STUDIO_ADB_ALLOWED_NETS` (CIDR list; unset = off); only

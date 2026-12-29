@@ -39,6 +39,7 @@ import type {
 import type { StudioContext } from '../context.ts';
 import { SKILL_JIRA_PATH, SKILL_TOKEN_HEADER } from '../agents/skill-workspace.ts';
 import { AppError, parseOrThrow } from '../errors.ts';
+import { narrowed } from '../identity/ownership.ts';
 
 const JIRA = `${API_PREFIX}/jira`;
 const Params = z.object({ id: Id });
@@ -136,7 +137,7 @@ export function registerJiraRoutes(app: FastifyInstance, ctx: StudioContext): vo
     `${JIRA}/connections/:id/issues/:key/reads`,
     async (request): Promise<JiraIssueReadListResponse> => {
       const { id, key } = parseOrThrow(IssueParams, request.params, 'params');
-      return { items: service.listReads(id, key) };
+      return { items: narrowed(request, 'jiraRead', service.listReads(id, key), (r) => r.id) };
     },
   );
 
@@ -165,7 +166,14 @@ export function registerJiraRoutes(app: FastifyInstance, ctx: StudioContext): vo
     async (request): Promise<JiraRegressionCandidateListResponse> => {
       const { key } = parseOrThrow(KeyParams, request.params, 'params');
       const query = parseOrThrow(ConnectionQuery, request.query, 'query');
-      return { items: service.regressionCandidatesFor(key, query.connectionId) };
+      return {
+        items: narrowed(
+          request,
+          'run',
+          service.regressionCandidatesFor(key, query.connectionId),
+          (c) => c.runId,
+        ),
+      };
     },
   );
 
@@ -207,7 +215,7 @@ export function registerJiraRoutes(app: FastifyInstance, ctx: StudioContext): vo
 
   app.get(`${JIRA}/defect-drafts`, async (request): Promise<JiraDefectDraftListResponse> => {
     const query = parseOrThrow(DraftQuery, request.query, 'query');
-    return { items: defects.list(query.runId ?? null) };
+    return { items: narrowed(request, 'run', defects.list(query.runId ?? null), (d) => d.runId) };
   });
 
   app.post(`${JIRA}/defect-drafts`, async (request, reply) => {

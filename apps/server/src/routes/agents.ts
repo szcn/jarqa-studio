@@ -138,7 +138,7 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: StudioContext): v
   });
 
   app.get(`${BASE}/:id/runs`, async (request): Promise<AgentRunListResponse> => ({
-    items: runs.listByAgent(idOf(request.params)),
+    items: runs.listByAgent(idOf(request.params), undefined, ctx.ownership.viewer(request)),
   }));
 
   /** FAZ 8 §6 (K-252): verified past performance, counts only; zeros when nothing is stored. */

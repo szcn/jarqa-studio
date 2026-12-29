@@ -74,13 +74,17 @@ export interface Reports {
       onMissingVersion?: RerunMissingVersionMode | undefined;
     },
   ): Promise<RerunPlan>;
-  list(query: TestRunListQuery): {
+  /** `viewer` (K-373): only what this person may see; null: everything. */
+  list(
+    query: TestRunListQuery,
+    viewer?: string | null,
+  ): {
     items: TestRunListItem[];
     nextCursor: string | null;
     hasMore: boolean;
     total: number | null;
   };
-  facets(): TestRunFacets;
+  facets(viewer?: string | null): TestRunFacets;
   /**
    * FAZ 7: where a run's linked Jira criteria come from (the Jira module, wired after the
    * reports). Without it a run without a plan has no requirement list.
@@ -368,8 +372,8 @@ export function createReports(options: ReportsOptions): Reports {
         ? plan
         : { ...plan, blocker: 'Koşu hâlâ sürüyor; bitince yeniden yürütülebilir.' };
     },
-    list(query) {
-      const page = store.listRunIds(query);
+    list(query, viewer = null) {
+      const page = store.listRunIds(query, viewer);
       const items = page.ids.flatMap((id) => execution.store.getRun(id) ?? []);
       const titles = store.titles(items.flatMap((run) => run.rerunOf ?? []));
       return {
@@ -386,7 +390,7 @@ export function createReports(options: ReportsOptions): Reports {
         total: page.total,
       };
     },
-    facets: () => store.facets(),
+    facets: (viewer = null) => store.facets(viewer),
     useRequirementSource(source) {
       requirementSource = source;
       cache.clear();

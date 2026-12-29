@@ -5,6 +5,7 @@ import { ClientMessage, EVENTS_WS_PATH } from '@studio/contracts';
 import type { ExecutionEvent, ServerMessage } from '@studio/contracts';
 import type { StudioContext } from '../context.ts';
 import { BadRequestError, NotReadyError, parseOrThrow } from '../errors.ts';
+import { currentActor } from '../identity/actor.ts';
 import { ClientChannel, DEFAULT_FRAME_EVENTS_PER_SECOND } from './channel.ts';
 
 export const WS_MAX_CLIENT_PAYLOAD = 4 * 1024;
@@ -56,6 +57,8 @@ export function registerEventsSocket(
   maxClients: number = DEFAULT_MAX_EVENT_CLIENTS,
 ): EventsSocket {
   const clients = new Set<(message: ServerMessage) => void>();
+  /** K-373: whose stream each client's is (null: not narrowed). */
+  const viewers = new Map<(message: ServerMessage) => void, string | null>();
   /** Cuts every stream: after an event was lost, clients reconnect and are told to resync. */
   const cutters = new Set<() => void>();
   const stopLoss = ctx.bus.onLoss(() => {
@@ -103,6 +106,17 @@ export function registerEventsSocket(
         channel.send(message);
       };
 
+      // K-373 (shared installation): a stream carries only its person's events. `live`: the
+      // event is being published right now, so whoever caused it is the current actor.
+      const viewer = ctx.ownership.viewer(request);
+      const mine = (event: ExecutionEvent, live: boolean): boolean => {
+        if (viewer === null) return true;
+        const audience = ctx.ownership.audience(event);
+        if (audience === 'all') return true;
+        if (audience === 'publisher') return live && currentActor()?.id === viewer;
+        return audience.owner === viewer;
+      };
+
       // Everything below is synchronous, so no event can slip between replay and subscribe.
       let replay: ExecutionEvent[] = [];
       let resyncRequired = false;
@@ -119,14 +133,15 @@ export function registerEventsSocket(
         lastSequence: ctx.bus.lastSequence,
         resyncRequired,
       });
-      for (const event of replay) send({ kind: 'event', event });
+      for (const event of replay) if (mine(event, false)) send({ kind: 'event', event });
 
       const unsubscribeBus = ctx.bus.subscribe((event, delivery) => {
-        if (socket.readyState !== socket.OPEN) return;
+        if (socket.readyState !== socket.OPEN || !mine(event, true)) return;
         if (delivery.ephemeral) channel.offerFrame(event);
         else channel.send({ kind: 'event', event });
       });
       clients.add(send);
+      viewers.set(send, viewer);
       const cut = (): void => {
         log.warn('event lost; dropping event stream connection so the client resyncs');
         socket.terminate();
@@ -135,6 +150,7 @@ export function registerEventsSocket(
       const unsubscribe = (): void => {
         unsubscribeBus();
         clients.delete(send);
+        viewers.delete(send);
         cutters.delete(cut);
         channel.close();
       };
@@ -157,7 +173,18 @@ export function registerEventsSocket(
   });
   return {
     broadcast: (message) => {
-      for (const send of clients) send(message);
+      // A stream delta is a conversation's text: only its owner's streams get it.
+      const conversationId = message.kind === 'delta' ? message.conversationId : null;
+      for (const send of clients) {
+        const viewer = viewers.get(send) ?? null;
+        if (
+          viewer !== null &&
+          conversationId !== null &&
+          !ctx.ownership.owns(viewer, 'conversation', conversationId)
+        )
+          continue;
+        send(message);
+      }
     },
     heartbeat: () => {
       const message: ServerMessage = { kind: 'heartbeat', serverTime: new Date().toISOString() };

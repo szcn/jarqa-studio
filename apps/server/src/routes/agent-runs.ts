@@ -19,7 +19,7 @@ export function registerAgentRunRoutes(app: FastifyInstance, ctx: StudioContext)
       items:
         query.conversationId !== undefined
           ? runs.listByConversation(query.conversationId)
-          : runs.listRecent(),
+          : runs.listRecent(undefined, ctx.ownership.viewer(request)),
     };
   });
 

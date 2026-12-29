@@ -7,10 +7,12 @@ import { API_PREFIX } from '@studio/contracts';
 import { isLoopbackHost, isWildcardHost } from '../config.ts';
 import type { Config } from '../config.ts';
 import type { StudioContext } from '../context.ts';
-import { ForbiddenError, IdentityRequiredError, NotFoundError } from '../errors.ts';
+import { ForbiddenError, IdentityRequiredError } from '../errors.ts';
 import { runAs } from '../identity/actor.ts';
 import type { Actor } from '../identity/actor.ts';
 import type { IdentityStore } from '../identity/store.ts';
+import { routeRefusal, SERVICE_ACTOR_ID } from '../identity/ownership.ts';
+import type { Ownership } from '../identity/ownership.ts';
 
 const SAFE_REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
@@ -252,7 +254,7 @@ export function registerSecurity(
       // sign-in beside the headers says.
       if (config.delegateSecret !== undefined && namesDelegate(request)) {
         const actor = fromLoopback(request)
-          ? delegateActor(request, config.delegateSecret, identity)
+          ? delegateActor(request, config.delegateSecret, identity, ctx.ownership)
           : new IdentityRequiredError();
         if (actor instanceof Error) return done(actor);
         request.actor = actor;
@@ -270,6 +272,27 @@ export function registerSecurity(
       runAs(actor, done);
     });
 
+  // K-373: routes that narrow a list read it from the server instance. Every route registered
+  // from here on is noted, so a test can check that each one says whose work it reaches.
+  app.decorate('ownership', ctx.ownership);
+  const routes: string[] = [];
+  app.decorate('routePatterns', routes);
+  app.addHook('onRoute', (route) => {
+    for (const method of [route.method].flat()) routes.push(`${method} ${route.url}`);
+  });
+
+  // K-373 (pod): everybody reaches only their own work. Here, after the body is read, because a
+  // route may name a conversation in its body. Studio's own MCP server showing what a signed
+  // link names is not a person and is already held to its own short list (K-371).
+  if (pod)
+    app.addHook('preHandler', (request, _reply, done) => {
+      const actor = request.actor;
+      if (actor === null || actor.id === SERVICE_ACTOR_ID) return done();
+      const refusal = routeRefusal(ctx.ownership, request, actor.id, actor.restricted === true);
+      if (refusal !== null) return done(refusal);
+      done();
+    });
+
   // K-358 (local): Studio's own MCP server may name the person a request is for. Both headers
   // or neither: a request without them is the machine's own, as before; a wrong secret or an
   // unusable name is refused rather than served as the machine.
@@ -277,7 +300,7 @@ export function registerSecurity(
     const secret = config.delegateSecret;
     app.addHook('onRequest', (request, _reply, done) => {
       if (!namesDelegate(request)) return done();
-      const actor = delegateActor(request, secret, identity);
+      const actor = delegateActor(request, secret, identity, ctx.ownership);
       if (actor instanceof Error) return done(actor);
       request.actor = actor;
       runAs(actor, done);
@@ -322,7 +345,7 @@ const SERVICE_ROUTES = new Set([
 ]);
 
 /** The stand-in for the MCP server itself. `restricted`: an answer it carries is not kept (K-369). */
-const SERVICE_ACTOR: Actor = { id: 'mcp-service', name: 'MCP', restricted: true };
+const SERVICE_ACTOR: Actor = { id: SERVICE_ACTOR_ID, name: 'MCP', restricted: true };
 
 function serviceActor(request: FastifyRequest, secret: string): Actor | Error {
   if (!sameSecret(request.headers['x-studio-delegate-service'], secret))
@@ -341,6 +364,7 @@ function delegateActor(
   request: FastifyRequest,
   secret: string,
   identity: IdentityStore | undefined,
+  ownership: Ownership,
 ): Actor | Error {
   const named = request.headers['x-studio-delegate-user'];
   if (!sameSecret(request.headers['x-studio-delegate-secret'], secret))
@@ -352,60 +376,8 @@ function delegateActor(
   const role = request.headers['x-studio-delegate-role'];
   const actor: Actor = role === 'user' ? { ...known, restricted: true } : known;
   if (actor.restricted === true) {
-    const refusal = restrictedRefusal(request, identity, actor.id);
+    const refusal = routeRefusal(ownership, request, actor.id, true);
     if (refusal !== null) return refusal;
   }
   return actor;
-}
-
-/**
- * K-360: what an ordinary user may reach, by the ROUTE that answers (its pattern, not the
- * spelling of the path): the calls Studio's MCP server makes to run a test and read its result.
- * Settings, knowledge, skills, agents' definitions, connections and everybody else's work are
- * not on the list.
- */
-const RESTRICTED_ROUTES: Record<string, 'open' | 'conversation' | 'run' | 'question' | 'run-list'> =
-  {
-    'GET /api/me': 'open',
-    'PUT /api/me/claude-account': 'open',
-    'DELETE /api/me/claude-account': 'open',
-    'GET /api/health': 'open',
-    'GET /api/environments': 'open',
-    'GET /api/agents': 'open',
-    'POST /api/conversations': 'open',
-    'GET /api/conversations/:id': 'conversation',
-    'GET /api/conversations/:id/workspace': 'conversation',
-    'POST /api/conversations/:id/messages': 'conversation',
-    'POST /api/conversations/:id/cancel': 'conversation',
-    'GET /api/test-runs': 'run-list',
-    'GET /api/test-runs/:id': 'run',
-    'GET /api/test-runs/:id/steps': 'run',
-    'GET /api/test-runs/:id/assertions': 'run',
-    'GET /api/test-runs/:id/evidence': 'run',
-    'GET /api/test-runs/:id/summary': 'run',
-    'GET /api/questions/:id': 'question',
-    'POST /api/questions/:id/answer': 'question',
-  };
-
-/** Null when the ordinary user may make this request; else the refusal. */
-function restrictedRefusal(
-  request: FastifyRequest,
-  identity: IdentityStore,
-  userId: string,
-): Error | null {
-  const pattern = request.routeOptions.url;
-  const scope =
-    pattern === undefined ? undefined : RESTRICTED_ROUTES[`${request.method} ${pattern}`];
-  if (scope === undefined)
-    return new ForbiddenError('Bu işlem kayıtlı kullanıcıya kapalı (yalnız kurulum sahibi).');
-  if (scope === 'open') return null;
-  // Somebody else's (or nobody's) work looks like it does not exist.
-  const id =
-    scope === 'run-list'
-      ? (request.query as { conversationId?: unknown } | undefined)?.conversationId
-      : (request.params as { id?: unknown } | undefined)?.id;
-  if (typeof id !== 'string') return new NotFoundError();
-  return identity.owns(userId, scope === 'run-list' ? 'conversation' : scope, id)
-    ? null
-    : new NotFoundError();
 }

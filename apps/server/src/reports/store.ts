@@ -17,6 +17,7 @@ import type {
   TestRunFacets,
   TestRunListQuery,
 } from '@studio/contracts';
+import { visibleRunSql } from '../identity/ownership.ts';
 
 /** One run's cases with what `unsoundPass` reads (`ReportStore.caseCheckInputs`). */
 export interface CaseCheckInput {
@@ -792,7 +793,10 @@ export class ReportStore {
    * Run ids for the list, newest first (`created_at DESC, rowid DESC`: stable under equal
    * timestamps). Reads one row more than asked to know whether there is a next page.
    */
-  listRunIds(query: TestRunListQuery): {
+  listRunIds(
+    query: TestRunListQuery,
+    viewer: string | null = null,
+  ): {
     ids: string[];
     hasMore: boolean;
     nextCursor: string | null;
@@ -806,6 +810,8 @@ export class ReportStore {
     };
     const marks = (values: readonly unknown[]): string => values.map(() => '?').join(', ');
 
+    // K-373: only what this person may see (shared installation).
+    if (viewer !== null) add(visibleRunSql('r'), viewer, viewer);
     if (query.conversationId !== undefined) add('r.conversation_id = ?', query.conversationId);
     // Half-open [from, to) over the moment the run started (or was created, if it never did).
     // Stored instants are written by `toISOString()` (`YYYY-MM-DDTHH:mm:ss.sssZ`); bindings are
@@ -882,13 +888,21 @@ export class ReportStore {
   }
 
   /** Environments, agents and skills that occur in recorded runs, with run counts. */
-  facets(): TestRunFacets {
+  facets(viewer: string | null = null): TestRunFacets {
+    // K-373: counted over what this person may see.
+    const mine = viewer === null ? [] : [viewer, viewer];
+    const runs = viewer === null ? '' : `WHERE ${visibleRunSql('test_runs')}`;
+    const defs =
+      viewer === null
+        ? ''
+        : `AND EXISTS (SELECT 1 FROM test_runs vt WHERE vt.id = run_definitions.run_id AND ${visibleRunSql('vt')})`;
     const byCount = <T extends { count: number }>(rows: T[], label: (row: T) => string): T[] =>
       rows.sort((a, b) => b.count - a.count || label(a).localeCompare(label(b), 'tr'));
     const environments = this.#all(
       `SELECT json_extract(environment_json, '$.id') AS id,
               json_extract(environment_json, '$.name') AS name, count(*) AS n, max(created_at) AS latest
-         FROM test_runs GROUP BY json_extract(environment_json, '$.id')`,
+         FROM test_runs ${runs} GROUP BY json_extract(environment_json, '$.id')`,
+      ...mine,
     ).flatMap((row) =>
       typeof row.id === 'string'
         ? [{ id: row.id, name: (row.name as string | null) ?? row.id, count: row.n as number }]
@@ -896,20 +910,25 @@ export class ReportStore {
     );
     const agents = this.#all(
       `SELECT name, max(title) AS title, count(DISTINCT run_id) AS n FROM run_definitions
-        WHERE kind = 'agent' GROUP BY name`,
+        WHERE kind = 'agent' ${defs} GROUP BY name`,
+      ...mine,
     ).map((row) => ({
       id: row.name as string,
       name: (row.title as string | null) ?? (row.name as string),
       count: row.n as number,
     }));
     const skills = this.#all(
-      `SELECT name, count(DISTINCT run_id) AS n FROM run_definitions WHERE kind = 'skill' GROUP BY name`,
+      `SELECT name, count(DISTINCT run_id) AS n FROM run_definitions
+        WHERE kind = 'skill' ${defs} GROUP BY name`,
+      ...mine,
     ).map((row) => ({ name: row.name as string, count: row.n as number }));
     return {
       environments: byCount(environments, (row) => row.name),
       agents: byCount(agents, (row) => row.name),
       skills: byCount(skills, (row) => row.name),
-      totalRuns: (this.#get('SELECT count(*) AS n FROM test_runs')?.n as number | undefined) ?? 0,
+      totalRuns:
+        (this.#get(`SELECT count(*) AS n FROM test_runs ${runs}`, ...mine)?.n as
+          number | undefined) ?? 0,
     };
   }
 }

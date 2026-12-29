@@ -132,7 +132,7 @@ describe('K-360: what an ordinary user may reach', () => {
     // Their own question passes the gate (whatever the route then says about its content).
     expect((await call('GET', `/api/questions/${myQuestion}`, USER_A)).statusCode).not.toBe(404);
     // Ownership follows the creator, not the last sender.
-    const store = app.studio.identity;
+    const store = app.studio.ownership;
     const userA = (await call('GET', '/api/me', USER_A)).json().identity.user.id as string;
     expect(store.owns(userA, 'conversation', mine)).toBe(true);
     expect(store.owns(userA, 'conversation', theirs)).toBe(false);

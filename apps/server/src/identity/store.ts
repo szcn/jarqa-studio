@@ -31,7 +31,14 @@ export class IdentityStore {
   readonly #known = new Map<string, { actor: Actor; seenAt: number }>();
   readonly #now: () => Date;
 
-  constructor(sqlite: BetterSqlite3.Database, now: () => Date = () => new Date()) {
+  readonly #claimUnowned: boolean;
+
+  constructor(
+    sqlite: BetterSqlite3.Database,
+    now: () => Date = () => new Date(),
+    options: { claimUnowned?: boolean } = {},
+  ) {
+    this.#claimUnowned = options.claimUnowned ?? true;
     this.#sqlite = sqlite;
     this.#now = now;
   }
@@ -60,28 +67,23 @@ export class IdentityStore {
     return actor;
   }
 
-  /** The person whose message a conversation's next model call answers. */
-  setConversationActor(conversationId: string, userId: string): void {
-    this.#sqlite
-      .prepare(
-        `UPDATE conversations
-         SET actor_user_id = ?, created_by = COALESCE(created_by, ?) WHERE id = ?`,
-      )
-      .run(userId, userId, conversationId);
-  }
-
   /**
-   * K-360: does this person own what the id names? A conversation is its creator's; a test run
-   * and an agent question are their conversation's. Unknown ids are nobody's.
+   * The person whose message a conversation's next model call answers. Locally the first person
+   * to write in a conversation nobody owns becomes its owner; on a shared installation (K-373)
+   * a conversation has its owner from the moment it is created and nobody adopts one.
    */
-  owns(userId: string, what: 'conversation' | 'run' | 'question', id: string): boolean {
-    const sql =
-      what === 'conversation'
-        ? 'SELECT created_by AS owner FROM conversations WHERE id = ?'
-        : `SELECT c.created_by AS owner FROM ${what === 'run' ? 'test_runs' : 'agent_questions'} r
-           JOIN conversations c ON c.id = r.conversation_id WHERE r.id = ?`;
-    const row = this.#sqlite.prepare(sql).get(id) as { owner: string | null } | undefined;
-    return row !== undefined && row.owner === userId;
+  setConversationActor(conversationId: string, userId: string): void {
+    if (this.#claimUnowned)
+      this.#sqlite
+        .prepare(
+          `UPDATE conversations
+           SET actor_user_id = ?, created_by = COALESCE(created_by, ?) WHERE id = ?`,
+        )
+        .run(userId, userId, conversationId);
+    else
+      this.#sqlite
+        .prepare('UPDATE conversations SET actor_user_id = ? WHERE id = ?')
+        .run(userId, conversationId);
   }
 
   /** K-358 (local): the next model call of this conversation is the machine's own again. */
