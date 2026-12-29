@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `scripts/pod-export.ts --with-claude-tokens` also carries each person's Claude token, sealed
+  under the pod key (off by default; the report names people and counts, never a value).
+  `--map <local identity>=<e-mail>` rewrites a user's identity in the copy so the person who
+  signs in to the pod is the same user.
 - A secret answered on a question card is also stored in the vault of the environment the
   asking run works against (an entry of that name is overwritten; the card says so first).
   One-time codes (`oneTime`) are never stored; a restricted user's answer reaches the run only.

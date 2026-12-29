@@ -10,6 +10,8 @@ import { KeychainJiraSecrets } from '../src/jira/credentials.ts';
 import type { RawKeychainEntry } from '../src/jira/credentials.ts';
 import { EncryptedFileBackend, secretStoreFile } from '../src/secrets/backend.ts';
 import type { SecretBackend } from '../src/secrets/backend.ts';
+import { ClaudeAccounts } from '../src/identity/claude-accounts.ts';
+import { IdentityStore } from '../src/identity/store.ts';
 import { exportForPod } from '../src/secrets/export.ts';
 import { startApp, tempDir } from './helpers.ts';
 
@@ -145,5 +147,162 @@ describe('K-342: pod export', () => {
 
     // A second run never overwrites a package.
     await expect(exportForPod({ dataDir, outDir, source, key: KEY })).rejects.toThrow(/not empty/);
+  });
+
+  /** A source with two people: one with a Claude token (and an identity), one without. */
+  async function people(identity: string, account: Partial<Record<string, string | null>> = {}) {
+    const dataDir = tempDir('k370-src-');
+    const { app } = await startApp({ dataDir });
+    const sqlite = app.studio.database.sqlite;
+    const store = new IdentityStore(sqlite);
+    const owner = store.resolve(identity)!;
+    const other = store.resolve('diger@example.test')!;
+    const year = 365 * 24 * 60 * 60_000;
+    store.saveAccount(
+      owner.id,
+      new Date().toISOString(),
+      account.expires_at ?? new Date(Date.now() + year).toISOString(),
+    );
+    await app.close();
+    const source = memoryBackend();
+    const keyed = new KeychainJiraSecrets((name) => source.entry(name));
+    await keyed.set(`claude-token-${owner.id}`, TOKEN);
+    return { dataDir, source, owner, other };
+  }
+  /** The package as the pod opens it: the file vault under the pod's key and the copied database. */
+  function pod(outDir: string) {
+    const backend = new EncryptedFileBackend({ file: secretStoreFile(outDir), key: KEY });
+    const sqlite = new BetterSqlite3(path.join(outDir, 'studio.db'));
+    const identity = new IdentityStore(sqlite);
+    const accounts = new ClaudeAccounts({
+      store: identity,
+      secrets: new KeychainJiraSecrets((name) => backend.entry(name)),
+    });
+    return { sqlite, identity, accounts };
+  }
+  // Synthetic, and put together here so no scanner reads the file as holding a token.
+  const TOKEN = ['sk', 'ant', 'oat01', 'S'.repeat(60)].join('-');
+
+  it('K-370: Claude tokens are not carried unless asked; the report says how many were left', async () => {
+    const { dataDir, source, owner } = await people('ayse@example.test');
+    const outDir = path.join(tempDir('k370-out-'), 'paket');
+    const report = await exportForPod({ dataDir, outDir, source, key: KEY });
+    expect(report.secrets.carried).toEqual([]);
+    expect(report.claude).toEqual({
+      asked: false,
+      accounts: 1,
+      carried: [],
+      missing: [],
+      expired: [],
+    });
+    const opened = pod(outDir);
+    expect(await opened.accounts.tokenOf(owner.id)).toHaveProperty('missing');
+    opened.sqlite.close();
+  });
+
+  it('K-370: asked for, the token is sealed under the pod key and the person who signs in there gets it', async () => {
+    const { dataDir, source, owner, other } = await people('ayse@example.test');
+    const before = new Map(source.values);
+    const outDir = path.join(tempDir('k370-out-'), 'paket');
+    const report = await exportForPod({ dataDir, outDir, source, key: KEY, claudeTokens: true });
+    expect(report.claude).toEqual({
+      asked: true,
+      accounts: 1,
+      carried: ['ayse'],
+      missing: [],
+      expired: [],
+    });
+    expect(report.secrets.carried).toEqual([`claude-token-${owner.id}`]);
+    // No value anywhere: not in the report, not in the store file.
+    expect(JSON.stringify(report)).not.toContain(TOKEN);
+    expect(readFileSync(secretStoreFile(outDir), 'utf8')).not.toContain(TOKEN);
+    expect(source.values).toEqual(before);
+    // In the pod: the sign-in's identity (any case) is the same person, and their token is read
+    // from the file vault; the other person has none.
+    const opened = pod(outDir);
+    const signedIn = opened.identity.resolve('Ayse@Example.test')!;
+    expect(signedIn.id).toBe(owner.id);
+    expect(await opened.accounts.tokenOf(signedIn.id)).toEqual({ token: TOKEN });
+    expect(await opened.accounts.tokenOf(other.id)).toHaveProperty('missing');
+    opened.sqlite.close();
+  });
+
+  it('K-370: a local identity the pod sign-in would not send is reported, and mapped on request', async () => {
+    const { dataDir, source, owner } = await people('yerel-kullanici');
+    const first = path.join(tempDir('k370-out-'), 'paket');
+    const plain = await exportForPod({
+      dataDir,
+      outDir: first,
+      source,
+      key: KEY,
+      claudeTokens: true,
+    });
+    expect(plain.review.join('\n')).toContain(
+      'kullanıcı "yerel-kullanici": kimliği e-posta biçiminde değil',
+    );
+    // Unmapped: the pod's sign-in makes a NEW person, who has no token.
+    const orphaned = pod(first);
+    const stranger = orphaned.identity.resolve('ayse@example.test')!;
+    expect(stranger.id).not.toBe(owner.id);
+    expect(await orphaned.accounts.tokenOf(stranger.id)).toHaveProperty('missing');
+    orphaned.sqlite.close();
+
+    const second = path.join(tempDir('k370-out-'), 'paket');
+    const mapped = await exportForPod({
+      dataDir,
+      outDir: second,
+      source,
+      key: KEY,
+      claudeTokens: true,
+      identityMap: { 'Yerel-Kullanici': 'Ayse@example.test' },
+    });
+    expect(mapped.mapped).toBe(1);
+    expect(mapped.review.join('\n')).not.toContain('e-posta biçiminde değil');
+    const opened = pod(second);
+    const signedIn = opened.identity.resolve('ayse@example.test')!;
+    expect(signedIn.id).toBe(owner.id);
+    expect(await opened.accounts.tokenOf(signedIn.id)).toEqual({ token: TOKEN });
+    opened.sqlite.close();
+    // The source database still has the local identity.
+    const src = new BetterSqlite3(path.join(dataDir, 'studio.db'), { readonly: true });
+    expect(src.prepare('SELECT identity FROM users WHERE id = ?').get(owner.id)).toEqual({
+      identity: 'yerel-kullanici',
+    });
+    src.close();
+    // A map that names nobody, or an identity someone else has, is refused before anything is written.
+    const refusedMaps: Record<string, string>[] = [
+      { 'kimse-yok': 'x@example.test' },
+      { 'yerel-kullanici': 'diger@example.test' },
+    ];
+    for (const identityMap of refusedMaps) {
+      const refused = path.join(tempDir('k370-out-'), 'paket');
+      await expect(
+        exportForPod({ dataDir, outDir: refused, source, key: KEY, identityMap }),
+      ).rejects.toThrow(/--map/);
+      expect(existsSync(path.join(refused, 'studio.db'))).toBe(false);
+    }
+  });
+
+  it('K-370: a token that is missing from the keychain, or past its date, is named (never a value)', async () => {
+    const gone = await people('ayse@example.test');
+    gone.source.values.clear();
+    const a = await exportForPod({
+      dataDir: gone.dataDir,
+      outDir: path.join(tempDir('k370-out-'), 'paket'),
+      source: gone.source,
+      key: KEY,
+      claudeTokens: true,
+    });
+    expect(a.claude).toMatchObject({ carried: [], missing: ['ayse'] });
+    const old = await people('ayse@example.test', { expires_at: '2020-01-01T00:00:00.000Z' });
+    const b = await exportForPod({
+      dataDir: old.dataDir,
+      outDir: path.join(tempDir('k370-out-'), 'paket'),
+      source: old.source,
+      key: KEY,
+      claudeTokens: true,
+    });
+    expect(b.claude).toMatchObject({ carried: ['ayse'], expired: ['ayse'] });
+    expect(b.review.join('\n')).toContain('"ayse": Claude jetonunun süresi geçmiş');
   });
 });
