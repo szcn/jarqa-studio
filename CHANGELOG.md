@@ -24,6 +24,10 @@ All notable changes to this project are documented here. The format follows
   stored before the first turn; each run records the knowledge settings it started with
   (`TestRun.knowledge`, shown in MCP results and in the HTML report).
 - MCP live watch page: full-window layout that follows the window size.
+- Mobile App Testing skill 1.4.0: the target is a simulator, an emulator or a real device. An
+  Android device is named as `adb devices` lists it (USB serial or `host:port`); the skill asks
+  when several devices fit, and follows extra hygiene rules on a real device. The live view reads
+  such devices as it reads an emulator (test added; no code change).
 - Test tags (`TestCase.tags`, migration `0028`): a test can carry up to five lower-case tags, given
   by the agent (`run.case` `begin` `tags`, or `etiketler` / `tags` in a skill's `sonuc.json`). The
   run page and the test matrix show them as badges, the matrix can be narrowed to a tag, the HTML

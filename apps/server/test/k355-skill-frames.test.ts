@@ -2,7 +2,15 @@
  * K-355: the live view of a skill-mode run (web frames written by the browser's own process,
  * Android frames read from the device the run named last).
  */
-import { mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -171,6 +179,80 @@ describe('K-355 skill-mode frames', () => {
     writeFileSync(desktop.file, JPEG(9));
     utimesSync(desktop.file, (clock.now + 1000) / 1000, (clock.now + 1000) / 1000);
     expect(await ask()).toMatchObject({ sequence: 3, contentType: 'image/jpeg' });
+  });
+
+  it('android: a real device is read like an emulator, by USB serial or by network address (K-365)', async () => {
+    // A stand-in `adb`: lists four devices and answers `exec-out screencap` with a PNG per serial.
+    const dir = mkdtempSync(path.join(tmpdir(), 'k365-'));
+    dirs.push(dir);
+    const adb = path.join(dir, 'adb');
+    const log = path.join(dir, 'adb.log');
+    writeFileSync(
+      adb,
+      [
+        '#!/bin/sh',
+        'echo "$*" >> "' + log + '"',
+        'if [ "$1" = "devices" ]; then',
+        '  printf "List of devices attached\\nemulator-5554\\tdevice\\nR58M123ABCD\\tdevice\\n192.168.1.20:5555\\tdevice\\nZY22UNAUTH\\tunauthorized\\n"',
+        '  exit 0',
+        'fi',
+        'if [ "$1" = "-s" ] && [ "$3" = "exec-out" ]; then',
+        '  printf \'\\211PNG\\r\\n\\032\\n%s\' "$2"',
+        '  exit 0',
+        'fi',
+        'exit 1',
+      ].join('\n'),
+    );
+    chmodSync(adb, 0o755);
+    const clock = { now: 1_800_000_000_000 };
+    const frames = new SkillFrames({
+      dir: path.join(dir, 'frames'),
+      adb,
+      now: () => clock.now,
+      shrink: async (png) => ({ contentType: 'image/png', body: png }),
+    });
+    const shown = async (device: string): Promise<string | null> => {
+      frames.note({ agentRunId: EXPERT, rootRunId: RUN, tool: 'mobile:mobile_launch_app', device });
+      clock.now += 2000;
+      const frame = await frames.frame({ testRunId: 't1', agentRunIds: [EXPERT], live: true });
+      return frame === null ? null : frame.body.subarray(8).toString('utf8');
+    };
+    // Each frame is the screen of the device that was named, whatever kind of name it is.
+    expect(await shown('R58M123ABCD')).toBe('R58M123ABCD');
+    expect(await shown('192.168.1.20:5555')).toBe('192.168.1.20:5555');
+    expect(await shown('emulator-5554')).toBe('emulator-5554');
+    const captures = readFileSync(log, 'utf8')
+      .split('\n')
+      .filter((line) => line.includes('exec-out'));
+    expect(captures).toEqual([
+      '-s R58M123ABCD exec-out screencap -p',
+      '-s 192.168.1.20:5555 exec-out screencap -p',
+      '-s emulator-5554 exec-out screencap -p',
+    ]);
+    // A device that has not authorised this computer, or is not attached, is never read.
+    const before = readFileSync(log, 'utf8')
+      .split('\n')
+      .filter((l) => l.includes('exec-out')).length;
+    frames.note({
+      agentRunId: OTHER,
+      rootRunId: OTHER,
+      tool: 'mobile:mobile_launch_app',
+      device: 'ZY22UNAUTH',
+    });
+    expect(await frames.frame({ testRunId: 't2', agentRunIds: [OTHER], live: true })).toBeNull();
+    frames.note({
+      agentRunId: OTHER,
+      rootRunId: OTHER,
+      tool: 'mobile:mobile_launch_app',
+      device: '10.0.0.9:5555',
+    });
+    clock.now += 2000;
+    expect(await frames.frame({ testRunId: 't2', agentRunIds: [OTHER], live: true })).toBeNull();
+    expect(
+      readFileSync(log, 'utf8')
+        .split('\n')
+        .filter((l) => l.includes('exec-out')),
+    ).toHaveLength(before);
   });
 
   it('iOS simulator: a JPEG capture is a frame like any other device (K-355 ek)', async () => {
