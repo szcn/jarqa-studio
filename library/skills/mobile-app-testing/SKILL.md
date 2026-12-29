@@ -3,7 +3,7 @@ name: mobile-app-testing
 description: Bir iOS/Android yerel uygulamayı (test APK/IPA) simülatörde, emülatörde ya da gerçek cihazda, bir mobil otomasyon MCP'siyle uçtan uca test eder ve "TEST RAPORU" biçiminde rapor + sonuc.json yazar. Ekranın erişilebilirlik ağacını okur, dokunur/yazar/kaydırır, platforma özgü davranışları (izin, geri, dönme, çevrimdışı, derin bağlantı) sınar ve doğrulamayı erişilebilirlik ağacından ÖLÇEREK yapar. "mobil test", "uygulamayı test et", "iOS/Android test" isteklerinde ve bir mobil MCP bağlıyken kullanılır; skill kipinde çalışır.
 metadata:
   studio-title: Mobile App Testing
-  studio-version: 1.4.0
+  studio-version: 1.4.1
   studio-author: JARQA Studio
   studio-domain: mobile
   studio-tags: "ios, android, native, mobil, erişilebilirlik, skill kipi, mobile-mcp"
@@ -37,7 +37,7 @@ Bu skill yalnız skill kipinde (`STUDIO_GUARDS=off`) ve bir **mobil otomasyon MC
 
 ## Ön koşullar
 
-- Mobil MCP bağlı ve araçları sunuluyor; bir cihaz (simülatör, emülatör ya da gerçek cihaz) listede ve kullanılabilir. Gerçek Android cihazda USB hata ayıklama açık ve bu bilgisayar yetkilendirilmiş olmalı (`adb devices` satırı `device`; `unauthorized` / `offline` ise cihaz kullanılamaz: kullanıcıya söyle, yürütme "engelli"). Ağ adresli cihaz önceden bağlanmış olmalı (`adb connect <host:port>`); listede yoksa kendin bağlanmayı deneme, `user.ask` ile sor.
+- Mobil MCP bağlı ve araçları sunuluyor; bir cihaz (simülatör, emülatör ya da gerçek cihaz) listede ve kullanılabilir. Gerçek Android cihazda USB hata ayıklama açık ve bu bilgisayar yetkilendirilmiş olmalı (`adb devices` satırı `device`; `unauthorized` / `offline` ise cihaz kullanılamaz: kullanıcıya söyle, yürütme "engelli"). Ağ adresli cihaz önceden bağlanmış olmalı (`adb connect <host:port>`); listede yoksa kendin bağlanmayı deneme, `user.ask` ile sor (ortak kurulumda kullanıcı cihazı Studio'da Ayarlar → "Android cihaz" bölümünden bağlar; yerelde kendi kabuğundan).
 - Test uygulaması **test imzalı** ve varsa yalnız **kayıtlı test ortamına** bağlanıyor. Üretim uygulaması kullanılmaz.
 - Çalışma dizini: `bin/`, `out/`. Çıktılar `out/<KEY>/` (anahtar yoksa `out/mobil/`).
 

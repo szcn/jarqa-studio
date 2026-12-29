@@ -1,6 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
+import { parseNets } from './devices/nets.ts';
 import { REPO_ROOT } from './paths.ts';
 
 export const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
@@ -55,6 +56,11 @@ export interface Config {
   mcpKeysFile?: string;
   /** K-371 (`STUDIO_MCP_PUBLIC_URL`): the MCP server's address as people add it to Claude. */
   mcpPublicUrl?: string;
+  /**
+   * K-372 (`STUDIO_ADB_ALLOWED_NETS`, comma-separated CIDRs): the networks an Android device may
+   * be connected from over the network (Settings → Android cihaz). Unset = that operation is off.
+   */
+  adbAllowedNets?: string[];
   /**
    * G-05 (`STUDIO_ALLOWED_HOSTS`): with `allowRemote`, the host names (besides loopback and a
    * non-wildcard `host`) a request's `Host` header may carry. DNS-rebinding defence stays on in
@@ -451,6 +457,7 @@ const EnvSchema = z.object({
   STUDIO_PROXY_SECRET: z.string().trim().min(16).max(500).optional(),
   STUDIO_MCP_IDENTITY_SECRET: z.string().trim().min(16).max(500).optional(),
   STUDIO_MCP_KEYS_FILE: z.string().trim().min(1).max(1000).optional(),
+  STUDIO_ADB_ALLOWED_NETS: z.string().trim().max(2000).optional(),
   STUDIO_MCP_PUBLIC_URL: z
     .string()
     .trim()
@@ -751,6 +758,22 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 
   const allowedHosts =
     e.STUDIO_ALLOWED_HOSTS !== undefined ? parseHosts(e.STUDIO_ALLOWED_HOSTS) : [];
+  // K-372: checked here so that a typo stops the start-up instead of allowing more or nothing.
+  const adbAllowedNets =
+    e.STUDIO_ADB_ALLOWED_NETS !== undefined && e.STUDIO_ADB_ALLOWED_NETS !== ''
+      ? e.STUDIO_ADB_ALLOWED_NETS.split(',')
+          .map((net) => net.trim())
+          .filter((net) => net !== '')
+      : undefined;
+  if (adbAllowedNets !== undefined) {
+    try {
+      parseNets(adbAllowedNets);
+    } catch (error) {
+      throw new ConfigError(
+        'STUDIO_ADB_ALLOWED_NETS: ' + (error instanceof Error ? error.message : 'geçersiz'),
+      );
+    }
+  }
   if (e.STUDIO_ALLOW_REMOTE && isWildcardHost(e.STUDIO_HOST) && allowedHosts.length === 0) {
     throw new ConfigError(
       `STUDIO_HOST="${e.STUDIO_HOST}" listens on every interface: set STUDIO_ALLOWED_HOSTS to the ` +
@@ -810,6 +833,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     ...(e.STUDIO_MCP_PUBLIC_URL !== undefined
       ? { mcpPublicUrl: e.STUDIO_MCP_PUBLIC_URL.replace(/\/+$/, '') }
       : {}),
+    ...(adbAllowedNets !== undefined ? { adbAllowedNets } : {}),
     ...(e.STUDIO_DEPLOYMENT === 'pod'
       ? {
           deployment: 'pod' as const,

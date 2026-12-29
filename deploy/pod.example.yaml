@@ -61,6 +61,10 @@ spec:
             #   value: /data/mcp/keys.json
             # - name: STUDIO_MCP_PUBLIC_URL
             #   value: https://studio.example.com/mcp
+            # K-372: ağ üzerinden Android test cihazı bağlanabilecek ağ aralıkları (CIDR, virgülle).
+            # Verilmezse Ayarlar'da "Android cihaz" bölümü görünmez. Pod'dan bu aralığa çıkış gerekir.
+            # - name: STUDIO_ADB_ALLOWED_NETS
+            #   value: 10.20.0.0/16
             # Şirket bilgisi (Hindsight) aynı pod'da yan kap olarak çalışıyorsa:
             # - name: STUDIO_KNOWLEDGE_ENABLED
             #   value: "1"

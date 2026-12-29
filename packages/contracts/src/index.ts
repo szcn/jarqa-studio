@@ -24,5 +24,6 @@ export * from './review.ts';
 export * from './review-package.ts';
 export * from './mcp.ts';
 export * from './deployment.ts';
+export * from './devices.ts';
 export * from './skill-session.ts';
 export * from './api.ts';

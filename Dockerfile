@@ -10,6 +10,8 @@
 ARG NODE_IMAGE=node:26-bookworm-slim
 ARG PNPM_VERSION=12.30.1
 ARG CLAUDE_CODE_VERSION=2.1.355
+# K-372: mobil testlerin MCP sunucusu (bağlantı kaydında komut: mcp-server-mobile).
+ARG MOBILE_MCP_VERSION=1.0.23
 
 # ---- 1. Üretim bağımlılıkları (better-sqlite3 gerekirse burada derlenir) ----
 FROM ${NODE_IMAGE} AS deps
@@ -35,6 +37,7 @@ RUN pnpm build && pnpm --filter @studio/mcp build
 # ---- 3. Çalışma imajı ----
 FROM ${NODE_IMAGE} AS runtime
 ARG CLAUDE_CODE_VERSION
+ARG MOBILE_MCP_VERSION
 ENV NODE_ENV=production \
     PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     STUDIO_HOST=0.0.0.0 \
@@ -47,11 +50,14 @@ ENV NODE_ENV=production \
     HOME=/home/studio
 
 # Ajanların skill kipinde kullandığı araçlar (git, curl, jq, python3, ripgrep) ve Claude Code.
+# K-372: adb (ağ üzerinden bağlanan Android cihaz; Debian paketi, klasik "adb connect") ve mobil
+# MCP sunucusu (sürümü sabit; çalışma anında paket indirilmez).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl git jq python3 ripgrep procps tini \
+      ca-certificates curl git jq python3 ripgrep procps tini adb \
  && rm -rf /var/lib/apt/lists/* \
  && npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
+      @mobilenext/mobile-mcp@${MOBILE_MCP_VERSION} \
  && npm cache clean --force
 
 WORKDIR /app

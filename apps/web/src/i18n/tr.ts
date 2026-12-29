@@ -809,6 +809,37 @@ export const tr = {
     syncLocal: 'Yalnızca bu tarayıcıda saklandı',
     syncIdle: 'Değişiklik yok',
     serverUnknown: 'Sunucuya ulaşılamıyor',
+    /* K-372: ağ üzerinden Android cihaz bağlama. */
+    android: {
+      title: 'Android cihaz (ağ üzerinden)',
+      body: "Test telefonunu ağ adresiyle bu Studio'ya bağla. Bağlı cihazı mobil testler kullanır. Telefonda geliştirici seçenekleri ve ağ üzerinden hata ayıklama açık olmalı.",
+      nets: 'İzinli ağ aralıkları: {nets}',
+      empty: 'Bağlı cihaz yok.',
+      addressLabel: 'Cihaz adresi',
+      addressHint: 'IP adresi ve port, örnek: 10.20.3.4:5555',
+      placeholder: '10.20.3.4:5555',
+      connect: 'Bağla',
+      refresh: 'Yenile',
+      drop: 'Ayır',
+      state: {
+        device: 'Bağlı',
+        unauthorized: 'İzin bekliyor',
+        offline: 'Yanıt vermiyor',
+        other: 'Bilinmiyor',
+      },
+      connected: 'Cihaz bağlandı',
+      dropped: 'Cihaz ayrıldı',
+      unauthorized:
+        'Telefon izin bekliyor: ekrandaki "Hata ayıklamaya izin verilsin mi?" sorusunda "Bu bilgisayardan her zaman izin ver" kutusunu işaretleyip izin ver, sonra Yenile\'ye bas.',
+      failed: 'Bağlanılamadı',
+      failedHint:
+        'Telefonun adresini, portunu ve ağ üzerinden hata ayıklamanın açık olduğunu denetle.',
+      err: {
+        format: 'Adres IP:port biçiminde olmalı (örnek: 10.20.3.4:5555).',
+        not_allowed: 'Bu adres izinli ağ aralıklarının dışında.',
+        unreachable: 'Sunucuya ulaşılamadı.',
+      },
+    },
     /* K-371: kişinin kendi MCP anahtarı (ortak kurulumda, giriş yapmışken). */
     mcpKey: {
       title: 'MCP anahtarım',

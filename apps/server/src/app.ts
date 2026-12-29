@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import fastifyWebsocket from '@fastify/websocket';
 import Fastify, { LogController } from 'fastify';
@@ -75,6 +76,7 @@ import type { SecretBackend } from './secrets/backend.ts';
 import { currentActor } from './identity/actor.ts';
 import { ClaudeAccounts } from './identity/claude-accounts.ts';
 import { IdentityStore } from './identity/store.ts';
+import { registerDeviceRoutes } from './routes/devices.ts';
 import { registerMeRoutes } from './routes/me.ts';
 import { registerSkillKnowledgeRoutes } from './routes/skill-knowledge.ts';
 import { ProviderRegistry } from './providers/registry.ts';
@@ -83,7 +85,8 @@ import { registerAgentRunRoutes } from './routes/agent-runs.ts';
 import { registerMcpConnectionRoutes } from './routes/mcp-connections.ts';
 import { registerAccountAcquisitionRoutes } from './routes/account-acquisitions.ts';
 import { registerSkillSessionRoutes } from './routes/skill-sessions.ts';
-import { SkillFrames } from './agents/skill-frames.ts';
+import { findAdb, SkillFrames } from './agents/skill-frames.ts';
+import { AndroidDevices, parseNets } from './devices/android.ts';
 import { SkillSessions } from './agents/skill-session.ts';
 import { accountToolModule, createAccountAcquisition } from './accounts/index.ts';
 import type { AccountAcquisitionOverrides } from './accounts/index.ts';
@@ -133,6 +136,8 @@ export interface BuildAppOptions {
   engineTimeouts?: Partial<EngineTimeouts>;
   /** K-330: the Playwright MCP launcher of skill mode (tests: none or a stub). */
   skillModePlaywright?: SkillModeSettings['playwright'];
+  /** K-372: the Android devices beside the server (tests: one with a stand-in adb). */
+  androidDevices?: AndroidDevices;
   /** A-02: shutdown budget (default `SHUTDOWN_GRACE_MS`); tests make it short. */
   shutdownGraceMs?: number;
   /**
@@ -691,6 +696,20 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
     registerSystemRoutes(app, ctx);
     registerMeRoutes(app, { config, accounts: claudeAccounts, identity });
+    registerDeviceRoutes(
+      app,
+      options.androidDevices ??
+        new AndroidDevices({
+          adb: config.adbAllowedNets === undefined ? null : findAdb(),
+          allowedNets: parseNets(config.adbAllowedNets ?? []),
+          ...(config.deployment === 'pod'
+            ? {
+                keyHome: { dataDir: config.dataDir, home: os.homedir() },
+                rememberFile: path.join(config.dataDir, 'android', 'devices.json'),
+              }
+            : {}),
+        }),
+    );
     registerSkillKnowledgeRoutes(app, {
       origin: config.knowledge?.enabled ? config.knowledge.url : null,
       apiKey: () => secretBackend.entry(KNOWLEDGE_KEYCHAIN_ACCOUNT).get(),

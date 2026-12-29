@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Settings → "Android cihaz": connect an Android test device over the network from Studio
+  itself (`GET /api/devices/android`, `POST …/connect`, `POST …/disconnect`). Only an IPv4
+  address and a port, only inside `STUDIO_ADB_ALLOWED_NETS` (CIDR list; unset = off); only
+  `adb devices`, `connect` and `disconnect` are run, never through a shell. On a shared
+  installation the adb key and the connected addresses live on the data disk and devices are
+  connected again after a restart.
+- The container image ships `adb` and the mobile MCP server (`@mobilenext/mobile-mcp`, pinned;
+  command `mcp-server-mobile`), so mobile tests and the live view work in a pod.
 - The MCP server can run beside Studio on a shared installation (pod), under a path of Studio's
   own address: `STUDIO_MCP_BASE_PATH=/mcp` puts every endpoint and in-page address under the
   prefix (the prefix itself is the MCP endpoint; anything outside answers 404), and
