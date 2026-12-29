@@ -1,0 +1,42 @@
+name: macos
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # Informational: runs on every push to main, nightly and on demand. Hosted macOS runners
+    # are often unavailable for hours; ci.yml (Linux) is the required check.
+    name: macos-15 / Node 26
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          # setup-node v5 caches automatically when package.json names a package manager and
+          # then needs pnpm on PATH; this repository runs pnpm through its ./pnpm wrapper.
+          package-manager-cache: false
+      - name: Install
+        run: ./pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: ./pnpm typecheck
+      - name: Lint
+        run: ./pnpm lint
+      - name: Install Chromium for Playwright
+        # Browser-engine unit and integration tests launch a real headless Chromium.
+        run: ./pnpm exec playwright install chromium
+      - name: Unit and integration tests
+        run: ./pnpm test

@@ -15,19 +15,11 @@ concurrency:
 
 jobs:
   test:
-    name: ${{ matrix.os }} / Node 26
-    runs-on: ${{ matrix.os }}
-    # macOS is the supported platform and must pass. Linux runs for information only: the
-    # suite has not been verified there yet, so a failure does not fail the workflow.
-    continue-on-error: ${{ matrix.experimental }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-15
-            experimental: false
-          - os: ubuntu-latest
-            experimental: true
+    # Linux is the required check. macOS, the main development platform, runs in macos.yml:
+    # hosted macOS runners are often unavailable for hours, and a job that never gets a runner
+    # must not turn every push red.
+    name: ubuntu-latest / Node 26
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -44,6 +36,6 @@ jobs:
         run: ./pnpm lint
       - name: Install Chromium for Playwright
         # Browser-engine unit and integration tests launch a real headless Chromium.
-        run: ./pnpm exec playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+        run: ./pnpm exec playwright install --with-deps chromium
       - name: Unit and integration tests
         run: ./pnpm test

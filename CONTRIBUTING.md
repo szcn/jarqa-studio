@@ -19,7 +19,7 @@ cd jarqa-studio
 ./pnpm dev                # server + web; ./pnpm target-app starts the bundled demo app
 ```
 
-Node.js 26 or newer. macOS is the supported platform; other systems are not verified yet.
+Node.js 26 or newer. macOS is the main development platform. CI requires the test suite to pass on Linux (Ubuntu); a separate macOS workflow runs on every push to main, nightly and on demand.
 
 ## Ground rules
 

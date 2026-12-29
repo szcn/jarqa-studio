@@ -99,7 +99,7 @@ MCP sunucusunun canlı izleme ve hesap sayfaları: [`apps/mcp/README.md`](apps/m
 ## Gereksinimler
 
 - Node.js 26 ya da üstü
-- macOS. Başka işletim sisteminde denenmedi.
+- macOS. Test takımı CI'da Linux'ta (Ubuntu) da geçiyor; uygulamanın kendisi orada henüz denenmedi. Windows denenmedi.
 - Gerçek model için kurulu ve giriş yapılmış Claude Code (≥ 2.1.248). Yoksa uygulama yine açılır, Bağlantılar ekranı durumu gösterir; ileti gönderilemez.
 - Test takımı (tarayıcı motoru ve uçtan uca testler) için Chromium: `./pnpm exec playwright install chromium`
 

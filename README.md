@@ -131,7 +131,7 @@ The MCP server's live watch page and account pages are shown in [`apps/mcp/READM
 ## Requirements
 
 - Node.js 26 or newer
-- macOS (other systems have not been tested yet)
+- macOS. The test suite also passes on Linux (Ubuntu) in CI; the app itself has not been tried there yet. Windows is not tested.
 - For real model calls: Claude Code (≥ 2.1.248) installed and signed in. Without it the app still opens and the Connections screen shows the state, but messages cannot be sent.
 - For the test suite (browser-engine and end-to-end tests): Chromium — `./pnpm exec playwright install chromium`
 
