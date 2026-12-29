@@ -155,7 +155,7 @@ describe('E-01: jira.issue.get next steps follow the orchestrator flow', () => {
       path.resolve(import.meta.dirname, '../../../library/agents/qa-orchestrator/AGENT.md'),
       'utf8',
     );
-    expect(md).toContain('version: 2.11.0');
+    expect(md).toContain('version: 2.12.0');
     // K-330 / K-330b: the skill-mode guidance (pass the request through verbatim) is there.
     expect(md).toContain(
       "kullanıcının iletisini AYNEN ve skill'in adını tek bir `agent.run` ile QA uzmanına ver",

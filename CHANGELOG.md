@@ -24,6 +24,10 @@ All notable changes to this project are documented here. The format follows
   stored before the first turn; each run records the knowledge settings it started with
   (`TestRun.knowledge`, shown in MCP results and in the HTML report).
 - MCP live watch page: full-window layout that follows the window size.
+- QA Orchestrator 2.12.0: a security job that must be executed is split without asking. The
+  Security QA Expert designs the checks; the API and / or UI expert runs them in a dependent
+  graph task. The executing task and its tests are titled "Güvenlik:" (security). A review
+  without execution stays with the security expert alone.
 - Vault first: before `user.ask` or `task.needs_input` opens a secret question, the vault the run
   can use is read again. An item whose name the vault holds (same name, any case) is not asked;
   the tool returns the `{{secret:NAME}}` reference instead, and the run gets the entry at that
