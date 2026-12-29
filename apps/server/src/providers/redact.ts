@@ -28,26 +28,60 @@ const AUTH_HEADER: [RegExp, string] = [
 ];
 
 /**
+ * K-368: a browser session is a credential too. The VALUES of cookies are masked, the names stay
+ * (a dump is still readable, and the agent can say which cookie was sent).
+ */
+const COOKIE_ATTRIBUTES = new Set(['path', 'domain', 'expires', 'max-age', 'samesite', 'priority']);
+/** Every `name=value` of a cookie string with its value masked; anything else as it is. */
+export function maskCookiePairs(text: string): string {
+  return text.replace(
+    /([A-Za-z0-9_.%~!#$&*+^|-]{1,128})=([^;\s"',>=][^;\s"',]*)/g,
+    (whole, name: string, value: string) =>
+      value === '***' || COOKIE_ATTRIBUTES.has(name.toLowerCase()) ? whole : `${name}=***`,
+  );
+}
+type Mask = [RegExp, string | ((...groups: string[]) => string)];
+/** A `Cookie` / `Set-Cookie` header: a dump line, a JSON field, a `curl -H` argument. */
+const COOKIE_HEADER: Mask = [
+  /((?<![A-Za-z0-9_-])(?:set-)?cookie["']?[ \t]*:[ \t]*["']?)([^\r\n"']+)/gi,
+  (_whole, head, value) => head! + maskCookiePairs(value!),
+];
+/** `curl -b 'a=b'` / `--cookie "a=b"`; a cookie FILE name has no `=` and is left alone. */
+const COOKIE_ARGUMENT: Mask = [
+  /((?:^|\s)(?:-b|--cookie)[ \t]+["'])([^"'\r\n]*=[^"'\r\n]*)(?=["'])/g,
+  (_whole, head, value) => head! + maskCookiePairs(value!),
+];
+/** A cookie object of a browser state (`context.cookies()`, `storageState`): name, value, domain. */
+const COOKIE_OBJECT: Mask = [
+  /("name"\s*:\s*"[^"\\]{1,200}"\s*,\s*"value"\s*:\s*")(?!\*\*\*")(?:[^"\\]|\\.)*("\s*,\s*"domain"\s*:)/g,
+  '$1***$2',
+];
+const COOKIES: Mask[] = [COOKIE_HEADER, COOKIE_ARGUMENT, COOKIE_OBJECT];
+
+/**
  * K-345: what must not reach the model or a record whatever the tool: session and API
  * credentials in the shapes a network dump or a response body carries. Nothing else is touched
  * (no e-mail, no card number, no path), so a file the agent reads stays readable.
  */
-const CREDENTIALS: Array<[RegExp, string]> = [
+const CREDENTIALS: Mask[] = [
   API_KEY,
   AUTH_SCHEME,
   AUTH_HEADER,
   TOKEN_FIELD,
   TOKEN_QUERY,
   JWT,
+  ...COOKIES,
 ];
 
 export function maskCredentials(text: string): string {
   let out = text;
-  for (const [pattern, replacement] of CREDENTIALS) out = out.replace(pattern, replacement);
+  for (const [pattern, replacement] of CREDENTIALS)
+    out = out.replace(pattern, replacement as never);
   return out;
 }
 
-const PATTERNS: Array<[RegExp, string]> = [
+const PATTERNS: Mask[] = [
+  ...COOKIES,
   API_KEY,
   AUTH_SCHEME,
   TOKEN_FIELD,
@@ -75,7 +109,7 @@ export function redact(text: string, maxLength = 1000): string {
  */
 export function redactKeepLines(text: string, maxLength = 20_000): string {
   let out = text;
-  for (const [pattern, replacement] of PATTERNS) out = out.replace(pattern, replacement);
+  for (const [pattern, replacement] of PATTERNS) out = out.replace(pattern, replacement as never);
   out = maskCardNumbers(out).text;
   const home = homedir();
   if (home.length > 1) out = out.split(home).join('~');

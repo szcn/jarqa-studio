@@ -58,6 +58,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Skill mode: cookie values in a tool's output (a `Cookie` / `Set-Cookie` header, `curl -b`, the
+  cookies of a browser state, the output of a call that reads `document.cookie`) are masked
+  before the model sees them and in what is recorded; cookie names stay. The prompt tells the
+  agent to repeat a browser request from inside the page instead of copying cookies.
 - Knowledge recall: a question's time limit now grows with the number of banks it has to ask
   (`STUDIO_KNOWLEDGE_RECALL_TIMEOUT_MS` covers two banks, each further bank adds half of it, at
   most four times), and the bank that answered longest ago is asked first. With many banks

@@ -13,8 +13,22 @@
  * the same masking on top of its own.
  */
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
-import { maskCredentials } from './redact.ts';
+import { maskCookiePairs, maskCredentials } from './redact.ts';
 import { mapStrings } from './vault-input.ts';
+
+/**
+ * K-368: a call that READS the browser's cookies (`document.cookie`, `context.cookies()`, a
+ * stored state) prints them as a bare `a=b; c=d` string no pattern can tell from other text. The
+ * call's own input says what it is: its output then keeps the cookie names only.
+ */
+const READS_COOKIES = /document\s*\.\s*cookie|cookieStore|\.cookies\s*\(|\.cookies\b|storageState/;
+export function readsCookies(toolInput: unknown): boolean {
+  try {
+    return READS_COOKIES.test(JSON.stringify(toolInput ?? '').slice(0, 200_000));
+  } catch {
+    return false;
+  }
+}
 
 /** A string this long is a file or an image, not a dump; scanning it buys nothing. */
 const MAX_SCANNED = 5_000_000;
@@ -56,10 +70,11 @@ export function credentialOutputHooks(
           async (input) => {
             if (input.hook_event_name !== 'PostToolUse') return {};
             if (o.rewrittenElsewhere?.(input.tool_name) === true) return {};
-            const { value, strings } = maskCredentialStrings(
-              input.tool_response,
-              o.vaultMask?.(input.tool_name) ?? null,
-            );
+            const vault = o.vaultMask?.(input.tool_name) ?? null;
+            const first = readsCookies(input.tool_input)
+              ? (text: string) => maskCookiePairs(vault !== null ? vault(text) : text)
+              : vault;
+            const { value, strings } = maskCredentialStrings(input.tool_response, first);
             if (strings === 0) return {};
             o.onMasked?.({ tool: input.tool_name, strings });
             return {
