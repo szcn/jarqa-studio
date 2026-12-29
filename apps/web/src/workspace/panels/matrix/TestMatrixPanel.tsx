@@ -5,6 +5,7 @@ import { useRunAssertions, useRunEvidence, useRunSteps, useTestRun } from '../..
 import { Badge, Button, Select, StatusIndicator, type SelectOption } from '../../../ds';
 import { t } from '../../../i18n';
 import { cx } from '../../../lib/cx';
+import { tagLabel, tagsOf } from '../../../runs/tags';
 import {
   ASSERTION_STATUS,
   CASE_STATE,
@@ -199,6 +200,11 @@ function CaseSection({
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge>{t(`matrix.kind.${testCase.kind}`)}</Badge>
           <Badge>{t(`matrix.technique.${testCase.technique}`)}</Badge>
+          {(testCase.tags ?? []).map((tag) => (
+            <span key={tag} data-testid="case-tag" data-tag={tag} className="inline-flex">
+              <Badge>{tagLabel(tag)}</Badge>
+            </span>
+          ))}
           {testCase.hasSideEffects ? <Badge tone="warning">{t('matrix.sideEffects')}</Badge> : null}
         </div>
         <p className="text-sm break-words text-fg-body">
@@ -271,6 +277,8 @@ function Matrix({
   const store = usePanelWorkspace();
   const [caseId, setCaseId] = useState<string>(targetCaseId ?? ALL);
   const [status, setStatus] = useState<StatusFilter>(ALL);
+  // K-364: narrows the tests (table and sections) to those carrying the tag.
+  const [tag, setTag] = useState<string>(ALL);
   // The panel was pointed at another test (a link from the timeline): follow it.
   const [seenTarget, setSeenTarget] = useState(targetCaseId);
   if (seenTarget !== targetCaseId) {
@@ -349,8 +357,18 @@ function Matrix({
       label: `${testCase.index + 1}. ${testCase.title}`,
     })),
   ];
+  const tags = tagsOf(cases);
+  // A tag no test of the run carries filters nothing.
+  const selectedTag = tags.includes(tag) ? tag : ALL;
+  const tagOptions: SelectOption<string>[] = [
+    { value: ALL, label: t('matrix.filter.allTags') },
+    ...tags.map((value) => ({ value, label: tagLabel(value) })),
+  ];
+  const tagged = (testCase: TestCase): boolean =>
+    selectedTag === ALL || (testCase.tags ?? []).includes(selectedTag);
+  const listed = cases.filter(tagged);
   const filtered = status !== ALL;
-  const shown = cases.filter((testCase) => {
+  const shown = listed.filter((testCase) => {
     if (selectedCase !== ALL) return testCase.id === selectedCase;
     return !filtered || byCase.has(testCase.id);
   });
@@ -402,7 +420,7 @@ function Matrix({
             </tr>
           </thead>
           <tbody>
-            {cases.map((testCase) => {
+            {listed.map((testCase) => {
               const lifecycle = CASE_STATE[testCase.state];
               const result = resultInfo(testCase.result);
               const selected = selectedCase === testCase.id;
@@ -481,6 +499,15 @@ function Matrix({
             aria-label={t('matrix.filter.label')}
             data-testid="matrix-status-filter"
           />
+          {tags.length > 0 ? (
+            <Select
+              value={selectedTag}
+              onValueChange={setTag}
+              options={tagOptions}
+              aria-label={t('matrix.filter.tagLabel')}
+              data-testid="matrix-tag-filter"
+            />
+          ) : null}
         </div>
 
         {assertions.data === undefined ? (

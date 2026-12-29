@@ -1405,6 +1405,7 @@ export function createApp(cfg: AppConfig): express.Express {
             title: c.title,
             kind: c.kind,
             technique: c.technique,
+            tags: c.tags ?? [],
             agentId: c.agentId,
             state: c.state,
             result: c.result ?? null,

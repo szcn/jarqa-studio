@@ -2706,6 +2706,9 @@ export const tr = {
         exploratory: 'keşif',
         other: 'diğer',
       },
+      tag: {
+        security: 'Güvenlik',
+      },
       expected: 'Beklenen',
       requirement: 'Dayanak',
       passNote: 'Geçiş notu',
@@ -2872,6 +2875,8 @@ export const tr = {
       all: 'Bütün durumlar',
       caseLabel: 'Teste göre süz',
       allCases: 'Bütün testler',
+      tagLabel: 'Etikete göre süz',
+      allTags: 'Bütün etiketler',
     },
     status: {
       passed: 'sağlandı',

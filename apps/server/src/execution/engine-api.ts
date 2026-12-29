@@ -167,7 +167,7 @@ export type CaseInput = Pick<
   TestCase,
   'title' | 'kind' | 'technique' | 'requirement' | 'expected'
 > &
-  Pick<Partial<TestCase>, 'scenarioId' | 'requirementIds'>;
+  Pick<Partial<TestCase>, 'scenarioId' | 'requirementIds' | 'tags'>;
 
 export interface RunTools {
   /** Konuşmanın canlı, konuşma düzeyi (grafik dışı) koşusu; yoksa null. */
@@ -460,6 +460,8 @@ export interface RunTools {
         criteria?: string[] | undefined;
         /** K-349: an invalid-input or boundary scenario. */
         technique?: 'negative' | 'boundary' | undefined;
+        /** K-364: the scenario's tags, already normalised. */
+        tags?: string[] | undefined;
       }>;
     },
     agentId: string | null,

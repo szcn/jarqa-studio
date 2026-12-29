@@ -207,6 +207,8 @@ export const T = {
   test: 'Test',
   kind: 'Tür',
   technique: 'Teknik',
+  tags: 'Etiket',
+  tagSecurity: 'Güvenlik',
   result: 'Sonuç',
   reason: 'Gerekçe',
   expected: 'Beklenen',

@@ -24,6 +24,11 @@ All notable changes to this project are documented here. The format follows
   stored before the first turn; each run records the knowledge settings it started with
   (`TestRun.knowledge`, shown in MCP results and in the HTML report).
 - MCP live watch page: full-window layout that follows the window size.
+- Test tags (`TestCase.tags`, migration `0028`): a test can carry up to five lower-case tags, given
+  by the agent (`run.case` `begin` `tags`, or `etiketler` / `tags` in a skill's `sonuc.json`). The
+  run page and the test matrix show them as badges, the matrix can be narrowed to a tag, the HTML
+  report shows the badge, and the MCP run result carries the field. First use: `security`; QA
+  Orchestrator 2.13.0 tells the executing task of a security job to tag its tests.
 - Knowledge from code: detailed mode (`options.codeDetail`, off by default). Every matching line
   of a service is packed into parts that fit the model (`STUDIO_KNOWLEDGE_CODEGEN_PART_CHARS`),
   each part becomes a document and a summary document is written from the parts; long answers are

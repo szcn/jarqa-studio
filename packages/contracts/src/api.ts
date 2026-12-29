@@ -973,6 +973,8 @@ export const RunSummary = z.object({
       title: z.string(),
       kind: TestCase.shape.kind,
       technique: TestCase.shape.technique,
+      /** K-364 (eklemeli): testin etiketleri. */
+      tags: TestCase.shape.tags,
       agentId: DefinitionName.nullable(),
       state: TestCase.shape.state,
       result: TestCase.shape.result,

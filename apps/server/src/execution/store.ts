@@ -93,6 +93,10 @@ function toCase(row: Row): TestCase {
     title: row.title as string,
     kind: row.kind as TestCase['kind'],
     technique: row.technique as TestCase['technique'],
+    // K-364: only where the test has tags (absent on older rows).
+    ...((jsonOrNull<string[]>(row.tags_json) ?? []).length > 0
+      ? { tags: jsonOrNull<string[]>(row.tags_json) ?? [] }
+      : {}),
     requirement: text(row.requirement),
     scenarioId: text(row.scenario_id),
     requirementIds: jsonOrNull<string[]>(row.requirement_ids_json) ?? [],
@@ -534,8 +538,8 @@ export class RunStore {
     this.#run(
       `INSERT INTO test_cases (id, run_id, idx, title, kind, technique, requirement, expected, state,
          agent_id, has_side_effects, start_url, source_case_id, started_at, scenario_id,
-         requirement_ids_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         requirement_ids_json, tags_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       c.id,
       c.runId,
       c.index,
@@ -552,6 +556,7 @@ export class RunStore {
       c.startedAt,
       c.scenarioId ?? null,
       JSON.stringify(c.requirementIds ?? []),
+      c.tags !== undefined && c.tags.length > 0 ? JSON.stringify(c.tags) : null,
     );
   }
 

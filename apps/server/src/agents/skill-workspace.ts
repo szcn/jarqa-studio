@@ -39,6 +39,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { DefinitionName, proxyUrl } from '@studio/contracts';
 import type { EnvironmentProxy } from '@studio/contracts';
+import { normalizeTags } from '../execution/tags.ts';
 
 /** What the runtime needs to put an executor run into skill mode. */
 export interface SkillModeSettings {
@@ -826,6 +827,8 @@ export interface SkillResult {
     criteria?: string[] | undefined;
     /** K-349: an invalid-input or boundary scenario (`teknik` / `technique`). */
     technique?: 'negative' | 'boundary' | undefined;
+    /** K-364: the scenario's tags (`etiketler` / `tags`), normalised. */
+    tags?: string[] | undefined;
   }>;
 }
 
@@ -918,12 +921,14 @@ export function parseSkillResult(file: string, text: string): SkillResult | null
         : kind === 'sinir' || kind === 'boundary' || kind === 'sinirdegeri'
           ? ('boundary' as const)
           : undefined;
+    const tags = normalizeTags(c.etiketler ?? c.tags);
     cases.push({
       title: (id !== null && !title.startsWith(id) ? `${id} · ${title}` : title).slice(0, 300),
       outcome,
       reason: (str(c.note) ?? str(c.reason))?.slice(0, 2000) ?? null,
       ...(criteria.length > 0 ? { criteria } : {}),
       ...(technique !== undefined ? { technique } : {}),
+      ...(tags.length > 0 ? { tags } : {}),
     });
   }
   if (verdict === null && cases.length === 0) return null;

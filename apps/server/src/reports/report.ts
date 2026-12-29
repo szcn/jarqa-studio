@@ -494,6 +494,7 @@ export async function buildReport(deps: ReportDeps, runId: string): Promise<RunR
       title: testCase.title,
       kind: testCase.kind,
       technique: testCase.technique,
+      ...(testCase.tags !== undefined ? { tags: testCase.tags } : {}),
       requirement: testCase.requirement,
       expected: testCase.expected,
       agentId: testCase.agentId,

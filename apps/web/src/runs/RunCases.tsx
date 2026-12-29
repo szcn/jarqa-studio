@@ -9,6 +9,7 @@ import { CaseLabel, RunSection } from './parts';
 import { canRetract, RunCaseRetract } from './RunCaseRetract';
 import type { RerunState } from './RunRerun';
 import type { OpenPanel } from './RunSummary';
+import { tagLabel } from './tags';
 import { runControls, VERIFICATION_CLASS } from './status';
 
 /**
@@ -75,6 +76,11 @@ export function RunCases({
                     <CaseLabel testCase={testCase} />
                     <span>{t(`run.cases.kind.${testCase.kind}`)}</span>
                     <span>{t(`run.cases.technique.${testCase.technique}`)}</span>
+                    {(testCase.tags ?? []).map((tag) => (
+                      <span key={tag} data-testid="case-tag" data-tag={tag} className="inline-flex">
+                        <Badge>{tagLabel(tag)}</Badge>
+                      </span>
+                    ))}
                     <span>{t('run.cases.stepCount', { count: testCase.counts.steps })}</span>
                     <span>
                       {t('run.cases.assertionCount', { count: testCase.counts.assertions })}

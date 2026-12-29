@@ -648,6 +648,7 @@ describe('Göç 0010', () => {
       'users',
       'graph_criteria',
       'test_run_knowledge',
+      'test_case_tags',
     ]);
     expect(
       after.sqlite
@@ -784,6 +785,7 @@ describe('Göç 0011', () => {
       'users',
       'graph_criteria',
       'test_run_knowledge',
+      'test_case_tags',
     ]);
     const store = new JiraStore(after.sqlite);
     const row = store.getConnection('j1')!;

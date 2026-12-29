@@ -2037,6 +2037,7 @@ export class ExecutionEngine implements RunTools {
         title: live.vault.mask(input.title).slice(0, 300),
         kind: input.kind,
         technique: input.technique,
+        ...(input.tags !== undefined && input.tags.length > 0 ? { tags: input.tags } : {}),
         requirement: input.requirement,
         scenarioId: input.scenarioId ?? null,
         requirementIds: input.requirementIds ?? [],
@@ -3577,6 +3578,7 @@ export class ExecutionEngine implements RunTools {
             title: mask(c.title).slice(0, 300),
             kind: 'other',
             technique: c.technique ?? 'other',
+            ...(c.tags !== undefined && c.tags.length > 0 ? { tags: c.tags } : {}),
             requirement: null,
             scenarioId: null,
             // K-348: the criteria the skill's own result file names for the scenario.

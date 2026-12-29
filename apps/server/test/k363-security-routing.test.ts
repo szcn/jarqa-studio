@@ -52,6 +52,9 @@ describe('K-363: security work is designed by the security expert and executed b
     expect(rule).toContain('Kullanıcı ajanı adıyla istese de');
     // Until a tag field exists the security runs are recognisable by name.
     expect(rule).toContain('açtığın her testin adını "Güvenlik:" ile başlat');
+    // K-364: and by tag, which the report and the matrix show and filter.
+    expect(rule).toContain("`run.case` `begin` çağrısında `tags: ['security']`");
+    expect(rule).toContain('`etiketler: ["security"]`');
     // A review without execution stays a single agent; the defensive scope does not change.
     expect(rule).toContain('tek ajan yeter: security-qa-expert');
     expect(rule).toContain('Savunma amaçlı ve yetkili kapsam kuralı değişmez');

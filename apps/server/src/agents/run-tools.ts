@@ -30,6 +30,7 @@ import type {
 import { ExecutionRefusal } from '../execution/engine-api.ts';
 import type { RunCaller, RunTools } from '../execution/engine-api.ts';
 import type { ActResult, LocatorProblem, PageObservation } from '../execution/ports.ts';
+import { normalizeTags } from '../execution/tags.ts';
 import { redact } from '../providers/redact.ts';
 import type { ToolResult, ToolSpec } from '../providers/types.ts';
 import { boundaryTestMet, cleanReport, unmappedCriteria } from '../orchestrator/criteria.ts';
@@ -424,6 +425,13 @@ const SHAPES = {
     title: z.string().trim().min(1).max(300).optional().describe('begin: testin adı'),
     kind: TestCase.shape.kind.optional().describe('begin: testin türü'),
     technique: TestCase.shape.technique.optional().describe('begin: test tekniği'),
+    tags: z
+      .array(z.string().max(40))
+      .max(10)
+      .optional()
+      .describe(
+        "begin: testin etiketleri (küçük harf, en çok 5). Güvenlik denetimi için ['security']: raporda ve test matrisinde Güvenlik olarak görünür ve süzülür. Türden ve teknikten bağımsızdır.",
+      ),
     requirement: z
       .string()
       .max(1000)
@@ -1072,6 +1080,9 @@ export function buildRunTools(
                 technique: input.technique!,
                 requirement: input.requirement?.trim() ? input.requirement.trim() : null,
                 expected: input.expected!,
+                ...(normalizeTags(input.tags).length > 0
+                  ? { tags: normalizeTags(input.tags) }
+                  : {}),
                 ...(input.scenarioId !== undefined ? { scenarioId: input.scenarioId } : {}),
                 ...(input.requirementIds !== undefined
                   ? { requirementIds: [...new Set(input.requirementIds)] }
@@ -1084,6 +1095,9 @@ export function buildRunTools(
               [
                 `Test açıldı: ${testCase.id} · #${testCase.index + 1} "${clip(testCase.title, 120)}" (${testCase.kind}, ${testCase.technique})`,
                 `Beklenen: ${clip(testCase.expected, 400)}`,
+                ...((testCase.tags ?? []).length > 0
+                  ? [`Etiket: ${(testCase.tags ?? []).join(', ')}`]
+                  : []),
                 testCase.requirement
                   ? `Dayanak: ${clip(testCase.requirement, 300)}`
                   : 'Dayanak verilmedi: beklenen sonuç bir gereksinime, sözleşmeye ya da kullanıcı yanıtına dayanmıyorsa bunu raporda "varsayım" olarak belirt.',

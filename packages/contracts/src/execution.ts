@@ -549,6 +549,15 @@ export const DefectReport = z.object({
 });
 export type DefectReport = z.infer<typeof DefectReport>;
 
+/**
+ * K-364: bir testin etiketi (ilk kullanım `security`). Küçük harf; sunucu ajanın yazdığını
+ * normalleştirir (`normalizeTags`). Tür ve teknikten bağımsızdır: güvenlik testi aynı anda
+ * olumsuz ya da sınır değer testi olabilir.
+ */
+export const TestTag = z.string().regex(/^[a-z][a-z0-9_-]{0,23}$/);
+export type TestTag = z.infer<typeof TestTag>;
+export const TEST_TAGS_MAX = 5;
+
 export const TestCase = z.object({
   id: Id,
   runId: Id,
@@ -556,6 +565,8 @@ export const TestCase = z.object({
   title: z.string().max(300),
   kind: z.enum(['ui', 'api', 'ui_api', 'other']),
   technique: z.enum(['positive', 'negative', 'boundary', 'consistency', 'exploratory', 'other']),
+  /** K-364 (eklemeli): etiketler; yoksa alan yoktur. */
+  tags: z.array(TestTag).max(TEST_TAGS_MAX).optional(),
   /** Beklenen sonucun dayanağı (gereksinim, sözleşme, kullanıcı yanıtı). */
   requirement: z.string().max(1000).nullable(),
   /**

@@ -173,6 +173,44 @@ describe('test matrix panel', () => {
     expect(last).toContain('status=failed');
   });
 
+  it("K-364: shows a test's tags and narrows the tests to a tag", async () => {
+    serveRun(
+      [
+        finishedCase('case-1', 'passed'),
+        finishedCase('case-2', 'failed', { index: 1, tags: ['security', 'owasp_a01'] }),
+      ],
+      [assertion(), failedAssertion()],
+    );
+    const { user } = mount();
+    await screen.findByText('Sağlık ucu 404 döner');
+    // The known tag by its name, any other as written; only on the test that carries them.
+    const section = document.querySelector('[data-case="case-2"]') as HTMLElement;
+    expect(
+      within(section)
+        .getAllByTestId('case-tag')
+        .map((node) => node.textContent),
+    ).toEqual([t('run.cases.tag.security'), 'owasp_a01']);
+    expect(
+      within(document.querySelector('[data-case="case-1"]') as HTMLElement).queryByTestId(
+        'case-tag',
+      ),
+    ).toBeNull();
+
+    await user.click(screen.getByTestId('matrix-tag-filter'));
+    await user.click(await screen.findByRole('option', { name: t('run.cases.tag.security') }));
+    expect(document.querySelectorAll('[data-case-row]').length).toBe(1);
+    expect(document.querySelector('[data-case-row]')!.getAttribute('data-case-row')).toBe('case-2');
+    expect(document.querySelectorAll('[data-case]').length).toBe(1);
+  });
+
+  it('K-364: without a tagged test there is no tag filter', async () => {
+    serveRun([finishedCase('case-1', 'passed')], [assertion()]);
+    mount();
+    await screen.findByText('Karşılama başlığı görünür');
+    expect(screen.queryByTestId('matrix-tag-filter')).toBeNull();
+    expect(screen.queryByTestId('case-tag')).toBeNull();
+  });
+
   it('opens on the test the panel points at and follows a new target', async () => {
     serveRun(
       [finishedCase('case-1', 'passed'), finishedCase('case-2', 'failed', { index: 1 })],

@@ -94,6 +94,7 @@ export function summarizeRun(
       title: item.title,
       kind: item.kind,
       technique: item.technique,
+      ...(item.tags !== undefined ? { tags: item.tags } : {}),
       agentId: item.agentId,
       state: item.state,
       result: item.result,

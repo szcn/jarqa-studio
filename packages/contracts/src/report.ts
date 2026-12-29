@@ -339,6 +339,8 @@ export const ReportCase = z.object({
   title: z.string(),
   kind: TestCase.shape.kind,
   technique: TestCase.shape.technique,
+  /** K-364 (eklemeli): testin etiketleri. */
+  tags: TestCase.shape.tags,
   /** Beklenen sonucun dayanağı (serbest metin). */
   requirement: z.string().nullable(),
   expected: z.string(),

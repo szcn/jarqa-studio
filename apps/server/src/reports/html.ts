@@ -411,8 +411,13 @@ ${
         item.hasSideEffects ? T.sideEffects : null,
       ] as (string | null)[]
     ).filter((flag): flag is string => flag !== null);
-    push(`<div class="card" data-case="${esc(item.id)}" data-result="${esc(item.result ?? 'open')}">
-<h3>#${esc(item.index + 1)} ${esc(item.title)} ${resultBadge(item)}</h3>
+    // K-364: the test's tags, as badges and as an attribute a reader can filter on.
+    const tags = item.tags ?? [];
+    const tagBadges = tags
+      .map((tag) => `<span class="badge">${esc(tag === 'security' ? T.tagSecurity : tag)}</span>`)
+      .join(' ');
+    push(`<div class="card" data-case="${esc(item.id)}" data-result="${esc(item.result ?? 'open')}"${tags.length > 0 ? ` data-tags="${esc(tags.join(' '))}"` : ''}>
+<h3>#${esc(item.index + 1)} ${esc(item.title)} ${resultBadge(item)}${tagBadges ? ` ${tagBadges}` : ''}</h3>
 ${dl([
   [T.classification, esc(CATEGORY_LABEL[item.category])],
   [T.kind, esc(`${item.kind} · ${item.technique}`)],
