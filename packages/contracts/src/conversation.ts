@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Id, Timestamp, Version } from './common.ts';
+import { Id, Timestamp, Version, WorkOwner } from './common.ts';
 import { DefinitionName } from './definition.ts';
 import { ProviderKind } from './provider.ts';
 
@@ -30,6 +30,8 @@ export const Conversation = z.object({
   createdAt: Timestamp,
   updatedAt: Timestamp,
   archivedAt: Timestamp.nullable(),
+  /** K-374: sahibi; yalnız yöneticiye ve iş başkasınınsa. Eklemeli. */
+  owner: WorkOwner.optional(),
 });
 export type Conversation = z.infer<typeof Conversation>;
 

@@ -62,6 +62,12 @@ export interface Config {
    */
   adbAllowedNets?: string[];
   /**
+   * K-374 (`STUDIO_ADMINS`, comma-separated sign-in identities, pod only): the administrators.
+   * An administrator sees everybody's conversations and runs and changes only their own.
+   * Lower-cased; compared with the identity a person signs in with. Unset = no administrator.
+   */
+  admins?: string[];
+  /**
    * G-05 (`STUDIO_ALLOWED_HOSTS`): with `allowRemote`, the host names (besides loopback and a
    * non-wildcard `host`) a request's `Host` header may carry. DNS-rebinding defence stays on in
    * remote mode: a foreign domain pointed at Studio's address is refused. Unused on loopback.
@@ -458,6 +464,7 @@ const EnvSchema = z.object({
   STUDIO_MCP_IDENTITY_SECRET: z.string().trim().min(16).max(500).optional(),
   STUDIO_MCP_KEYS_FILE: z.string().trim().min(1).max(1000).optional(),
   STUDIO_ADB_ALLOWED_NETS: z.string().trim().max(2000).optional(),
+  STUDIO_ADMINS: z.string().trim().max(8000).optional(),
   STUDIO_MCP_PUBLIC_URL: z
     .string()
     .trim()
@@ -774,6 +781,26 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       );
     }
   }
+  // K-374: a typo must not quietly make nobody (or somebody else) an administrator.
+  const admins =
+    e.STUDIO_ADMINS !== undefined && e.STUDIO_ADMINS !== ''
+      ? [
+          ...new Set(
+            e.STUDIO_ADMINS.split(',')
+              .map((who) => who.trim().toLowerCase())
+              .filter((who) => who !== ''),
+          ),
+        ]
+      : undefined;
+  if (admins !== undefined) {
+    if (e.STUDIO_DEPLOYMENT !== 'pod')
+      throw new ConfigError(
+        'STUDIO_ADMINS yalnız ortak kurulumda (STUDIO_DEPLOYMENT=pod) geçerlidir',
+      );
+    const bad = admins.find((who) => !/^[\x21-\x7e\u00a1-\uffff]{1,254}$/.test(who));
+    if (bad !== undefined)
+      throw new ConfigError('STUDIO_ADMINS: geçersiz kimlik (boşluksuz, en çok 254 karakter)');
+  }
   if (e.STUDIO_ALLOW_REMOTE && isWildcardHost(e.STUDIO_HOST) && allowedHosts.length === 0) {
     throw new ConfigError(
       `STUDIO_HOST="${e.STUDIO_HOST}" listens on every interface: set STUDIO_ALLOWED_HOSTS to the ` +
@@ -834,6 +861,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       ? { mcpPublicUrl: e.STUDIO_MCP_PUBLIC_URL.replace(/\/+$/, '') }
       : {}),
     ...(adbAllowedNets !== undefined ? { adbAllowedNets } : {}),
+    ...(admins !== undefined && admins.length > 0 ? { admins } : {}),
     ...(e.STUDIO_DEPLOYMENT === 'pod'
       ? {
           deployment: 'pod' as const,

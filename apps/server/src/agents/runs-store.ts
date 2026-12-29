@@ -2,7 +2,8 @@ import type BetterSqlite3 from 'better-sqlite3';
 import { DELEGATED_BY_AGENT_MAX } from '@studio/contracts';
 import type { AgentRun, AgentRunStatus, DelegatedUsage, ToolCallRecord } from '@studio/contracts';
 import { currentActor } from '../identity/actor.ts';
-import { visibleAgentRunSql } from '../identity/ownership.ts';
+import { visibleAgentRuns } from '../identity/ownership.ts';
+import type { Viewer } from '../identity/ownership.ts';
 
 interface RunRow {
   id: string;
@@ -121,15 +122,16 @@ export class RunsStore {
 
   /** Newest first. */
   /** `viewer` (K-373): only what this person may see; null: everything. */
-  listByAgent(agentId: string, limit = 50, viewer: string | null = null): AgentRun[] {
-    const mine = viewer === null ? '' : `AND ${visibleAgentRunSql('agent_runs')}`;
+  listByAgent(agentId: string, limit = 50, viewer: Viewer | null = null): AgentRun[] {
+    const seen = viewer === null ? null : visibleAgentRuns('agent_runs', viewer);
+    const mine = seen === null ? '' : `AND ${seen.sql}`;
     return (
       this.#sqlite
         .prepare(
           `SELECT * FROM agent_runs WHERE agent_id = ? ${mine}
            ORDER BY started_at DESC, rowid DESC LIMIT ?`,
         )
-        .all(agentId, ...(viewer === null ? [] : [viewer, viewer]), limit) as RunRow[]
+        .all(agentId, ...(seen?.params ?? []), limit) as RunRow[]
     ).map(toRun);
   }
 
@@ -146,12 +148,13 @@ export class RunsStore {
     ).map(toRun);
   }
 
-  listRecent(limit = 50, viewer: string | null = null): AgentRun[] {
-    const mine = viewer === null ? '' : `WHERE ${visibleAgentRunSql('agent_runs')}`;
+  listRecent(limit = 50, viewer: Viewer | null = null): AgentRun[] {
+    const seen = viewer === null ? null : visibleAgentRuns('agent_runs', viewer);
+    const mine = seen === null ? '' : `WHERE ${seen.sql}`;
     return (
       this.#sqlite
         .prepare(`SELECT * FROM agent_runs ${mine} ORDER BY started_at DESC, rowid DESC LIMIT ?`)
-        .all(...(viewer === null ? [] : [viewer, viewer]), limit) as RunRow[]
+        .all(...(seen?.params ?? []), limit) as RunRow[]
     ).map(toRun);
   }
 

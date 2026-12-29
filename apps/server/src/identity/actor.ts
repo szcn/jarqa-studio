@@ -14,6 +14,11 @@ export interface Actor {
    * only what Studio's MCP server needs for running tests, and only their own conversations.
    */
   restricted?: boolean;
+  /**
+   * K-374 (shared installation): an administrator (`STUDIO_ADMINS`). Sees everybody's work and
+   * changes only their own. Only through the web sign-in, never through the MCP server.
+   */
+  admin?: boolean;
 }
 
 const storage = new AsyncLocalStorage<Actor>();

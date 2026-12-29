@@ -253,6 +253,11 @@ export function RunRow({ run, online }: { run: TestRunListItem; online: boolean 
         <Field label={t('runs.column.duration')}>
           <RunDuration run={run} ticking={online} />
         </Field>
+        {run.owner ? (
+          <Field label={t('runs.column.owner')} testId="run-row-owner">
+            {run.owner.name}
+          </Field>
+        ) : null}
         <Field label={t('runs.column.agent')} testId="run-row-agent">
           <Agents run={run} />
         </Field>

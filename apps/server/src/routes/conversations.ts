@@ -30,6 +30,7 @@ import {
   parseOrThrow,
   ValidationError,
 } from '../errors.ts';
+import { withOwner } from '../identity/ownership.ts';
 
 const ConversationParams = z.object({ id: Id });
 const MessageParams = z.object({ id: Id, messageId: Id });
@@ -80,11 +81,14 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: StudioCont
       archived: query.archived === 'true',
       limit: query.limit + 1,
       ...(query.cursor !== undefined ? { cursor: decodeCursor(query.cursor) } : {}),
-      ...(viewer !== null ? { ownerId: viewer } : {}),
+      ...(viewer !== null ? { viewer } : {}),
     });
     const hasMore = items.length > query.limit;
     if (hasMore) items.pop();
-    return { items, nextCursor: hasMore ? encodeCursor(items[items.length - 1]!) : null };
+    return {
+      items: items.map((item) => withOwner(request, 'conversation', item)),
+      nextCursor: hasMore ? encodeCursor(items[items.length - 1]!) : null,
+    };
   });
 
   app.post(BASE, async (request, reply) => {
@@ -114,7 +118,7 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: StudioCont
   app.get(`${BASE}/:id`, async (request): Promise<ConversationDetail> => {
     const { id } = parseOrThrow(ConversationParams, request.params, 'params');
     const { limit } = parseOrThrow(DetailQuery, request.query, 'query');
-    const conversation = requireConversation(id);
+    const conversation = withOwner(request, 'conversation', requireConversation(id));
     const page = store.listMessages(id, { limit });
     return { conversation, messages: page.items.map((r) => engine.live(r)), hasMore: page.hasMore };
   });

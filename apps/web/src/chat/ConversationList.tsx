@@ -121,6 +121,8 @@ function ConversationRow({
   const title = conversation.title || t('chat.untitled');
   const replying = conversation.activeMessageId !== null;
   const archived = conversation.archivedAt !== null;
+  // K-374: only an administrator is told an owner, and only of somebody else's conversation.
+  const owner = conversation.owner;
 
   const backToView = () => {
     setMode('view');
@@ -211,43 +213,59 @@ function ConversationRow({
         ) : null}
         <span className="truncate">{title}</span>
         {replying ? <span className="sr-only">, {t('chat.list.replying')}</span> : null}
-      </Link>
-      <Menu
-        trigger={
-          <IconButton
-            ref={menuButton}
-            size="sm"
-            label={t('chat.list.rowMenu', { title })}
-            tooltip={false}
-            data-testid="conversation-menu"
-            className="absolute top-0.5 right-0.5 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 data-popup-open:opacity-100 pointer-coarse:top-0 pointer-coarse:size-10 pointer-coarse:opacity-100"
+        {owner ? (
+          <span
+            className="ml-auto max-w-20 shrink-0 truncate text-xs text-fg-muted"
+            data-testid="conversation-owner"
+            title={t('chat.list.ownedBy', { name: owner.name })}
           >
-            <Ellipsis aria-hidden="true" />
-          </IconButton>
-        }
-        items={[
-          {
-            id: 'rename',
-            label: t('chat.list.rename'),
-            icon: <Pencil aria-hidden="true" />,
-            onSelect: () => setMode('rename'),
-          },
-          {
-            id: 'archive',
-            label: archived ? t('chat.list.unarchive') : t('chat.list.archive'),
-            icon: archived ? <ArchiveRestore aria-hidden="true" /> : <Archive aria-hidden="true" />,
-            onSelect: () => void run(useChat.getState().setArchived(conversationId, !archived)),
-          },
-          { separator: true, id: 'separator' },
-          {
-            id: 'delete',
-            label: t('chat.list.delete'),
-            icon: <Trash2 aria-hidden="true" />,
-            danger: true,
-            onSelect: () => setMode('confirm-delete'),
-          },
-        ]}
-      />
+            <span className="sr-only">, {t('chat.list.ownedBy', { name: owner.name })}</span>
+            <span aria-hidden="true">{owner.name}</span>
+          </span>
+        ) : null}
+      </Link>
+      {owner ? null : (
+        <Menu
+          trigger={
+            <IconButton
+              ref={menuButton}
+              size="sm"
+              label={t('chat.list.rowMenu', { title })}
+              tooltip={false}
+              data-testid="conversation-menu"
+              className="absolute top-0.5 right-0.5 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 data-popup-open:opacity-100 pointer-coarse:top-0 pointer-coarse:size-10 pointer-coarse:opacity-100"
+            >
+              <Ellipsis aria-hidden="true" />
+            </IconButton>
+          }
+          items={[
+            {
+              id: 'rename',
+              label: t('chat.list.rename'),
+              icon: <Pencil aria-hidden="true" />,
+              onSelect: () => setMode('rename'),
+            },
+            {
+              id: 'archive',
+              label: archived ? t('chat.list.unarchive') : t('chat.list.archive'),
+              icon: archived ? (
+                <ArchiveRestore aria-hidden="true" />
+              ) : (
+                <Archive aria-hidden="true" />
+              ),
+              onSelect: () => void run(useChat.getState().setArchived(conversationId, !archived)),
+            },
+            { separator: true, id: 'separator' },
+            {
+              id: 'delete',
+              label: t('chat.list.delete'),
+              icon: <Trash2 aria-hidden="true" />,
+              danger: true,
+              onSelect: () => setMode('confirm-delete'),
+            },
+          ]}
+        />
+      )}
     </li>
   );
 }

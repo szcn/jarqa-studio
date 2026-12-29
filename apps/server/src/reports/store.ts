@@ -17,7 +17,8 @@ import type {
   TestRunFacets,
   TestRunListQuery,
 } from '@studio/contracts';
-import { visibleRunSql } from '../identity/ownership.ts';
+import { visibleRuns } from '../identity/ownership.ts';
+import type { Viewer } from '../identity/ownership.ts';
 
 /** One run's cases with what `unsoundPass` reads (`ReportStore.caseCheckInputs`). */
 export interface CaseCheckInput {
@@ -795,7 +796,7 @@ export class ReportStore {
    */
   listRunIds(
     query: TestRunListQuery,
-    viewer: string | null = null,
+    viewer: Viewer | null = null,
   ): {
     ids: string[];
     hasMore: boolean;
@@ -811,7 +812,10 @@ export class ReportStore {
     const marks = (values: readonly unknown[]): string => values.map(() => '?').join(', ');
 
     // K-373: only what this person may see (shared installation).
-    if (viewer !== null) add(visibleRunSql('r'), viewer, viewer);
+    if (viewer !== null) {
+      const seen = visibleRuns('r', viewer);
+      add(seen.sql, ...seen.params);
+    }
     if (query.conversationId !== undefined) add('r.conversation_id = ?', query.conversationId);
     // Half-open [from, to) over the moment the run started (or was created, if it never did).
     // Stored instants are written by `toISOString()` (`YYYY-MM-DDTHH:mm:ss.sssZ`); bindings are
@@ -888,14 +892,16 @@ export class ReportStore {
   }
 
   /** Environments, agents and skills that occur in recorded runs, with run counts. */
-  facets(viewer: string | null = null): TestRunFacets {
-    // K-373: counted over what this person may see.
-    const mine = viewer === null ? [] : [viewer, viewer];
-    const runs = viewer === null ? '' : `WHERE ${visibleRunSql('test_runs')}`;
+  facets(viewer: Viewer | null = null): TestRunFacets {
+    // K-373: counted over what this viewer may see.
+    const seen = viewer === null ? null : visibleRuns('test_runs', viewer);
+    const seenDefs = viewer === null ? null : visibleRuns('vt', viewer);
+    const mine = seen?.params ?? [];
+    const runs = seen === null ? '' : `WHERE ${seen.sql}`;
     const defs =
-      viewer === null
+      seenDefs === null
         ? ''
-        : `AND EXISTS (SELECT 1 FROM test_runs vt WHERE vt.id = run_definitions.run_id AND ${visibleRunSql('vt')})`;
+        : `AND EXISTS (SELECT 1 FROM test_runs vt WHERE vt.id = run_definitions.run_id AND ${seenDefs.sql})`;
     const byCount = <T extends { count: number }>(rows: T[], label: (row: T) => string): T[] =>
       rows.sort((a, b) => b.count - a.count || label(a).localeCompare(label(b), 'tr'));
     const environments = this.#all(

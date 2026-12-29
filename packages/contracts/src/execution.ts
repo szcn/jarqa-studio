@@ -8,7 +8,7 @@
  */
 import { z } from 'zod';
 
-import { GraphTaskId, Id, Json, Timestamp } from './common.ts';
+import { GraphTaskId, Id, Json, Timestamp, WorkOwner } from './common.ts';
 import { DefinitionName } from './definition.ts';
 import { Verdict } from './status.ts';
 import { RunKnowledge } from './knowledge-settings.ts';
@@ -712,6 +712,8 @@ export const TestRun = z.object({
   startedAt: Timestamp.nullable(),
   finishedAt: Timestamp.nullable(),
   durationMs: z.number().int().nonnegative().nullable(),
+  /** K-374: sahibi; yalnız yöneticiye ve iş başkasınınsa. Eklemeli. */
+  owner: WorkOwner.optional(),
 });
 export type TestRun = z.infer<typeof TestRun>;
 

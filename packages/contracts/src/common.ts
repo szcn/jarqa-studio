@@ -2,6 +2,13 @@ import { z } from 'zod';
 
 /** Opak kimlik: sunucu üretir (UUID önerilir), istemci yorumlamaz. */
 export const Id = z.string().min(1).max(128);
+
+/**
+ * K-374: bir sohbetin ya da koşunun sahibi. Yalnız ortak kurulumda ve yalnız yöneticiye, iş
+ * BAŞKASININ ise yazılır; alan yoksa iş bakanın kendisinindir (ya da kurulum yereldir).
+ */
+export const WorkOwner = z.object({ id: Id, name: z.string().max(200) });
+export type WorkOwner = z.infer<typeof WorkOwner>;
 export type Id = z.infer<typeof Id>;
 
 /** ISO-8601 UTC zaman damgası. */

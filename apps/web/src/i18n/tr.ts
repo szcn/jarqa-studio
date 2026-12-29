@@ -82,6 +82,7 @@ export const tr = {
     closeWorkspace: 'Çalışma alanını kapat',
     settings: 'Ayarlar',
     signedInAs: 'Giriş yapan:',
+    admin: 'Yönetici',
     guards: {
       off: 'Korumalar kapalı (skill kipi)',
       offShort: 'Korumasız',
@@ -1028,6 +1029,8 @@ export const tr = {
     title: 'Sohbet',
     newChat: 'Yeni sohbet',
     untitled: 'Adsız sohbet',
+    readOnly:
+      'Bu sohbet {name} adlı kişinin. Yönetici olarak yalnız görüntülüyorsun; ileti yazamaz, koşu başlatamazsın.',
     list: {
       archived: 'Arşiv',
       showArchived: 'Arşivi göster',
@@ -1037,6 +1040,7 @@ export const tr = {
       loadError: 'Sohbetler okunamadı.',
       loadMore: 'Daha fazla yükle',
       replying: 'yanıt sürüyor',
+      ownedBy: 'sahibi {name}',
       rowMenu: '{title}: seçenekler',
       rename: 'Yeniden adlandır',
       renameLabel: 'Sohbet adı',
@@ -2460,6 +2464,7 @@ export const tr = {
     },
     column: {
       agent: 'Ajan',
+      owner: 'Sahibi',
       run: 'Koşu',
       state: 'Durum',
       result: 'Sonuç',

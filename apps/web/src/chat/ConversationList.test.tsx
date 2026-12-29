@@ -212,6 +212,24 @@ describe('sidebar conversation list', () => {
     expect(actions.loadMoreConversations).toHaveBeenCalledTimes(1);
   });
 
+  it('K-374: somebody else’s conversation (an administrator’s view) names its owner and has no menu', async () => {
+    seed();
+    useChat.setState((state) => ({
+      conversations: {
+        ...state.conversations,
+        c2: { ...state.conversations.c2!, owner: { id: 'u-ayse', name: 'ayse' } },
+      },
+    }));
+    await mount();
+    expect(within(row('c2')).getByTestId('conversation-owner').textContent).toBe(
+      `, ${t('chat.list.ownedBy', { name: 'ayse' })}ayse`,
+    );
+    expect(within(row('c2')).queryByTestId('conversation-menu')).toBeNull();
+    // One's own row is as before.
+    expect(within(row('c1')).queryByTestId('conversation-owner')).toBeNull();
+    expect(within(row('c1')).getByTestId('conversation-menu')).toBeTruthy();
+  });
+
   it('shows only the new-conversation control when the sidebar is collapsed', async () => {
     seed();
     await mount({ collapsed: true });

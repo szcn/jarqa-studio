@@ -39,6 +39,7 @@ import { SnapshotService } from './snapshot.ts';
 import type { DefinitionSource } from './snapshot.ts';
 import { ReportStore } from './store.ts';
 import type { TraceRequirementSet } from './traceability.ts';
+import type { Viewer } from '../identity/ownership.ts';
 
 export { InvalidCursorError } from './store.ts';
 
@@ -77,14 +78,14 @@ export interface Reports {
   /** `viewer` (K-373): only what this person may see; null: everything. */
   list(
     query: TestRunListQuery,
-    viewer?: string | null,
+    viewer?: Viewer | null,
   ): {
     items: TestRunListItem[];
     nextCursor: string | null;
     hasMore: boolean;
     total: number | null;
   };
-  facets(viewer?: string | null): TestRunFacets;
+  facets(viewer?: Viewer | null): TestRunFacets;
   /**
    * FAZ 7: where a run's linked Jira criteria come from (the Jira module, wired after the
    * reports). Without it a run without a plan has no requirement list.

@@ -10,6 +10,8 @@ import type {
 } from '@studio/contracts';
 import type { ConversationsTable, MessagesTable } from './schema.ts';
 import { currentActor } from '../identity/actor.ts';
+import { visibleConversations } from '../identity/ownership.ts';
+import type { Viewer } from '../identity/ownership.ts';
 
 type ConversationRow = ConversationsTable & { message_count: number };
 
@@ -160,14 +162,15 @@ export class ConversationStore {
     archived: boolean;
     limit: number;
     cursor?: { updatedAt: string; id: string };
-    /** K-373: only this person's (shared installation); absent: everything. */
-    ownerId?: string;
+    /** K-373: only what this viewer may see (shared installation); absent: everything. */
+    viewer?: Viewer;
   }): Conversation[] {
     const where = [`c.archived_at IS ${options.archived ? 'NOT NULL' : 'NULL'}`];
     const params: unknown[] = [];
-    if (options.ownerId !== undefined) {
-      where.push('c.created_by = ?');
-      params.push(options.ownerId);
+    if (options.viewer !== undefined) {
+      const mine = visibleConversations('c', options.viewer);
+      where.push(mine.sql);
+      params.push(...mine.params);
     }
     if (options.cursor) {
       where.push('(c.updated_at, c.id) < (?, ?)');

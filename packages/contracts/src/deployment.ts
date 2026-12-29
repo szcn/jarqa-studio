@@ -14,6 +14,11 @@ export type DeploymentMode = z.infer<typeof DeploymentMode>;
 export const StudioUser = z.object({
   id: Id,
   name: z.string().min(1).max(200),
+  /**
+   * K-374 (ortak kurulum): yönetici. Herkesin sohbetini ve koşusunu GÖRÜR, yalnız kendi işini
+   * değiştirir. Eklemeli: yoksa `false`.
+   */
+  admin: z.boolean().optional(),
 });
 export type StudioUser = z.infer<typeof StudioUser>;
 

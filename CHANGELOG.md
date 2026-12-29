@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Shared installation: administrators (`STUDIO_ADMINS`, a comma-separated list of sign-in
+  identities). An administrator sees everybody's conversations, runs, reports and evidence and
+  changes only their own: a write to somebody else's work is refused (403). What nobody owns
+  stays hidden from an administrator too. `/api/me` reports `admin`; conversation and run
+  answers carry `owner` for an administrator looking at somebody else's work (both additive).
+  The app shows the owner's name in the lists and a note instead of the composer.
 - Shared installation (pod): everybody sees only their own conversations and what comes of
   them (test runs, reports, evidence, questions, drafts, the event stream). Somebody else's
   work answers 404; lists and totals are narrowed to the person. A conversation without an

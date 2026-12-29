@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { EVENTS_WS_PATH } from '@studio/contracts';
 import type { ServerMessage } from '@studio/contracts';
+import { loadConfig } from '../src/config.ts';
 import { isClassifiedRoute, Ownership, ROUTE_SCOPES } from '../src/identity/ownership.ts';
 import { chat, rid } from './chat-helpers.ts';
 import { listen, onCleanup, waitFor } from './helpers.ts';
@@ -16,6 +17,7 @@ const SECRET = 'kume-mcp-ortak-sirri-0123456789';
 const INGRESS = '10.42.0.17';
 const AYSE = 'ayse@example.test';
 const BORA = 'bora@example.test';
+const ADMIN = 'sahip@example.test';
 type Who = { headers: Record<string, string>; remoteAddress?: string };
 /** Through the company sign-in (the ingress). */
 const web = (email: string): Who => ({
@@ -32,10 +34,15 @@ const mcp = (email: string, role?: string): Who => ({
 });
 const SERVICE: Who = { headers: { 'x-studio-delegate-service': SECRET } };
 
-async function world(pod = true) {
+async function world(pod = true, admins: string[] = []) {
   const built = await chat({
     config: pod
-      ? { deployment: 'pod', identityHeader: 'x-forwarded-email', delegateSecret: SECRET }
+      ? {
+          deployment: 'pod',
+          identityHeader: 'x-forwarded-email',
+          delegateSecret: SECRET,
+          ...(admins.length > 0 ? { admins } : {}),
+        }
       : { delegateSecret: SECRET },
   });
   built.provider.script = async function* () {
@@ -480,6 +487,211 @@ describe('K-373: every route says whose work it reaches', () => {
     const w = await world();
     w.app.get('/api/yeni-uc/:id', async () => ({ ok: true }));
     expect((await w.call('GET', `/api/yeni-uc/${randomUUID()}`, web(AYSE))).statusCode).toBe(403);
+  });
+});
+
+describe('K-374: an administrator sees everybody’s work and changes only their own', () => {
+  const things = (w: Awaited<ReturnType<typeof world>>, conversationId: string) => {
+    const run = w.seed.run(conversationId);
+    return {
+      conversation: conversationId,
+      run,
+      evidence: w.seed.evidence(run),
+      question: w.seed.question(conversationId),
+      agentRun: w.seed.agentRun(conversationId),
+      draft: w.seed.draft(conversationId),
+    };
+  };
+
+  it('who is one: the people of STUDIO_ADMINS, by their sign-in, on the web only', async () => {
+    const w = await world(true, [ADMIN]);
+    const me = async (who: Who) => (await w.call('GET', '/api/me', who)).json().identity.user;
+    expect((await me(web(ADMIN))).admin).toBe(true);
+    // The sign-in is compared in lower case.
+    expect((await me(web('Sahip@Example.test'))).admin).toBe(true);
+    expect((await me(web(AYSE))).admin).toBeUndefined();
+    // Through the MCP server the same person is an ordinary one (their own work only).
+    expect((await me(mcp(ADMIN))).admin).toBeUndefined();
+    expect((await me(mcp(ADMIN, 'user'))).admin).toBeUndefined();
+    const theirs = await w.start(web(AYSE));
+    expect(await w.listed(mcp(ADMIN))).toEqual([]);
+    expect((await w.call('GET', `/api/conversations/${theirs}`, mcp(ADMIN))).statusCode).toBe(404);
+    // Without the setting nobody is one.
+    const none = await world();
+    expect(
+      (await none.call('GET', '/api/me', web(ADMIN))).json().identity.user.admin,
+    ).toBeUndefined();
+    const hidden = await none.start(web(AYSE));
+    expect(await none.listed(web(ADMIN))).toEqual([]);
+    expect((await none.call('GET', `/api/conversations/${hidden}`, web(ADMIN))).statusCode).toBe(
+      404,
+    );
+  });
+
+  it('the setting: lower case, no duplicates; a pod’s only; a bad entry stops the start', () => {
+    const pod = { STUDIO_DEPLOYMENT: 'pod' };
+    expect(
+      loadConfig({
+        ...pod,
+        STUDIO_ADMINS: ' Sahip@Example.test, bora@example.test ,sahip@example.test,',
+      }).admins,
+    ).toEqual(['sahip@example.test', 'bora@example.test']);
+    expect(loadConfig(pod).admins).toBeUndefined();
+    expect(loadConfig({ ...pod, STUDIO_ADMINS: '' }).admins).toBeUndefined();
+    expect(() => loadConfig({ STUDIO_ADMINS: 'sahip@example.test' })).toThrow(/STUDIO_ADMINS/);
+    expect(() => loadConfig({ ...pod, STUDIO_ADMINS: 'sahip @example.test' })).toThrow(
+      /STUDIO_ADMINS/,
+    );
+  });
+
+  it('sees everybody’s conversations and runs, named by their owner; totals are everybody’s', async () => {
+    const w = await world(true, [ADMIN]);
+    const own = await w.start(web(ADMIN));
+    const ofAyse = await w.start(web(AYSE));
+    const ofBora = await w.start(web(BORA));
+    const a = things(w, ofAyse);
+    w.seed.run(ofBora);
+    w.seed.run(own);
+    const list = await w.call('GET', '/api/conversations', web(ADMIN));
+    const owners = Object.fromEntries(
+      (list.json().items as Array<{ id: string; owner?: { name: string } }>).map((item) => [
+        item.id,
+        item.owner?.name ?? null,
+      ]),
+    );
+    expect(owners).toEqual({ [own]: null, [ofAyse]: 'ayse', [ofBora]: 'bora' });
+    // An ordinary person's answers say nothing about owners.
+    const plain = await w.call('GET', '/api/conversations', web(AYSE));
+    expect(
+      (plain.json().items as Array<{ owner?: unknown }>).every((i) => i.owner === undefined),
+    ).toBe(true);
+    const detail = await w.call('GET', `/api/conversations/${ofAyse}`, web(ADMIN));
+    expect(detail.statusCode, detail.body).toBe(200);
+    expect(detail.json().conversation.owner).toMatchObject({ name: 'ayse' });
+    for (const url of [
+      `/api/conversations/${ofAyse}/messages`,
+      `/api/conversations/${ofAyse}/workspace`,
+      `/api/test-runs?conversationId=${ofAyse}`,
+      `/api/agent-runs?conversationId=${ofAyse}`,
+      `/api/event-log?scope=conversation&id=${ofAyse}`,
+      `/api/event-log?scope=run&id=${a.run}`,
+      `/api/agent-runs/${a.agentRun}`,
+      `/api/workspace-drafts/${a.draft}`,
+    ]) {
+      const res = await w.call('GET', url, web(ADMIN));
+      expect(res.statusCode, `${url} ${res.body.slice(0, 120)}`).toBe(200);
+    }
+    for (const url of [
+      `/api/test-runs/${a.run}`,
+      `/api/test-runs/${a.run}/report`,
+      `/api/evidence/${a.evidence}`,
+      `/api/questions/${a.question}`,
+    ]) {
+      const res = await w.call('GET', url, web(ADMIN));
+      const gate =
+        res.statusCode === 403 ||
+        (res.statusCode === 404 && res.json().error.message === 'Not found');
+      expect(gate, `${url} → ${res.statusCode}`).toBe(false);
+    }
+    expect((await w.call('GET', '/api/test-runs/facets', web(ADMIN))).json().totalRuns).toBe(3);
+    expect((await w.call('GET', '/api/test-runs/facets', web(AYSE))).json().totalRuns).toBe(1);
+    const agentRuns = await w.call('GET', '/api/agent-runs', web(ADMIN));
+    expect((agentRuns.json().items as Array<{ id: string }>).map((r) => r.id)).toContain(
+      a.agentRun,
+    );
+  });
+
+  it('changes nothing of anybody else’s: every write is refused and says why', async () => {
+    const w = await world(true, [ADMIN]);
+    const ofAyse = await w.start(web(AYSE));
+    const a = things(w, ofAyse);
+    const before = w.sqlite.prepare('SELECT * FROM conversations WHERE id = ?').get(ofAyse);
+    for (const [method, url, payload] of [
+      [
+        'POST',
+        `/api/conversations/${ofAyse}/messages`,
+        { text: 'ben yazayım', clientRequestId: rid() },
+      ],
+      ['PATCH', `/api/conversations/${ofAyse}`, { title: 'değişti' }],
+      ['DELETE', `/api/conversations/${ofAyse}`, undefined],
+      ['POST', `/api/conversations/${ofAyse}/cancel`, undefined],
+      ['PUT', `/api/conversations/${ofAyse}/agent`, { agentId: null }],
+      ['POST', `/api/questions/${a.question}/answer`, { answers: [] }],
+      ['POST', `/api/questions/${a.question}/dismiss`, undefined],
+      ['POST', `/api/test-runs/${a.run}/stop`, undefined],
+      ['POST', `/api/test-runs/${a.run}/rerun`, {}],
+      ['POST', `/api/test-runs/${a.run}/report/narrative`, {}],
+      ['POST', `/api/agent-runs/${a.agentRun}/cancel`, undefined],
+      ['PUT', `/api/workspace-drafts/${a.draft}`, { content: 'x' }],
+      ['POST', `/api/workspace-drafts/${a.draft}/discard`, undefined],
+      ['POST', '/api/orchestration/select', { task: 'giriş testi', conversationId: ofAyse }],
+      ['POST', '/api/jira/defect-drafts', { runId: a.run, caseId: randomUUID() }],
+    ] as Array<[string, string, object | undefined]>) {
+      const res = await w.call(method, url, web(ADMIN), payload);
+      expect(res.statusCode, `${method} ${url}`).toBe(403);
+      expect(res.json().error.message).toContain('yalnız görüntüleyebilirsin');
+    }
+    expect(w.sqlite.prepare('SELECT * FROM conversations WHERE id = ?').get(ofAyse)).toEqual(
+      before,
+    );
+    // What somebody is typing is not shown, to an administrator neither.
+    await w.call('PUT', `/api/drafts/conv-${ofAyse}`, web(AYSE), { text: 'yarım cümle' });
+    const draft = await w.call('GET', `/api/drafts/conv-${ofAyse}`, web(ADMIN));
+    expect(draft.statusCode).toBe(200);
+    expect(draft.json().text).toBe('');
+    expect((await w.call('GET', `/api/drafts/conv-${ofAyse}`, web(AYSE))).json().text).toBe(
+      'yarım cümle',
+    );
+    expect(
+      (await w.call('PUT', `/api/drafts/conv-${ofAyse}`, web(ADMIN), { text: 'üstüne yaz' }))
+        .statusCode,
+    ).toBe(403);
+    // Their own work they change as anybody does.
+    const own = await w.start(web(ADMIN));
+    const renamed = await w.call('PATCH', `/api/conversations/${own}`, web(ADMIN), {
+      title: 'benim',
+    });
+    expect(renamed.statusCode, renamed.body).toBe(200);
+  });
+
+  it('what is nobody’s stays hidden from an administrator too', async () => {
+    const w = await world(true, [ADMIN]);
+    const old = await w.seed.unowned();
+    const run = w.seed.run(old);
+    w.seed.run(null);
+    w.seed.agentRun(null, null);
+    expect(await w.listed(web(ADMIN))).toEqual([]);
+    expect((await w.call('GET', `/api/conversations/${old}`, web(ADMIN))).statusCode).toBe(404);
+    expect((await w.call('GET', `/api/test-runs/${run}`, web(ADMIN))).statusCode).toBe(404);
+    expect((await w.call('DELETE', `/api/conversations/${old}`, web(ADMIN))).statusCode).toBe(404);
+    expect((await w.call('GET', '/api/test-runs/facets', web(ADMIN))).json().totalRuns).toBe(0);
+    expect((await w.call('GET', '/api/agent-runs', web(ADMIN))).json().items).toEqual([]);
+    expect(w.ownerOf(old)).toBeNull();
+  });
+
+  it('an administrator’s stream carries everybody’s events', async () => {
+    const w = await world(true, [ADMIN]);
+    const port = await listen(w.app);
+    const open = (email: string): Promise<ServerMessage[]> =>
+      new Promise((resolve, reject) => {
+        const socket = new WebSocket(`ws://127.0.0.1:${port}${EVENTS_WS_PATH}`, {
+          headers: { 'x-forwarded-email': email },
+        });
+        onCleanup(() => socket.terminate());
+        const messages: ServerMessage[] = [];
+        socket.on('message', (data) => messages.push(JSON.parse(String(data)) as ServerMessage));
+        socket.once('error', reject);
+        socket.once('open', () => resolve(messages));
+      });
+    const admin = await open(ADMIN);
+    const bora = await open(BORA);
+    await waitFor(() => admin.length > 0 && bora.length > 0);
+    const ofAyse = await w.start(web(AYSE));
+    const about = (messages: ServerMessage[], id: string): number =>
+      messages.filter((m) => JSON.stringify(m).includes(id)).length;
+    await waitFor(() => about(admin, ofAyse) > 2);
+    expect(admin.some((m) => m.kind === 'delta')).toBe(true);
+    expect(about(bora, ofAyse)).toBe(0);
   });
 });
 

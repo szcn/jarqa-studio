@@ -223,6 +223,25 @@ describe('Skill Mode: from the landing page to a conversation', () => {
     );
   });
 
+  it('K-374: somebody else’s conversation is read, not written: a note stands where the composer was', async () => {
+    mockChatActions({
+      openConversation: async (id: string) => {
+        useChat.setState({
+          conversations: { [id]: conversation(id, { owner: { id: 'u-ayse', name: 'ayse' } }) },
+          activeId: id,
+          detail: READY,
+          messageIds: [],
+          messages: {},
+        });
+      },
+    });
+    await mount('/c/c8');
+    const note = await screen.findByTestId('chat-read-only');
+    expect(note.textContent).toBe(t('chat.readOnly', { name: 'ayse' }));
+    expect(screen.queryByTestId('composer-input')).toBeNull();
+    expect(mode()).toBe('conversation');
+  });
+
   it('says so when the conversation does not exist, and offers a new one', async () => {
     mockChatActions({ openConversation });
     await mount('/c/gone');

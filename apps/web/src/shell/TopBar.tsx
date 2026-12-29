@@ -18,7 +18,7 @@ export interface TopBarProps {
   /** B71-12: whether the mobile menu (drawer `MOBILE_MENU_ID`) is open. */
   mobileMenuOpen?: boolean;
   /** FAZ 10: the signed-in person in a pod; null in the local install (no identity). */
-  user?: { name: string } | null;
+  user?: { name: string; admin?: boolean | undefined } | null;
   /** Present only on pages that have a workspace (Skill Mode). */
   workspace: {
     visible: boolean;
@@ -115,6 +115,14 @@ export function TopBar({
             <UserRound className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
             <span className="sr-only">{t('topbar.signedInAs')} </span>
             <span className="truncate">{user.name}</span>
+            {user.admin === true ? (
+              <span
+                className="shrink-0 rounded-sm border border-line px-1 text-xs text-fg-muted"
+                data-testid="topbar-admin"
+              >
+                {t('topbar.admin')}
+              </span>
+            ) : null}
           </span>
         ) : null}
         <ConnectionStatus />

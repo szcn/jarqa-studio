@@ -42,6 +42,7 @@ import { cutTextSlice, sliceWindow } from '../execution/evidence-slice.ts';
 import { RerunGate } from '../execution/rerun-gate.ts';
 import { summarizeRun } from '../execution/summary.ts';
 import { InvalidCursorError } from '../reports/index.ts';
+import { withOwner } from '../identity/ownership.ts';
 
 const BASE = `${API_PREFIX}/test-runs`;
 const EVIDENCE = `${API_PREFIX}/evidence`;
@@ -122,7 +123,7 @@ export function registerTestRunRoutes(app: FastifyInstance, ctx: StudioContext):
     try {
       const page = ctx.reports.list(query, ctx.ownership.viewer(request));
       return {
-        items: page.items,
+        items: page.items.map((item) => withOwner(request, 'run', item)),
         nextCursor: page.nextCursor,
         hasMore: page.hasMore,
         ...(page.total !== null ? { total: page.total } : {}),
@@ -134,9 +135,10 @@ export function registerTestRunRoutes(app: FastifyInstance, ctx: StudioContext):
     }
   });
 
-  app.get(`${BASE}/:id`, async (request): Promise<TestRunDetailResponse> =>
-    runs.detail(idOf(request.params)),
-  );
+  app.get(`${BASE}/:id`, async (request): Promise<TestRunDetailResponse> => {
+    const detail = runs.detail(idOf(request.params));
+    return { ...detail, run: withOwner(request, 'run', detail.run) };
+  });
 
   app.get(`${BASE}/:id/steps`, async (request): Promise<RunStepListResponse> =>
     runs.steps(idOf(request.params), parseOrThrow(StepsQuery, request.query, 'query')),

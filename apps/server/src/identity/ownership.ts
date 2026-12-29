@@ -16,6 +16,10 @@
  *   events go only to their owner. A route that is not in the table is refused, so a new route
  *   cannot leak by being forgotten (and a test walks every registered route).
  *
+ * K-374: an administrator (`STUDIO_ADMINS`, the web sign-in only) SEES everybody's work and
+ * changes only their own: a read of somebody else's passes, a write is refused. What is nobody's
+ * stays hidden from an administrator too.
+ *
  * Locally (no sign-in) nothing here is enforced: the machine is one person's.
  */
 import type BetterSqlite3 from 'better-sqlite3';
@@ -68,18 +72,53 @@ const OF_PARENT: Partial<Record<OwnedScope, [string, string, OwnedScope]>> = {
 const AGENT_RUN_OWNER = `CASE WHEN r.conversation_id IS NULL THEN r.created_by ELSE c.created_by END`;
 
 /**
- * SQL that is true for the test runs `?` (bound twice) may see. `alias` is the `test_runs` row.
+ * Whose view something is narrowed to. `all` (K-374, an administrator): everybody's work, as
+ * long as it is somebody's.
  */
-export const visibleRunSql = (alias: string): string =>
-  `(EXISTS (SELECT 1 FROM conversations oc WHERE oc.id = ${alias}.conversation_id AND oc.created_by = ?)
-    OR (${alias}.conversation_id IS NULL AND EXISTS (
-      SELECT 1 FROM agent_runs oa WHERE oa.id = ${alias}.agent_run_id
-        AND oa.conversation_id IS NULL AND oa.created_by = ?)))`;
+export interface Viewer {
+  id: string;
+  all: boolean;
+}
+
+/** A condition on `<column>` (a `created_by`) and its bindings. */
+const ownedBy = (column: string, viewer: Viewer): { sql: string; params: string[] } =>
+  viewer.all
+    ? { sql: `${column} IS NOT NULL`, params: [] }
+    : { sql: `${column} = ?`, params: [viewer.id] };
+
+export interface Visible {
+  sql: string;
+  params: string[];
+}
+
+/** The conversations `viewer` may see. `alias` is the `conversations` row. */
+export function visibleConversations(alias: string, viewer: Viewer): Visible {
+  return ownedBy(`${alias}.created_by`, viewer);
+}
+
+/** The test runs `viewer` may see. `alias` is the `test_runs` row. */
+export function visibleRuns(alias: string, viewer: Viewer): Visible {
+  const ofConversation = ownedBy('oc.created_by', viewer);
+  const ofTrial = ownedBy('oa.created_by', viewer);
+  return {
+    sql: `(EXISTS (SELECT 1 FROM conversations oc WHERE oc.id = ${alias}.conversation_id AND ${ofConversation.sql})
+      OR (${alias}.conversation_id IS NULL AND EXISTS (
+        SELECT 1 FROM agent_runs oa WHERE oa.id = ${alias}.agent_run_id
+          AND oa.conversation_id IS NULL AND ${ofTrial.sql})))`,
+    params: [...ofConversation.params, ...ofTrial.params],
+  };
+}
 
 /** The same for `agent_runs` rows. */
-export const visibleAgentRunSql = (alias: string): string =>
-  `(EXISTS (SELECT 1 FROM conversations oc WHERE oc.id = ${alias}.conversation_id AND oc.created_by = ?)
-    OR (${alias}.conversation_id IS NULL AND ${alias}.created_by = ?))`;
+export function visibleAgentRuns(alias: string, viewer: Viewer): Visible {
+  const ofConversation = ownedBy('oc.created_by', viewer);
+  const ofTrial = ownedBy(`${alias}.created_by`, viewer);
+  return {
+    sql: `(EXISTS (SELECT 1 FROM conversations oc WHERE oc.id = ${alias}.conversation_id AND ${ofConversation.sql})
+      OR (${alias}.conversation_id IS NULL AND ${ofTrial.sql}))`,
+    params: [...ofConversation.params, ...ofTrial.params],
+  };
+}
 
 /** Events that are about the installation, not about anybody's work. */
 const EVENTS_FOR_ALL = new Set([
@@ -194,6 +233,38 @@ export class Ownership {
     return this.ownerOf('conversation', id.slice(CONVERSATION_DRAFT.length)) ?? 'shared';
   }
 
+  /**
+   * May `viewer` SEE it? Their own; for an administrator anybody's. Nobody's and unknown ids are
+   * "no" for everybody.
+   */
+  sees(viewer: Viewer, scope: OwnedScope, id: string): boolean {
+    const found = this.ownerOf(scope, id);
+    if (found === 'shared') return true;
+    if (found === undefined || found.owner === null) return false;
+    return found.owner === viewer.id || viewer.all;
+  }
+
+  /** The person a user id names (for showing whose something is); null when unknown. */
+  person(userId: string): { id: string; name: string } | null {
+    const row = this.#row<{ name: string }>(
+      'SELECT display_name AS name FROM users WHERE id = ?',
+      userId,
+    );
+    return row === undefined ? null : { id: userId, name: row.name };
+  }
+
+  /** Whose it is, for showing to an administrator; null for one's own, nobody's and unknown. */
+  ownerFor(
+    viewer: Viewer | null,
+    scope: OwnedScope,
+    id: string,
+  ): { id: string; name: string } | null {
+    if (viewer === null || !viewer.all) return null;
+    const found = this.ownerOf(scope, id);
+    if (found === undefined || found === 'shared' || found.owner === null) return null;
+    return found.owner === viewer.id ? null : this.person(found.owner);
+  }
+
   /** Is it this person's? Somebody else's, nobody's and unknown ids are all "no". */
   owns(userId: string, scope: OwnedScope, id: string): boolean {
     const found = this.ownerOf(scope, id);
@@ -204,14 +275,24 @@ export class Ownership {
    * The person whose view a list or an answer is narrowed to; null when nothing is narrowed
    * (locally, and for Studio's own MCP server showing what a signed link names).
    */
-  viewer(request: FastifyRequest): string | null {
+  viewer(request: FastifyRequest): Viewer | null {
     const actor = request.actor;
-    return this.enforced && actor !== null && actor.id !== SERVICE_ACTOR_ID ? actor.id : null;
+    return this.enforced && actor !== null && actor.id !== SERVICE_ACTOR_ID
+      ? { id: actor.id, all: actor.admin === true }
+      : null;
   }
 
   /** May `viewer` (null: no narrowing) see it? */
-  visible(viewer: string | null, scope: OwnedScope, id: string): boolean {
-    return viewer === null || this.owns(viewer, scope, id);
+  visible(viewer: Viewer | null, scope: OwnedScope, id: string): boolean {
+    return viewer === null || this.sees(viewer, scope, id);
+  }
+
+  /** Is an event for this viewer? `live`: it is being published now, by the current actor. */
+  receives(viewer: Viewer, event: ExecutionEvent, publisher: string | null): boolean {
+    const audience = this.audience(event);
+    if (audience === 'all') return true;
+    if (audience === 'publisher') return publisher === viewer.id;
+    return audience.owner !== null && (audience.owner === viewer.id || viewer.all);
   }
 
   /** Who an event is for (`docs/EVENTS.md`: the envelope ids, then the payload's). */
@@ -271,8 +352,22 @@ export function narrowed<T>(
   if (viewer === null) return items;
   return items.filter((item) => {
     const id = idOf(item);
-    return id === null || ownership.owns(viewer, scope, id);
+    return id === null || ownership.sees(viewer, scope, id);
   });
+}
+
+/**
+ * K-374: for an administrator, says whose somebody else's conversation or run is. Everybody else
+ * (and the administrator's own work) gets the item unchanged.
+ */
+export function withOwner<T extends { id: string }>(
+  request: FastifyRequest,
+  scope: 'conversation' | 'run',
+  item: T,
+): T {
+  const ownership = request.server.ownership;
+  const owner = ownership.ownerFor(ownership.viewer(request), scope, item.id);
+  return owner === null ? item : { ...item, owner };
 }
 
 /* ------------------------------------------------------------------------------ routes */
@@ -559,24 +654,34 @@ const field = (request: FastifyRequest, from: Check['from'], name: string): unkn
 export function routeRefusal(
   ownership: Ownership,
   request: FastifyRequest,
-  userId: string,
+  viewer: Viewer,
   restricted: boolean,
 ): Error | null {
   const pattern = request.routeOptions.url;
-  const method = request.method === 'HEAD' ? 'GET' : request.method;
-  const rule = pattern === undefined ? undefined : RULES.get(`${method} ${pattern}`);
+  const reading = request.method === 'GET' || request.method === 'HEAD';
+  const rule =
+    pattern === undefined ? undefined : RULES.get(`${reading ? 'GET' : request.method} ${pattern}`);
   if (rule === undefined || (restricted && !rule.user))
     return new ForbiddenError(
       restricted
         ? 'Bu işlem kayıtlı kullanıcıya kapalı (yalnız kurulum sahibi).'
         : 'Bu işlem bu kurulumda kapalı.',
     );
-  // Somebody else's (or nobody's) work looks like it does not exist.
+  // Somebody else's (or nobody's) work looks like it does not exist. K-374: an administrator
+  // sees it, and is told so when trying to change it.
+  const refusal = (scope: OwnedScope, id: unknown): Error | null => {
+    if (typeof id !== 'string') return new NotFoundError();
+    if (ownership.owns(viewer.id, scope, id)) return null;
+    if (!viewer.all || !ownership.sees(viewer, scope, id)) return new NotFoundError();
+    return reading
+      ? null
+      : new ForbiddenError('Bu başkasının işi: yönetici olarak yalnız görüntüleyebilirsin.');
+  };
   for (const check of rule.checks) {
     const id = field(request, check.from, check.field);
     if (id === undefined && check.optional && !(restricted && check.from === 'query')) continue;
-    if (typeof id !== 'string' || !ownership.owns(userId, check.scope, id))
-      return new NotFoundError();
+    const refused = refusal(check.scope, id);
+    if (refused !== null) return refused;
   }
   if (restricted) return null;
   if (rule.eventLog) {
@@ -584,12 +689,13 @@ export function routeRefusal(
     const id = field(request, 'query', 'id');
     const named: OwnedScope =
       scope === 'conversation' ? 'conversation' : scope === 'run' ? 'run' : 'agentRun';
-    if (typeof id === 'string' && !ownership.owns(userId, named, id)) return new NotFoundError();
+    const refused = typeof id === 'string' ? refusal(named, id) : null;
+    if (refused !== null) return refused;
   }
   for (const from of ['query', 'body'] as const) {
     const id = field(request, from, 'conversationId');
-    if (typeof id === 'string' && !ownership.owns(userId, 'conversation', id))
-      return new NotFoundError();
+    const refused = typeof id === 'string' ? refusal('conversation', id) : null;
+    if (refused !== null) return refused;
   }
   return null;
 }

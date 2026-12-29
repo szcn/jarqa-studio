@@ -15,12 +15,17 @@ export function registerDraftRoutes(app: FastifyInstance, ctx: StudioContext): v
    */
   const keyOf = (request: FastifyRequest, id: string): string => {
     const viewer = ctx.ownership.viewer(request);
-    return viewer === null || id.startsWith('conv-') ? id : `u-${viewer}-${id}`.slice(0, 64);
+    return viewer === null || id.startsWith('conv-') ? id : `u-${viewer.id}-${id}`.slice(0, 64);
   };
 
   /** An absent draft is not an error: it reads as empty text with `updatedAt: null`. */
   app.get(`${API_PREFIX}/drafts/:id`, async (request): Promise<Draft> => {
     const { id } = parseOrThrow(DraftParams, request.params, 'params');
+    // K-374: what somebody is typing is theirs alone; an administrator looking at their
+    // conversation reads an empty draft.
+    const viewer = ctx.ownership.viewer(request);
+    if (viewer !== null && id.startsWith('conv-') && !ctx.ownership.owns(viewer.id, 'draft', id))
+      return { id, text: '', updatedAt: null };
     return (await repo.get(keyOf(request, id))) ?? { id, text: '', updatedAt: null };
   });
 

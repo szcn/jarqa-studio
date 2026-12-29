@@ -6,6 +6,7 @@ import type { ExecutionEvent, ServerMessage } from '@studio/contracts';
 import type { StudioContext } from '../context.ts';
 import { BadRequestError, NotReadyError, parseOrThrow } from '../errors.ts';
 import { currentActor } from '../identity/actor.ts';
+import type { Viewer } from '../identity/ownership.ts';
 import { ClientChannel, DEFAULT_FRAME_EVENTS_PER_SECOND } from './channel.ts';
 
 export const WS_MAX_CLIENT_PAYLOAD = 4 * 1024;
@@ -58,7 +59,7 @@ export function registerEventsSocket(
 ): EventsSocket {
   const clients = new Set<(message: ServerMessage) => void>();
   /** K-373: whose stream each client's is (null: not narrowed). */
-  const viewers = new Map<(message: ServerMessage) => void, string | null>();
+  const viewers = new Map<(message: ServerMessage) => void, Viewer | null>();
   /** Cuts every stream: after an event was lost, clients reconnect and are told to resync. */
   const cutters = new Set<() => void>();
   const stopLoss = ctx.bus.onLoss(() => {
@@ -110,11 +111,10 @@ export function registerEventsSocket(
       // event is being published right now, so whoever caused it is the current actor.
       const viewer = ctx.ownership.viewer(request);
       const mine = (event: ExecutionEvent, live: boolean): boolean => {
-        if (viewer === null) return true;
-        const audience = ctx.ownership.audience(event);
-        if (audience === 'all') return true;
-        if (audience === 'publisher') return live && currentActor()?.id === viewer;
-        return audience.owner === viewer;
+        return (
+          viewer === null ||
+          ctx.ownership.receives(viewer, event, live ? (currentActor()?.id ?? null) : null)
+        );
       };
 
       // Everything below is synchronous, so no event can slip between replay and subscribe.
@@ -180,7 +180,7 @@ export function registerEventsSocket(
         if (
           viewer !== null &&
           conversationId !== null &&
-          !ctx.ownership.owns(viewer, 'conversation', conversationId)
+          !ctx.ownership.sees(viewer, 'conversation', conversationId)
         )
           continue;
         send(message);

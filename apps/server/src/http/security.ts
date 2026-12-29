@@ -213,6 +213,14 @@ export function registerSecurity(
     }
   });
 
+  // K-374: the people of `STUDIO_ADMINS`, by the identity they sign in with. Only here, on the
+  // web sign-in: a request Studio's MCP server makes for a person is never an administrator's.
+  const admins = new Set(config.admins ?? []);
+  const orAdmin = (actor: Actor): Actor =>
+    admins.size > 0 && admins.has((identity?.identityOf(actor.id) ?? '').toLowerCase())
+      ? { ...actor, admin: true }
+      : actor;
+
   // K-342 (pod): every API request and event stream is somebody's. The person comes from the
   // sign-in proxy's header; without it (or without the proxy's shared secret, when one is set)
   // nothing but the probes and the static page is served. The rest of the request, and the work
@@ -268,8 +276,9 @@ export function registerSecurity(
       const header = request.headers[config.identityHeader ?? 'x-forwarded-email'];
       const actor = typeof header === 'string' && identity ? identity.resolve(header) : null;
       if (actor === null) return done(new IdentityRequiredError());
-      request.actor = actor;
-      runAs(actor, done);
+      const person = orAdmin(actor);
+      request.actor = person;
+      runAs(person, done);
     });
 
   // K-373: routes that narrow a list read it from the server instance. Every route registered
@@ -288,7 +297,12 @@ export function registerSecurity(
     app.addHook('preHandler', (request, _reply, done) => {
       const actor = request.actor;
       if (actor === null || actor.id === SERVICE_ACTOR_ID) return done();
-      const refusal = routeRefusal(ctx.ownership, request, actor.id, actor.restricted === true);
+      const refusal = routeRefusal(
+        ctx.ownership,
+        request,
+        { id: actor.id, all: actor.admin === true },
+        actor.restricted === true,
+      );
       if (refusal !== null) return done(refusal);
       done();
     });
@@ -376,7 +390,7 @@ function delegateActor(
   const role = request.headers['x-studio-delegate-role'];
   const actor: Actor = role === 'user' ? { ...known, restricted: true } : known;
   if (actor.restricted === true) {
-    const refusal = routeRefusal(ownership, request, actor.id, true);
+    const refusal = routeRefusal(ownership, request, { id: actor.id, all: false }, true);
     if (refusal !== null) return refusal;
   }
   return actor;

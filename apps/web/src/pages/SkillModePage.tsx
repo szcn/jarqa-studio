@@ -50,6 +50,10 @@ function ChatScreen() {
   const title = useChat((state) =>
     state.activeId === null ? null : (state.conversations[state.activeId]?.title ?? null),
   );
+  // K-374: an administrator looking at somebody else's conversation reads it; they do not write.
+  const owner = useChat((state) =>
+    state.activeId === null ? undefined : state.conversations[state.activeId]?.owner,
+  );
   const draft = useDraft(activeId);
   const composer = useRef<ComposerHandle>(null);
   const templates = useMemo(() => quickActions.map((action) => t(action.templateKey)), []);
@@ -174,14 +178,24 @@ function ChatScreen() {
           !welcome && 'pb-4',
         )}
       >
-        <ChatComposer
-          ref={composer}
-          conversationId={activeId}
-          draft={draft}
-          onOpened={onOpened}
-          templates={templates}
-          autoFocus={finePointer}
-        />
+        {owner ? (
+          <p
+            role="note"
+            data-testid="chat-read-only"
+            className="rounded-md border border-line bg-raised px-3 py-2 text-sm text-pretty text-fg-secondary"
+          >
+            {t('chat.readOnly', { name: owner.name })}
+          </p>
+        ) : (
+          <ChatComposer
+            ref={composer}
+            conversationId={activeId}
+            draft={draft}
+            onOpened={onOpened}
+            templates={templates}
+            autoFocus={finePointer}
+          />
+        )}
       </div>
 
       <Fold open={welcome}>
