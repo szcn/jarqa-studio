@@ -2,9 +2,10 @@ import type { McpKeyStatus } from '@studio/contracts';
 import { useEffect, useState } from 'react';
 import { ApiClientError } from '../api/client';
 import { deploymentApi } from '../api/deployment';
-import { Badge, Button, Input, Panel, toast } from '../ds';
+import { Badge, Button, CodeBlock, Input, Panel, toast } from '../ds';
 import { t } from '../i18n';
 import { formatDateTime } from '../lib/format';
+import { MCP_REMOVE_COMMAND, mcpInstallCommand } from '../lib/mcp-install';
 
 /** The server's own words when it gave some, else nothing (the title already says what failed). */
 const reasonOf = (error: unknown): string | undefined =>
@@ -15,10 +16,15 @@ const reasonOf = (error: unknown): string | undefined =>
  * key is shown once, right after it was issued, and is kept nowhere (not in state after "Tamam",
  * never in storage). Rendered only where the server says a key can be issued (a shared
  * installation with the MCP server beside it).
+ *
+ * K-377: with the key, the ready command that adds the server to Claude Code. It is built here
+ * from the key in state and goes when the key goes; a renewed key gets the two-line form.
  */
 export function McpKeySettings() {
   const [status, setStatus] = useState<McpKeyStatus | null>(null);
   const [key, setKey] = useState<string | null>(null);
+  /** The key on screen replaced an earlier one: the name is already taken in Claude Code. */
+  const [renewed, setRenewed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
 
@@ -41,8 +47,10 @@ export function McpKeySettings() {
     setBusy(true);
     setError(undefined);
     try {
+      const had = status.present;
       const { key: fresh, ...next } = await deploymentApi.issueMcpKey();
       setStatus(next);
+      setRenewed(had);
       setKey(fresh);
       toast({ tone: 'success', title: t('settings.mcpKey.issued') });
     } catch (failure) {
@@ -72,6 +80,8 @@ export function McpKeySettings() {
       setBusy(false);
     }
   };
+
+  const command = key === null ? null : mcpInstallCommand({ url: status.url, key, renewed });
 
   return (
     <Panel flush title={t('settings.mcpKey.title')}>
@@ -113,8 +123,52 @@ export function McpKeySettings() {
               onFocus={(event) => event.target.select()}
               data-testid="mcp-key-value"
             />
+            {command !== null ? (
+              <>
+                <div
+                  className="flex flex-col gap-1 text-sm text-pretty text-fg-body"
+                  data-testid="mcp-key-steps"
+                >
+                  <p className="text-xs text-fg-muted">
+                    {t('settings.mcpKey.install.prerequisite')}
+                  </p>
+                  <ol className="flex list-decimal flex-col gap-1 pl-5">
+                    <li>{t('settings.mcpKey.install.step1')}</li>
+                    <li>{t('settings.mcpKey.install.step2')}</li>
+                    <li>{t('settings.mcpKey.install.step3')}</li>
+                  </ol>
+                </div>
+                <div data-testid="mcp-key-command">
+                  <CodeBlock
+                    code={command}
+                    label={t('settings.mcpKey.install.commandLabel')}
+                    copyLabel={t('common.copy')}
+                    copiedLabel={t('common.copied')}
+                    copyFailedLabel={t('settings.mcpKey.install.copyFailed')}
+                  />
+                </div>
+                {renewed ? (
+                  <p
+                    className="text-xs text-pretty text-fg-secondary"
+                    data-testid="mcp-key-command-renewed"
+                  >
+                    {t('settings.mcpKey.install.renewed')}
+                  </p>
+                ) : (
+                  <p
+                    className="text-xs text-pretty text-fg-secondary"
+                    data-testid="mcp-key-command-exists"
+                  >
+                    {t('settings.mcpKey.install.exists')} <code>{MCP_REMOVE_COMMAND}</code>
+                  </p>
+                )}
+                <p className="text-xs text-pretty text-fg-muted" data-testid="mcp-key-plain-note">
+                  {t('settings.mcpKey.install.plainNote')}
+                </p>
+              </>
+            ) : null}
             <p className="text-xs text-pretty text-fg-body" data-testid="mcp-key-once">
-              {t('settings.mcpKey.once')}
+              {t(command !== null ? 'settings.mcpKey.install.once' : 'settings.mcpKey.once')}
             </p>
             <div>
               <Button

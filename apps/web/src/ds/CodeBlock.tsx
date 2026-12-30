@@ -1,5 +1,5 @@
 import { Check, Copy } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { cx } from '../lib/cx';
 
 export interface CodeBlockProps {
@@ -8,6 +8,12 @@ export interface CodeBlockProps {
   label?: string;
   copyLabel: string;
   copiedLabel: string;
+  /**
+   * Shown when the browser refuses the clipboard. The text is then left selected, so the
+   * person's own copy shortcut works. Without it a refusal changes nothing (the text stays
+   * selectable).
+   */
+  copyFailedLabel?: string;
   className?: string;
   /** Max height utility; the block scrolls beyond it. */
   maxHeightClass?: string;
@@ -24,11 +30,14 @@ export function CodeBlock({
   label,
   copyLabel,
   copiedLabel,
+  copyFailedLabel,
   className,
   maxHeightClass = 'max-h-80',
   children,
 }: CodeBlockProps) {
   const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const codeRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (!copied) return;
@@ -39,10 +48,18 @@ export function CodeBlock({
   async function copy() {
     try {
       await navigator.clipboard.writeText(code);
+      setFailed(false);
       setCopied(true);
     } catch {
       // Clipboard permission denied: leave the text selectable instead of pretending it worked.
       setCopied(false);
+      if (copyFailedLabel === undefined || codeRef.current === null) return;
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(codeRef.current);
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      setFailed(true);
     }
   }
 
@@ -74,8 +91,17 @@ export function CodeBlock({
           maxHeightClass,
         )}
       >
-        <code>{children ?? code}</code>
+        <code ref={codeRef}>{children ?? code}</code>
       </pre>
+      {failed && copyFailedLabel !== undefined ? (
+        <p
+          role="status"
+          data-code-copy-failed=""
+          className="border-t border-line-subtle px-3 py-2 text-xs text-pretty text-warning"
+        >
+          {copyFailedLabel}
+        </p>
+      ) : null}
     </div>
   );
 }

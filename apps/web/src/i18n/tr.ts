@@ -888,6 +888,24 @@ export const tr = {
       removed: 'MCP anahtarın kaldırıldı',
       issueFailed: 'Anahtar üretilemedi',
       removeFailed: 'Anahtar kaldırılamadı',
+      install: {
+        commandLabel: 'Kurulum komutu',
+        prerequisite: 'Önce: bilgisayarında Claude Code kurulu olmalı.',
+        step1:
+          "Terminal'i aç. Mac: ⌘ + Boşluk'a bas, “Terminal” yaz, Enter. Windows: Başlat'a “PowerShell” yaz, Enter.",
+        step2: 'Aşağıdaki komutu kopyala, Terminal’e yapıştır ve Enter’a bas.',
+        step3:
+          "Claude Code'u kapatıp yeniden aç ve /mcp yaz: listede jarqa-studio-mcp “connected” görünmeli.",
+        exists:
+          'Komut “already exists” derse önce şunu çalıştır, sonra yukarıdaki komutu yeniden yapıştır:',
+        renewed:
+          'Anahtarını yeniledin; bu yüzden metin iki satır: ilki eski bağlantıyı kaldırır, ikincisi yenisini ekler. İkisini birlikte yapıştır.',
+        copyFailed:
+          'Tarayıcı kopyalamaya izin vermedi. Komut seçili duruyor: Mac’te ⌘ + C, Windows’ta Ctrl + C ile kopyala.',
+        plainNote:
+          "Bu komut anahtarını Claude Code'un ayar dosyasına düz yazı olarak kaydeder; o dosyayı kimseyle paylaşma.",
+        once: 'Anahtar ve komut yalnız şimdi gösterilir; saklanmaz ve bir daha okunamaz. “Tamam” deyince ikisi de ekrandan kalkar.',
+      },
     },
     claude: {
       title: 'Claude hesabım',

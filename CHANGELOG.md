@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Settings, "MCP anahtarım": the moment a personal MCP key is shown, the page also shows the
+  ready `claude mcp add` command with a copy button and three plain steps. A renewed key gets a
+  two-line form (remove the old entry, then add). If the browser refuses the clipboard, the text
+  is left selected with a hint (`CodeBlock` gained an optional `copyFailedLabel`). No command is
+  shown when the address or the key is not plain enough to paste into a shell. Nothing is kept
+  after "Tamam"; the server and the contracts are unchanged.
 - Shared installation: the knowledge service can run as its own workload in the cluster.
   With `STUDIO_DEPLOYMENT=pod`, `STUDIO_KNOWLEDGE_URL` may be a cluster-internal name (plain
   `http` only to the loopback, a service name without a dot such as `http://hindsight:8888`, or a
