@@ -181,6 +181,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Device bridge for macOS (`mac/2`): `io drag` is allowed with `--hold` (the mobile tool sends it
+  for press, hold and drag; Studio let it through and the bridge refused it), and a `/next`
+  answer of 200 without a job line (a sign-in page on the way) counts as no answer. The
+  allow-list examples of the server tests now also run against the bridge script's own list
+  where zsh is available, so the two lists cannot drift apart again.
 - Skill mode: cookie values in a tool's output (a `Cookie` / `Set-Cookie` header, `curl -b`, the
   cookies of a browser state, the output of a call that reads `document.cookie`) are masked
   before the model sees them and in what is recorded; cookie names stay. The prompt tells the

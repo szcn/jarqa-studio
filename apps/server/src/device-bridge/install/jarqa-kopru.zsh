@@ -70,7 +70,7 @@ FLAGS=(
   'device location' ''    'device crashes' ''       'device logs' '--limit --filter'
   'apps list' ''          'apps foreground' ''      'apps launch' ''    'apps terminate' ''
   'io tap' ''             'io doubletap' ''         'io longpress' '--duration'
-  'io swipe' ''           'io drag' ''              'io button' ''
+  'io swipe' ''           'io drag' '--hold'        'io button' ''
   'io text' ''            'io fill' ''
   'dump ui' '--format --full'
   'screenshot' '--format --output --quality --clip --max-size --scale'
@@ -508,15 +508,15 @@ serve() { # one lane until its session ends: 0 closed by Studio, 1 connection lo
       [[ $answer[1] == (2*|4*) ]] && id=      # 404: Studio stopped waiting for this one
       answer=("${(@)answer[2,-1]}")
     fi
-    code=${answer[-1]:-0}
+    code=${answer[-1]:-0} words=(${(s: :)answer[1]})
+    # A sign-in page on the way can answer 200 too: a job is an id and a word, anything else no answer.
+    [[ $code == 200 && "$words[1] $words[2]" != [A-Za-z0-9_-]##\ [a-z]## ]] && code=0
     case $code in
-      200) failures=0 ;;
+      200) failures=0 id=$words[1] ;;
       204) failures=0; [[ $lane == action ]] && idle; continue ;;
       401) return 2 ;;
       *) (( ++failures > 5 )) && return 1; pause $(( failures * 2 )); continue ;;
     esac
-    words=(${(s: :)answer[1]}); id=$words[1]
-    [[ $id == [A-Za-z0-9_-]## ]] || { id=; continue }
     began=$EPOCHREALTIME RC=0
     : > $where/out; : > $where/err
     decode "${(@)words[3,-1]}"

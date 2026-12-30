@@ -4,7 +4,7 @@
  * through it, checked against an allow-list at Studio's door. Synthetic data only; the "bridge"
  * here is a few lines that answer jobs the way the real one does.
  */
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -67,6 +67,76 @@ const READY = {
   ],
 };
 
+/** What the pinned mobile tool really calls: let through at Studio's door AND by the bridge. */
+const PINNED_CALLS: string[][] = [
+  ['--version'],
+  ['devices'],
+  ['devices', '--include-offline', '--platform', 'android', '--type', 'emulator'],
+  dev('device', 'info'),
+  dev('device', 'orientation', 'get'),
+  dev('device', 'orientation', 'set', 'landscape'),
+  dev('device', 'fold', 'half_open'),
+  dev('device', 'location', 'set', '41.01,28.97'),
+  dev('device', 'location', 'clear'),
+  [
+    'device',
+    'logs',
+    '--limit',
+    '200',
+    '--filter',
+    'tag=App',
+    '--filter',
+    'level>=warn',
+    '--device',
+    DEVICE,
+  ],
+  dev('device', 'crashes', 'list'),
+  ['device', 'crashes', 'get', 'App-2026-12-30-101500.ips', '--device', DEVICE],
+  dev('apps', 'list'),
+  dev('apps', 'foreground'),
+  dev('apps', 'launch', 'com.example.app'),
+  dev('apps', 'terminate', 'com.example.app'),
+  dev('io', 'tap', '120,640'),
+  dev('io', 'tap', 'e12'),
+  // The tool names an element as its screen list does: `@e11`.
+  dev('io', 'tap', '@e12'),
+  dev('io', 'doubletap', '@e12'),
+  dev('io', 'longpress', '@e12', '--duration', '800'),
+  dev('io', 'drag', '@e3,@e9'),
+  dev('io', 'doubletap', '120,640'),
+  dev('io', 'longpress', '120,640', '--duration', '800'),
+  dev('io', 'swipe', '540,1200,540,800'),
+  dev('io', 'drag', '10,20,300,400'),
+  dev('io', 'drag', 'e3,e9', '--hold', '300'),
+  dev('io', 'button', 'HOME'),
+  ['io', 'text', '--device', DEVICE, '--', 'merhaba --help'],
+  ['io', 'fill', '--device', DEVICE, '--', '-5'],
+  dev('dump', 'ui'),
+  dev('dump', 'ui', '--format', 'raw', '--full'),
+  ['screenshot', '--device', DEVICE, '--format', 'png', '--output', '-'],
+  [
+    'screenshot',
+    '--device',
+    DEVICE,
+    '--format',
+    'jpeg',
+    '--output',
+    '-',
+    '--quality',
+    '60',
+    '--max-size',
+    '960',
+    '--scale',
+    '0.5',
+    '--clip',
+    '0,0,100,200',
+  ],
+  dev('url', 'https://test.example.test/ilan/1'),
+  dev('url', 'ornekapp://ilan/1'),
+  dev('agent', 'status'),
+  dev('agent', 'install'),
+];
+
 describe('K-379: the allow-list', () => {
   it('is tied to the mobile tool the image installs', () => {
     const dockerfile = readFileSync(
@@ -77,75 +147,7 @@ describe('K-379: the allow-list', () => {
   });
 
   it('lets through what the pinned tool really calls', () => {
-    const calls: string[][] = [
-      ['--version'],
-      ['devices'],
-      ['devices', '--include-offline', '--platform', 'android', '--type', 'emulator'],
-      dev('device', 'info'),
-      dev('device', 'orientation', 'get'),
-      dev('device', 'orientation', 'set', 'landscape'),
-      dev('device', 'fold', 'half_open'),
-      dev('device', 'location', 'set', '41.01,28.97'),
-      dev('device', 'location', 'clear'),
-      [
-        'device',
-        'logs',
-        '--limit',
-        '200',
-        '--filter',
-        'tag=App',
-        '--filter',
-        'level>=warn',
-        '--device',
-        DEVICE,
-      ],
-      dev('device', 'crashes', 'list'),
-      ['device', 'crashes', 'get', 'App-2026-12-30-101500.ips', '--device', DEVICE],
-      dev('apps', 'list'),
-      dev('apps', 'foreground'),
-      dev('apps', 'launch', 'com.example.app'),
-      dev('apps', 'terminate', 'com.example.app'),
-      dev('io', 'tap', '120,640'),
-      dev('io', 'tap', 'e12'),
-      // The tool names an element as its screen list does: `@e11`.
-      dev('io', 'tap', '@e12'),
-      dev('io', 'doubletap', '@e12'),
-      dev('io', 'longpress', '@e12', '--duration', '800'),
-      dev('io', 'drag', '@e3,@e9'),
-      dev('io', 'doubletap', '120,640'),
-      dev('io', 'longpress', '120,640', '--duration', '800'),
-      dev('io', 'swipe', '540,1200,540,800'),
-      dev('io', 'drag', '10,20,300,400'),
-      dev('io', 'drag', 'e3,e9', '--hold', '300'),
-      dev('io', 'button', 'HOME'),
-      ['io', 'text', '--device', DEVICE, '--', 'merhaba --help'],
-      ['io', 'fill', '--device', DEVICE, '--', '-5'],
-      dev('dump', 'ui'),
-      dev('dump', 'ui', '--format', 'raw', '--full'),
-      ['screenshot', '--device', DEVICE, '--format', 'png', '--output', '-'],
-      [
-        'screenshot',
-        '--device',
-        DEVICE,
-        '--format',
-        'jpeg',
-        '--output',
-        '-',
-        '--quality',
-        '60',
-        '--max-size',
-        '960',
-        '--scale',
-        '0.5',
-        '--clip',
-        '0,0,100,200',
-      ],
-      dev('url', 'https://test.example.test/ilan/1'),
-      dev('url', 'ornekapp://ilan/1'),
-      dev('agent', 'status'),
-      dev('agent', 'install'),
-    ];
-    for (const args of calls)
+    for (const args of PINNED_CALLS)
       expect(checkCli(args, ctx), args.join(' ')).toMatchObject({ ok: true });
     expect(checkCli(dev('agent', 'install'), ctx)).toMatchObject({ timeoutMs: 180_000 });
     expect(
@@ -155,6 +157,44 @@ describe('K-379: the allow-list', () => {
       textAt: 5,
     });
   });
+
+  // Düzeltme 7: the bridge on the person's computer keeps its own copy of the list (the script
+  // cannot ask Studio what is allowed). The two lists once drifted apart ("io drag --hold" passed
+  // here and was refused there); this holds them together wherever zsh is there to run it.
+  it.skipIf(!existsSync('/bin/zsh'))(
+    "the bridge's own list (jarqa-kopru.zsh) lets the same calls through",
+    () => {
+      const script = path.resolve(
+        import.meta.dirname,
+        '../src/device-bridge/install/jarqa-kopru.zsh',
+      );
+      const home = tempDir();
+      // The script is loaded for its functions only ("yalniz-tanimlar"); nothing runs.
+      const allowed = (args: string[]): number | null =>
+        spawnSync(
+          '/bin/zsh',
+          [
+            '-f',
+            '-c',
+            'source "$1" yalniz-tanimlar; SELECTED=$2; shift 2; allowed "$@"',
+            'zsh',
+            script,
+            DEVICE,
+            ...args,
+          ],
+          { env: { HOME: home, JARQA_DIR: path.join(home, 'jarqa'), PATH: '/usr/bin:/bin' } },
+        ).status;
+      for (const args of PINNED_CALLS) expect(allowed(args), args.join(' ')).toBe(0);
+      // And it is a list, not a yes: what Studio refuses outright is refused there too.
+      for (const args of [
+        dev('apps', 'install', '/tmp/a.apk'),
+        dev('fs', 'pull', '/sdcard/x'),
+        ['device', 'info', '--device', 'emulator-5556'],
+        ['device', 'info'],
+      ])
+        expect(allowed(args), args.join(' ')).not.toBe(0);
+    },
+  );
 
   it('refuses everything else', () => {
     const refused: [string[], string][] = [
