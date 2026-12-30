@@ -65,7 +65,8 @@ export function deviceBridgeToolModule(bridge: () => DeviceBridge | null): ToolM
                 KIND_LABEL[device.kind] +
                 '), kimliği ' +
                 device.id +
-                '. Mobil araçlar bundan sonra bu cihazı sürer.',
+                '. Mobil araçlar bundan sonra bu cihazı sürer.' +
+                (got.app ? '\n' + got.app : ''),
             };
           },
         }),

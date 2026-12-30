@@ -114,7 +114,7 @@ export const tr = {
     placeholderReply: 'İletini yaz…',
     send: 'Gönder',
     stop: 'Durdur',
-    stopping: 'Durduruluyor…',
+    stopping: 'İptal ediliyor…',
     clear: 'Temizle',
     more: 'Ekle',
     soon: '{feature} · henüz yok',
@@ -902,6 +902,15 @@ export const tr = {
           'Komutta anahtar yoktur; çalışınca MCP anahtarını sorar. Anahtarını bu ekranda üretip kopyala, sorulunca yapıştır.',
         copyFailed: 'Tarayıcı kopyalamaya izin vermedi. Komut seçili duruyor: ⌘ + C ile kopyala.',
         windowsSoon: 'Windows için kurulum yakında.',
+        /* Düzeltme 7: Windows kurulumu (Windows PowerShell'e yapıştırılır). */
+        windowsCommandLabel: 'PowerShell komutu',
+        windowsStep1: 'Başlat’a “Windows PowerShell” yaz, Enter.',
+        windowsStep2: 'Komutu yapıştır, Enter.',
+        windowsStep3: 'Sorunca anahtarını yapıştır (Ctrl + V), Enter.',
+        windowsNew:
+          'Windows kurulumu yeni. Takılırsan aşağıdaki “Elle kurulum” Claude Code’u bağlar.',
+        windowsCopyFailed:
+          'Tarayıcı kopyalamaya izin vermedi. Komut seçili duruyor: Ctrl + C ile kopyala.',
       },
       manualTitle: 'Elle kurulum (Claude Code)',
       install: {
@@ -940,6 +949,35 @@ export const tr = {
       disconnectNamed: '{computer}: bağlantıyı kes',
       disconnected: 'Bilgisayarın bağlantısı kesildi',
       disconnectFailed: 'Bağlantı kesilemedi',
+    },
+    /* K-391: mobil uygulamanın test sürümleri. Ret cümleleri sözleşmeden (TEST_APP_NOTICE) gelir. */
+    testApps: {
+      title: 'Test uygulamaları',
+      warning: 'Yalnız test sürümünü yükle; canlı uygulamayı yükleme.',
+      accepts:
+        'Android için .apk, iPhone simülatörü için içinde tek .app olan .zip yüklenebilir; en çok {max} MB.',
+      loading: 'Test uygulamaları okunuyor…',
+      listLabel: 'Yüklü test uygulamaları',
+      empty:
+        'Henüz test uygulaması yüklenmedi. Mobil test, cihazda zaten kurulu olan uygulamayı kullanır.',
+      platform: { android: 'Android', ios: 'iPhone simülatörü' },
+      uploadedBy: 'Yükleyen: {name}',
+      fileLabel: 'Test uygulaması dosyası',
+      upload: 'Yükle',
+      cancel: 'Yüklemeyi iptal et',
+      progressLabel: 'Yükleme ilerlemesi: {file}',
+      percent: '%{n}',
+      uploading: '{file} yükleniyor…',
+      checking: '{file} gönderildi; Studio dosyayı denetliyor…',
+      uploaded: '{name} yüklendi.',
+      existing: 'Bu dosya zaten yüklü; yeniden eklenmedi.',
+      cancelled: 'Yükleme iptal edildi.',
+      remove: 'Sil',
+      removeNamed: 'Sil: {name}',
+      removeTitle: 'Test uygulaması silinsin mi?',
+      removeBody: '{name} listeden silinir. Bu işlem geri alınamaz.',
+      removed: 'Test uygulaması silindi',
+      removeFailed: 'Test uygulaması silinemedi.',
     },
     claude: {
       title: 'Claude hesabım',
@@ -1056,6 +1094,8 @@ export const tr = {
         title: 'Test koşusu',
         open: 'Koşuyu aç',
         openNamed: 'Koşuyu aç: {title}',
+        report: 'Raporu aç',
+        reportNamed: 'Raporu aç: {title}',
         loading: 'Koşu okunuyor…',
         loadError: 'Koşu okunamadı.',
         missing: 'Bu koşu artık yok.',
@@ -1208,6 +1248,20 @@ export const tr = {
       failed: 'Gönderilemedi',
       discard: 'Vazgeç',
       openMcpKey: '“MCP anahtarım” ekranına git',
+      /* K-391: bekleyen test. Köprü hazır deyince aynı istek bir kez yeniden gönderilir. */
+      waitDevice: 'Cihaz hazır olunca başlat',
+      waitingDevice: 'Cihaz bekleniyor…',
+      waitStopped: 'Bekleme durdu. Testi yeniden isteyebilirsin.',
+    },
+    /* K-391: elle seçim. Yalnız yeni sohbetin ilk iletisinde, gerçek bir seçenek varken. */
+    deviceChoice: {
+      label: 'Cihaz seçimi',
+      manual: 'elle seçildi',
+      auto: 'Studio seçsin',
+      computer: 'Bilgisayar',
+      device: 'Cihaz',
+      app: 'Test uygulaması',
+      computerFirst: 'Cihaz ya da test uygulaması seçmek için önce bilgisayarı seç.',
     },
     tool: {
       running: 'çalışıyor',
@@ -2532,8 +2586,10 @@ export const tr = {
       jiraRunsOf: '{key} kaydına bağlı koşuları göster',
       opensReport: 'Bitti · raporda açılır',
       opensLive: 'Sürüyor · koşu ekranında açılır',
-      runScreen: 'Koşu ekranı',
-      runScreenNamed: 'Koşu ekranı: {title}',
+      report: 'Raporu aç',
+      reportNamed: 'Raporu aç: {title}',
+      runScreen: 'Koşuyu aç',
+      runScreenNamed: 'Koşuyu aç: {title}',
       workspaceNamed: '{title}: çalışma alanında aç',
       source: 'Yeniden koşu. Kaynak koşu:',
       skills: 'Skill sürümleri',
@@ -2720,6 +2776,7 @@ export const tr = {
       pauseUnavailable: 'Bu durumda duraklatılamaz.',
       cancelPause: 'Duraklatmadan vazgeç',
       stopAccept: 'Koşuyu durdur',
+      stopping: 'İptal ediliyor…',
       pauseReason: {
         created: 'Koşu henüz başlamadı; başlayınca duraklatabilirsin.',
         preparing:
@@ -3390,6 +3447,7 @@ export const tr = {
       inconclusive: 'sonuçsuz',
       error: 'hata',
       cancelled: 'durduruldu',
+      partialPass: 'kısmen geçti',
     },
     case: {
       running: 'Yeni teste başlandı',

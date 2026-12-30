@@ -4,14 +4,19 @@ import {
   type McpKeyIssued,
   type McpKeyStatus,
 } from '@studio/contracts';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deploymentApi } from '../api/deployment';
 import { deviceBridgeApi } from '../api/deviceBridge';
 import { ToastProvider } from '../ds';
 import { t } from '../i18n';
-import { bridgeInstallCommand, MCP_SERVER_NAME, mcpInstallCommand } from '../lib/mcp-install';
+import {
+  bridgeInstallCommand,
+  bridgeInstallCommandWindows,
+  MCP_SERVER_NAME,
+  mcpInstallCommand,
+} from '../lib/mcp-install';
 import { McpKeySettings } from './McpKeySettings';
 
 const URL = 'https://studio.example.test/mcp/mcp';
@@ -39,19 +44,22 @@ function mount() {
 
 const INSTALL_MAC = 'https://studio.example.test/api/device-bridge/install/mac';
 const BRIDGE = '/bin/zsh -c "$(curl -fsSL ' + INSTALL_MAC + ')"';
+const INSTALL_WINDOWS = 'https://studio.example.test/api/device-bridge/install/windows';
+const BRIDGE_WINDOWS = 'irm ' + INSTALL_WINDOWS + ' | iex';
 const bridgeView = (over: Partial<DeviceBridgeView> = {}): DeviceBridgeView => ({
   available: true,
   code: 'not_connected',
   message: deviceBridgeText('not_connected'),
   computers: [],
   installMac: INSTALL_MAC,
+  installWindows: INSTALL_WINDOWS,
   ...over,
 });
 
 // Unless a test says otherwise this installation offers no device bridge (K-379).
 beforeEach(() => {
   vi.spyOn(deviceBridgeApi, 'deviceBridge').mockResolvedValue(
-    bridgeView({ available: false, installMac: null }),
+    bridgeView({ available: false, installMac: null, installWindows: null }),
   );
 });
 afterEach(() => vi.restoreAllMocks());
@@ -336,8 +344,48 @@ describe('McpKeySettings: "Bilgisayarını bağla" (K-379)', () => {
     expect(screen.queryByTestId('mcp-key-bridge')).toBeNull();
   });
 
-  it('Mac and Windows are tabs; Windows says only that it is coming', async () => {
+  it('the Windows command is one line built from the address; anything unsafe gives none', () => {
+    expect(bridgeInstallCommandWindows(INSTALL_WINDOWS)).toBe(BRIDGE_WINDOWS);
+    expect(bridgeInstallCommandWindows(null)).toBeNull();
+    for (const bad of [
+      'https://studio.example.test/x; rm -rf ~',
+      'https://studio.example.test/$(whoami)',
+      'https://studio.example.test/a|b',
+      "https://studio.example.test/a'b",
+      'javascript:alert(1)',
+    ])
+      expect(bridgeInstallCommandWindows(bad), bad).toBeNull();
+  });
+
+  it('Windows is a tab of its own: the command, three steps, and that it is new', async () => {
     const user = withBridge();
+    await screen.findByTestId('mcp-key-bridge');
+    expect(screen.queryByTestId('mcp-key-bridge-windows')).toBeNull();
+    await user.click(screen.getByRole('tab', { name: t('settings.mcpKey.bridge.windows') }));
+    // The Mac command is gone from the screen; the Windows one is what the copy button gives.
+    expect(screen.queryByTestId('mcp-key-bridge-command')).toBeNull();
+    const command = screen.getByTestId('mcp-key-bridge-windows-command');
+    expect(command.querySelector('code')?.textContent).toBe(BRIDGE_WINDOWS);
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    await user.click(command.querySelector('button') as HTMLButtonElement);
+    expect(writeText).toHaveBeenCalledWith(BRIDGE_WINDOWS);
+    const steps = within(screen.getByTestId('mcp-key-bridge-windows-steps')).getAllByRole(
+      'listitem',
+    );
+    expect(steps.map((step) => step.textContent)).toEqual([
+      'Başlat’a “Windows PowerShell” yaz, Enter.',
+      'Komutu yapıştır, Enter.',
+      'Sorunca anahtarını yapıştır (Ctrl + V), Enter.',
+    ]);
+    expect(screen.getByTestId('mcp-key-bridge-windows-new').textContent).toBe(
+      'Windows kurulumu yeni. Takılırsan aşağıdaki “Elle kurulum” Claude Code’u bağlar.',
+    );
+    // No key in it, ever.
+    expect(screen.getByTestId('mcp-key-bridge').textContent).not.toContain('jsk_');
+  });
+
+  it('Mac and Windows are tabs; without a Windows address it says only that it is coming', async () => {
+    const user = withBridge({ installWindows: null });
     await screen.findByTestId('mcp-key-bridge');
     expect(
       screen.getByRole('tablist', { name: t('settings.mcpKey.bridge.tabsLabel') }),

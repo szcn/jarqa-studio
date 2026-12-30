@@ -44,6 +44,7 @@ const view = (over: Partial<DeviceBridgeView> = {}): DeviceBridgeView => ({
   message: deviceBridgeText('ready'),
   computers: [computer()],
   installMac: 'https://studio.example.test/api/device-bridge/install/mac',
+  installWindows: 'https://studio.example.test/api/device-bridge/install/windows',
   ...over,
 });
 const none = () =>

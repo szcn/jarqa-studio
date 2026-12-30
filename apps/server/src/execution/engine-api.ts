@@ -448,8 +448,18 @@ export interface RunTools {
       name: string;
       osVersion: string | null;
       kind: 'phone' | 'emulator' | 'simulator';
+      /** K-391: the version of the test app Studio put on it (from the uploaded file). */
+      appVersion?: string | undefined;
     },
   ): void;
+
+  /**
+   * K-391: a live run that cannot go on (the person's computer did not come back, the test app
+   * could not be installed) is closed with the agent verdict `blocked` and the sentence for the
+   * person as its note; tests still open are closed as not finished. Nothing when the run is
+   * not live.
+   */
+  blockRun?(runId: string, reason: string): Promise<void>;
 
   /** K-330: `text` through the live run's vault mask (unchanged when the run is not live). */
   maskFor?(runId: string, text: string): string;

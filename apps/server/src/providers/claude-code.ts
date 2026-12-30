@@ -1059,8 +1059,19 @@ export class ClaudeCodeProvider implements AIProvider {
           `external MCP servers not launched: ${err instanceof Error ? err.name : 'unknown'}`,
         );
       }
-    const { studioTools, deniedToolUses, failureCodes, ...profileSdkOptions } = input.profile
-      ? profileOptions(input.profile, launched)
+    // K-391: what is known only now (the device bridge: which test app is on the device).
+    let after: string;
+    try {
+      after = external?.promptAfterLaunch?.() ?? '';
+    } catch {
+      after = '';
+    }
+    const turnProfile =
+      input.profile !== undefined && after !== ''
+        ? { ...input.profile, systemPrompt: input.profile.systemPrompt + '\n' + after }
+        : input.profile;
+    const { studioTools, deniedToolUses, failureCodes, ...profileSdkOptions } = turnProfile
+      ? profileOptions(turnProfile, launched)
       : {
           studioTools: new Map<string, ToolSpec>(),
           deniedToolUses: new Set<string>(),

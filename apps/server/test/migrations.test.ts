@@ -96,6 +96,7 @@ describe('migrations', () => {
       'skill_compositions',
       'skill_pins',
       'task_graphs',
+      'test_apps',
       'test_cases',
       'test_runs',
       'users',

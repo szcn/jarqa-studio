@@ -30,6 +30,7 @@ import {
   parseOrThrow,
   ValidationError,
 } from '../errors.ts';
+import { isDeviceRef } from '../device-bridge/index.ts';
 import { withOwner } from '../identity/ownership.ts';
 
 const ConversationParams = z.object({ id: Id });
@@ -92,7 +93,29 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: StudioCont
   });
 
   app.post(BASE, async (request, reply) => {
-    const { knowledge, ...body } = parseOrThrow(CreateConversationRequest, request.body, 'body');
+    const { knowledge, device, ...body } = parseOrThrow(
+      CreateConversationRequest,
+      request.body,
+      'body',
+    );
+    // K-391: the computer, device and test app chosen by hand for a bridged mobile test.
+    const bridge = ctx.deviceBridge;
+    if (device !== undefined) {
+      if (bridge === null)
+        throw new AppError(
+          'device_bridge_unavailable',
+          409,
+          'Bu kurulumda cihaz köprüsü yok; cihaz seçilemez.',
+        );
+      if (device.deviceId !== undefined && !isDeviceRef(device.deviceId))
+        throw new ValidationError([
+          { path: 'body.device.deviceId', message: 'Cihaz kimliği geçersiz' },
+        ]);
+      if (device.appId !== undefined && ctx.testApps.get(device.appId) === null)
+        throw new ValidationError([
+          { path: 'body.device.appId', message: 'Seçilen test uygulaması bulunamadı' },
+        ]);
+    }
     // K-360: knowledge settings are a setting; an ordinary user does not choose them.
     if (knowledge !== undefined && request.actor?.restricted === true)
       throw new ForbiddenError('Bilgi ayarı kayıtlı kullanıcıya kapalı.');
@@ -106,10 +129,14 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: StudioCont
     const gstore = ctx.knowledge?.gateway.store;
     const created = await engine.create(
       body,
-      knowledge !== undefined && gstore
-        ? (conversationId) =>
-            gstore.setConversationOverrides(conversationId, knowledge, new Date().toISOString())
+      (knowledge !== undefined && gstore) || (device !== undefined && bridge !== null)
+        ? (conversationId) => {
+            if (knowledge !== undefined && gstore)
+              gstore.setConversationOverrides(conversationId, knowledge, new Date().toISOString());
+            if (device !== undefined && bridge !== null) bridge.choose(conversationId, device);
+          }
         : undefined,
+      { userId: request.actor?.id ?? null, device: device ?? null },
     );
     actsIn(request, created.conversation.id);
     return reply.code(202).send(created);

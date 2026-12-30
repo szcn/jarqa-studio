@@ -44,6 +44,8 @@ import type {
   GraphTaskRef,
   KnowledgePlanPort,
   PreparedAgentRef,
+  TurnAsker,
+  TurnRefusalInput,
   RunBudget,
   RunHandle,
   RunOutcome,
@@ -117,6 +119,16 @@ export interface DeviceBridgeRunPort {
     allowedOrigins: () => readonly string[];
     mask: (text: string) => string;
   }): RunBridge | null;
+  /**
+   * K-391: the refusal `forRun` would throw for a mobile run of this person right now, without
+   * binding anything; null when it would not (or cannot be told before the run exists).
+   */
+  precheck?(input: {
+    userId: string;
+    text: string;
+    ownMobile: boolean;
+    device: TurnAsker['device'];
+  }): Error | null;
 }
 
 const originOf = (address: string): string => {
@@ -148,6 +160,10 @@ function withBridge(own: RunExternalMcp | null, bridge: RunBridge | null): RunEx
         mine(server)
           ? bridge.profile.vaultInput?.(server, tool) === true
           : vaultInput?.(server, tool) === true,
+      promptAfterLaunch: () =>
+        [own.profile.promptAfterLaunch?.() ?? '', bridge.profile.promptAfterLaunch?.() ?? '']
+          .filter((text) => text !== '')
+          .join('\n'),
     },
   };
 }
@@ -551,6 +567,26 @@ export class AgentRuntime implements AgentTurns {
   /** K-379: the device bridge (`device-bridge/index.ts`); `null` detaches it. */
   useDeviceBridge(port: DeviceBridgeRunPort | null): void {
     this.#deviceBridge = port;
+  }
+
+  /**
+   * K-391: the refusal the run's start would end in (see `forRun` below), asked before the
+   * conversation is stored. Null whenever the start itself must decide.
+   */
+  turnRefusal(input: TurnRefusalInput): Error | null {
+    const port = this.#deviceBridge;
+    if (port === null || port.precheck === undefined || input.userId === null) return null;
+    const prepared = input.agent as PreparedAgent;
+    if (prepared.withoutTools || prepared.providerKind !== 'claude-local') return null;
+    const { definition } = prepared;
+    if (!definition.capabilities.includes('mobile_testing')) return null;
+    const own = this.#externalMcpFor(definition, prepared.providerKind, prepared.withoutTools);
+    return port.precheck({
+      userId: input.userId,
+      text: input.text,
+      ownMobile: own?.profile.names.includes(BRIDGE_SERVER) === true,
+      device: input.device ?? null,
+    });
   }
 
   /** K-332 (FAZ 9 B): external MCP connections (`mcp/service.ts`); `null` detaches them. */
@@ -1593,6 +1629,8 @@ export class AgentRuntime implements AgentTurns {
                 name: driven.name,
                 osVersion: driven.osVersion ?? null,
                 kind: driven.kind,
+                // K-391: the test app Studio put on it, from the uploaded file.
+                appVersion: bridge?.appVersion(driven.platform) ?? undefined,
               });
             } catch (err) {
               this.#logger.warn(
@@ -1689,6 +1727,21 @@ export class AgentRuntime implements AgentTurns {
       finished = this.#runs.get(runId) ?? run;
       const endRef = { ...runRef, testRunId: liveTestRun() ?? seenTestRun };
       for (const pipe of pipes) pipe.close();
+      // K-391: a bridged run that could not go on (the computer did not come back, the test app
+      // was not installed) ends its test run as blocked, with the sentence for the person.
+      const stopped = bridge?.blocked() ?? null;
+      const stillLive = liveTestRun();
+      if (stopped !== null && stillLive !== null && this.#execution?.blockRun)
+        // Not awaited: the engine remembers the reason at once, so the close that follows the
+        // end of this agent run (`agentRunEnded`) keeps it.
+        this.#execution
+          .blockRun(stillLive, stopped)
+          .catch((err: unknown) =>
+            this.#logger.warn(
+              { runId, errorName: err instanceof Error ? err.name : typeof err },
+              'blocked test run could not be closed',
+            ),
+          );
       bridge?.release();
       if (jiraToken !== null) this.#skillTokens.delete(jiraToken);
       if (workspace !== null) this.#harvest(workspace, endRef.testRunId, definition.id, input);

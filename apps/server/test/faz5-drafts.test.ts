@@ -199,6 +199,7 @@ describe('workspace draft revisions', () => {
       'agent_run_owner',
       'case_report_fields',
       'run_devices',
+      'test_apps',
     ]);
     expect(after.sqlite.prepare('SELECT * FROM workspace_draft_revisions').all()).toEqual([
       {

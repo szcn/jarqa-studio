@@ -397,6 +397,17 @@ export function Composer({
               // Holds the clear button's place, so the send button does not move when it comes.
               <span aria-hidden="true" className="size-8 shrink-0 pointer-coarse:size-10" />
             )}
+            {streaming && onStop && stopping ? (
+              // The server may take minutes to end the reply (a bridged mobile run waits for an
+              // app installation to finish); the wait is said in words, not only by the spinner.
+              <span
+                role="status"
+                data-testid="composer-stopping"
+                className="text-xs whitespace-nowrap text-fg-muted @max-[400px]:sr-only"
+              >
+                {t('composer.stopping')}
+              </span>
+            ) : null}
             {streaming && onStop ? (
               <Tooltip
                 content={stopping ? t('composer.stopping') : t('composer.stop')}

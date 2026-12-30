@@ -196,7 +196,7 @@ test('F2-6 stop: "stopping" is shown until the server confirms, then the reply i
   await stop.click();
   await expect(stop).toHaveAttribute('data-state', 'stopping');
   await expect(stop).toHaveAttribute('aria-disabled', 'true');
-  await expect(stop).toHaveAccessibleName('Durduruluyor…');
+  await expect(stop).toHaveAccessibleName('İptal ediliyor…');
   // Nothing claims "stopped" before the server said so.
   await expect(reply).toHaveAttribute('data-status', 'streaming');
   await expect(reply.getByTestId('message-ended')).toHaveCount(0);

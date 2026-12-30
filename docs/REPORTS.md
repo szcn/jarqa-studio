@@ -111,7 +111,7 @@ Asıl okur testi isteyen kişi ve geliştiricidir. Testin kaydına onun için bi
 - **Platformu Studio bilir** (`execution/surfaces.ts`). Test açıkken yapılan araç çağrılarına bakar: tarayıcı 768 px'ten darsa ya da mobil kipteyse `mobile_web`, değilse `web`; mobil araçta cihazın kimliği UDID ise `ios`, değilse `android`; yalnız HTTP ise `api`. Ajanın yazdığı değer, test sırasında gerçekten kullanılan ekranlardan biri değilse yok sayılır. Kendisi hiçbir ekrana dokunmayan test (sonradan yazılan ya da yürütülmeyen) ajanın dediğini, o da yoksa koşunun tek ekranını alır; koşuda birden çok ekran varsa boş kalır.
 - **Sürüm cihazdan** (`devices/app-version.ts`). Mobil araç bir uygulamayı adıyla açınca okunur: Android'de `dumpsys package`, iOS simülatöründe yüklü paketin `Info.plist`'i. Yalnız okuma; sistem uygulamaları (tarayıcı, ayarlar), gerçek iPhone ve cihazın sunucuya bağlı olmadığı durum okunmaz. Aynı platformda cihazdan okunan sürüm ajanın yazdığının önüne geçer. Koşu kapandıktan sonra gelen sürüm rapora yine eklenir.
 - **Ürüne sorulacak.** Yeni bir sonuç değeri yoktur: sonucu `inconclusive` olan testte `productQuestion` doluysa raporda durumu "Ürüne sorulacak"tır ve soru görünür; boşsa "Belirsiz" kalır. Karar kuralları, sayılar (`counts`) ve ölçütler değişmez.
-- **Eski koşular.** Göç 0030 ve 0031 (cihazlar) sütunları boş ekler, kayıt değiştirmez. Eski koşunun raporu yukarıdaki yedeklerle ve platform grubu olmadan ("Bütün testler") açılır.
+- **Eski koşular.** Göç 0030 ve 0031 (cihazlar) sütunları boş ekler (0032 test uygulamaları tablosudur, rapora dokunmaz), kayıt değiştirmez. Eski koşunun raporu yukarıdaki yedeklerle ve platform grubu olmadan ("Bütün testler") açılır.
 
 ## Okuma düzeni: ekran ve tek dosya (K-386)
 

@@ -36,18 +36,30 @@ export function RunControls({ run, online }: { run: TestRun; online: boolean }) 
   const can = runControls(run);
   const [busy, setBusy] = useState<Action | null>(null);
   const [confirming, setConfirming] = useState(false);
+  /**
+   * Stop was asked for. The server may take a while to end the run (a bridged mobile run waits
+   * for an app installation on the person's computer to finish), and its answer may still show a
+   * live run: from the request until the run has ended (the controls then go away) or the
+   * request fails, the control says so and cannot be pressed again.
+   */
+  const [stopping, setStopping] = useState(false);
   const [failure, setFailure] = useState<ControlFailure | null>(null);
   const reasonId = useId();
 
   if (!can.stop) return null;
 
   async function act(action: Action) {
+    if (action === 'stop') {
+      if (stopping) return;
+      setStopping(true);
+    }
     setBusy(action);
     setFailure(null);
     try {
       applyRun((await testRunsApi[action](run.id)).run);
       if (action === 'stop') setConfirming(false);
     } catch (error) {
+      if (action === 'stop') setStopping(false);
       setFailure(describeControlFailure(error));
       // The state the refusal was about may be older than the server's: read it again.
       void queryClient.invalidateQueries({ queryKey: runKeys.detail(run.id) });
@@ -77,7 +89,7 @@ export function RunControls({ run, online }: { run: TestRun; online: boolean }) 
           <Button
             icon={<Play className="size-3.5" aria-hidden="true" />}
             loading={busy === 'resume'}
-            disabled={!online || busy !== null}
+            disabled={!online || busy !== null || stopping}
             onClick={() => void act('resume')}
             data-testid="run-resume"
           >
@@ -88,7 +100,7 @@ export function RunControls({ run, online }: { run: TestRun; online: boolean }) 
           <Button
             icon={<Pause className="size-3.5" aria-hidden="true" />}
             loading={busy === 'pause'}
-            disabled={!online || !can.pause || busy !== null}
+            disabled={!online || !can.pause || busy !== null || stopping}
             aria-describedby={pauseReason ? reasonId : undefined}
             onClick={() => void act('pause')}
             data-testid="run-pause"
@@ -99,14 +111,16 @@ export function RunControls({ run, online }: { run: TestRun; online: boolean }) 
         <Button
           variant="danger"
           icon={<Square className="size-3.5" aria-hidden="true" />}
+          loading={stopping}
           disabled={!online || confirming || busy !== null}
           onClick={() => {
             setFailure(null);
             setConfirming(true);
           }}
           data-testid="run-stop"
+          data-state={stopping ? 'stopping' : 'idle'}
         >
-          {t('run.controls.stop')}
+          {t(stopping ? 'run.controls.stopping' : 'run.controls.stop')}
         </Button>
       </div>
       {pauseReason ? (
@@ -125,7 +139,7 @@ export function RunControls({ run, online }: { run: TestRun; online: boolean }) 
           busy={busy === 'stop'}
           title={t('run.controls.stopConfirmTitle')}
           body={t('run.controls.stopConfirmBody')}
-          confirmLabel={t('run.controls.stopAccept')}
+          confirmLabel={t(stopping ? 'run.controls.stopping' : 'run.controls.stopAccept')}
           onConfirm={() => void act('stop')}
           onCancel={() => setConfirming(false)}
         />

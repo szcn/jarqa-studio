@@ -19,6 +19,7 @@ import type { ProviderRegistry } from './providers/registry.ts';
 import type { CredentialStore } from './providers/types.ts';
 import type { SkillFrames } from './agents/skill-frames.ts';
 import type { DeviceBridge } from './device-bridge/index.ts';
+import type { TestAppService } from './test-apps/service.ts';
 import type { SkillService } from './skills/service.ts';
 
 /** Everything a route needs; created once per app instance, never global. */
@@ -55,6 +56,8 @@ export interface StudioContext {
   readonly execution: Execution;
   /** K-379: the device bridge; null where the installation has none. */
   readonly deviceBridge: DeviceBridge | null;
+  /** K-391: test builds of the mobile app (the shared list, uploads, the stored files). */
+  readonly testApps: TestAppService;
   /** K-355: frames of skill-mode runs (their own browser, a device) for the live view. */
   readonly skillFrames?: SkillFrames | undefined;
   /** Run history, reports, exports, narrative, comparison (FAZ 6). */

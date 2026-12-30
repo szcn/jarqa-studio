@@ -11,6 +11,7 @@ import { ClaudeAccountSettings } from './ClaudeAccountSettings';
 import { DeviceBridgeSettings } from './DeviceBridgeSettings';
 import { AdminKeySettings } from './AdminKeySettings';
 import { McpKeySettings } from './McpKeySettings';
+import { TestAppSettings } from './TestAppSettings';
 import { GuardsSetting } from './GuardsSetting';
 import { t, type MessageKey } from '../i18n';
 import { formatNumber, mod } from '../lib/format';
@@ -127,6 +128,9 @@ function SettingsPageContent() {
       {/* K-379: the person's own computer and its devices; hides itself where the server offers
           no device bridge. */}
       {facts?.identity.present ? <DeviceBridgeSettings /> : null}
+      {/* K-391: the installation's test apps, shared by everybody; right below the device
+          bridge, which installs them. Hides itself where the server offers no device bridge. */}
+      <TestAppSettings />
       {/* K-375: an administrator's keys; hides itself for anybody else. */}
       {facts?.identity.user?.admin === true ? <AdminKeySettings /> : null}
       {/* K-372: hides itself unless the server can connect a device over the network. */}

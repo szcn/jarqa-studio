@@ -364,6 +364,19 @@ export interface PreparedAgentRef {
   readonly preferredModel: string | null;
 }
 
+/** K-391: who asks for a first turn, and what they chose for a bridged mobile test. */
+export interface TurnAsker {
+  userId: string | null;
+  device?:
+    | { computerId: string; deviceId?: string | undefined; appId?: string | undefined }
+    | null
+    | undefined;
+}
+export interface TurnRefusalInput extends TurnAsker {
+  agent: PreparedAgentRef;
+  text: string;
+}
+
 /** The part of the agent runtime the conversation engine uses. */
 export interface AgentTurns {
   /** The agent new conversations get when none is named; null when there is none to use. */
@@ -380,6 +393,12 @@ export interface AgentTurns {
     providerKind: ProviderKind;
     text: string;
   }): { agent: PreparedAgentRef; skill: string } | null;
+  /**
+   * K-391: why a first turn of this agent could not start for this person right now (the device
+   * bridge: no computer, no device), or null. Asked before anything is stored, so a refused
+   * request leaves no conversation behind and can be sent again under the same request id.
+   */
+  turnRefusal?(input: TurnRefusalInput): Error | null;
   /** A run whose turn was closed without the engine finishing it (healed or crashed turn). */
   abandon(runId: string): void;
   /**

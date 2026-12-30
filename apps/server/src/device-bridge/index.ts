@@ -20,7 +20,7 @@ import type { Logger } from '../logger.ts';
 import type { ExternalMcpProfile, ExternalMcpServer } from '../providers/types.ts';
 import { BRIDGE_MOBILE_TOOLS } from './allowlist.ts';
 import { DeviceBridgeBlocked, DeviceBridgeHub } from './hub.ts';
-import type { HubOptions, JobResult, RunDeviceKind, RunPlatform } from './hub.ts';
+import type { AppOutcome, HubOptions, JobResult, RunDeviceKind, RunPlatform } from './hub.ts';
 
 /** The server key of the mobile tool: its tools are `mcp__mobile__<tool>`, as they always were. */
 export const BRIDGE_SERVER = 'mobile';
@@ -72,14 +72,31 @@ export function deviceKindOf(text: string): RunDeviceKind {
 }
 
 /** A run that may not start; the message is the sentence shown to the person. */
-export function blockedError(code: DeviceBridgeNoticeCode, message: string): AppError {
-  return new AppError('conflict', 409, message, [{ path: 'deviceBridge', message: code }]);
+export function blockedError(
+  code: DeviceBridgeNoticeCode,
+  message: string,
+  /** K-391 (bekleyen test): what the run asked for, so the screen can ask when it is ready. */
+  asked?: { platform: RunPlatform; kind: string },
+): AppError {
+  return new AppError('conflict', 409, message, [
+    { path: 'deviceBridge', message: code },
+    ...(asked !== undefined
+      ? [
+          { path: 'deviceBridge.platform', message: asked.platform },
+          { path: 'deviceBridge.kind', message: asked.kind === '' ? 'any' : asked.kind },
+        ]
+      : []),
+  ]);
 }
 
 export interface RunBridge {
   profile: ExternalMcpProfile;
   /** The lines the run's system prompt gets. */
   prompt: string;
+  /** Why the run cannot go on (the sentence for the person); null while it can. */
+  blocked(): string | null;
+  /** The version of the test app Studio put on the run's device of that platform; null: none. */
+  appVersion(platform: DeviceBridgePlatform): string | null;
   /** The device the run drives now (it may change with device.use); null before one is chosen. */
   device(): DeviceBridgeDevice | null;
   /** The run is over. */
@@ -96,6 +113,72 @@ export interface DeviceBridgeOptions {
   /** The mobile MCP server's command; default `mcp-server-mobile` (the image's). */
   mobileCommand?: string[];
   hub?: Partial<HubOptions>;
+  /** 2. teslim: the uploaded test apps; absent or null: nothing is installed. */
+  testApps?: () => TestAppsPort | null;
+}
+
+/** 2. teslim: a test app as the run binding needs it (the store's record). */
+export interface BridgeTestApp {
+  id: string;
+  platform: DeviceBridgePlatform;
+  name: string;
+  package: string;
+  version: string;
+  build: string;
+  sha256: string;
+  uploadedBy: string | null;
+}
+
+export interface TestAppsPort {
+  get(id: string): BridgeTestApp | null;
+  latestFor(platform: DeviceBridgePlatform): BridgeTestApp | null;
+}
+
+/** K-391: the computer, device and test app a person chose for a conversation's mobile test. */
+export interface DeviceChoice {
+  computerId: string;
+  deviceId?: string | undefined;
+  appId?: string | undefined;
+}
+
+/** A device id as the bridge and the allow-list take it. */
+export const isDeviceRef = (text: string): boolean =>
+  /^@?[A-Za-z0-9][A-Za-z0-9._:@#/=+-]{0,199}$/.test(text);
+
+/** What became of a platform's test app in a run; `app` null: none is uploaded for it. */
+interface AppNote {
+  app: BridgeTestApp | null;
+  outcome: AppOutcome | null;
+}
+
+interface RunApps {
+  /** The app chosen for the run by hand; null: the newest of the platform. */
+  appId: string | null;
+  asked: Map<DeviceBridgePlatform, Promise<AppNote>>;
+  done: Map<DeviceBridgePlatform, AppNote>;
+}
+
+const PLATFORM_LABEL = { android: 'Android', ios: 'iOS' } as const;
+/** A value read from an uploaded file, as it may stand in a prompt: no line breaks, no markup. */
+const safe = (text: string, max: number): string =>
+  text
+    .replace(/[^\p{L}\p{N} ._()+-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+
+/** The prompt's line about a platform's test app (K-391). */
+export function appLine(platform: DeviceBridgePlatform, note: AppNote): string {
+  const label = PLATFORM_LABEL[platform];
+  if (note.app === null || note.outcome === null)
+    return `- Test uygulaması (${label}): Studio'da bu platform için yüklü test uygulaması yok; cihazda kurulu olan kullanılır.`;
+  const app = note.app;
+  const what =
+    `${safe(app.name, 80)}, paket ${safe(app.package, 120)}, sürüm ${safe(app.version, 40)} (${safe(app.build, 30)})` +
+    (app.uploadedBy ? `, yükleyen ${safe(app.uploadedBy, 60)}` : '');
+  if (note.outcome.status === 'failed')
+    return `- Test uygulaması (${label}): ${what}. Cihaza KURULAMADI: ${note.outcome.message}`;
+  return `- Test uygulaması (${label}): ${what}. ${note.outcome.status === 'installed' ? 'Studio cihaza kurdu' : 'Cihazda zaten kuruluydu'}; sen kurma, testte bu paketi aç.`;
 }
 
 /** K-341: the mobile tools that may be handed a vault value (typed on the device). */
@@ -115,6 +198,8 @@ export class DeviceBridge {
   readonly hub: DeviceBridgeHub;
   readonly keys: McpKeys;
   readonly #options: DeviceBridgeOptions;
+  readonly #apps = new Map<string, RunApps>();
+  readonly #choices = new Map<string, DeviceChoice>();
   constructor(options: DeviceBridgeOptions) {
     this.#options = options;
     this.keys = options.keys;
@@ -125,7 +210,10 @@ export class DeviceBridge {
     });
   }
 
-  view(userId: string, platform: RunPlatform = 'any'): Omit<DeviceBridgeView, 'installMac'> {
+  view(
+    userId: string,
+    platform: RunPlatform = 'any',
+  ): Omit<DeviceBridgeView, 'installMac' | 'installWindows'> {
     const view = this.hub.view(userId, platform);
     // Guards on: no mobile test here, whatever is connected.
     return this.#options.guards() === 'on'
@@ -141,6 +229,32 @@ export class DeviceBridge {
   }
 
   /**
+   * K-391: the refusal `attach` would throw for this person and text right now (guards, no
+   * computer, no device), without binding anything. Asked before a conversation is stored.
+   */
+  precheck(input: {
+    userId: string;
+    text: string;
+    computerId?: string | undefined;
+    deviceId?: string | undefined;
+  }): AppError | null {
+    const guarded = this.guarded();
+    if (guarded !== null) return guarded;
+    const platform = platformOf(input.text);
+    const refused = this.hub.refusal(
+      input.userId,
+      input.deviceId ? 'any' : platform,
+      input.computerId,
+    );
+    return refused === null
+      ? null
+      : blockedError(refused.code, refused.message, {
+          platform,
+          kind: deviceKindOf(input.text),
+        });
+  }
+
+  /**
    * A mobile run of `userId`: one of that person's computers and the mobile server wired to it.
    * Throws (409, the sentence for the person) when none of their computers can take the run.
    */
@@ -151,6 +265,11 @@ export class DeviceBridge {
     allowedOrigins: () => readonly string[];
     /** Masks the run's vault values in what the device shows back (screen list, logs). */
     mask?: (text: string) => string;
+    /** 2. teslim: the test app chosen by hand; absent: the newest of the device's platform. */
+    appId?: string | null;
+    /** 2. teslim: the computer (and the device on it) chosen by hand. */
+    computerId?: string | undefined;
+    deviceId?: string | undefined;
   }): RunBridge {
     let bound: { token: string; computer: string };
     try {
@@ -161,9 +280,15 @@ export class DeviceBridge {
         kind: deviceKindOf(input.text),
         allowedOrigins: input.allowedOrigins,
         ...(input.mask !== undefined ? { mask: input.mask } : {}),
+        computerId: input.computerId,
+        deviceId: input.deviceId,
       });
     } catch (error) {
-      if (error instanceof DeviceBridgeBlocked) throw blockedError(error.code, error.message);
+      if (error instanceof DeviceBridgeBlocked)
+        throw blockedError(error.code, error.message, {
+          platform: platformOf(input.text),
+          kind: deviceKindOf(input.text),
+        });
       throw error;
     }
     const { token } = bound;
@@ -171,11 +296,23 @@ export class DeviceBridge {
     const [command = 'mcp-server-mobile', ...args] = this.#options.mobileCommand ?? [];
     const origin = this.#options.origin;
     const runId = input.runId;
+    this.#apps.set(runId, { appId: input.appId ?? null, asked: new Map(), done: new Map() });
+    const ensureApp = (platform: DeviceBridgePlatform): Promise<AppNote> =>
+      this.#ensureApp(runId, platform);
+    const apps = this.#apps;
     const profile: ExternalMcpProfile = {
       names: [BRIDGE_SERVER],
       async launch() {
         // The bridge picks (and may start) the device now; a turn waits for it.
         await hub.prepare(runId);
+        // 2. teslim: then the test app, before the model's first turn. An app that cannot be
+        // installed ends the run: the mobile tools answer with the sentence for the person.
+        const ready = hub.runInfo(runId);
+        if (ready !== null && ready.blocked === null && ready.device !== null) {
+          const note = await ensureApp(ready.device.platform);
+          if (note.outcome?.status === 'failed')
+            hub.block(runId, 'app_failed', note.outcome.message);
+        }
         const server: ExternalMcpServer = {
           type: 'stdio',
           command,
@@ -192,6 +329,21 @@ export class DeviceBridge {
       },
       allows: (server, tool) => server === BRIDGE_SERVER && BRIDGE_MOBILE_TOOLS.includes(tool),
       mask: (text) => text.split(token).join(MASK),
+      // Known only once the device is chosen and the app is on it: read after `launch`.
+      promptAfterLaunch: () => {
+        const done = apps.get(runId)?.done;
+        if (done === undefined || done.size === 0) return '';
+        const lines = [
+          '',
+          '## Test uygulaması (cihaz köprüsü)',
+          ...[...done].map(([platform, note]) => appLine(platform, note)),
+        ];
+        if ([...done.values()].some((note) => note.outcome?.status === 'failed'))
+          lines.push(
+            '- Test uygulaması kurulamadığı için bu koşu yapılamaz: yukarıdaki cümleyi kullanıcıya aynen ilet, açık koşu varsa run.finish ile blocked kapat ve dur.',
+          );
+        return lines.join('\n');
+      },
       // K-341: the value is put in place by the skill-mode hook as the call leaves.
       vaultInput: (server, tool) => server === BRIDGE_SERVER && VAULT_TOOLS.has(tool),
     };
@@ -206,13 +358,98 @@ export class DeviceBridge {
         ...PROMPT,
       ].join('\n'),
       device: () => hub.runInfo(runId)?.device ?? null,
-      release: () => hub.release(runId),
+      blocked: () => hub.runInfo(runId)?.blocked?.message ?? null,
+      appVersion: (platform) => {
+        const note = apps.get(runId)?.done.get(platform);
+        return note !== undefined &&
+          note.app !== null &&
+          note.outcome !== null &&
+          note.outcome.status !== 'failed'
+          ? `${note.app.version} (${note.app.build})`
+          : null;
+      },
+      release: () => {
+        apps.delete(runId);
+        hub.release(runId);
+      },
     };
   }
 
+  /**
+   * K-391 (elle seçim): what the person chose for a conversation's mobile test. Kept in memory
+   * (a restart forgets it: the run then gets what Studio chooses), the newest thousand.
+   */
+  choose(conversationId: string, choice: DeviceChoice): void {
+    this.#choices.delete(conversationId);
+    this.#choices.set(conversationId, choice);
+    if (this.#choices.size > 1000)
+      for (const oldest of this.#choices.keys()) {
+        this.#choices.delete(oldest);
+        break;
+      }
+  }
+
+  choiceOf(conversationId: string): DeviceChoice | null {
+    return this.#choices.get(conversationId) ?? null;
+  }
+
   /** Düzeltme 6: the run moves to a device of the other platform (the device.use tool). */
-  use(runId: string, platform: DeviceBridgePlatform) {
-    return this.hub.use(runId, platform);
+  async use(
+    runId: string,
+    platform: DeviceBridgePlatform,
+  ): Promise<
+    | { ok: true; device: DeviceBridgeDevice; app: string | null }
+    | { ok: false; code: DeviceBridgeNoticeCode; message: string }
+  > {
+    const before = this.hub.runInfo(runId)?.device ?? null;
+    const got = await this.hub.use(runId, platform);
+    if (!got.ok) return got;
+    // 2. teslim: that platform's test app by the same rule. When it cannot be installed the run
+    // goes back to the device it had: that platform's tests are blocked, the run is not.
+    const note = await this.#ensureApp(runId, platform);
+    if (note.outcome?.status !== 'failed')
+      return { ...got, app: this.#apps.has(runId) ? appLine(platform, note) : null };
+    if (before !== null && before.id !== got.device.id)
+      await this.hub.use(runId, before.platform, before.id);
+    return { ok: false, code: 'app_failed', message: note.outcome.message };
+  }
+
+  /** Which app (chosen by hand, else the platform's newest) and its installation, once per run. */
+  #ensureApp(runId: string, platform: DeviceBridgePlatform): Promise<AppNote> {
+    const state = this.#apps.get(runId);
+    if (state === undefined) return Promise.resolve({ app: null, outcome: null });
+    const asked = state.asked.get(platform);
+    if (asked !== undefined) return asked;
+    const run = (async (): Promise<AppNote> => {
+      let app: BridgeTestApp | null = null;
+      try {
+        const port = this.#options.testApps?.() ?? null;
+        const chosen = state.appId !== null ? (port?.get(state.appId) ?? null) : null;
+        app =
+          chosen !== null && chosen.platform === platform
+            ? chosen
+            : (port?.latestFor(platform) ?? null);
+      } catch (err) {
+        this.#options.logger.warn(
+          { runId, errorName: err instanceof Error ? err.name : typeof err },
+          'test apps could not be read',
+        );
+      }
+      const outcome =
+        app === null
+          ? null
+          : await this.hub.installApp(runId, {
+              id: app.id,
+              sha256: app.sha256,
+              platform,
+              package: app.package,
+            });
+      const note = { app, outcome };
+      state.done.set(platform, note);
+      return note;
+    })();
+    state.asked.set(platform, run);
+    return run;
   }
 
   /** Is this run bound to somebody's computer? */

@@ -15,6 +15,10 @@ export const DEVICE_BRIDGE_COMPUTERS_MAX = 5;
 export const DEVICE_BRIDGE_POLL_SECONDS = 25;
 /** Son ilişki bundan yeniyse (ya da açık yoklama varsa) bilgisayar bağlı sayılır. */
 export const DEVICE_BRIDGE_ALIVE_MS = 40_000;
+/** 2. teslim: koşu sürerken kopan köprünün dönmesi, son ilişkiden başlayarak bu kadar beklenir. */
+export const DEVICE_BRIDGE_RETURN_MS = 90_000;
+/** 2. teslim: Studio `app` işinin (indir, denetle, kur) bitmesini bu kadar bekler. */
+export const DEVICE_BRIDGE_APP_WAIT_MS = 900_000;
 
 /** Bir platformun o bilgisayardaki durumu. */
 export const DeviceBridgePlatformState = z.enum([
@@ -106,6 +110,10 @@ export const DeviceBridgeNoticeCode = z.enum([
   'no_emulator',
   'no_phone',
   'device_gone',
+  // 2. teslim: koşu sürerken köprü 90 sn içinde dönmedi (ya da döndü, cihaz yok).
+  'connection_lost',
+  // 2. teslim: test uygulaması koşunun cihazına kurulamadı (cümle nedene göre değişir).
+  'app_failed',
 ]);
 export type DeviceBridgeNoticeCode = z.infer<typeof DeviceBridgeNoticeCode>;
 
@@ -135,7 +143,15 @@ export const DEVICE_BRIDGE_TEXT: Record<DeviceBridgeNoticeCode, string> = {
   no_phone:
     'Takılı ve izinli Android telefon yok. Telefonunu USB hata ayıklaması açık tak ya da testi emülatörde iste.',
   device_gone: 'Seçtiğin cihaz şu an bağlı değil. Cihazı açıp ya da takıp testi yeniden iste.',
+  connection_lost:
+    "{bilgisayar} ile bağlantı koptu. Bilgisayarın açık ve VPN'in bağlıyken testi yeniden iste.",
+  app_failed: 'Test uygulaması cihaza kurulamadı.',
 };
+/**
+ * 2. teslim: kısa kopmada o an köprüde olan komutun sonucu bilinmez; araç bu cümleyi alır. Komut
+ * kendiliğinden yinelenmez (dokunma iki kez gitmesin).
+ */
+export const DEVICE_BRIDGE_BLIP_TEXT = 'Bağlantı bir an koptu. Ekranı yeniden oku, sonra sürdür.';
 /** Engel değil, bilgi: takılı iPhone atlandı. */
 export const DEVICE_BRIDGE_IPHONE_NOTE =
   'Takılı iPhone test için hazırlanmamış. Test iPhone simülatöründe sürüyor.';
@@ -178,6 +194,62 @@ export function deviceBridgeText(
     .replace('{bilgisayar}', names.computer?.trim() || 'Bilgisayarın');
 }
 
+/**
+ * 2. teslim: köprü işi `app` (`<appId> <sha256> <platform> <paket>`) sonucu. Köprü dosyayı
+ * Studio'dan indirir, özetini denetler ve koşunun cihazına kurar; aynı dosya zaten kuruluysa
+ * dokunmaz. Uygulamayı silmez, verisini temizlemez.
+ */
+export const DeviceBridgeAppReason = z.enum([
+  'download',
+  'checksum',
+  'signature',
+  'older',
+  'user_restricted',
+  'space',
+  'system',
+  'abi',
+  'other',
+]);
+export type DeviceBridgeAppReason = z.infer<typeof DeviceBridgeAppReason>;
+
+export const DeviceBridgeAppResult = z.object({
+  status: z.enum(['present', 'installed', 'failed']),
+  /** Tanınmayan neden `other` sayılır. */
+  reason: DeviceBridgeAppReason.nullable().catch('other'),
+  detail: z
+    .string()
+    .nullish()
+    .transform((text) => (text ?? '').slice(0, 200)),
+});
+export type DeviceBridgeAppResult = z.infer<typeof DeviceBridgeAppResult>;
+
+/** Kurulamayan test uygulaması için kişiye gösterilen cümle; koşu KOŞULAMADI ile biter. */
+export const DEVICE_BRIDGE_APP_TEXT: Record<DeviceBridgeAppReason, string> = {
+  download: 'Test uygulaması bilgisayarına indirilemedi. Bağlantını denetleyip testi yeniden iste.',
+  checksum: 'Test uygulaması bilgisayarına indirilemedi. Bağlantını denetleyip testi yeniden iste.',
+  signature:
+    '{cihaz} üzerinde bu uygulamanın başka imzalı bir sürümü kurulu. Onu silip testi yeniden iste.',
+  older:
+    '{cihaz} üzerinde bu uygulamanın daha yeni bir sürümü kurulu. Onu silip testi yeniden iste.',
+  user_restricted:
+    'Telefon kuruluma izin vermedi. Telefon ekranındaki soruyu onayla ya da Geliştirici seçeneklerinde "USB üzerinden yükle"yi aç.',
+  space: '{cihaz} üzerinde yer kalmamış.',
+  system: 'Bu uygulama {cihaz} için uygun değil ({detail}).',
+  abi: 'Bu uygulama {cihaz} için uygun değil ({detail}).',
+  other: 'Test uygulaması kurulamadı: {detail}',
+};
+
+export function deviceBridgeAppText(
+  reason: DeviceBridgeAppReason,
+  names: { device?: string | null; detail?: string | null } = {},
+): string {
+  const detail = (names.detail ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const text = DEVICE_BRIDGE_APP_TEXT[reason]
+    .replace('{cihaz}', names.device?.trim() || 'Cihaz')
+    .replace('{detail}', detail || 'neden bildirilmedi');
+  return text;
+}
+
 export const DeviceBridgeComputer = z.object({
   computerId: z.string(),
   computer: z.string(),
@@ -194,6 +266,19 @@ export const DeviceBridgeComputer = z.object({
 });
 export type DeviceBridgeComputer = z.infer<typeof DeviceBridgeComputer>;
 
+/**
+ * `GET /api/device-bridge?platform=…&kind=…` (K-391, bekleyen test): başlamayan mobil testin
+ * istediği platform için "şimdi başlar mı" sorusu. İkisi de isteğe bağlı; verilmezse herhangi
+ * bir platform. Değerler, başlamayan isteğin 409 yanıtındaki `deviceBridge.platform` ve
+ * `deviceBridge.kind` ayrıntılarından alınır. Hazırlık platforma göre söylenir; cihaz türünü
+ * (`virtual` / `real`) koşu başlarken köprü çözer.
+ */
+export const DeviceBridgeViewQuery = z.object({
+  platform: z.enum(['android', 'ios', 'any']).optional(),
+  kind: z.enum(['virtual', 'real', 'any']).optional(),
+});
+export type DeviceBridgeViewQuery = z.infer<typeof DeviceBridgeViewQuery>;
+
 /** `GET /api/device-bridge`: kişinin kendi köprüsü (Ayarlar, test ekranı, MCP). */
 export const DeviceBridgeView = z.object({
   /** Bu kurulumda köprü var mı (ortak kurulum + kişisel MCP anahtarı). */
@@ -206,5 +291,7 @@ export const DeviceBridgeView = z.object({
    * ayarlı değilse null. Ekrandaki tek satırlık komut bundan kurulur; içinde anahtar olmaz.
    */
   installMac: z.string().nullable(),
+  /** Windows için aynısı (`…/install/windows`; `irm <adres> | iex`). */
+  installWindows: z.string().nullable(),
 });
 export type DeviceBridgeView = z.infer<typeof DeviceBridgeView>;

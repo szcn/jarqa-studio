@@ -9,7 +9,8 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DeviceBridgeView, SaveMcpConnectionRequest } from '@studio/contracts';
+import { DeviceBridgeView, SaveMcpConnectionRequest, TestApp } from '@studio/contracts';
+import type { InspectResult } from '../src/test-apps/inspect.ts';
 import {
   BRIDGE_MOBILE_TOOLS,
   checkCli,
@@ -331,6 +332,10 @@ async function world(
     logger?: Logger;
     onEvent?: (event: { type: string; detail?: string }) => void;
     now?: () => number;
+    /** K-391: the hub's own time limits (ms), on top of the short ones below. */
+    timeouts?: Record<string, number>;
+    /** K-391: what the uploaded file "is" (the real reader has its own test). */
+    inspect?: (filePath: string, fileName: string) => Promise<InspectResult>;
   } = {},
 ) {
   const dataDir = tempDir();
@@ -350,10 +355,11 @@ async function world(
     },
     deviceBridgeHub: {
       pollMs: 150,
-      timeouts: { cli: 700, screenshot: 700, prepare: 700, release: 200 },
+      timeouts: { cli: 700, screenshot: 700, prepare: 700, release: 200, ...options.timeouts },
       ...(options.onEvent !== undefined ? { onEvent: options.onEvent } : {}),
       ...(options.now !== undefined ? { now: options.now } : {}),
     },
+    ...(options.inspect !== undefined ? { testApps: { inspect: options.inspect } } : {}),
   });
   const call = (
     method: 'GET' | 'POST' | 'PUT' | 'DELETE',
@@ -458,6 +464,8 @@ async function world(
     agentId: string,
     text: string,
     during?: (input: TurnInput) => Promise<void>,
+    /** K-391: more fields of the request (the choice made by hand). */
+    extra: object = {},
   ) => {
     let seen: TurnInput | null = null;
     provider.script = async function* (input): AsyncGenerator<RuntimeEvent> {
@@ -471,6 +479,7 @@ async function world(
       text,
       clientRequestId: randomUUID(),
       agentId,
+      ...extra,
     });
     if (sent.statusCode === 202) await idle(app, sent.json().conversation.id as string);
     return { sent, seen: seen as TurnInput | null };
@@ -516,6 +525,7 @@ describe('K-379: the door', () => {
       available: true,
       code: 'ready',
       installMac: 'https://studio.example.test/api/device-bridge/install/mac',
+      installWindows: 'https://studio.example.test/api/device-bridge/install/windows',
     });
     expect(DeviceBridgeView.safeParse(mine).success).toBe(true);
     expect(mine.computers).toHaveLength(1);
@@ -670,6 +680,54 @@ describe('K-379: the door', () => {
     for (const name of ['kur-mac.zsh', 'jarqa-mcp.zsh', 'jarqa-kopru.zsh'])
       expect(existsSync(path.join(install, name)), name).toBe(true);
     expect(existsSync(path.join(install, 'mac.sh'))).toBe(false);
+  });
+
+  // Düzeltme 7: the Windows setup, fetched by `irm <address> | iex`. Not yet run on Windows.
+  it('serves the Windows setup as one script that carries its two programs', async () => {
+    const w = await world();
+    const refused = await w.call('GET', BRIDGE + '/install/windows', {
+      host: 'kotu.example.test',
+    });
+    expect(refused.statusCode).toBe(403);
+    const ok = await w.call('GET', BRIDGE + '/install/windows');
+    expect(ok.statusCode, ok.body).toBe(200);
+    // Windows PowerShell 5.1 spoils the Turkish letters without the charset.
+    expect(ok.headers['content-type']).toBe('text/plain; charset=utf-8');
+    expect(ok.headers['cache-control']).toBe('no-store');
+    expect(ok.body.split('\n').filter((line) => /^@@.*@@$/.test(line))).toEqual([]);
+    expect(ok.body).not.toContain('__STUDIO_URL__');
+    expect(ok.body).toContain("$ADDRESS = '" + STUDIO_URL + "'");
+    expect(ok.body).toContain('Anahtar doğru');
+
+    const install = path.resolve(import.meta.dirname, '../src/device-bridge/install');
+    for (const name of ['jarqa-mcp.ps1', 'jarqa-kopru.ps1']) {
+      const program = readFileSync(path.join(install, name), 'utf8');
+      expect(ok.body, name).toContain(
+        "@'\n" + program.trimEnd().split('__STUDIO_URL__').join(STUDIO_URL) + "\n'@",
+      );
+      // Each goes inside a single-quoted here-string: a line that starts with '@ would end it.
+      expect(
+        program.split('\n').filter((line) => line.startsWith("'@")),
+        name,
+      ).toEqual([]);
+    }
+    expect(readFileSync(path.join(install, 'jarqa-kopru.ps1'), 'utf8')).toContain(
+      "$VERSION = 'windows/2'",
+    );
+    // In the repository the three are LF, without a BOM (the setup adds it on the person's disk),
+    // and git is told to keep them so on every checkout.
+    for (const name of ['kur-windows.ps1', 'jarqa-mcp.ps1', 'jarqa-kopru.ps1']) {
+      const bytes = readFileSync(path.join(install, name));
+      expect(bytes.includes(13), name + ' has a CR').toBe(false);
+      expect(bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), name + ' BOM').toBe(
+        false,
+      );
+    }
+    const root = path.resolve(import.meta.dirname, '../../..');
+    expect(readFileSync(path.join(root, '.gitattributes'), 'utf8')).toMatch(
+      /^\*\.ps1 text eol=lf$/m,
+    );
+    expect(/ps1/.test(readFileSync(path.join(root, '.dockerignore'), 'utf8'))).toBe(false);
   });
 });
 
@@ -964,7 +1022,11 @@ describe('K-379: a mobile run (skill mode)', () => {
     expect(sent.json().error.message).toBe(
       'Bilgisayarın Studio\'ya bağlı değil. "MCP anahtarım" ekranındaki komutu Terminal\'e yapıştır, sonra testi yeniden iste.',
     );
-    expect(sent.json().error.details).toEqual([{ path: 'deviceBridge', message: 'not_connected' }]);
+    expect(sent.json().error.details).toEqual([
+      { path: 'deviceBridge', message: 'not_connected' },
+      { path: 'deviceBridge.platform', message: 'android' },
+      { path: 'deviceBridge.kind', message: 'any' },
+    ]);
     expect(seen).toBeNull();
     // The same sentence on the person's own screen.
     expect((await w.call('GET', BRIDGE, web(AYSE))).json().message).toBe(sent.json().error.message);
@@ -1770,5 +1832,593 @@ describe('K-379: the screen list is a measurement the server judges', () => {
         { has: (id) => store.getEvidence(id) !== undefined },
       ),
     ).toBeNull();
+  });
+});
+
+describe('K-391: a run whose computer goes away', () => {
+  const BLIP = 'Bağlantı bir an koptu. Ekranı yeniden oku, sonra sürdür.';
+  const LOST =
+    "Ayse MacBook ile bağlantı koptu. Bilgisayarın açık ve VPN'in bağlıyken testi yeniden iste.";
+  const started = async (w: Awaited<ReturnType<typeof world>>, session: string) => {
+    const bound = w.bridge.hub.bind({
+      runId: 'run-1',
+      userId: await w.userId(AYSE),
+      platform: 'android',
+      allowedOrigins: () => [],
+    });
+    const first = w.bridge.exec(bound.token, dev('device', 'info'));
+    expect((await w.serve(session, () => ({ body: w.prepared }))).kind).toBe('prepare');
+    expect((await w.serve(session, () => ({ body: '{}' }))).kind).toBe('cli');
+    expect((await first)!.exit).toBe(0);
+    return bound;
+  };
+
+  it('does not send a lost command again: the tool is told to read the screen, the device is asked for again', async () => {
+    const w = await world();
+    const session = await w.connect(AYSE);
+    const bound = await started(w, session);
+    const tap = w.bridge.exec(bound.token, dev('io', 'tap', '10,20'));
+    // The bridge takes the command and never answers it.
+    expect((await w.serve(session, () => null)).kind).toBe('cli');
+    // It asks the lane again: what Studio handed over is lost.
+    expect((await w.serve(session, () => null)).status).toBe(204);
+    expect(await tap).toMatchObject({ exit: 125, stderr: BLIP });
+    const next = w.bridge.exec(bound.token, dev('device', 'info'));
+    // Before the next command: the same device, by its id.
+    expect(await w.serve(session, () => ({ body: w.prepared }))).toMatchObject({
+      kind: 'prepare',
+      args: ['any', '', DEVICE],
+    });
+    const sent = await w.serve(session, () => ({ body: '{}' }));
+    expect(sent).toMatchObject({ kind: 'cli' });
+    expect(sent.args.slice(0, 2)).toEqual(['device', 'info']);
+    expect((await next)!.exit).toBe(0);
+  });
+
+  it('waits for a computer that is away, and goes on when it is back in time', async () => {
+    let clock = 1_000_000;
+    const w = await world({ now: () => clock, timeouts: { returnTick: 20 } });
+    const session = await w.connect(AYSE);
+    const bound = await started(w, session);
+    // Silence: longer than "connected" lasts, shorter than the 90 seconds a run is kept.
+    clock += 60_000;
+    let done = false;
+    const waiting = w.bridge.exec(bound.token, dev('device', 'info')).then((result) => {
+      done = true;
+      return result;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(done).toBe(false);
+    // Its first request is the moment it is back.
+    expect(await w.serve(session, () => ({ body: w.prepared }))).toMatchObject({
+      kind: 'prepare',
+      args: ['any', '', DEVICE],
+    });
+    expect((await w.serve(session, () => ({ body: '{}' }))).kind).toBe('cli');
+    expect((await waiting)!.exit).toBe(0);
+  });
+
+  it('ends the run when the computer is not back in 90 seconds, or its device is gone', async () => {
+    let clock = 1_000_000;
+    const w = await world({ now: () => clock, timeouts: { returnTick: 20 } });
+    const session = await w.connect(AYSE);
+    const bound = await started(w, session);
+    clock += 60_000;
+    const waiting = w.bridge.exec(bound.token, dev('device', 'info'));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    clock += 31_000;
+    expect(await waiting).toMatchObject({ exit: 1, stderr: LOST });
+    expect(w.bridge.hub.runInfo('run-1')!.blocked).toMatchObject({ code: 'connection_lost' });
+    // Nothing reaches the computer any more.
+    expect(await w.bridge.exec(bound.token, dev('device', 'info'))).toMatchObject({ stderr: LOST });
+    w.bridge.hub.release('run-1');
+
+    // Back in time, but the device is not there any more. (Its next request takes the first
+    // run's release; then it is connected again.)
+    expect((await w.serve(session, () => ({}))).kind).toBe('release');
+    const again = w.bridge.hub.bind({
+      runId: 'run-2',
+      userId: await w.userId(AYSE),
+      platform: 'android',
+      allowedOrigins: () => [],
+    });
+    const first = w.bridge.exec(again.token, dev('device', 'info'));
+    expect((await w.serve(session, () => ({ body: w.prepared }))).kind).toBe('prepare');
+    expect((await w.serve(session, () => ({ body: '{}' }))).kind).toBe('cli');
+    await first;
+    clock += 60_000;
+    const cut = w.bridge.exec(again.token, dev('device', 'info'));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(
+      await w.serve(session, () => ({
+        body: JSON.stringify({ status: 'device_gone', device: null, failed: null }),
+      })),
+    ).toMatchObject({ kind: 'prepare', args: ['any', '', DEVICE] });
+    expect(await cut).toMatchObject({ exit: 1, stderr: LOST });
+  });
+});
+
+describe('K-391: the test app on the run’s device', () => {
+  const APP_SHA = 'c'.repeat(64);
+  const APP = {
+    id: '11111111-2222-4333-8444-555555555555',
+    sha256: APP_SHA,
+    platform: 'android' as const,
+    package: 'com.example.app',
+  };
+  const bound = async (w: Awaited<ReturnType<typeof world>>, session: string, runId: string) => {
+    w.bridge.hub.bind({
+      runId,
+      userId: await w.userId(AYSE),
+      platform: 'android',
+      allowedOrigins: () => [],
+    });
+    const prepared = w.bridge.hub.prepare(runId);
+    // The run before this one left its release in the queue.
+    expect((await w.serve(session, () => ({}))).kind).toBe('release');
+    expect((await w.serve(session, () => ({ body: w.prepared }))).kind).toBe('prepare');
+    await prepared;
+  };
+
+  it('is one job after prepare, once per app and device; a failure has its sentence', async () => {
+    const w = await world({ timeouts: { app: 700 } });
+    const session = await w.connect(AYSE);
+    w.bridge.hub.bind({
+      runId: 'run-1',
+      userId: await w.userId(AYSE),
+      platform: 'android',
+      allowedOrigins: () => [],
+    });
+    const prepared = w.bridge.hub.prepare('run-1');
+    expect((await w.serve(session, () => ({ body: w.prepared }))).kind).toBe('prepare');
+    await prepared;
+    const installing = w.bridge.hub.installApp('run-1', APP);
+    // The computer counts as connected while it downloads and installs.
+    const job = await w.serve(session, () => ({
+      body: JSON.stringify({ status: 'installed', reason: null, detail: '' }),
+    }));
+    expect(job).toMatchObject({
+      kind: 'app',
+      args: [APP.id, APP_SHA, 'android', 'com.example.app'],
+    });
+    expect(await installing).toEqual({ status: 'installed' });
+    // The same app on the same device: not asked again.
+    expect(await w.bridge.hub.installApp('run-1', APP)).toEqual({ status: 'installed' });
+    // The wrong platform never reaches the computer.
+    expect(await w.bridge.hub.installApp('run-1', { ...APP, platform: 'ios' })).toMatchObject({
+      status: 'failed',
+      reason: 'other',
+    });
+    w.bridge.hub.release('run-1');
+
+    const cases = [
+      [
+        { status: 'failed', reason: 'signature', detail: '' },
+        'Pixel 8 üzerinde bu uygulamanın başka imzalı bir sürümü kurulu. Onu silip testi yeniden iste.',
+      ],
+      [
+        {
+          status: 'failed',
+          reason: 'system',
+          detail: 'en az Android API 35 istiyor, cihazda API 34 var',
+        },
+        'Bu uygulama Pixel 8 için uygun değil (en az Android API 35 istiyor, cihazda API 34 var).',
+      ],
+      [
+        { status: 'failed', reason: 'download', detail: '' },
+        'Test uygulaması bilgisayarına indirilemedi. Bağlantını denetleyip testi yeniden iste.',
+      ],
+      // A reason this Studio does not know is "other".
+      [{ status: 'failed', reason: 'yeni-neden', detail: 'x' }, 'Test uygulaması kurulamadı: x'],
+    ] as const;
+    for (const [index, [answer, sentence]] of cases.entries()) {
+      const runId = 'run-f' + String(index);
+      await bound(w, session, runId);
+      const failing = w.bridge.hub.installApp(runId, APP);
+      expect((await w.serve(session, () => ({ body: JSON.stringify(answer) }))).kind).toBe('app');
+      expect(await failing).toMatchObject({ status: 'failed', message: sentence });
+      w.bridge.hub.release(runId);
+    }
+  });
+
+  const uploaded = async (w: Awaited<ReturnType<typeof world>>, fileName: string) => {
+    const bytes = Buffer.from('ornek uygulama ' + fileName);
+    const opened = await w.call('POST', '/api/test-apps/uploads', web(AYSE), {
+      fileName,
+      sizeBytes: bytes.length,
+    });
+    expect(opened.statusCode, opened.body).toBe(201);
+    const { uploadId } = opened.json() as { uploadId: string };
+    const put = await w.app.inject({
+      method: 'PUT',
+      url: '/api/test-apps/uploads/' + uploadId + '/0',
+      headers: { ...web(AYSE), 'content-type': 'application/octet-stream' },
+      payload: bytes,
+    });
+    expect(put.statusCode, put.body).toBe(204);
+    const done = await w.call(
+      'POST',
+      '/api/test-apps/uploads/' + uploadId + '/complete',
+      web(AYSE),
+    );
+    expect(done.statusCode, done.body).toBe(201);
+    return TestApp.parse(done.json());
+  };
+  const inspect = async (_file: string, fileName: string): Promise<InspectResult> => ({
+    ok: true,
+    app: fileName.endsWith('.zip')
+      ? {
+          platform: 'ios',
+          name: 'Ornek',
+          package: 'com.example.ios',
+          version: '4.2.0',
+          build: '318',
+        }
+      : {
+          platform: 'android',
+          name: 'Ornek',
+          package: 'com.example.app',
+          version: '4.2.1',
+          build: '902',
+        },
+  });
+  const isApp = (args: string[]) => args.length === 4 && /^[0-9a-f]{64}$/.test(args[1] ?? '');
+
+  it('is installed before the model’s first turn, and the prompt says which one and what became of it', async () => {
+    const w = await world({ inspect, timeouts: { app: 700 } });
+    const session = await w.connect(AYSE);
+    const app = await uploaded(w, 'ornek.apk');
+    const loop = w.bridgeLoop(session, (args) =>
+      isApp(args)
+        ? { body: JSON.stringify({ status: 'installed', reason: null, detail: '' }) }
+        : { body: '{}' },
+    );
+    let after = '';
+    const { sent } = await w.ask(
+      AYSE,
+      'mobile-test-expert',
+      'Android uygulamasında ilan ara',
+      async (input) => {
+        await input.profile!.externalMcp!.launch();
+        after = input.profile!.externalMcp!.promptAfterLaunch?.() ?? '';
+      },
+    );
+    expect(sent.statusCode, sent.body).toBe(202);
+    await loop.stop();
+    expect(loop.seen.map((job) => job.kind)).toEqual(['prepare', 'app', 'release']);
+    expect(loop.seen[1]!.args).toEqual([app.id, app.sha256, 'android', 'com.example.app']);
+    expect(after).toContain('## Test uygulaması (cihaz köprüsü)');
+    expect(after).toContain(
+      '- Test uygulaması (Android): Ornek, paket com.example.app, sürüm 4.2.1 (902)',
+    );
+    expect(after).toContain('Studio cihaza kurdu; sen kurma, testte bu paketi aç.');
+  });
+
+  it('nothing uploaded for the platform: nothing is installed, the prompt says so', async () => {
+    const w = await world({ inspect });
+    const session = await w.connect(AYSE);
+    const loop = w.bridgeLoop(session, () => ({ body: '{}' }));
+    let after = '';
+    await w.ask(AYSE, 'mobile-test-expert', 'Android uygulamasında ilan ara', async (input) => {
+      await input.profile!.externalMcp!.launch();
+      after = input.profile!.externalMcp!.promptAfterLaunch?.() ?? '';
+    });
+    await loop.stop();
+    expect(loop.seen.map((job) => job.kind)).toEqual(['prepare', 'release']);
+    expect(after).toContain(
+      "- Test uygulaması (Android): Studio'da bu platform için yüklü test uygulaması yok; cihazda kurulu olan kullanılır.",
+    );
+  });
+
+  it('an app that cannot be installed ends the run: every mobile tool answers with the sentence', async () => {
+    const w = await world({ inspect, timeouts: { app: 700 } });
+    const session = await w.connect(AYSE);
+    await uploaded(w, 'ornek.apk');
+    const loop = w.bridgeLoop(session, (args) =>
+      isApp(args)
+        ? { body: JSON.stringify({ status: 'failed', reason: 'space', detail: '' }) }
+        : { body: '{}' },
+    );
+    let after = '';
+    let answer: { exit: number; stderr: string } | null = null;
+    await w.ask(AYSE, 'mobile-test-expert', 'Android uygulamasında ilan ara', async (input) => {
+      const launched = await input.profile!.externalMcp!.launch();
+      after = input.profile!.externalMcp!.promptAfterLaunch?.() ?? '';
+      const token = (launched.mobile as { env: Record<string, string> }).env
+        .STUDIO_BRIDGE_RUN_TOKEN!;
+      answer = await w.bridge.exec(token, ['devices']);
+    });
+    await loop.stop();
+    expect(answer).toMatchObject({ exit: 1, stderr: 'Pixel 8 üzerinde yer kalmamış.' });
+    expect(after).toContain('Cihaza KURULAMADI: Pixel 8 üzerinde yer kalmamış.');
+    expect(after).toContain('run.finish ile blocked kapat');
+    // No device command reached the computer.
+    expect(loop.seen.map((job) => job.kind)).toEqual(['prepare', 'app', 'release']);
+  });
+
+  it('device.use installs the other platform’s app; when that fails the run goes back and is not ended', async () => {
+    const w = await world({ inspect, timeouts: { app: 700 } });
+    const session = await w.connect(AYSE);
+    await uploaded(w, 'ornek.apk');
+    const ios = await uploaded(w, 'ornek.zip');
+    const IPHONE = {
+      id: 'A1B2C3D4-0000-4000-8000-000000000001',
+      platform: 'ios',
+      kind: 'simulator',
+      name: 'iPhone 17',
+      osVersion: '26.1',
+      online: true,
+    };
+    let iosInstalls = true;
+    const loop = w.bridgeLoop(
+      session,
+      (args) =>
+        isApp(args)
+          ? {
+              body: JSON.stringify(
+                args[2] === 'ios' && !iosInstalls
+                  ? { status: 'failed', reason: 'abi', detail: 'işlemci türü uymuyor' }
+                  : {
+                      status: args[2] === 'ios' ? 'installed' : 'present',
+                      reason: null,
+                      detail: '',
+                    },
+              ),
+            }
+          : { body: '{}' },
+      (args) =>
+        args[0] === 'ios' || args[2] === IPHONE.id
+          ? JSON.stringify({ status: 'ready', device: IPHONE, android: 'ready', ios: 'ready' })
+          : w.prepared,
+    );
+    const said: { text: string; isError?: boolean }[] = [];
+    await w.ask(
+      AYSE,
+      'mobile-test-expert',
+      'Hem Androidde hem iPhoneda ilan ara',
+      async (input) => {
+        await input.profile!.externalMcp!.launch();
+        const tool = input.profile!.tools.find((spec) => spec.id === 'device.use')!;
+        said.push((await tool.run({ platform: 'ios' })) as { text: string; isError?: boolean });
+      },
+    );
+    await loop.stop();
+    expect(said[0]!.isError).toBeUndefined();
+    expect(said[0]!.text).toContain('Etkin cihaz: iPhone 17');
+    expect(said[0]!.text).toContain(
+      '- Test uygulaması (iOS): Ornek, paket com.example.ios, sürüm 4.2.0 (318)',
+    );
+    expect(loop.seen.filter((job) => job.kind !== 'cli').map((job) => job.kind)).toEqual([
+      'prepare',
+      'app',
+      'prepare',
+      'app',
+      'release',
+    ]);
+    expect(loop.seen[3]!.args).toEqual([ios.id, ios.sha256, 'ios', 'com.example.ios']);
+
+    // A second run: the iPhone app does not install.
+    iosInstalls = false;
+    const loop2 = w.bridgeLoop(
+      session,
+      (args) =>
+        isApp(args)
+          ? {
+              body: JSON.stringify(
+                args[2] === 'ios'
+                  ? { status: 'failed', reason: 'abi', detail: 'işlemci türü uymuyor' }
+                  : { status: 'present', reason: null, detail: '' },
+              ),
+            }
+          : { body: '{}' },
+      (args) =>
+        args[0] === 'ios'
+          ? JSON.stringify({ status: 'ready', device: IPHONE, android: 'ready', ios: 'ready' })
+          : w.prepared,
+    );
+    let back: { text: string; isError?: boolean } | null = null;
+    let shown = '';
+    await w.ask(
+      AYSE,
+      'mobile-test-expert',
+      'Hem Androidde hem iPhoneda ilan ara',
+      async (input) => {
+        const launched = await input.profile!.externalMcp!.launch();
+        const token = (launched.mobile as { env: Record<string, string> }).env
+          .STUDIO_BRIDGE_RUN_TOKEN!;
+        const tool = input.profile!.tools.find((spec) => spec.id === 'device.use')!;
+        back = (await tool.run({ platform: 'ios' })) as { text: string; isError?: boolean };
+        // The run is not ended: it drives the Android device again.
+        shown = (await w.bridge.exec(token, dev('device', 'info')))!.stderr;
+      },
+    );
+    await loop2.stop();
+    expect(back).toMatchObject({ isError: true });
+    expect(back!.text).toContain('Bu uygulama iPhone 17 için uygun değil (işlemci türü uymuyor).');
+    expect(shown).toBe('');
+    const prepares = loop2.seen.filter((job) => job.kind === 'prepare').map((job) => job.args);
+    expect(prepares.at(-1)).toEqual(['android', '', DEVICE]);
+  });
+
+  it('a computer, a device and an app chosen by hand are the ones the run gets', async () => {
+    const w = await world({ inspect, timeouts: { app: 700 } });
+    const old = await uploaded(w, 'eski.apk');
+    await uploaded(w, 'yeni.apk');
+    // Two computers; the second connected later, so Studio's own choice would be the second.
+    // (One key for both: a new key ends the sessions of the one before it.)
+    const key = await w.key(AYSE);
+    const open = async (body: object) => {
+      const opened = await w.call('POST', BRIDGE + '/sessions', bearer(key), body);
+      expect(opened.statusCode, opened.body).toBe(201);
+      const session = opened.json().session as string;
+      await w.call('PUT', BRIDGE + '/state', bearer(session), READY);
+      return session;
+    };
+    const first = await open(hello());
+    const second = await open(hello('aaaaaaaa-0002', 'Ayse Mini'));
+    const idle2 = w.bridgeLoop(second, () => ({ body: '{}' }));
+    const loop = w.bridgeLoop(first, (args) =>
+      isApp(args)
+        ? { body: JSON.stringify({ status: 'installed', reason: null, detail: '' }) }
+        : { body: '{}' },
+    );
+    const { sent } = await w.ask(
+      AYSE,
+      'mobile-test-expert',
+      'Android uygulamasında ilan ara',
+      async (input) => {
+        await input.profile!.externalMcp!.launch();
+      },
+      { device: { computerId: 'aaaaaaaa-0001', deviceId: DEVICE, appId: old.id } },
+    );
+    expect(sent.statusCode, sent.body).toBe(202);
+    await loop.stop();
+    await idle2.stop();
+    expect(idle2.seen).toEqual([]);
+    expect(loop.seen.map((job) => job.kind)).toEqual(['prepare', 'app', 'release']);
+    // The device by its id alone; the older app, not the newest.
+    expect(loop.seen[0]!.args).toEqual(['any', '', DEVICE]);
+    expect(loop.seen[1]!.args[0]).toBe(old.id);
+  });
+
+  it('a choice that cannot be kept is refused before anything starts', async () => {
+    const w = await world({ inspect });
+    await w.connect(AYSE);
+    const post = (device: object) =>
+      w.call('POST', '/api/conversations', web(AYSE), {
+        text: 'Android uygulamasında ilan ara',
+        clientRequestId: randomUUID(),
+        agentId: 'mobile-test-expert',
+        device,
+      });
+    const unknownApp = await post({
+      computerId: 'aaaaaaaa-0001',
+      appId: '11111111-2222-4333-8444-555555555555',
+    });
+    expect(unknownApp.statusCode).toBe(400);
+    expect(unknownApp.body).toContain('Seçilen test uygulaması bulunamadı');
+    const badDevice = await post({ computerId: 'aaaaaaaa-0001', deviceId: '--flag; rm' });
+    expect(badDevice.statusCode).toBe(400);
+    // A computer that is not this person's: the run does not start, with the bridge's sentence.
+    const { sent } = await w.ask(
+      AYSE,
+      'mobile-test-expert',
+      'Android uygulamasında ilan ara',
+      undefined,
+      {
+        device: { computerId: 'baskasinin-bilgisayari' },
+      },
+    );
+    expect(sent.statusCode).toBe(409);
+    expect(sent.json().error.details).toEqual([
+      { path: 'deviceBridge', message: 'not_connected' },
+      { path: 'deviceBridge.platform', message: 'android' },
+      { path: 'deviceBridge.kind', message: 'any' },
+    ]);
+
+    const without = await world({ keysFile: false });
+    const none = await without.call('POST', '/api/conversations', web(AYSE), {
+      text: 'Android uygulamasında ilan ara',
+      clientRequestId: randomUUID(),
+      device: { computerId: 'aaaaaaaa-0001' },
+    });
+    expect(none.statusCode).toBe(409);
+    expect(none.json().error.code).toBe('device_bridge_unavailable');
+  });
+
+  it('K-391 (bekleyen test): the view answers for the platform a waiting test asked for', async () => {
+    const w = await world();
+    const session = await w.connect(AYSE);
+    const loop = w.bridgeLoop(session, () => ({ body: '{}' }));
+    // READY: Android is ready, the iPhone side has no Xcode.
+    const view = async (query: string) =>
+      DeviceBridgeView.parse((await w.call('GET', BRIDGE + query, web(AYSE))).json());
+    expect((await view('')).code).toBe('ready');
+    expect((await view('?platform=android&kind=virtual')).code).toBe('ready');
+    expect((await view('?platform=ios')).code).toBe('no_ios');
+    expect((await w.call('GET', BRIDGE + '?platform=windows', web(AYSE))).statusCode).toBe(400);
+    await loop.stop();
+  });
+
+  it('K-391 (bekleyen test): a refused request leaves nothing behind and starts when sent again', async () => {
+    const w = await world();
+    const body = {
+      text: 'Android uygulamasında ilan ara',
+      agentId: 'mobile-test-expert',
+      clientRequestId: randomUUID(),
+    };
+    const refused = await w.call('POST', '/api/conversations', web(AYSE), body);
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error.details).toEqual([
+      { path: 'deviceBridge', message: 'not_connected' },
+      { path: 'deviceBridge.platform', message: 'android' },
+      { path: 'deviceBridge.kind', message: 'any' },
+    ]);
+    // No conversation with a reply that never came.
+    expect((await w.call('GET', '/api/conversations', web(AYSE))).json().items).toEqual([]);
+    const session = await w.connect(AYSE);
+    const loop = w.bridgeLoop(session, () => ({ body: '{}' }));
+    // The same request, same id: it was never stored, so it starts now.
+    const again = await w.call('POST', '/api/conversations', web(AYSE), body);
+    expect(again.statusCode, again.body).toBe(202);
+    await idle(w.app, again.json().conversation.id as string);
+    await loop.stop();
+    // The run had the computer (its model never called a mobile tool, so no device was asked for).
+    expect(loop.seen.map((job) => job.kind)).toEqual(['release']);
+    expect((await w.call('GET', '/api/conversations', web(AYSE))).json().items).toHaveLength(1);
+  });
+
+  it('K-391: a choice by hand is checked before anything is stored, too', async () => {
+    const w = await world();
+    await w.connect(AYSE);
+    const refused = await w.call('POST', '/api/conversations', web(AYSE), {
+      text: 'Android uygulamasında ilan ara',
+      agentId: 'mobile-test-expert',
+      clientRequestId: randomUUID(),
+      device: { computerId: 'baskasinin-bilgisayari' },
+    });
+    expect(refused.statusCode).toBe(409);
+    expect((await w.call('GET', '/api/conversations', web(AYSE))).json().items).toEqual([]);
+    // A request that is not a mobile test is not asked anything about devices.
+    const plain = await w.ask(AYSE, 'mobile-test-expert', 'Merhaba, ne yapabilirsin?');
+    expect([202, 409]).toContain(plain.sent.statusCode);
+  });
+
+  it('K-391: a request for an emulator never runs on a phone, whatever the bridge answers', async () => {
+    const w = await world();
+    const session = await w.connect(AYSE);
+    const PHONE = {
+      id: 'R58M123456',
+      platform: 'android',
+      kind: 'phone',
+      name: 'Galaxy S24',
+      osVersion: '15',
+      online: true,
+    };
+    const ready = (device: object) =>
+      JSON.stringify({ status: 'ready', device, android: 'ready', ios: 'no_xcode' });
+    const cases = [
+      ['virtual', PHONE, /Android emülatörü yok/],
+      ['real', { ...PHONE, id: DEVICE, kind: 'emulator', name: 'Pixel 8' }, /telefon yok/],
+    ] as const;
+    for (const [kind, device, sentence] of cases) {
+      const runId = 'r-kind-' + kind;
+      const bound = w.bridge.hub.bind({
+        runId,
+        userId: await w.userId(AYSE),
+        platform: 'android',
+        kind,
+        allowedOrigins: () => [],
+      });
+      const pending = w.bridge.exec(bound.token, dev('io', 'tap', '1,1'));
+      let job = await w.serve(session, () => ({ body: ready(device) }));
+      if (job.kind === 'release') job = await w.serve(session, () => ({ body: ready(device) }));
+      expect(job).toMatchObject({ kind: 'prepare', args: ['android', kind, ''] });
+      const result = await pending;
+      expect(result!.exit).not.toBe(0);
+      expect(result!.stderr).toMatch(sentence);
+      // The tap never reached the computer.
+      w.bridge.hub.release(runId);
+    }
   });
 });

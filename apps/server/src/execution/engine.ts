@@ -274,6 +274,8 @@ function deferred(): Deferred {
 }
 
 interface LiveRun {
+  /** K-391: the run cannot go on (the sentence for the person); it closes as blocked. */
+  blockedWhy?: string;
   readonly id: string;
   readonly mode: TestRun['mode'];
   readonly conversationId: string | null;
@@ -797,6 +799,7 @@ export class ExecutionEngine implements RunTools {
         pausePending: run.pausePending,
         result: run.result,
         agentRunId: run.agentRunId,
+        ...(run.partialPass === true ? { partialPass: true } : {}),
       },
     });
   }
@@ -3579,6 +3582,7 @@ export class ExecutionEngine implements RunTools {
         );
     }
     if (!live) return;
+    if (live.blockedWhy !== undefined) return this.#closeBlocked(live);
     if (outcome === 'completed' && live.waiting !== null) {
       // The agent asked the user and ended its turn: the run stays open for the answer.
       if (live.agentRunId !== null) {
@@ -3875,9 +3879,38 @@ export class ExecutionEngine implements RunTools {
   }
 
   /** K-390: see `RunTools.noteRunDevice`. What does not fit the contract is left out. */
-  noteRunDevice(runId: string, device: RunDevice): void {
+  blockRun(runId: string, reason: string): Promise<void> {
+    const live = this.#live.get(runId);
+    if (!live || live.ended) return Promise.resolve();
+    // Remembered at once: whoever closes the run next (the end of its agent run) closes it so.
+    live.blockedWhy ??= live.vault.mask(reason.replace(/\s+/g, ' ').trim()).slice(0, 2000);
+    return this.#closeBlocked(live);
+  }
+
+  async #closeBlocked(live: LiveRun): Promise<void> {
+    const why = live.blockedWhy ?? '';
+    await this.#exclusive(live, async () => {
+      if (live.ended) return;
+      await this.#close(live, {
+        state: 'completed',
+        reason: null,
+        summary: why,
+        open: (facts) => deriveUnfinishedCase(facts, `Test kapatılmadı: ${why}`),
+        agentVerdict: this.#guardsOff ? { verdict: 'blocked', notes: why, evidenceRefs: [] } : null,
+      });
+    });
+  }
+
+  noteRunDevice(runId: string, device: RunDevice & { appVersion?: string | undefined }): void {
     const live = this.#live.get(runId);
     if (!live || live.ended) return;
+    const appVersion = parseAppVersion(device.appVersion);
+    if (appVersion !== undefined)
+      this.#noteAppVersion(runId, {
+        platform: device.platform,
+        version: appVersion,
+        source: 'device',
+      });
     const clip = (value: unknown, max: number): string =>
       typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max).trimEnd() : '';
     const parsed = RunDevice.safeParse({

@@ -2,7 +2,7 @@ import { runPartialPass, type TestRun, type TestRunListItem } from '@studio/cont
 import { Link } from '@tanstack/react-router';
 import { CornerDownRight } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { Badge } from '../../ds';
+import { Badge, buttonClass } from '../../ds';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { VerdictBadge } from '../../reports/parts';
@@ -138,7 +138,8 @@ function Decision({ run }: { run: TestRunListItem }) {
 /**
  * One run of `/runs`. Lifecycle and decision are two badges and never merged; the test counts
  * are the server's own (`run.counts`). A run that is still going opens on the live run screen,
- * a run that has ended opens on its report (`runOpenTarget`).
+ * a run that has ended opens on its report (`runOpenTarget`). The title keeps that link; an
+ * ended run also has two actions, in this order: "Raporu aç" (primary) and "Koşuyu aç".
  */
 export function RunRow({ run, online }: { run: TestRunListItem; online: boolean }) {
   // The server names the source run in the row itself; null when that run no longer exists.
@@ -199,15 +200,26 @@ export function RunRow({ run, online }: { run: TestRunListItem; online: boolean 
             {t(target.kind === 'report' ? 'runs.list.opensReport' : 'runs.list.opensLive')}
           </span>
           {target.kind === 'report' ? (
-            <Link
-              to="/runs/$runId"
-              params={{ runId: run.id }}
-              className={minorLink}
-              aria-label={t('runs.list.runScreenNamed', { title: run.title })}
-              data-testid="run-screen-link"
-            >
-              {t('runs.list.runScreen')}
-            </Link>
+            <>
+              <Link
+                to={target.to}
+                params={{ runId: run.id }}
+                className={`${buttonClass('primary', 'sm')} pointer-coarse:h-10`}
+                aria-label={t('runs.list.reportNamed', { title: run.title })}
+                data-testid="run-report-link"
+              >
+                {t('runs.list.report')}
+              </Link>
+              <Link
+                to="/runs/$runId"
+                params={{ runId: run.id }}
+                className={`${buttonClass('secondary', 'sm')} pointer-coarse:h-10`}
+                aria-label={t('runs.list.runScreenNamed', { title: run.title })}
+                data-testid="run-screen-link"
+              >
+                {t('runs.list.runScreen')}
+              </Link>
+            </>
           ) : run.conversationId !== null ? (
             <Link
               to="/c/$conversationId"

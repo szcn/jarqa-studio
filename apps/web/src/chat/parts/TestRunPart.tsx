@@ -1,4 +1,4 @@
-import { runPartialPass, type MessagePart } from '@studio/contracts';
+import { isRunTerminal, runPartialPass, type MessagePart } from '@studio/contracts';
 import { Link } from '@tanstack/react-router';
 import { ArrowRight, CirclePlay } from 'lucide-react';
 import { ApiClientError } from '../../api/client';
@@ -11,7 +11,8 @@ import { partCardClass } from './DraftRefPart';
 /**
  * The test run an answer started (`run.start`). The conversation shows that the run exists,
  * where it is and what was measured, read from the server and kept current by the run events,
- * and leads to the run screen, where it is watched and controlled. Lifecycle and result stay
+ * and leads to the run screen, where it is watched and controlled. A run that has ended leads
+ * to its report first ("Raporu aç"), and to the run screen second. Lifecycle and result stay
  * apart, as everywhere: a finished run without a result says "sonuç yok".
  */
 export function TestRunPart({ part }: { part: Extract<MessagePart, { type: 'test_run' }> }) {
@@ -19,6 +20,7 @@ export function TestRunPart({ part }: { part: Extract<MessagePart, { type: 'test
   const run = data?.run;
   const gone =
     error instanceof ApiClientError && (error.status === 404 || error.code === 'not_found');
+  const ended = run !== undefined && isRunTerminal(run.state);
 
   return (
     <section
@@ -58,20 +60,34 @@ export function TestRunPart({ part }: { part: Extract<MessagePart, { type: 'test
           )}
         </div>
         {gone ? null : (
-          <Link
-            to="/runs/$runId"
-            params={{ runId: part.testRunId }}
-            className={`${buttonClass('secondary', 'sm')} pointer-coarse:h-10`}
-            aria-label={
-              run
-                ? t('chat.parts.testRun.openNamed', { title: run.title })
-                : t('chat.parts.testRun.open')
-            }
-            data-testid="test-run-open"
-          >
-            {t('chat.parts.testRun.open')}
-            <ArrowRight className="size-3.5" aria-hidden="true" />
-          </Link>
+          <span className="flex flex-wrap items-center gap-2">
+            {ended ? (
+              <Link
+                to="/runs/$runId/report"
+                params={{ runId: part.testRunId }}
+                className={`${buttonClass('primary', 'sm')} pointer-coarse:h-10`}
+                aria-label={t('chat.parts.testRun.reportNamed', { title: run.title })}
+                data-testid="test-run-report"
+              >
+                {t('chat.parts.testRun.report')}
+                <ArrowRight className="size-3.5" aria-hidden="true" />
+              </Link>
+            ) : null}
+            <Link
+              to="/runs/$runId"
+              params={{ runId: part.testRunId }}
+              className={`${buttonClass('secondary', 'sm')} pointer-coarse:h-10`}
+              aria-label={
+                run
+                  ? t('chat.parts.testRun.openNamed', { title: run.title })
+                  : t('chat.parts.testRun.open')
+              }
+              data-testid="test-run-open"
+            >
+              {t('chat.parts.testRun.open')}
+              {ended ? null : <ArrowRight className="size-3.5" aria-hidden="true" />}
+            </Link>
+          </span>
         )}
       </div>
     </section>

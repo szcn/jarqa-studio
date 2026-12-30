@@ -144,6 +144,56 @@ const REPORT_FIELDS = [
   'steps',
   'productQuestion',
 ] as const;
+/** K-391 (elle seçim): mobil testin koşacağı bilgisayar, cihaz ve test uygulaması; hepsi isteğe bağlı. */
+const deviceChoiceShape = {
+  computer: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .optional()
+    .describe(
+      'Yalnız mobil testte, isteğe bağlı: testin koşacağı bilgisayarın adı ya da kimliği. Verilmezse Studio seçer; ad tutmazsa test başlamaz ve seçenekler döner.',
+    ),
+  device: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe(
+      'Yalnız mobil testte, isteğe bağlı: o bilgisayardaki cihazın adı ya da kimliği. Verilmezse Studio seçer; ad tutmazsa test başlamaz ve seçenekler döner.',
+    ),
+  app: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe(
+      'Yalnız mobil testte, isteğe bağlı: Studio’ya yüklenmiş test uygulamasının adı, paketi ya da kimliği (list_test_apps). Verilmezse cihazın platformu için en yeni yüklenen kurulur.',
+    ),
+};
+interface DeviceChoiceInput {
+  computer?: string | undefined;
+  device?: string | undefined;
+  app?: string | undefined;
+}
+
+/** list_test_apps satırı: dosyanın özeti (sha256) ve iç alanlar dönmez. */
+const testAppItem = (a: Json): Json => ({
+  id: a.id,
+  platform: a.platform,
+  name: a.name,
+  package: a.package,
+  version: a.version,
+  build: a.build,
+  fileName: a.fileName,
+  sizeBytes: a.sizeBytes,
+  uploadedBy: a.uploadedBy ?? null,
+  uploadedAt: a.uploadedAt,
+});
+
 const reportFields = (item: Json | undefined): Json =>
   Object.fromEntries(
     REPORT_FIELDS.filter((key) => item?.[key] !== undefined).map((key) => [key, item![key]]),
@@ -349,12 +399,20 @@ export function createApp(cfg: AppConfig): express.Express {
    * Ortak yol: Studio'da konuşma açar ve koşu kaydını kısa süre (~3 sn) bekler.
    * run_test ve run_jira_test aynı dönüş biçimini buradan alır.
    */
-  async function startConversation(text: string, agentId?: string): Promise<Json> {
+  async function startConversation(
+    text: string,
+    agentId?: string,
+    /** K-391: elle seçilen bilgisayar / cihaz / test uygulaması (ad ya da kimlik). */
+    given: DeviceChoiceInput = {},
+  ): Promise<Json> {
     const gate = await accountGate();
     if (gate.blocked) return gate.blocked;
+    const chosen = await resolveDeviceChoice(given);
+    if (chosen.refused) return chosen.refused;
     const clientRequestId = randomUUID();
     const body: Json = { text, clientRequestId };
     if (agentId) body.agentId = agentId;
+    if (chosen.choice) body.device = chosen.choice;
     // K-379: mobil test, kişinin bilgisayarı / cihazı hazır değilse başlamaz (409); o zaman
     // hata değil, kişiye iletilecek cümle döner. Başka her hata bugünkü yoldan (studio) atılır;
     // aynı clientRequestId ile yinelenen istek ikinci bir konuşma açmaz.
@@ -435,6 +493,127 @@ export function createApp(cfg: AppConfig): express.Express {
         link: (view.deviceBridge as Json | undefined)?.link ?? null,
       },
       next: `Test BAŞLATILMADI. Kullanıcıya şu cümleyi AYNEN iletin: "${message}" Kullanıcı hazır olduğunu söylemeden aynı testi yeniden başlatmayın.`,
+    };
+  }
+
+  /**
+   * K-391 (elle seçim): run_test, run_jira_test ve run_test_template'in isteğe bağlı `computer`,
+   * `device`, `app` değerlerini (ad ya da kimlik) Studio'nun beklediği kimliklere çevirir.
+   * Bulunamayan ya da birden çok şeye uyan değer testi BAŞLATMAZ; seçenekler dönülür.
+   */
+  async function resolveDeviceChoice(given: {
+    computer?: string | undefined;
+    device?: string | undefined;
+    app?: string | undefined;
+  }): Promise<{ choice: Json | null; refused: Json | null }> {
+    if (given.computer === undefined && given.device === undefined && given.app === undefined)
+      return { choice: null, refused: null };
+    const refused = (message: string, options: Json = {}) => ({
+      choice: null,
+      refused: {
+        started: false,
+        conversationId: null,
+        runId: null,
+        reason: 'device_choice',
+        ...options,
+        next: `Test BAŞLATILMADI: ${message} Kullanıcıya seçenekleri gösterip hangisini istediğini sorun; yanıtına göre aynı isteği yeniden çağırın.`,
+      } as Json,
+    });
+    const same = (a: unknown, b: string) =>
+      typeof a === 'string' &&
+      a.trim().toLocaleLowerCase('tr') === b.trim().toLocaleLowerCase('tr');
+    const { status, data: bridge } = await studioRaw('GET', '/api/device-bridge');
+    if (status !== 200 || bridge.available !== true)
+      return refused('bu kurulumda cihaz köprüsü yok; bilgisayar, cihaz ya da uygulama seçilemez.');
+    const all: Json[] = Array.isArray(bridge.computers) ? bridge.computers : [];
+    const shown = all.map((c) => ({
+      computer: c.computer,
+      computerId: c.computerId,
+      connected: c.connected === true,
+      devices: (Array.isArray(c.devices) ? c.devices : []).map((d: Json) => ({
+        id: d.id,
+        name: d.name,
+        platform: d.platform,
+        kind: d.kind,
+      })),
+    }));
+    let computers = all;
+    if (given.computer !== undefined) {
+      const name = given.computer;
+      computers = all.filter((c) => c.computerId === name || same(c.computer, name));
+      if (computers.length === 0)
+        return refused(
+          `"${name}" adında bir bilgisayar bu kişinin bağlı bilgisayarları arasında yok.`,
+          {
+            computers: shown,
+          },
+        );
+      if (computers.length > 1)
+        return refused(`"${name}" adı birden çok bilgisayara uyuyor; computerId ile seçin.`, {
+          computers: shown,
+        });
+    }
+    let deviceId: string | undefined;
+    if (given.device !== undefined) {
+      const name = given.device;
+      const hits = computers.flatMap((c) =>
+        (Array.isArray(c.devices) ? (c.devices as Json[]) : [])
+          .filter((d) => d.id === name || same(d.name, name))
+          .map((d) => ({ c, d })),
+      );
+      if (hits.length === 0)
+        return refused(`"${name}" adında bir cihaz bulunamadı.`, { computers: shown });
+      if (hits.length > 1)
+        return refused(`"${name}" birden çok cihaza uyuyor; cihazın kimliğiyle (id) seçin.`, {
+          computers: shown,
+        });
+      computers = [hits[0]!.c];
+      deviceId = String(hits[0]!.d.id);
+    }
+    if (computers.length !== 1) {
+      const connected = computers.filter((c) => c.connected === true);
+      if (connected.length === 1) computers = connected;
+      else if (computers.length === 0)
+        return refused('bu kişinin Studio’ya bağlı bilgisayarı yok; önce cihaz köprüsü kurulmalı.');
+      else
+        return refused(
+          'birden çok bilgisayar var; hangisinde koşulacağı (computer) belirtilmeli.',
+          {
+            computers: shown,
+          },
+        );
+    }
+    let appId: string | undefined;
+    if (given.app !== undefined) {
+      const name = given.app;
+      const listed = await studio('GET', '/api/test-apps');
+      const apps: Json[] = Array.isArray(listed.items) ? listed.items : [];
+      const byId = apps.filter((a) => a.id === name);
+      const hits =
+        byId.length > 0
+          ? byId
+          : apps.filter(
+              (a) => same(a.name, name) || same(a.package, name) || same(a.fileName, name),
+            );
+      const options = { apps: apps.map(testAppItem) };
+      if (hits.length === 0)
+        return refused(`"${name}" adında yüklü bir test uygulaması yok (list_test_apps).`, options);
+      // The same app in several versions: the newest (the list is newest first). Different apps: ask.
+      const first = hits[0]!;
+      if (hits.some((a) => a.package !== first.package || a.platform !== first.platform))
+        return refused(
+          `"${name}" birden çok uygulamaya uyuyor; uygulamanın kimliğiyle (id) seçin.`,
+          options,
+        );
+      appId = String(first.id);
+    }
+    return {
+      choice: {
+        computerId: String(computers[0]!.computerId),
+        ...(deviceId !== undefined ? { deviceId } : {}),
+        ...(appId !== undefined ? { appId } : {}),
+      },
+      refused: null,
     };
   }
 
@@ -801,6 +980,19 @@ export function createApp(cfg: AppConfig): express.Express {
     );
 
     server.registerTool(
+      'list_test_apps',
+      {
+        description:
+          "Studio'ya yüklenmiş mobil test uygulamalarını listeler (en yenisi başta): id, platform (android | ios), name, package, version, build, dosya adı, yükleyen ve tarih. Mobil test, cihazın platformu için en yeni yüklenmiş uygulamayla koşar; başka bir sürüm istenirse run_test / run_jira_test / run_test_template'e app (ad ya da id) verilir. Yükleme Studio'nun Ayarlar → Test uygulamaları ekranından yapılır; bu araç yüklemez.",
+        inputSchema: {},
+      },
+      safe(async () => {
+        const data = await studio('GET', '/api/test-apps');
+        return { items: (Array.isArray(data.items) ? data.items : []).map(testAppItem) };
+      }),
+    );
+
+    server.registerTool(
       'list_agents',
       { description: 'JARQA Studio ajanlarını ve varsayılan ajanı listeler.', inputSchema: {} },
       safe(async () => {
@@ -833,10 +1025,15 @@ export function createApp(cfg: AppConfig): express.Express {
             .optional()
             .describe('Ajan kimliği (verilmezse Studio varsayılanı)'),
           role: z.string().min(1).optional().describe('Hesap rolü (ör. admin)'),
+          ...deviceChoiceShape,
         },
       },
-      safe(async ({ criterion, environment, agentId, role }) =>
-        startConversation(withEnvironment(criterion, environment, role), agentId),
+      safe(async ({ criterion, environment, agentId, role, computer, device, app }) =>
+        startConversation(withEnvironment(criterion, environment, role), agentId, {
+          computer,
+          device,
+          app,
+        }),
       ),
     );
 
@@ -873,9 +1070,10 @@ export function createApp(cfg: AppConfig): express.Express {
             .describe('Şablondaki boşlukların değerleri (list_test_templates’teki params)'),
           agentId: z.string().min(1).optional().describe('Ajan kimliği (verilmezse varsayılan)'),
           role: z.string().min(1).optional().describe('Hesap rolü (ör. admin)'),
+          ...deviceChoiceShape,
         },
       },
-      safe(async ({ template, environment, params, agentId, role }) => {
+      safe(async ({ template, environment, params, agentId, role, computer, device, app }) => {
         let body: string;
         try {
           body = renderTemplate(findTemplate(cfg.templatesDir, template), params ?? {});
@@ -884,7 +1082,11 @@ export function createApp(cfg: AppConfig): express.Express {
             throw new McpError(ErrorCode.InvalidParams, err.message);
           throw err;
         }
-        const started = await startConversation(withEnvironment(body, environment, role), agentId);
+        const started = await startConversation(withEnvironment(body, environment, role), agentId, {
+          computer,
+          device,
+          app,
+        });
         // Metin istemciye geri dönmez: istemcinin onu yeniden yazması için bir neden kalmaz.
         if (started.started === false) return started;
         const { text: _text, ...rest } = started;
@@ -1296,9 +1498,10 @@ export function createApp(cfg: AppConfig): express.Express {
             .min(1)
             .describe('Ortam adı veya adresi (ör. test.example.com)'),
           role: z.string().trim().min(1).optional().describe('Hesap rolü (ör. admin)'),
+          ...deviceChoiceShape,
         },
       },
-      safe(async ({ jira_key, environment, role }) => {
+      safe(async ({ jira_key, environment, role, computer, device, app }) => {
         const text = `${jira_key.toUpperCase()} işini oku ve ${environment} ortamında test et.${role ? ` ${role} hesabıyla.` : ''}`;
         // Varsayılan ajan öğrenilebilirse açıkça gönder; öğrenilemezse alanı atla (Studio kendi varsayılanını seçer).
         let agentId: string | undefined;
@@ -1309,7 +1512,7 @@ export function createApp(cfg: AppConfig): express.Express {
         } catch {
           /* agentId'siz devam */
         }
-        return startConversation(text, agentId);
+        return startConversation(text, agentId, { computer, device, app });
       }),
     );
 

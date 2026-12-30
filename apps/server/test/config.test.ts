@@ -25,6 +25,7 @@ describe('config', () => {
       allowedHosts: [],
       maxAgentRuns: 4,
       mcpWithGuards: false,
+      testAppsMaxBytes: 5 * 1024 * 1024 * 1024,
       frameEventsPerSecond: 5,
       // K-330: skill mode is the default; guards come back with STUDIO_GUARDS=on.
       guards: 'off',

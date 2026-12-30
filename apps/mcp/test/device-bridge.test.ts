@@ -114,6 +114,7 @@ const view = (code: string, message: string, computers: Json[]): Json => ({
   message,
   computers,
   installMac: INSTALL,
+  installWindows: null,
 });
 
 describe('K-379: run_test ve cihaz köprüsü', () => {

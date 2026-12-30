@@ -72,6 +72,7 @@ export const ErrorCode = z.enum([
   /* FAZ 7.3: şirket bilgisi (`docs/KNOWLEDGE.md`) */
   /** `STUDIO_KNOWLEDGE_ENABLED` kapalı. */
   'knowledge_disabled',
+  'device_bridge_unavailable',
   /** Bilgi servisine (Hindsight) ulaşılamadı ya da hatalı yanıt verdi. */
   'knowledge_unavailable',
   /** `local_only` / koddan türetilen içerik: Hindsight profili doğrulanmış `local` değil. */
@@ -387,6 +388,17 @@ export const ClientRequestId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 
 const messageText = z.string().trim().min(1).max(MESSAGE_TEXT_MAX);
 
+/**
+ * K-391 (2. teslim, elle seçim): mobil testin koşacağı bilgisayar; istenirse o bilgisayardaki
+ * cihaz ve Studio'ya yüklenmiş test uygulaması. Verilmeyeni Studio seçer.
+ */
+export const ConversationDeviceChoice = z.object({
+  computerId: z.string().min(1).max(120),
+  deviceId: z.string().min(1).max(200).optional(),
+  appId: z.string().min(1).max(80).optional(),
+});
+export type ConversationDeviceChoice = z.infer<typeof ConversationDeviceChoice>;
+
 /** `POST /api/conversations` — konuşmayı açar ve ilk iletiyi gönderir. 202 döner. */
 export const CreateConversationRequest = z.object({
   text: messageText,
@@ -402,6 +414,11 @@ export const CreateConversationRequest = z.object({
    * kapalıyken verilirse 409 `knowledge_disabled`.
    */
   knowledge: UpdateKnowledgeSettingsRequest.optional(),
+  /**
+   * K-391: cihaz köprüsüyle koşacak mobil test için elle seçim. Cihaz köprüsü olmayan kurulumda
+   * verilirse 409 `device_bridge_unavailable`.
+   */
+  device: ConversationDeviceChoice.optional(),
 });
 export type CreateConversationRequest = z.infer<typeof CreateConversationRequest>;
 

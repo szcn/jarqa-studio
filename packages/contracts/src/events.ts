@@ -237,6 +237,8 @@ export const ExecutionEvent = z.discriminatedUnion('type', [
       pausePending: z.boolean(),
       result: TestResult.nullable(),
       agentRunId: addedId,
+      /** K-390: koşunun adı "Kısmen geçti" (`TestRun.partialPass`); yalnız doğruyken yazılır. */
+      partialPass: z.boolean().optional(),
     }),
   ),
   event(

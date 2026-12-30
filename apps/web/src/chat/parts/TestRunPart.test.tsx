@@ -28,6 +28,7 @@ async function mount(runId = 'run-1') {
         component: () => <TestRunPart part={{ type: 'test_run', testRunId: runId }} />,
       }),
       createRoute({ getParentRoute: () => root, path: '/runs/$runId' }),
+      createRoute({ getParentRoute: () => root, path: '/runs/$runId/report' }),
     ]),
     history: createMemoryHistory({ initialEntries: ['/'] }),
   });
@@ -60,7 +61,47 @@ describe('test run part', () => {
     );
     // The accessible name starts with what the link shows (WCAG 2.5.3).
     expect(open.getAttribute('aria-label')!.startsWith(open.textContent!)).toBe(true);
+    // A run that is still going has no report to open: the run screen is its only action.
+    expect(within(card).queryByTestId('test-run-report')).toBeNull();
+    expect(within(card).getAllByRole('link')).toHaveLength(1);
   });
+
+  it('a finished run leads to its report first and to the run screen second', async () => {
+    queryClient.setQueryData(
+      runKeys.detail('run-1'),
+      testRunDetail({ run: finishedRun('run-1', 'failed', { title: 'Giriş testleri' }) }),
+    );
+    const card = await mount();
+    const [report, open] = within(card).getAllByRole('link');
+    expect(within(card).getAllByRole('link')).toHaveLength(2);
+    expect(report).toBe(within(card).getByTestId('test-run-report'));
+    expect(report!.textContent).toBe('Raporu aç');
+    expect(report!.getAttribute('href')).toBe('/runs/run-1/report');
+    expect(report!.getAttribute('aria-label')).toBe(
+      t('chat.parts.testRun.reportNamed', { title: 'Giriş testleri' }),
+    );
+    expect(report!.getAttribute('aria-label')!.startsWith(report!.textContent!)).toBe(true);
+    expect(open).toBe(within(card).getByTestId('test-run-open'));
+    expect(open!.textContent).toBe('Koşuyu aç');
+    expect(open!.getAttribute('href')).toBe('/runs/run-1');
+    // The report is the primary action, the run screen the secondary one.
+    expect(report!.className).toContain('bg-brand-fill');
+    expect(open!.className).not.toContain('bg-brand-fill');
+  });
+
+  it.each(['cancelled', 'failed', 'error'] as const)(
+    'a run that ended as %s offers its report as well',
+    async (state) => {
+      queryClient.setQueryData(
+        runKeys.detail('run-1'),
+        testRunDetail({ run: testRun('run-1', { state }) }),
+      );
+      const card = await mount();
+      expect(within(card).getByTestId('test-run-report').getAttribute('href')).toBe(
+        '/runs/run-1/report',
+      );
+    },
+  );
 
   it('keeps lifecycle and result apart for a finished run', async () => {
     queryClient.setQueryData(
@@ -114,6 +155,7 @@ describe('test run part', () => {
       t('chat.parts.testRun.missing'),
     );
     expect(within(card).queryByTestId('test-run-open')).toBeNull();
+    expect(within(card).queryByTestId('test-run-report')).toBeNull();
     expect(within(card).queryByTestId('run-result')).toBeNull();
   });
 });

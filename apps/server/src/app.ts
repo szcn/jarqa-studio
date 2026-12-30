@@ -79,6 +79,9 @@ import { IdentityStore } from './identity/store.ts';
 import { Ownership } from './identity/ownership.ts';
 import { registerDeviceRoutes } from './routes/devices.ts';
 import { registerDeviceBridgeRoutes } from './routes/device-bridge.ts';
+import { registerTestAppRoutes } from './routes/test-apps.ts';
+import { TestAppService } from './test-apps/service.ts';
+import type { TestAppServiceOptions } from './test-apps/service.ts';
 import { DeviceBridge } from './device-bridge/index.ts';
 import { deviceBridgeToolModule } from './device-bridge/tools.ts';
 import type { HubOptions } from './device-bridge/hub.ts';
@@ -146,6 +149,8 @@ export interface BuildAppOptions {
   skillModePlaywright?: SkillModeSettings['playwright'];
   /** Tests: the device bridge hub's waits. */
   deviceBridgeHub?: Partial<HubOptions>;
+  /** K-391, tests: the test apps' file reader, clock, free disk space and chunk length. */
+  testApps?: Pick<TestAppServiceOptions, 'inspect' | 'now' | 'freeBytes' | 'chunkBytes'>;
   /** K-372: the Android devices beside the server (tests: one with a stand-in adb). */
   androidDevices?: AndroidDevices;
   /** A-02: shutdown budget (default `SHUTDOWN_GRACE_MS`); tests make it short. */
@@ -617,9 +622,12 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
     // K-379: the device bridge: a mobile run drives a device on its owner's own computer. Only
     // where people have personal MCP keys (shared installation): the bridge signs in with one.
+    // K-391: the uploaded test apps, read when a bridged run starts (the service is built below).
+    let bridgeTestApps: TestAppService | null = null;
     const deviceBridge =
       config.deployment === 'pod' && config.mcpKeysFile !== undefined
         ? new DeviceBridge({
+            testApps: () => bridgeTestApps,
             keys: new McpKeys({ file: config.mcpKeysFile }),
             logger,
             guards: () => guards,
@@ -634,6 +642,16 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       bridgeFrame = (agentRunId) =>
         deviceBridge.hub.bound(agentRunId) ? deviceBridge.hub.frame(agentRunId) : undefined;
       agents.runtime.useDeviceBridge({
+        // K-391: the same answer as `forRun` below, before the conversation is stored.
+        precheck: ({ userId, text, ownMobile, device }) =>
+          ownMobile && !deviceBridge.hub.known(userId)
+            ? null
+            : deviceBridge.precheck({
+                userId,
+                text,
+                computerId: device?.computerId,
+                deviceId: device?.deviceId,
+              }),
         forRun: ({ runId, conversationId, mobile, text, ownMobile, allowedOrigins, mask }) => {
           if (!mobile) return null;
           const found = ownership.ownerOf('conversation', conversationId);
@@ -644,10 +662,35 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           // The bridge works in skill mode; with guards on a mobile run does not start.
           const guarded = deviceBridge.guarded();
           if (guarded !== null) throw guarded;
-          return deviceBridge.attach({ runId, userId: owner, text, allowedOrigins, mask });
+          // K-391: the computer, device and app the person chose for this conversation, if any.
+          const choice = deviceBridge.choiceOf(conversationId);
+          return deviceBridge.attach({
+            runId,
+            userId: owner,
+            text,
+            allowedOrigins,
+            mask,
+            ...(choice !== null
+              ? {
+                  computerId: choice.computerId,
+                  deviceId: choice.deviceId,
+                  appId: choice.appId ?? null,
+                }
+              : {}),
+          });
         },
       });
     }
+
+    // K-391: test builds of the mobile app, uploaded once; the device bridge installs them.
+    const testApps = new TestAppService({
+      sqlite: database.sqlite,
+      dataDir: config.dataDir,
+      logger,
+      ...(config.testAppsMaxBytes !== undefined ? { maxTotalBytes: config.testAppsMaxBytes } : {}),
+      ...options.testApps,
+    });
+    bridgeTestApps = testApps;
 
     // K-333: test-site account acquisition (`account.acquire`); off without a definition file.
     const accounts = createAccountAcquisition({
@@ -737,6 +780,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       ownership,
       skillFrames,
       deviceBridge,
+      testApps,
       config,
       bootId: randomUUID(),
       startedAtMs: Date.now(),
@@ -807,6 +851,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       identity,
       publicUrl: publicOrigin(config),
     });
+    await registerTestAppRoutes(app, { service: testApps, bridge: deviceBridge });
     registerDeviceRoutes(
       app,
       options.androidDevices ??
@@ -955,6 +1000,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     app.addHook('onClose', async () => {
       clearInterval(heartbeat);
       deviceBridge?.close();
+      testApps.close();
       jira.dispose();
       composition.dispose();
       graphs.dispose();

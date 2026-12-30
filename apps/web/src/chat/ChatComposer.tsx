@@ -18,6 +18,7 @@ import { formatDateTime } from '../lib/format';
 import { useSynced } from '../sync/resources';
 import type { SyncedValue } from '../sync/syncedValue';
 import { revealPanel, useWorkspace } from '../workspace/store';
+import { DeviceChoiceControl, useDeviceChoice } from './DeviceChoice';
 import { chatErrorText as errorText } from './errorText';
 import { JiraMentionBar } from './jira/JiraMentionBar';
 import { selectActiveMessageId, selectConversation, selectSendBlock, useChat } from './store';
@@ -135,6 +136,8 @@ export function ChatComposer({
    * shows the default the server states (`defaultAgentId`) and the server applies it.
    */
   const [newAgent, setNewAgent] = useState<{ id: string | null } | null>(null);
+  /** K-391: the manual device choice of a conversation that does not exist yet. */
+  const deviceChoice = useDeviceChoice(conversationId === null);
   /** Text to show under the field, already translated. */
   const [error, setError] = useState<string | null>(null);
   /**
@@ -188,8 +191,13 @@ export function ChatComposer({
       ...(conversationId === null && newModel !== null ? { model: newModel } : {}),
       ...(conversationId === null && kind !== undefined ? { providerKind: kind } : {}),
       ...(conversationId === null && newAgent !== null ? { agentId: newAgent.id } : {}),
+      ...(conversationId === null && deviceChoice.choice !== undefined
+        ? { device: deviceChoice.choice }
+        : {}),
     });
     if (result.ok) {
+      // The choice was for this send only.
+      deviceChoice.clear();
       if (conversationId === null) onOpened(result.conversationId);
       return;
     }
@@ -308,6 +316,7 @@ export function ChatComposer({
           provider banner (→ Connections), which would only confuse. */}
       {tokenMissing ? <TokenNotice /> : provider ? <ProviderNotice provider={provider} /> : null}
       <JiraMentionBar conversationId={conversationId} text={value} />
+      {conversationId === null ? <DeviceChoiceControl state={deviceChoice} /> : null}
       <Composer
         ref={ref}
         value={value}

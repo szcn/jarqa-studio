@@ -6,7 +6,12 @@ import { deviceBridgeApi } from '../api/deviceBridge';
 import { Badge, Button, CodeBlock, Input, Panel, Tab, TabList, TabPanel, Tabs, toast } from '../ds';
 import { t } from '../i18n';
 import { formatDateTime } from '../lib/format';
-import { bridgeInstallCommand, MCP_REMOVE_COMMAND, mcpInstallCommand } from '../lib/mcp-install';
+import {
+  bridgeInstallCommand,
+  bridgeInstallCommandWindows,
+  MCP_REMOVE_COMMAND,
+  mcpInstallCommand,
+} from '../lib/mcp-install';
 
 /** The server's own words when it gave some, else nothing (the title already says what failed). */
 const reasonOf = (error: unknown): string | undefined =>
@@ -34,6 +39,7 @@ export function McpKeySettings() {
   const [error, setError] = useState<string | undefined>(undefined);
   /** Address of the bridge's install script; null until known, or where there is none. */
   const [installMac, setInstallMac] = useState<string | null>(null);
+  const [installWindows, setInstallWindows] = useState<string | null>(null);
   const [keyCopy, setKeyCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
   const keyField = useRef<HTMLDivElement>(null);
   const available = status?.available === true;
@@ -43,7 +49,9 @@ export function McpKeySettings() {
     let alive = true;
     deviceBridgeApi.deviceBridge().then(
       (view) => {
-        if (alive) setInstallMac(view.available ? view.installMac : null);
+        if (!alive) return;
+        setInstallMac(view.available ? view.installMac : null);
+        setInstallWindows(view.available ? view.installWindows : null);
       },
       () => undefined,
     );
@@ -126,6 +134,7 @@ export function McpKeySettings() {
 
   const command = key === null ? null : mcpInstallCommand({ url: status.url, key, renewed });
   const bridgeCommand = bridgeInstallCommand(installMac);
+  const windowsCommand = bridgeInstallCommandWindows(installWindows);
   const bridge =
     bridgeCommand === null ? null : (
       <section className="flex flex-col gap-2" data-testid="mcp-key-bridge">
@@ -151,10 +160,38 @@ export function McpKeySettings() {
               {t('settings.mcpKey.bridge.asksKey')}
             </p>
           </TabPanel>
-          <TabPanel value="windows">
-            <p className="text-sm text-fg-muted" data-testid="mcp-key-bridge-windows">
-              {t('settings.mcpKey.bridge.windowsSoon')}
-            </p>
+          <TabPanel value="windows" className="flex flex-col gap-2">
+            {windowsCommand === null ? (
+              <p className="text-sm text-fg-muted" data-testid="mcp-key-bridge-windows">
+                {t('settings.mcpKey.bridge.windowsSoon')}
+              </p>
+            ) : (
+              <div className="flex flex-col gap-2" data-testid="mcp-key-bridge-windows">
+                <div data-testid="mcp-key-bridge-windows-command">
+                  <CodeBlock
+                    code={windowsCommand}
+                    label={t('settings.mcpKey.bridge.windowsCommandLabel')}
+                    copyLabel={t('common.copy')}
+                    copiedLabel={t('common.copied')}
+                    copyFailedLabel={t('settings.mcpKey.bridge.windowsCopyFailed')}
+                  />
+                </div>
+                <ol
+                  className="flex list-decimal flex-col gap-1 pl-5 text-sm text-pretty text-fg-body"
+                  data-testid="mcp-key-bridge-windows-steps"
+                >
+                  <li>{t('settings.mcpKey.bridge.windowsStep1')}</li>
+                  <li>{t('settings.mcpKey.bridge.windowsStep2')}</li>
+                  <li>{t('settings.mcpKey.bridge.windowsStep3')}</li>
+                </ol>
+                <p
+                  className="text-xs text-pretty text-fg-secondary"
+                  data-testid="mcp-key-bridge-windows-new"
+                >
+                  {t('settings.mcpKey.bridge.windowsNew')}
+                </p>
+              </div>
+            )}
           </TabPanel>
         </Tabs>
       </section>

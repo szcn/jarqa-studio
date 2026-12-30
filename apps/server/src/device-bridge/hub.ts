@@ -15,6 +15,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
   DEVICE_BRIDGE_ALIVE_MS,
+  DEVICE_BRIDGE_APP_WAIT_MS,
+  DEVICE_BRIDGE_BLIP_TEXT,
+  DEVICE_BRIDGE_RETURN_MS,
+  DeviceBridgeAppResult,
+  deviceBridgeAppText,
   DEVICE_BRIDGE_COMPUTERS_MAX,
   DEVICE_BRIDGE_POLL_SECONDS,
   DeviceBridgePrepareResult,
@@ -23,6 +28,7 @@ import {
 } from '@studio/contracts';
 import type {
   DeviceBridgeComputer,
+  DeviceBridgeAppReason,
   DeviceBridgeDevice,
   DeviceBridgeNoticeCode,
   DeviceBridgePlatform,
@@ -92,7 +98,7 @@ export interface JobResult {
 
 interface Job {
   id: string;
-  kind: 'cli' | 'prepare' | 'release' | 'close';
+  kind: 'cli' | 'prepare' | 'app' | 'release' | 'close';
   args: string[];
   lane: Lane;
   /** Null: no result is expected (`close`). */
@@ -125,6 +131,8 @@ interface Computer {
   runId: string | null;
   /** Set when the session is being ended: delivered once on the action lane, then 401. */
   closing: CloseReason | null;
+  /** Called on the next request of this computer: a run that waits for it to come back. */
+  wakers: Set<() => void>;
 }
 
 interface Binding {
@@ -139,10 +147,23 @@ interface Binding {
   /** Why the run cannot use a device (the sentence shown to the person); null while it can. */
   blocked: { code: DeviceBridgeNoticeCode; message: string } | null;
   prepared: Promise<void> | null;
+  /** K-391: the device chosen by hand for the run's start; empty: the bridge chooses. */
+  deviceId: string;
   /** The switch to another platform in progress (`use`), if any. */
   switching: Promise<void> | null;
+  /** The computer came back after a break: the device is asked for again before the next command. */
+  reprepare: boolean;
+  /** The wait for the computer to come back (and the `prepare` after it) in progress, if any. */
+  steadying: Promise<void> | null;
+  /** The test app put on the run's device, per app and device: once per run. */
+  apps: Map<string, Promise<AppOutcome>>;
   iphoneNote: boolean;
 }
+
+/** What became of a test app on a run's device (`installApp`). */
+export type AppOutcome =
+  | { status: 'present' | 'installed' }
+  | { status: 'failed'; reason: DeviceBridgeAppReason; message: string };
 
 /** A run that cannot start: the code and the one sentence shown on the web and by Claude. */
 export class DeviceBridgeBlocked extends Error {
@@ -164,9 +185,14 @@ export interface HubOptions {
   now?: () => number;
   pollMs?: number;
   /** Tests: shorter waits (ms) by job kind. */
-  timeouts?: Partial<Record<'cli' | 'screenshot' | 'install' | 'prepare' | 'release', number>>;
+  timeouts?: Partial<
+    Record<
+      'cli' | 'screenshot' | 'install' | 'prepare' | 'release' | 'app' | 'return' | 'returnTick',
+      number
+    >
+  >;
   onEvent?: (event: {
-    type: 'connected' | 'closed' | 'prepared' | 'released' | 'refused';
+    type: 'connected' | 'closed' | 'prepared' | 'released' | 'refused' | 'app';
     userId: string;
     computerId: string;
     detail?: string;
@@ -206,6 +232,8 @@ export class DeviceBridgeHub {
       // start): with that job at the bridge the computer is connected. The job's own time limit
       // ends it, and then the rule is the old one.
       computer.lanes.action.inFlight?.kind === 'prepare' ||
+      // 2. teslim: the same while it downloads and installs the test app.
+      computer.lanes.action.inFlight?.kind === 'app' ||
       this.#now() - computer.lastSeen < DEVICE_BRIDGE_ALIVE_MS
     );
   }
@@ -250,17 +278,21 @@ export class DeviceBridgeHub {
         lanes: { action: emptyLane(), frame: emptyLane() },
         runId: null,
         closing: null,
+        wakers: new Set(),
       };
       this.#computers.set(key, computer);
     } else {
       // The same computer again: its new session takes the old one's place; what is queued (and
       // the run it holds) goes on with the new session.
       if (computer.session !== null) this.#sessions.delete(computer.session);
-      for (const lane of Object.values(computer.lanes)) {
+      for (const [name, lane] of Object.entries(computer.lanes) as [Lane, LaneState][]) {
         lane.waiter?.(null);
         lane.waiter = null;
         lane.queue = lane.queue.filter((job) => job.kind !== 'close');
+        // 2. teslim: what was at the bridge when the old session ended is lost with it.
+        this.#lostInFlight(computer, name);
       }
+      this.#cameBack(computer);
       computer.name = request.computer;
       computer.os = request.os;
       computer.userName = person.name;
@@ -293,7 +325,49 @@ export class DeviceBridgeHub {
     if (computer.closing === null && !this.#options.keyAlive(computer.keySha))
       this.#end(computer, 'key_revoked');
     computer.lastSeen = this.#now();
+    this.#wake(computer);
     return { computer };
+  }
+
+  #wake(computer: Computer): void {
+    const wakers = [...computer.wakers];
+    computer.wakers.clear();
+    for (const wake of wakers) wake();
+  }
+
+  /** The runs on this computer ask for their device again before the next command. */
+  #cameBack(computer: Computer): void {
+    for (const binding of this.#runs.values())
+      if (binding.computer === computer && binding.device !== null) binding.reprepare = true;
+    this.#wake(computer);
+  }
+
+  /**
+   * 2. teslim: the job Studio handed to a lane never reached the bridge, or its answer never
+   * will (the bridge asks a lane again only when it has nothing of that lane in hand). A device
+   * command is NOT sent again (a tap must not go twice): its tool gets the sentence that tells
+   * the model to read the screen again. `prepare` and `app` do no harm twice: they go back to
+   * the head of the queue.
+   */
+  #lostInFlight(computer: Computer, lane: Lane): void {
+    const state = computer.lanes[lane];
+    const job = state.inFlight;
+    if (job === null) return;
+    state.inFlight = null;
+    if (job.kind === 'prepare' || job.kind === 'app') {
+      state.queue.unshift(job);
+      return;
+    }
+    if (job.timer !== null) clearTimeout(job.timer);
+    const settle = job.settle;
+    job.settle = null;
+    settle?.({
+      exit: EXIT_BRIDGE,
+      stderr:
+        lane === 'action' && job.kind === 'cli' ? DEVICE_BRIDGE_BLIP_TEXT : this.#gone(computer),
+      body: Buffer.alloc(0),
+    });
+    if (lane === 'action' && job.kind === 'cli') this.#cameBack(computer);
   }
 
   /** The next job's line for the bridge, or null (204) when nothing came in time. */
@@ -303,6 +377,8 @@ export class DeviceBridgeHub {
     // A second poll on a lane replaces the first (a retry after a lost answer).
     state.waiter?.(null);
     state.waiter = null;
+    // The bridge asks for work while Studio thinks a job of this lane is with it: it was lost.
+    this.#lostInFlight(computer, lane);
     return new Promise((resolve) => {
       let done = false;
       const finish = (job: Job | null): void => {
@@ -459,7 +535,11 @@ export class DeviceBridgeHub {
     });
   }
 
-  #wait(kind: 'cli' | 'screenshot' | 'install' | 'prepare' | 'release', fallback: number): number {
+  #wait(
+    kind:
+      'cli' | 'screenshot' | 'install' | 'prepare' | 'release' | 'app' | 'return' | 'returnTick',
+    fallback: number,
+  ): number {
     return this.#options.timeouts?.[kind] ?? fallback;
   }
 
@@ -484,7 +564,10 @@ export class DeviceBridgeHub {
   }
 
   /** The person's own computers and the one sentence that says where they stand. */
-  view(userId: string, platform: RunPlatform = 'any'): Omit<DeviceBridgeView, 'installMac'> {
+  view(
+    userId: string,
+    platform: RunPlatform = 'any',
+  ): Omit<DeviceBridgeView, 'installMac' | 'installWindows'> {
     const computers = this.#of(userId).sort((x, y) => y.connectedAt - x.connectedAt);
     const picked = this.#pick(userId, platform);
     return {
@@ -493,6 +576,16 @@ export class DeviceBridgeHub {
       message: picked.ok ? deviceBridgeText('ready') : picked.message,
       computers: computers.map((computer) => this.#view(computer)),
     };
+  }
+
+  /** K-391: the notice a run of this person would be refused with right now; null: it may start. */
+  refusal(
+    userId: string,
+    platform: RunPlatform,
+    computerId?: string,
+  ): { code: DeviceBridgeNoticeCode; message: string } | null {
+    const picked = this.#pick(userId, platform, computerId);
+    return picked.ok ? null : { code: picked.code, message: picked.message };
   }
 
   /** The computers of everybody, for an administrator's overview: names only, no devices. */
@@ -526,10 +619,14 @@ export class DeviceBridgeHub {
   #pick(
     userId: string,
     platform: RunPlatform,
+    /** K-391: the computer chosen by hand; absent: the best of the person's. */
+    computerId?: string,
   ):
     | { ok: true; computer: Computer }
     | { ok: false; code: DeviceBridgeNoticeCode; message: string } {
-    const mine = this.#of(userId);
+    const mine = this.#of(userId).filter(
+      (computer) => computerId === undefined || computer.computerId === computerId,
+    );
     const blocked = (
       code: DeviceBridgeNoticeCode,
       names: { device?: string | null; computer?: string | null } = {},
@@ -574,22 +671,31 @@ export class DeviceBridgeHub {
     allowedOrigins: () => readonly string[];
     /** Masks the run's vault values in a text (value → reference); default: nothing to mask. */
     mask?: (text: string) => string;
+    /** K-391: the computer, and the device on it, chosen by hand. */
+    computerId?: string | undefined;
+    deviceId?: string | undefined;
   }): { token: string; computer: string } {
-    const picked = this.#pick(input.userId, input.platform);
+    // A device chosen by hand decides the platform itself.
+    const platform = input.deviceId ? 'any' : input.platform;
+    const picked = this.#pick(input.userId, platform, input.computerId);
     if (!picked.ok) throw new DeviceBridgeBlocked(picked.code, picked.message);
     const token = RUN_TOKEN_PREFIX + randomBytes(32).toString('base64url');
     const binding: Binding = {
       runId: input.runId,
       userId: input.userId,
       computer: picked.computer,
-      platform: input.platform,
-      kind: input.kind ?? '',
+      platform,
+      kind: input.deviceId ? '' : (input.kind ?? ''),
+      deviceId: input.deviceId ?? '',
       allowedOrigins: input.allowedOrigins,
       mask: input.mask ?? ((text) => text),
       device: null,
       blocked: null,
       prepared: null,
       switching: null,
+      reprepare: false,
+      steadying: null,
+      apps: new Map(),
       iphoneNote: false,
     };
     picked.computer.runId = input.runId;
@@ -646,6 +752,10 @@ export class DeviceBridgeHub {
         parsed.status === 'ready' ? 'start_failed' : deviceBridgeNoticeOf(parsed.status),
         parsed.failed ?? binding.computer.state?.starting ?? null,
       );
+    // K-391: the kind asked for is checked here too, whatever the bridge chose: a request for
+    // an emulator never runs on a plugged phone, and a request for a phone never on an emulator.
+    if (args[1] === 'virtual' && parsed.device.kind === 'phone') return block('no_emulator');
+    if (args[1] === 'real' && parsed.device.kind !== 'phone') return block('no_phone');
     this.#options.onEvent?.({
       type: 'prepared',
       userId: binding.userId,
@@ -664,8 +774,13 @@ export class DeviceBridgeHub {
     const binding = this.#runs.get(runId);
     if (binding === undefined) return Promise.resolve();
     binding.prepared ??= (async () => {
-      // Platform, kind, device id (no way to choose one yet: always empty).
-      const got = await this.#prepareOnce(binding, [binding.platform, binding.kind, '']);
+      // Platform, kind, device id. A device chosen by hand (K-391) is asked for by its id alone.
+      const got = await this.#prepareOnce(
+        binding,
+        binding.deviceId !== ''
+          ? ['any', '', binding.deviceId]
+          : [binding.platform, binding.kind, ''],
+      );
       if (!got.ok) {
         binding.blocked = { code: got.code, message: got.message };
         return;
@@ -684,6 +799,8 @@ export class DeviceBridgeHub {
   async use(
     runId: string,
     platform: DeviceBridgePlatform,
+    /** One device of that platform, by id (going back to the device the run had). */
+    deviceId = '',
   ): Promise<
     | { ok: true; device: DeviceBridgeDevice }
     | { ok: false; code: DeviceBridgeNoticeCode; message: string }
@@ -692,12 +809,17 @@ export class DeviceBridgeHub {
     if (binding === undefined)
       return { ok: false, code: 'not_connected', message: deviceBridgeText('not_connected') };
     await this.prepare(runId);
+    await this.#steady(binding);
     if (binding.blocked !== null) return { ok: false, ...binding.blocked };
     const previous = binding.device;
     if (previous !== null && previous.platform === platform) return { ok: true, device: previous };
     // One switch at a time: the device a command is checked against never changes under it.
     const switching = (binding.switching ?? Promise.resolve()).then(async () => {
-      const got = await this.#prepareOnce(binding, [platform, binding.kind, '']);
+      const got = await this.#prepareOnce(binding, [
+        platform,
+        deviceId === '' ? binding.kind : '',
+        deviceId,
+      ]);
       if (got.ok) {
         binding.device = got.device;
         binding.iphoneNote = got.iphoneNote;
@@ -755,6 +877,8 @@ export class DeviceBridgeHub {
     await this.prepare(binding.runId);
     // A switch to the other platform in progress: the command goes to the device it ends with.
     if (binding.switching !== null) await binding.switching;
+    // 2. teslim: a computer that is away gets 90 seconds to come back; new commands wait.
+    await this.#steady(binding);
     if (binding.blocked !== null) return fail(1, binding.blocked.message);
     const device = binding.device;
     if (device === null) return fail(1, deviceBridgeText('start_failed'));
@@ -795,6 +919,114 @@ export class DeviceBridgeHub {
     return result;
   }
 
+  /**
+   * 2. teslim: a run's computer that is away gets 90 seconds, counted from its last request, to
+   * come back; commands wait meanwhile. When it is back Studio asks for the same device again
+   * (`prepare any "" <id>`). No return in time, or no device any more: the run cannot go on.
+   */
+  #steady(binding: Binding): Promise<void> {
+    if (binding.blocked !== null) return Promise.resolve();
+    const computer = binding.computer;
+    if (binding.steadying === null && !binding.reprepare && this.#connected(computer))
+      return Promise.resolve();
+    binding.steadying ??= (async () => {
+      const lost = (): void => {
+        binding.blocked ??= {
+          code: 'connection_lost',
+          message: deviceBridgeText('connection_lost', { computer: computer.name }),
+        };
+      };
+      if (!this.#connected(computer)) {
+        binding.reprepare = binding.device !== null;
+        const until = computer.lastSeen + this.#wait('return', DEVICE_BRIDGE_RETURN_MS);
+        while (!this.#connected(computer)) {
+          if (this.#closed || !this.#runs.has(binding.runId) || this.#now() >= until) return lost();
+          await new Promise<void>((resolve) => {
+            const wake = (): void => {
+              clearTimeout(timer);
+              computer.wakers.delete(wake);
+              resolve();
+            };
+            const timer = setTimeout(wake, this.#wait('returnTick', 1000));
+            timer.unref?.();
+            computer.wakers.add(wake);
+          });
+        }
+      }
+      if (!binding.reprepare) return;
+      binding.reprepare = false;
+      const device = binding.device;
+      if (device === null) return;
+      const back = await this.#prepareOnce(binding, ['any', '', device.id]);
+      if (back.ok) binding.device = back.device;
+      else lost();
+    })().finally(() => {
+      binding.steadying = null;
+    });
+    return binding.steadying;
+  }
+
+  /**
+   * 2. teslim: the bridge puts a test app on the run's device (job `app`: it downloads the file
+   * from Studio, checks its digest and installs it; an app that is already there is left alone).
+   * Once per app and device in a run.
+   */
+  installApp(
+    runId: string,
+    app: { id: string; sha256: string; platform: DeviceBridgePlatform; package: string },
+  ): Promise<AppOutcome> {
+    const binding = this.#runs.get(runId);
+    const failed = (reason: DeviceBridgeAppReason, detail: string): AppOutcome => ({
+      status: 'failed',
+      reason,
+      message: deviceBridgeAppText(reason, { device: binding?.device?.name ?? null, detail }),
+    });
+    if (binding === undefined)
+      return Promise.resolve(failed('other', 'koşu bir bilgisayara bağlı değil'));
+    const device = binding.device;
+    if (device === null || device.platform !== app.platform)
+      return Promise.resolve(failed('other', 'cihaz bu uygulamanın platformunda değil'));
+    const key = app.id + '\n' + device.id;
+    const known = binding.apps.get(key);
+    if (known !== undefined) return known;
+    const run = (async (): Promise<AppOutcome> => {
+      const result = await this.#send(
+        binding.computer,
+        'app',
+        [app.id, app.sha256, app.platform, app.package],
+        'action',
+        this.#wait('app', DEVICE_BRIDGE_APP_WAIT_MS),
+      );
+      if (result.exit === EXIT_BRIDGE || (result.exit !== 0 && !this.#connected(binding.computer)))
+        return {
+          status: 'failed',
+          reason: 'download',
+          message: deviceBridgeText('connection_lost', { computer: binding.computer.name }),
+        };
+      if (result.exit === EXIT_TIMEOUT) return failed('other', 'kurulum zamanında bitmedi');
+      let parsed: DeviceBridgeAppResult | null;
+      try {
+        parsed = DeviceBridgeAppResult.parse(JSON.parse(result.body.toString('utf8')));
+      } catch {
+        parsed = null;
+      }
+      // The bridge refuses (126) a value it cannot read; anything else without a body is its fault.
+      if (parsed === null) return failed('other', 'köprü kurulumu yapamadı');
+      if (parsed.status !== 'failed') {
+        this.#options.onEvent?.({
+          type: 'app',
+          userId: binding.userId,
+          computerId: binding.computer.computerId,
+          detail: parsed.status + ' ' + app.platform,
+        });
+        return { status: parsed.status };
+      }
+      return failed(parsed.reason ?? 'other', parsed.detail);
+    })();
+    binding.apps.set(key, run);
+    return run;
+  }
+
   /** The live view's frame of a run's device (JPEG), on the frame lane; null when none. */
   async frame(runId: string): Promise<Buffer | null> {
     const binding = this.#runs.get(runId);
@@ -826,6 +1058,12 @@ export class DeviceBridgeHub {
       computerId: computer.computerId,
     });
     void this.#send(computer, 'release', [], 'action', this.#wait('release', 10_000));
+  }
+
+  /** A run that cannot go on, with the sentence for the person (its test app was not installed). */
+  block(runId: string, code: DeviceBridgeNoticeCode, message: string): void {
+    const binding = this.#runs.get(runId);
+    if (binding !== undefined) binding.blocked ??= { code, message };
   }
 
   /** Is this run bound to a computer? */

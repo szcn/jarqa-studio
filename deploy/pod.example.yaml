@@ -79,6 +79,10 @@ spec:
             # başka bir koşunun köprü belirtecini okuyabilir ve o koşu bitene dek o kişinin seçilen
             # cihazına izinli komutları (dokunma, yazma, ekran görüntüsü) gönderebilir. Köprüyü yalnız
             # bu riski kabul ettiğin, test verisiyle çalışan kurulumlarda kullan.
+            # K-391: test uygulamaları (yüklenen .apk / simülatör .zip dosyaları, /data/test-apps) için
+            # toplam alan sınırı, bayt. Varsayılan 5 GB, en az 500 MB. /data diskinde bu kadar yer olmalı.
+            # - name: STUDIO_TEST_APPS_MAX_BYTES
+            #   value: '5368709120'
             # K-372: ağ üzerinden Android test cihazı bağlanabilecek ağ aralıkları (CIDR, virgülle).
             # Verilmezse Ayarlar'da "Android cihaz" bölümü görünmez. Pod'dan bu aralığa çıkış gerekir.
             # - name: STUDIO_ADB_ALLOWED_NETS

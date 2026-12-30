@@ -29,6 +29,7 @@ import type {
   AgentTurns,
   HandoffRequest,
   PreparedAgentRef,
+  TurnAsker,
   RunHandle,
   ToolSink,
   TurnRequest,
@@ -336,6 +337,8 @@ export class ConversationEngine {
      * start: what the first turn must already find (the conversation's own settings).
      */
     onCreated?: (conversationId: string) => void,
+    /** K-391: who asks; a first turn that could not start for them is refused before it is stored. */
+    asker?: TurnAsker,
   ): Promise<SendAccepted> {
     const replayed = this.#replay(request.clientRequestId, null);
     if (replayed) return replayed;
@@ -350,6 +353,16 @@ export class ConversationEngine {
       agentId === null
         ? null
         : (this.#passThrough(agentId, kind, request.text) ?? this.#prepareAgent(agentId, kind));
+    // K-391: a mobile test whose device is not there is refused here, with nothing written. (A
+    // device that goes away between this and the start is still refused there, as before.)
+    if (agent !== null && asker !== undefined) {
+      const refused = this.#agents?.turnRefusal?.({
+        ...asker,
+        agent: agent.prepared,
+        text: request.text,
+      });
+      if (refused) throw refused;
+    }
     const now = new Date().toISOString();
     const conversationId = randomUUID();
     const title = deriveTitle(request.text);

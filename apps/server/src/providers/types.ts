@@ -107,6 +107,11 @@ export interface ExternalMcpProfile {
   mask(text: string): string;
   /** K-341: whether this tool may receive vault values (`vaultInputTools`). Absent = none. */
   vaultInput?(server: string, tool: string): boolean;
+  /**
+   * K-391: lines for the system prompt that are known only once the servers are launched (the
+   * device bridge: which test app is on the device). Read after `launch`; empty = nothing.
+   */
+  promptAfterLaunch?(): string;
 }
 
 /** K-330: see `TurnProfile.skillMode`. */

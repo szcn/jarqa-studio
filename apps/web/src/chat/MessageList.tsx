@@ -16,6 +16,7 @@ import { Button, Skeleton, Spinner } from '../ds';
 import { t, type MessageKey } from '../i18n';
 import { cx } from '../lib/cx';
 import { AgentNamesProvider } from './agentNames';
+import { useDeviceWait } from './deviceWait';
 import { chatErrorText, pointsAtMcpKey } from './errorText';
 import { JiraThreadItem, useJiraThread } from './jira/JiraThread';
 import { jiraAnchors } from './jira/store';
@@ -111,6 +112,8 @@ function PendingMessage({
   onDiscard(): void;
 }) {
   const failed = pending.status === 'failed';
+  // K-391: a first message the device bridge refused is sent again when the device is ready.
+  const wait = useDeviceWait(pending, onRetry);
   return (
     <li
       data-testid="pending-send"
@@ -162,6 +165,34 @@ function PendingMessage({
           {t('chat.pending.sending')}
         </p>
       )}
+      {wait.offered ? (
+        <label className="ml-auto inline-flex items-center gap-1.5 text-xs text-fg-body">
+          <input
+            type="checkbox"
+            className="size-3.5 shrink-0 accent-brand"
+            checked={wait.on}
+            onChange={(event) => wait.setOn(event.target.checked)}
+            data-testid="pending-device-wait"
+          />
+          {t('chat.pending.waitDevice')}
+        </label>
+      ) : null}
+      {/* Always in the page while the card is, so a screen reader hears the line when it comes. */}
+      <p
+        aria-live="polite"
+        data-testid="pending-device-wait-status"
+        data-state={wait.waiting ? 'waiting' : wait.gaveUp ? 'stopped' : 'idle'}
+        className="flex items-center justify-end gap-1.5 text-xs text-fg-muted empty:hidden"
+      >
+        {wait.waiting ? (
+          <>
+            <Spinner className="size-3" />
+            {t('chat.pending.waitingDevice')}
+          </>
+        ) : wait.gaveUp ? (
+          t('chat.pending.waitStopped')
+        ) : null}
+      </p>
     </li>
   );
 }
@@ -488,6 +519,8 @@ export function MessageList({
                 ) : null}
                 {pending ? (
                   <PendingMessage
+                    // A new send is a new card: its wait starts over (K-391).
+                    key={pending.clientRequestId}
                     pending={pending}
                     onRetry={onRetryPending}
                     onDiscard={onDiscardPending}

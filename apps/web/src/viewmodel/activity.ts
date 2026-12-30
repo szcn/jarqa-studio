@@ -108,8 +108,13 @@ export function describeEvent(event: ExecutionEvent): Sentence | null {
     case 'run.state': {
       const { state, result, pausePending } = event.payload;
       if (state === 'completed' && result !== null) {
+        // K-390: a run the agent closed as partial, with a pass and nothing failed, has its name.
         return line('activity.run.finished', RESULT_TONE[result] ?? 'neutral', {
-          result: t(`activity.result.${result}`),
+          result: t(
+            event.payload.partialPass === true
+              ? 'activity.result.partialPass'
+              : `activity.result.${result}`,
+          ),
         });
       }
       if (pausePending && state === 'running') return line('activity.run.pausePending', 'warning');

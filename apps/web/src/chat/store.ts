@@ -1,9 +1,11 @@
 import {
   CONVERSATION_TITLE_MAX,
+  DeviceBridgeViewQuery,
   MESSAGE_TEXT_MAX,
   messageText,
   type Conversation,
   type ConversationDetail,
+  type ConversationDeviceChoice,
   type ExecutionEvent,
   type Message,
   type ProviderKind,
@@ -89,6 +91,12 @@ export interface ChatError {
    * person is shown as it is (`chatErrorText`).
    */
   deviceBridge?: string;
+  /**
+   * K-391: what the refused mobile test asked for (`deviceBridge.platform` and
+   * `deviceBridge.kind` of the same 409), as `GET /api/device-bridge` takes it. A detail the
+   * server did not send, or a value the contract does not know, is left out.
+   */
+  deviceBridgeAsk?: DeviceBridgeViewQuery;
 }
 
 const ERROR_KEYS = {
@@ -120,7 +128,19 @@ export function toChatError(error: unknown): ChatError {
     error.kind === 'api' && error.status === 409
       ? error.details?.find((entry) => entry.path === 'deviceBridge')?.message
       : undefined;
-  if (bridge !== undefined) return { ...chatError('rejected', detail), deviceBridge: bridge };
+  if (bridge !== undefined) {
+    const ask = (path: string) => error.details?.find((entry) => entry.path === path)?.message;
+    const platform = DeviceBridgeViewQuery.shape.platform.safeParse(ask('deviceBridge.platform'));
+    const kind = DeviceBridgeViewQuery.shape.kind.safeParse(ask('deviceBridge.kind'));
+    return {
+      ...chatError('rejected', detail),
+      deviceBridge: bridge,
+      deviceBridgeAsk: {
+        ...(platform.success && platform.data !== undefined ? { platform: platform.data } : {}),
+        ...(kind.success && kind.data !== undefined ? { kind: kind.data } : {}),
+      },
+    };
+  }
   if (error.status === 404 || error.code === 'not_found') return chatError('not_found', detail);
   if (error.kind === 'api' && (error.status ?? 500) < 500) return chatError('rejected', detail);
   return chatError('failed', detail);
@@ -165,6 +185,11 @@ export interface PendingSend {
    * plain chat without an agent. Not used for a send to an existing conversation.
    */
   agentId?: string | null;
+  /**
+   * K-391: the computer, device and test app picked by hand for the mobile test this send asks
+   * for. Only for a send that opens a new conversation; every repeat of the send carries it.
+   */
+  device?: ConversationDeviceChoice;
   /** The agent question this message answers (`SendMessageRequest.questionId`). */
   questionId?: string;
   /**
@@ -255,6 +280,8 @@ export interface SendInput {
    * picks its default agent; null opens a plain chat without an agent.
    */
   agentId?: string | null;
+  /** Only used when a new conversation is opened: the manual device choice (K-391). */
+  device?: ConversationDeviceChoice;
   /** The open agent question this message answers; the server marks it answered. */
   questionId?: string;
   /** The Jira open question this message answers (K-150); the server keeps the answer. */
@@ -273,7 +300,10 @@ export interface ChatActions {
   /** Why a send to this conversation would be refused right now; null when it can go. */
   sendBlock(conversationId: string | null): ChatError | null;
   send(input: SendInput): Promise<SendResult>;
-  /** Sends a failed pending message again, with the same `clientRequestId`. */
+  /**
+   * Sends a failed pending message again, with the same `clientRequestId`; after a device-bridge
+   * refusal (K-391) with a new one, since the server answered that request.
+   */
   retrySend(conversationId: string | null): Promise<SendResult>;
   /** Drops a failed pending message and returns its text (to put back into the composer). */
   discardSend(conversationId: string | null): string | null;
@@ -826,6 +856,7 @@ export function createChatStore(options: ChatStoreOptions = {}) {
                 ...model,
                 ...(pending.providerKind === null ? {} : { providerKind: pending.providerKind }),
                 ...(pending.agentId === undefined ? {} : { agentId: pending.agentId }),
+                ...(pending.device === undefined ? {} : { device: pending.device }),
               })
             : await api.sendMessage(conversationId, {
                 text,
@@ -1116,6 +1147,9 @@ export function createChatStore(options: ChatStoreOptions = {}) {
           ...(conversationId === null && input.agentId !== undefined
             ? { agentId: input.agentId }
             : {}),
+          ...(conversationId === null && input.device !== undefined
+            ? { device: input.device }
+            : {}),
           ...(conversationId !== null && input.questionId !== undefined
             ? { questionId: input.questionId }
             : {}),
@@ -1139,7 +1173,16 @@ export function createChatStore(options: ChatStoreOptions = {}) {
         if (failed.status === 'sending') return { ok: false, error: chatError('sending') };
         // No local "busy" check: when only the answer was lost, the reply in progress is this
         // very send's, and the server answers the repeated request id with it.
-        const pending: PendingSend = { ...failed, status: 'sending', error: null };
+        // K-391: a device-bridge refusal is the server's own answer to this request id (the turn
+        // is on record as not started), so the same id would only be answered with that again.
+        // Asking again is a new request. A lost answer keeps its id, as before.
+        const refused = failed.error?.deviceBridge !== undefined;
+        const pending: PendingSend = {
+          ...failed,
+          ...(refused ? { clientRequestId: newRequestId() } : {}),
+          status: 'sending',
+          error: null,
+        };
         set((state) => ({ pending: { ...state.pending, [key]: pending } }));
         return dispatchSend(pending);
       },

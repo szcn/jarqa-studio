@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
+  DeviceBridgeViewQuery,
   API_PREFIX,
   DeviceBridgeSessionRequest,
   DeviceBridgeState,
@@ -50,6 +51,20 @@ const loopback = (request: FastifyRequest): boolean => {
   return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
 };
 
+/**
+ * The checked session behind a request's bearer token, the way every bridge-session route asks
+ * for it: 404 where the installation has no bridge, 401 without a live session's token.
+ */
+export function bridgeSessionOf(
+  bridge: DeviceBridge | null,
+  request: FastifyRequest,
+): BridgeSession {
+  if (bridge === null) throw new NotFoundError('Cihaz köprüsü bu kurulumda yok');
+  const session = bridge.hub.bySession(bearer(request));
+  if (session === null) throw new IdentityRequiredError('Köprü oturumu bitti');
+  return session;
+}
+
 export function registerDeviceBridgeRoutes(
   app: FastifyInstance,
   options: {
@@ -70,6 +85,8 @@ export function registerDeviceBridgeRoutes(
   // The person's own bridge, for the web and for Studio's MCP server. Always there, so the
   // screens can ask; `available: false` where the installation has no bridge.
   app.get(DEVICE_BRIDGE_PREFIX, async (request): Promise<DeviceBridgeView> => {
+    // K-391 (bekleyen test): the platform a waiting test asked for; absent: any.
+    const { platform } = parseOrThrow(DeviceBridgeViewQuery, request.query, 'query');
     const actor = request.actor;
     if (bridge === null || actor === null)
       return {
@@ -78,10 +95,13 @@ export function registerDeviceBridgeRoutes(
         message: deviceBridgeText('not_connected'),
         computers: [],
         installMac: null,
+        installWindows: null,
       };
     return {
-      ...bridge.view(actor.id),
+      ...bridge.view(actor.id, platform ?? 'any'),
       installMac: publicUrl === null ? null : publicUrl + DEVICE_BRIDGE_PREFIX + '/install/mac',
+      installWindows:
+        publicUrl === null ? null : publicUrl + DEVICE_BRIDGE_PREFIX + '/install/windows',
     };
   });
   // The routes exist on every installation (one table of routes); without a bridge they are 404.
@@ -125,11 +145,7 @@ export function registerDeviceBridgeRoutes(
     return new IdentityRequiredError('Geçerli bir kişisel MCP anahtarı gerekiyor');
   };
 
-  const sessionOf = (request: FastifyRequest): BridgeSession => {
-    const session = live().hub.bySession(bearer(request));
-    if (session === null) throw new IdentityRequiredError('Köprü oturumu bitti');
-    return session;
-  };
+  const sessionOf = (request: FastifyRequest): BridgeSession => bridgeSessionOf(bridge, request);
 
   app.post(
     DEVICE_BRIDGE_PREFIX + '/sessions',
@@ -233,7 +249,7 @@ export function registerDeviceBridgeRoutes(
     let text: string;
     try {
       // A line `@@file@@` stands for that file: the setup writes the two programs it carries.
-      text = read(name).replace(/^@@([a-z-]+\.zsh)@@$/gm, (_line, file: string) =>
+      text = read(name).replace(/^@@([a-z-]+\.(?:zsh|ps1))@@$/gm, (_line, file: string) =>
         read(file).trimEnd(),
       );
     } catch {
@@ -245,4 +261,7 @@ export function registerDeviceBridgeRoutes(
       .send(text.split('__STUDIO_URL__').join(publicUrl));
   };
   app.get(DEVICE_BRIDGE_PREFIX + '/install/mac', script('kur-mac.zsh'));
+  // Düzeltme 7: the same for Windows (`irm <address> | iex`). The charset in the content type is
+  // what makes Windows PowerShell 5.1 read the Turkish letters right.
+  app.get(DEVICE_BRIDGE_PREFIX + '/install/windows', script('kur-windows.ps1'));
 }

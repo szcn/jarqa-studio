@@ -171,6 +171,11 @@ describe('Composer', () => {
     expect(stop.getAttribute('aria-label')).toBe(t('composer.stopping'));
     expect(stop.getAttribute('aria-disabled')).toBe('true');
     expect(stop.getAttribute('data-state')).toBe('stopping');
+    // The wait may be long (a bridged mobile run): it is said in words next to the control.
+    expect(stop.getAttribute('aria-label')).toBe('İptal ediliyor…');
+    const line = screen.getByTestId('composer-stopping');
+    expect(line.textContent).toBe('İptal ediliyor…');
+    expect(line.getAttribute('role')).toBe('status');
     await user.click(stop);
     await user.click(input);
     await user.keyboard('{Escape}');

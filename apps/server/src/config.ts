@@ -59,6 +59,12 @@ export interface Config {
    * as words separated by spaces. Absent = `mcp-server-mobile` (the image's, pinned).
    */
   deviceBridgeMobileCommand?: string[];
+  /**
+   * K-391 (`STUDIO_TEST_APPS_MAX_BYTES`, default 5 GB, at least 500 MB): all stored test apps
+   * together (`<dataDir>/test-apps`). An upload that would pass it is refused. Optional so
+   * hand-built configs (tests) need not name it; `loadConfig` always sets it.
+   */
+  testAppsMaxBytes?: number;
   /** K-371 (`STUDIO_MCP_PUBLIC_URL`): the MCP server's address as people add it to Claude. */
   mcpPublicUrl?: string;
   /**
@@ -536,6 +542,12 @@ const EnvSchema = z.object({
   STUDIO_MCP_WITH_GUARDS: flag,
   STUDIO_MCP_CONNECTIONS_FILE: z.string().trim().min(1).max(1000).optional(),
   STUDIO_DEVICE_BRIDGE_MOBILE_COMMAND: z.string().trim().min(1).max(1000).optional(),
+  /* K-391 */
+  STUDIO_TEST_APPS_MAX_BYTES: z.coerce
+    .number()
+    .int()
+    .min(500 * 1024 * 1024)
+    .default(5 * 1024 * 1024 * 1024),
   /* K-333 */
   STUDIO_ACCOUNT_ACQUISITION_FILE: z.string().trim().min(1).max(1000).optional(),
   STUDIO_ACCOUNT_QUERY_SH: z.string().trim().min(1).max(1000).optional(),
@@ -986,6 +998,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         }
       : {}),
     mcpWithGuards: e.STUDIO_MCP_WITH_GUARDS,
+    testAppsMaxBytes: e.STUDIO_TEST_APPS_MAX_BYTES,
     ...(e.STUDIO_DEVICE_BRIDGE_MOBILE_COMMAND !== undefined
       ? { deviceBridgeMobileCommand: e.STUDIO_DEVICE_BRIDGE_MOBILE_COMMAND.split(/\s+/) }
       : {}),

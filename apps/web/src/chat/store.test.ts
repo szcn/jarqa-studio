@@ -1264,6 +1264,79 @@ describe('chat errors', () => {
     expect(toChatError(apiError(409, 'conversation_busy')).deviceBridge).toBeUndefined();
   });
 
+  it('K-391: the 409 also says which platform and kind the test asked for', () => {
+    const refusal = (details: { path: string; message: string }[]) =>
+      toChatError(
+        new ApiClientError('api', 'neden', {
+          status: 409,
+          code: 'conflict' as never,
+          serverCode: 'conflict',
+          details,
+        }),
+      );
+    expect(
+      refusal([
+        { path: 'deviceBridge', message: 'no_android' },
+        { path: 'deviceBridge.platform', message: 'android' },
+        { path: 'deviceBridge.kind', message: 'virtual' },
+      ]),
+    ).toMatchObject({
+      deviceBridge: 'no_android',
+      deviceBridgeAsk: { platform: 'android', kind: 'virtual' },
+    });
+    // Absent, or a value the contract does not know: left out, never passed on.
+    expect(refusal([{ path: 'deviceBridge', message: 'guards_on' }]).deviceBridgeAsk).toEqual({});
+    expect(
+      refusal([
+        { path: 'deviceBridge', message: 'no_ios' },
+        { path: 'deviceBridge.platform', message: 'ios' },
+        { path: 'deviceBridge.kind', message: 'tablet' },
+      ]).deviceBridgeAsk,
+    ).toEqual({ platform: 'ios' });
+  });
+
+  it('K-391: the manual device choice goes with the first message, and with every repeat of it', async () => {
+    const { api, store, state } = setup();
+    const device = { computerId: 'ab12cd34-0000-4000-8000-000000000001', deviceId: 'SIM-1' };
+    api.createConversation.mockRejectedValue(
+      new ApiClientError('api', 'neden', {
+        status: 409,
+        code: 'conflict' as never,
+        serverCode: 'conflict',
+        details: [{ path: 'deviceBridge', message: 'device_busy' }],
+      }),
+    );
+    const input = {
+      text: 'iPhone uygulamasında girişi test et',
+      conversationId: null,
+      model: 'beta',
+      providerKind: 'claude-local' as const,
+      agentId: 'mobile-test-expert',
+      device,
+    };
+    expect(await store.getState().send(input)).toMatchObject({ ok: false });
+    expect(selectPendingSend(null)(state())).toMatchObject({ status: 'failed', device });
+    // What "try again" and the wait for the device both do.
+    expect(await store.getState().retrySend(null)).toMatchObject({ ok: false });
+    const [first, second] = api.createConversation.mock.calls.map((call) => call[0]);
+    expect(first).toEqual({
+      text: input.text,
+      clientRequestId: 'request-1',
+      model: 'beta',
+      providerKind: 'claude-local',
+      agentId: 'mobile-test-expert',
+      device,
+    });
+    // A device-bridge refusal is the server's answer to that request id: asking again is a new
+    // request (the same id would only be answered with the refusal's conversation).
+    expect(second).toEqual({ ...first, clientRequestId: 'request-2' });
+
+    // Without a choice no `device` field is sent, and a follow-up message never carries one.
+    store.getState().discardSend(null);
+    await store.getState().send({ text: 'selam', conversationId: null });
+    expect(api.createConversation.mock.calls.at(-1)?.[0]).not.toHaveProperty('device');
+  });
+
   it('has a Turkish message for every reason', () => {
     const reasons: ChatFailure[] = [
       'empty',

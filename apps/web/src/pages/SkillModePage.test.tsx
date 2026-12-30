@@ -11,9 +11,11 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agentsApi } from '../api/agents';
+import { deviceBridgeApi } from '../api/deviceBridge';
 import { deploymentApi } from '../api/deployment';
 import { providersApi } from '../api/providers';
 import { queryClient } from '../api/queries';
+import { testAppsApi } from '../api/testApps';
 import { workspaceDraftsApi } from '../api/workspaceDrafts';
 import { conversationDraftStorageKey } from '../chat/drafts';
 import { chatError, useChat, type ChatActions, type PendingSend } from '../chat/store';
@@ -171,6 +173,65 @@ describe('Skill Mode: from the landing page to a conversation', () => {
     await user.keyboard('selam{Enter}');
     await waitFor(() => expect(actions.send).toHaveBeenCalledTimes(1));
     expect(actions.send.mock.calls[0]?.[0]).toMatchObject({ model: 'beta', conversationId: null });
+  });
+
+  it('K-391: the manual device choice goes with the first message only and is cleared after the start', async () => {
+    const MAC = 'ab12cd34-0000-4000-8000-000000000001';
+    vi.spyOn(deviceBridgeApi, 'deviceBridge').mockResolvedValue({
+      available: true,
+      code: 'ready',
+      message: 'hazır',
+      installMac: null,
+      installWindows: null,
+      computers: [
+        {
+          computerId: MAC,
+          computer: 'Deneme MacBook',
+          os: 'macos',
+          connected: true,
+          busy: false,
+          android: 'ready',
+          ios: 'startable',
+          starting: null,
+          iphonePlugged: false,
+          devices: [
+            { id: 'emulator-5554', platform: 'android', kind: 'emulator', name: 'Pixel 8' },
+            { id: 'SIM-1', platform: 'ios', kind: 'simulator', name: 'iPhone 16' },
+          ],
+          connectedAt: '2026-12-30T09:00:00.000Z',
+        },
+      ],
+    });
+    vi.spyOn(testAppsApi, 'list').mockResolvedValue({ items: [] });
+    const actions = mockChatActions({ openConversation, send: acceptFirstSend });
+    const { router, user } = await mount('/');
+    const input = await composerInput();
+    const toggle = await screen.findByTestId('device-choice-toggle');
+    expect(toggle.textContent).toBe('Cihaz seçimi');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await user.click(toggle);
+    await user.click(await screen.findByTestId('device-choice-device'));
+    await user.click(await screen.findByRole('option', { name: /iPhone 16/ }));
+    await user.click(input);
+    await user.keyboard('iPhone uygulamasında girişi test et{Enter}');
+    await waitFor(() => expect(actions.send).toHaveBeenCalledTimes(1));
+    expect(actions.send.mock.calls[0]?.[0]).toMatchObject({
+      conversationId: null,
+      device: { computerId: MAC, deviceId: 'SIM-1' },
+    });
+    // The conversation is open: a follow-up message has no device choice.
+    await waitFor(() => expect(router.state.location.pathname).toBe('/c/n1'));
+    expect(screen.queryByTestId('device-choice')).toBeNull();
+
+    // A new conversation starts with nothing picked, collapsed.
+    await act(() => router.navigate({ to: '/' }));
+    const again = await screen.findByTestId('device-choice-toggle');
+    expect(again.textContent).toBe('Cihaz seçimi');
+    expect(again.getAttribute('aria-expanded')).toBe('false');
+    await user.click(await composerInput());
+    await user.keyboard('selam{Enter}');
+    await waitFor(() => expect(actions.send).toHaveBeenCalledTimes(2));
+    expect(actions.send.mock.calls[1]?.[0]).not.toHaveProperty('device');
   });
 
   it('keeps a failed first send on the landing page; giving up returns the text to the composer', async () => {

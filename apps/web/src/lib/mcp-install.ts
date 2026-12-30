@@ -25,6 +25,15 @@ export function bridgeInstallCommand(installMac: string | null): string | null {
 }
 
 /**
+ * Düzeltme 7: the same for Windows, pasted into Windows PowerShell. `installWindows` is the full
+ * address of the Windows install script; no key in the line either.
+ */
+export function bridgeInstallCommandWindows(installWindows: string | null): string | null {
+  if (installWindows === null || !SAFE_URL.test(installWindows)) return null;
+  return `irm ${installWindows} | iex`;
+}
+
+/**
  * One line for a first key. Two lines for a renewed one: the name is already taken in the
  * person's Claude configuration and `claude mcp add` stops on it, so the old entry is removed
  * first. The lines are never joined with `;` or `&&` (cmd and older PowerShell differ).

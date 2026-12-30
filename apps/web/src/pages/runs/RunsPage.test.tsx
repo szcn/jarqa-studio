@@ -227,11 +227,29 @@ describe('/runs', () => {
     expect(live.getAttribute('data-opens')).toBe('live');
     expect(within(live).getByTestId('run-link').getAttribute('href')).toBe('/runs/run-live');
     expect(within(live).getByTestId('run-workspace-link').getAttribute('href')).toBe('/c/c1');
+    // A run that is still going keeps what it had: no report action, no second run link.
+    expect(within(live).queryByTestId('run-report-link')).toBeNull();
+    expect(within(live).queryByTestId('run-screen-link')).toBeNull();
 
     const ended = await row('run-api');
     expect(ended.getAttribute('data-opens')).toBe('report');
     expect(within(ended).getByTestId('run-link').getAttribute('href')).toBe('/runs/run-api/report');
     expect(within(ended).getByTestId('run-screen-link').getAttribute('href')).toBe('/runs/run-api');
+    // K-391 (2): the row's actions are "Raporu aç" first (primary), "Koşuyu aç" second.
+    const report = within(ended).getByTestId('run-report-link');
+    const screenLink = within(ended).getByTestId('run-screen-link');
+    expect(report.getAttribute('href')).toBe('/runs/run-api/report');
+    expect(report.textContent).toBe('Raporu aç');
+    expect(report.getAttribute('aria-label')).toBe(
+      t('runs.list.reportNamed', { title: 'API sözleşmesi' }),
+    );
+    expect(screenLink.textContent).toBe('Koşuyu aç');
+    expect(screenLink.getAttribute('aria-label')!.startsWith('Koşuyu aç')).toBe(true);
+    expect(report.compareDocumentPosition(screenLink) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(
+      0,
+    );
+    expect(report.className).toContain('bg-brand-fill');
+    expect(screenLink.className).not.toContain('bg-brand-fill');
     // Stopped without a result: ended all the same, so it opens on the report.
     expect(
       within(await row('run-stopped'))

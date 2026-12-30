@@ -8,6 +8,42 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Device bridge for Windows (`windows/2`; not yet run on Windows itself):
+  `GET /api/device-bridge/install/windows` serves one PowerShell setup script that carries its
+  two programs, by the rules of `install/mac` and as `text/plain; charset=utf-8`. The view has
+  `installWindows`; Settings → "Bilgisayarını bağla" has a Windows tab with
+  `irm <address> | iex`, three steps and a line that says the setup is new. The `.ps1` files
+  stay LF and without a BOM in the repository (`.gitattributes`).
+- Settings → "Test uygulamaları" is shown only where the installation has a device bridge.
+- Test apps (device bridge, second delivery): a test build of the mobile app is uploaded to
+  Studio once (Settings → "Test uygulamaları"; Android `.apk`, or a `.zip` with one `.app` for
+  the iPhone simulator; chunked upload, at most 500 MB) and the bridge installs it on the run's
+  device before the model's first turn (bridge job `app`). Package, version and name are read
+  from the file by small bounded readers (ZIP, binary AndroidManifest, plist; no new
+  dependency). The newest three versions of a package are kept, within
+  `STUDIO_TEST_APPS_MAX_BYTES` (default 5 GB). Migration `0032_test_apps.sql`. The prompt says
+  which app was installed; an app that cannot be installed ends the run as blocked with the
+  sentence for the person; `device.use` installs the other platform's app by the same rule. The
+  app version in the report comes from the uploaded file.
+- Device bridge, a computer that goes away: the run waits 90 seconds. A command that was at the
+  bridge is not sent again (the tool is told to read the screen again); when the computer is
+  back the same device is asked for by its id; otherwise the run ends as blocked.
+- Choosing by hand: `POST /api/conversations` takes an optional
+  `device: { computerId, deviceId?, appId? }`; the web shows the choice only when there is one
+  to make. MCP `run_test`, `run_jira_test` and `run_test_template` take optional `computer`,
+  `device` and `app` (name or id); new tool `list_test_apps`.
+- Waiting test (web): a mobile test that did not start carries "Cihaz hazır olunca başlat"; the
+  page asks `GET /api/device-bridge?platform=…&kind=…` every 3 seconds and sends the request
+  again once when the device is ready (gives up after 15 minutes).
+- The card of a finished test (chat and run list) opens the report first ("Raporu aç"), the run
+  second ("Koşuyu aç"). A cancel in progress reads "İptal ediliyor".
+- A mobile test that is refused because the device is not there leaves no conversation behind:
+  the bridge is asked before anything is stored, and the same request can be sent again.
+- The activity feed says "Koşu bitti: kısmen geçti" for a partial pass (`run.state` carries
+  `partialPass`).
+- A request for an emulator never runs on a plugged phone (and the other way round): Studio
+  checks the kind of the device the bridge answers with.
+
 - A run the agent closed as partial, with no failed test and at least one that passed, has one
   name everywhere: "Kısmen geçti" (report headline, single-file report, run and report lists,
   run screen, chat card, MCP `get_report` / `get_run_status` as `verdictLabel`). The reason is
