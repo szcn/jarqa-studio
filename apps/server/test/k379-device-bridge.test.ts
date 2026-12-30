@@ -9,10 +9,18 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DeviceBridgeView, SaveMcpConnectionRequest, TestApp } from '@studio/contracts';
+import {
+  DeviceBridgeView,
+  deviceBridgeText,
+  parseDeviceWaitCode,
+  SaveMcpConnectionRequest,
+  TestApp,
+} from '@studio/contracts';
 import type { InspectResult } from '../src/test-apps/inspect.ts';
 import {
+  BRIDGE_HIDDEN_MOBILE_TOOLS,
   BRIDGE_MOBILE_TOOLS,
+  MOBILECLI_VERSION,
   checkCli,
   MOBILE_MCP_VERSION,
   narrowDevices,
@@ -323,6 +331,8 @@ const MOBILE_AGENTS = {
     skills: ['test-design'],
   }),
   'ui-test-expert': agentMd('ui-test-expert', { tools: ['skill.read'], skills: ['test-design'] }),
+  // Düzeltme 8: the agent people talk to by default; it hands the work out and drives no device.
+  'qa-orchestrator': agentMd('qa-orchestrator', { tools: ['agent.run'] }),
 };
 
 async function world(
@@ -1612,6 +1622,13 @@ describe.skipIf(!process.env.STUDIO_TEST_MOBILE_MCP)('K-379: the real mobile MCP
       };
       const names = listed.tools.map((tool) => tool.name);
       for (const tool of BRIDGE_MOBILE_TOOLS) expect(names, tool).toContain(tool);
+      // Düzeltme 8: every other tool of the pinned server is on the hidden list (not shown to
+      // the model), so a new version cannot bring a tool that is neither offered nor hidden.
+      for (const name of names)
+        expect(
+          BRIDGE_MOBILE_TOOLS.includes(name) || BRIDGE_HIDDEN_MOBILE_TOOLS.includes(name),
+          name,
+        ).toBe(true);
       // Telemetry off also hides the tool that opens the remote ones.
       expect(names).not.toContain('get_more_tools');
       const failures: string[] = [];
@@ -1903,6 +1920,53 @@ describe('K-391: a run whose computer goes away', () => {
     expect((await waiting)!.exit).toBe(0);
   });
 
+  it('Düzeltme 8: a command that arrives right after the computer went silent waits for it', async () => {
+    let clock = 1_000_000;
+    const w = await world({ now: () => clock, timeouts: { returnTick: 20, cli: 150 } });
+    const session = await w.connect(AYSE);
+    const bound = await started(w, session);
+    // Ten seconds of silence: Studio still counts the computer as connected, so the command is
+    // queued. Its own time (150 ms here) must not run while nobody has taken it.
+    clock += 10_000;
+    let done = false;
+    const waiting = w.bridge.exec(bound.token, dev('device', 'info')).then((result) => {
+      done = true;
+      return result;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(done).toBe(false);
+    clock += 60_000;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(done).toBe(false);
+    // Back within 90 seconds: the command is handed over and answered.
+    expect((await w.serve(session, () => ({ body: '{}' }))).kind).toBe('cli');
+    expect((await waiting)!.exit).toBe(0);
+
+    // The same, and the computer never comes back: the sentence, and the run is over.
+    clock += 10_000;
+    const lost = w.bridge.exec(bound.token, dev('device', 'info'));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    clock += 81_000;
+    expect(await lost).toMatchObject({ exit: 1, stderr: LOST });
+    expect(w.bridge.hub.runInfo('run-1')!.blocked).toMatchObject({ code: 'connection_lost' });
+  });
+
+  it('Düzeltme 8: Studio answers the version question itself; the computer is not asked', async () => {
+    const w = await world();
+    const session = await w.connect(AYSE);
+    const bound = w.bridge.hub.bind({
+      runId: 'run-1',
+      userId: await w.userId(AYSE),
+      platform: 'android',
+      allowedOrigins: () => [],
+    });
+    const answer = await w.bridge.exec(bound.token, ['--version']);
+    expect(answer).toMatchObject({ exit: 0, stderr: '' });
+    expect(answer!.body.toString('utf8')).toBe('mobilecli version ' + MOBILECLI_VERSION + '\n');
+    // Nothing was queued for the computer, not even the device's preparation.
+    expect((await w.serve(session, () => ({}))).status).toBe(204);
+  });
+
   it('ends the run when the computer is not back in 90 seconds, or its device is gone', async () => {
     let clock = 1_000_000;
     const w = await world({ now: () => clock, timeouts: { returnTick: 20 } });
@@ -2096,7 +2160,211 @@ describe('K-391: the test app on the run’s device', () => {
     expect(after).toContain(
       '- Test uygulaması (Android): Ornek, paket com.example.app, sürüm 4.2.1 (902)',
     );
-    expect(after).toContain('Studio cihaza kurdu; sen kurma, testte bu paketi aç.');
+    expect(after).toContain(
+      'Studio cihaza kurdu; sen kurma, test bu uygulama içinse bu paketi aç.',
+    );
+  });
+
+  // Düzeltme 8: the list of test apps is shared; the newest upload is not "the app under test".
+  const inspectMany = async (_file: string, fileName: string): Promise<InspectResult> => {
+    const android = (name: string, pkg: string, version: string, build: string) => ({
+      ok: true as const,
+      app: { platform: 'android' as const, name, package: pkg, version, build },
+    });
+    if (fileName === 'notes-1.0.apk') return android('Notes', 'com.example.notes', '1.0', '10');
+    if (fileName === 'notes-1.1.apk') return android('Notes', 'com.example.notes', '1.1', '11');
+    if (fileName === 'takvim.apk') return android('Takvim.com', 'com.example.takvim', '2.0', '20');
+    return {
+      ok: true,
+      app: {
+        platform: 'ios',
+        name: 'Notes',
+        package: 'com.example.notes.ios',
+        version: '1.0',
+        build: '10',
+      },
+    };
+  };
+  const installs = { body: JSON.stringify({ status: 'installed', reason: null, detail: '' }) };
+
+  it('Düzeltme 8: the app the request names is installed, not the newest upload', async () => {
+    const w = await world({ inspect: inspectMany, timeouts: { app: 700 } });
+    const session = await w.connect(AYSE);
+    await uploaded(w, 'notes-1.0.apk');
+    const notes = await uploaded(w, 'notes-1.1.apk');
+    const takvim = await uploaded(w, 'takvim.apk');
+    const run = async (text: string) => {
+      const loop = w.bridgeLoop(session, (args) => (isApp(args) ? installs : { body: '{}' }));
+      let after = '';
+      await w.ask(AYSE, 'mobile-test-expert', text, async (input) => {
+        await input.profile!.externalMcp!.launch();
+        after = input.profile!.externalMcp!.promptAfterLaunch?.() ?? '';
+      });
+      await loop.stop();
+      return {
+        after,
+        apps: loop.seen.filter((job) => job.kind === 'app').map((job) => job.args[0]),
+      };
+    };
+    // Named in capitals, with a Turkish ending: the newest version of that app.
+    const named = await run("Android emülatöründe NOTES'u test et");
+    expect(named.apps).toEqual([notes.id]);
+    expect(named.after).toContain('Notes, paket com.example.notes, sürüm 1.1 (11)');
+    // A name that carries ".com" answers to the name without it; so does the package.
+    expect((await run('Android emülatöründe takvim uygulamasını test et')).apps).toEqual([
+      takvim.id,
+    ]);
+    expect((await run('Androidde com.example.notes paketini test et')).apps).toEqual([notes.id]);
+    // "Notesu" is another word: nobody is named, and with two apps none is installed.
+    const open = await run('Android emülatöründe Notesu ve ilanları test et');
+    expect(open.apps).toEqual([]);
+    expect(open.after).toContain(
+      "Studio'da bu platform için birden çok uygulama yüklü ve istekte hiçbirinin adı geçmiyor; hiçbiri kurulmadı.",
+    );
+    expect(open.after).toContain('Takvim.com, paket com.example.takvim, sürüm 2.0 (20)');
+    expect(open.after).toContain('Notes, paket com.example.notes, sürüm 1.1 (11)');
+    // The older version of an app is not offered beside its newest.
+    expect(open.after).not.toContain('sürüm 1.0 (10)');
+    expect(open.after).toContain("device.use ile kurdur ({ platform: 'android', app:");
+  });
+
+  it('Düzeltme 8: device.use installs the app the agent names, on the device the run has', async () => {
+    const w = await world({ inspect: inspectMany, timeouts: { app: 700 } });
+    const session = await w.connect(AYSE);
+    const old = await uploaded(w, 'notes-1.0.apk');
+    const notes = await uploaded(w, 'notes-1.1.apk');
+    await uploaded(w, 'takvim.apk');
+    const loop = w.bridgeLoop(session, (args) => (isApp(args) ? installs : { body: '{}' }));
+    const said: { text: string; isError?: boolean }[] = [];
+    await w.ask(
+      AYSE,
+      'mobile-test-expert',
+      'Android emülatöründe ilanları test et',
+      async (input) => {
+        await input.profile!.externalMcp!.launch();
+        const tool = input.profile!.tools.find((spec) => spec.id === 'device.use')!;
+        const use = async (app: string) =>
+          said.push((await tool.run({ platform: 'android', app })) as (typeof said)[number]);
+        await use('Olmayan');
+        await use('notes');
+        await use('Notes 1.0');
+        await use(old.id);
+      },
+    );
+    await loop.stop();
+    // A word that names no app costs nothing: the device stays, the list is given.
+    expect(said[0]).toMatchObject({ isError: true });
+    expect(said[0]!.text).toContain(
+      'Studio\'da Android için "Olmayan" adında yüklü test uygulaması yok.',
+    );
+    expect(said[0]!.text).toContain('Takvim.com, paket com.example.takvim');
+    expect(said[0]!.text).toContain('Cihaz değişmedi');
+    // By name: the newest version. By name and version, or by id: that one.
+    expect(said[1]!.isError).toBeUndefined();
+    expect(said[1]!.text).toContain('Etkin cihaz: Pixel 8');
+    expect(said[1]!.text).toContain('Notes, paket com.example.notes, sürüm 1.1 (11)');
+    expect(said[2]!.text).toContain('sürüm 1.0 (10)');
+    expect(said[3]!.text).toContain('sürüm 1.0 (10)');
+    // One prepare (the device never changed); each app is put on it once.
+    expect(loop.seen.filter((job) => job.kind !== 'cli').map((job) => job.kind)).toEqual([
+      'prepare',
+      'app',
+      'app',
+      'release',
+    ]);
+    expect(loop.seen.filter((job) => job.kind === 'app').map((job) => job.args[0])).toEqual([
+      notes.id,
+      old.id,
+    ]);
+  });
+
+  it('Düzeltme 8: the app version is the run’s only once the run opened that app', async () => {
+    const w = await world({ inspect: inspectMany, timeouts: { app: 700 } });
+    const session = await w.connect(AYSE);
+    await uploaded(w, 'notes-1.1.apk');
+    const loop = w.bridgeLoop(session, (args) =>
+      isApp(args)
+        ? installs
+        : args[1] === 'foreground'
+          ? {
+              body: JSON.stringify({ status: 'ok', data: { packageName: 'com.android.settings' } }),
+            }
+          : { body: '{}' },
+    );
+    const run = w.bridge.attach({
+      runId: 'run-surum',
+      userId: await w.userId(AYSE),
+      text: 'Android emülatöründe Ayarlar uygulamasını test et',
+      allowedOrigins: () => [],
+    });
+    const launched = await run.profile.launch();
+    const token = (launched.mobile as { env: Record<string, string> }).env.STUDIO_BRIDGE_RUN_TOKEN!;
+    // The only uploaded app is on the device, but the test is of another app: no version.
+    expect(run.appVersion('android')).toBeNull();
+    await w.bridge.exec(token, dev('apps', 'launch', 'com.android.settings'));
+    await w.bridge.exec(token, dev('apps', 'foreground'));
+    expect(run.appVersion('android')).toBeNull();
+    expect(w.bridge.hub.launched('run-surum', 'android', 'com.android.settings')).toBe(true);
+    await w.bridge.exec(token, dev('apps', 'launch', 'com.example.notes'));
+    expect(run.appVersion('android')).toBe('1.1 (11)');
+    expect(run.appVersion('ios')).toBeNull();
+    run.release();
+    await loop.stop();
+  });
+
+  it('Düzeltme 8: the agent that hands the work out is told the choice, or the apps there are', async () => {
+    const w = await world({ inspect: inspectMany });
+    // Nobody connected: nothing about mobile is said.
+    const cold = await w.ask(AYSE, 'qa-orchestrator', 'Notes uygulamasını test et');
+    expect(cold.seen!.profile!.systemPrompt).not.toContain('Mobil uygulamalar');
+    await w.connect(AYSE);
+    await uploaded(w, 'notes-1.0.apk');
+    const notes = await uploaded(w, 'notes-1.1.apk');
+    await uploaded(w, 'notes.zip');
+    const told = await w.ask(AYSE, 'qa-orchestrator', 'Notes uygulamasını test et');
+    const prompt = told.seen!.profile!.systemPrompt;
+    expect(prompt).toContain('## Mobil uygulamalar (cihaz köprüsü)');
+    expect(prompt).toContain('Notes (iOS), Notes (Android)');
+    expect(prompt).toContain('web adresi sorma');
+    // A choice by hand: the device and the app by name.
+    const chosen = await w.ask(AYSE, 'qa-orchestrator', 'Giriş ekranına bak', undefined, {
+      device: { computerId: 'aaaaaaaa-0001', deviceId: DEVICE, appIds: [notes.id] },
+    });
+    expect(chosen.sent.statusCode, chosen.sent.body).toBe(202);
+    const picked = chosen.seen!.profile!.systemPrompt;
+    expect(picked).toContain('## Mobil test (kişinin seçimi)');
+    expect(picked).toContain('Pixel 8 (Android 15); test uygulaması: Notes 1.1 (Android)');
+    expect(picked).toContain('Bu bir mobil testtir: işi mobil test yapan ajana ver');
+    // The mobile agent itself is not told this (it has the device's own lines).
+    const loop = w.bridgeLoop(await w.connect(AYSE), () => ({ body: '{}' }));
+    const mobile = await w.ask(AYSE, 'mobile-test-expert', 'Android emülatöründe Notes test et');
+    await loop.stop();
+    expect(mobile.seen!.profile!.systemPrompt).not.toContain('## Mobil uygulamalar');
+  });
+
+  it('Düzeltme 8: a refusal on the way to the mobile agent is a sentence for the person and a code for the screen', async () => {
+    const w = await world();
+    let got: { text: string; isError?: boolean; code?: string } | null = null;
+    await w.ask(AYSE, 'qa-orchestrator', 'Android emülatöründe Notes test et', async (input) => {
+      const tool = input.profile!.tools.find((spec) => spec.id === 'agent.run')!;
+      got = (await tool.run({
+        agentId: 'mobile-test-expert',
+        task: 'Android emülatöründe Notes uygulamasını test et',
+      })) as typeof got;
+    });
+    expect(got).toMatchObject({
+      isError: true,
+      code: 'device_wait_android_virtual_not_connected',
+    });
+    expect(parseDeviceWaitCode(got!.code)).toEqual({
+      code: 'not_connected',
+      platform: 'android',
+      kind: 'virtual',
+    });
+    // Nothing of the inside reaches the model: no code, no field name.
+    expect(got!.text).not.toMatch(/deviceBridge|not_connected|virtual/);
+    expect(got!.text).toContain('Bu cümleyi kişiye aynen ilet');
+    expect(got!.text.split('\n')[0]).toBe(deviceBridgeText('not_connected'));
   });
 
   it('nothing uploaded for the platform: nothing is installed, the prompt says so', async () => {
@@ -2274,7 +2542,7 @@ describe('K-391: the test app on the run’s device', () => {
       async (input) => {
         await input.profile!.externalMcp!.launch();
       },
-      { device: { computerId: 'aaaaaaaa-0001', deviceId: DEVICE, appId: old.id } },
+      { device: { computerId: 'aaaaaaaa-0001', deviceId: DEVICE, appIds: [old.id] } },
     );
     expect(sent.statusCode, sent.body).toBe(202);
     await loop.stop();
@@ -2298,10 +2566,16 @@ describe('K-391: the test app on the run’s device', () => {
       });
     const unknownApp = await post({
       computerId: 'aaaaaaaa-0001',
-      appId: '11111111-2222-4333-8444-555555555555',
+      appIds: ['11111111-2222-4333-8444-555555555555'],
     });
     expect(unknownApp.statusCode).toBe(400);
     expect(unknownApp.body).toContain('Seçilen test uygulaması bulunamadı');
+    // Düzeltme 8: one app per platform; two Android builds are not a choice.
+    const one = await uploaded(w, 'eski.apk');
+    const two = await uploaded(w, 'yeni.apk');
+    const twice = await post({ computerId: 'aaaaaaaa-0001', appIds: [one.id, two.id] });
+    expect(twice.statusCode).toBe(400);
+    expect(twice.body).toContain('Her platform için en çok bir uygulama seçilebilir');
     const badDevice = await post({ computerId: 'aaaaaaaa-0001', deviceId: '--flag; rm' });
     expect(badDevice.statusCode).toBe(400);
     // A computer that is not this person's: the run does not start, with the bridge's sentence.

@@ -1,4 +1,4 @@
-import type { JiraErrorCode } from '@studio/contracts';
+import { deviceBridgeText, parseDeviceWaitCode, type JiraErrorCode } from '@studio/contracts';
 import { useAgentRun } from '../../api/definitionQueries';
 import { t, type MessageKey } from '../../i18n';
 import { accountCodeText } from '../parts/AccountAcquireOutcome';
@@ -29,6 +29,9 @@ export function toolErrorText(code: string): string {
   // K-333: an account acquisition's refusal code has its own words.
   const account = accountCodeText(code);
   if (account !== null) return account;
+  // Düzeltme 8: a hand-over the device bridge refused says the bridge's own sentence.
+  const bridge = parseDeviceWaitCode(code);
+  if (bridge !== null) return deviceBridgeText(bridge.code);
   const key = KNOWN[code];
   return key === undefined ? t('jira.chat.toolError.unknown', { code }) : t(key);
 }

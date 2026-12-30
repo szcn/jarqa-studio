@@ -395,7 +395,11 @@ const messageText = z.string().trim().min(1).max(MESSAGE_TEXT_MAX);
 export const ConversationDeviceChoice = z.object({
   computerId: z.string().min(1).max(120),
   deviceId: z.string().min(1).max(200).optional(),
-  appId: z.string().min(1).max(80).optional(),
+  /**
+   * Düzeltme 8: seçilen test uygulamaları; platform başına en çok bir (bir Android, bir iPhone
+   * sürümü), toplam en çok iki.
+   */
+  appIds: z.array(z.string().min(1).max(80)).min(1).max(2).optional(),
 });
 export type ConversationDeviceChoice = z.infer<typeof ConversationDeviceChoice>;
 

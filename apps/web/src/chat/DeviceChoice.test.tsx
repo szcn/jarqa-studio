@@ -83,6 +83,20 @@ const iosApp = app({
   build: '880',
 });
 
+const iosOld = app({
+  id: 'app-3',
+  platform: 'ios',
+  fileName: 'Deneme-eski.zip',
+  version: '4.1.0',
+  build: '870',
+});
+const androidOld = app({
+  id: 'app-4',
+  fileName: 'deneme-eski.apk',
+  version: '4.1.9',
+  build: '860',
+});
+
 function Harness({ active = true }: { active?: boolean }) {
   const state = useDeviceChoice(active);
   return (
@@ -141,6 +155,15 @@ const pick = async (
   await user.click(await screen.findByRole('option', { name }));
 };
 
+/** What the app select offers right now; the list is closed again. */
+const appOptions = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(screen.getByTestId('device-choice-app'));
+  const options = (await screen.findAllByRole('option')).map((option) => option.textContent);
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByRole('option')).toBeNull());
+  return options;
+};
+
 afterEach(() => vi.restoreAllMocks());
 
 describe('the manual device choice of a new conversation (K-391)', () => {
@@ -166,6 +189,16 @@ describe('the manual device choice of a new conversation (K-391)', () => {
     // A computer that is not connected is not a choice.
     expect(control()).toBeNull();
     expect(choice()).toBeNull();
+    second.unmount();
+    vi.restoreAllMocks();
+
+    // Düzeltme 8: the only device is an Android one, and one Android app is uploaded. The
+    // iPhone build beside it cannot go on that device, so there is nothing to pick.
+    const third = await mount([computer()], [app(), iosApp]);
+    await waitFor(() => expect(third.list).toHaveBeenCalled());
+    await settle();
+    expect(control()).toBeNull();
+    expect(choice()).toBeNull();
   });
 
   it('is not drawn when a read fails, and nothing is said', async () => {
@@ -184,7 +217,7 @@ describe('the manual device choice of a new conversation (K-391)', () => {
   it('two connected computers: collapsed at first; the computer is picked before anything else', async () => {
     const { user, bridge } = await mount(
       [computer({ devices: [pixel, iphone] }), pc()],
-      [app(), iosApp],
+      [app(), iosApp, androidOld, iosOld],
     );
     const toggle = await screen.findByTestId('device-choice-toggle');
     expect(toggle.textContent).toBe('Cihaz seçimi');
@@ -215,13 +248,20 @@ describe('the manual device choice of a new conversation (K-391)', () => {
 
     await pick(user, 'device', /iPhone 16/);
     await pick(user, 'app', /4\.2\.0/);
-    expect(choice()).toEqual({ computerId: MAC, deviceId: 'SIM-1', appId: 'app-2' });
+    expect(choice()).toEqual({ computerId: MAC, deviceId: 'SIM-1', appIds: ['app-2'] });
 
     // The other computer has other devices: the device pick does not carry over; it lists one
-    // device, so there is no device select.
+    // device, so there is no device select. That device is an Android phone: the iPhone app
+    // picked for the simulator does not fit it and is dropped.
     await pick(user, 'computer', 'Deneme PC');
-    expect(choice()).toEqual({ computerId: PC, appId: 'app-2' });
+    expect(choice()).toEqual({ computerId: PC });
     expect(screen.queryByTestId('device-choice-device')).toBeNull();
+    expect(screen.getByTestId('device-choice-app').textContent).toContain('Studio seçsin');
+    expect(await appOptions(user)).toEqual([
+      'Studio seçsin',
+      'Deneme Uygulaması · Android · 4.2.1 (902)',
+      'Deneme Uygulaması · Android · 4.1.9 (860)',
+    ]);
   });
 
   it('one computer with two devices: the device pick is sent with that computer', async () => {
@@ -244,10 +284,11 @@ describe('the manual device choice of a new conversation (K-391)', () => {
   });
 
   it('two test apps: name, platform, version and build; the pick is sent with the only computer', async () => {
-    const { user } = await mount([computer()], [app(), iosApp]);
+    // Two devices and none picked: which platform the test runs on is not known, so every app
+    // is listed.
+    const { user } = await mount([computer({ devices: [pixel, iphone] })], [app(), iosApp]);
     await open(user);
     expect(screen.queryByTestId('device-choice-computer')).toBeNull();
-    expect(screen.queryByTestId('device-choice-device')).toBeNull();
     expect(screen.getByRole('combobox', { name: t('chat.deviceChoice.app') })).toBeTruthy();
     await user.click(screen.getByTestId('device-choice-app'));
     const options = (await screen.findAllByRole('option')).map((option) => option.textContent);
@@ -257,16 +298,77 @@ describe('the manual device choice of a new conversation (K-391)', () => {
       'Deneme Uygulaması · iPhone simülatörü · 4.2.0 (880)',
     ]);
     await user.click(screen.getByRole('option', { name: /4\.2\.1/ }));
-    expect(choice()).toEqual({ computerId: MAC, appId: 'app-1' });
+    expect(choice()).toEqual({ computerId: MAC, appIds: ['app-1'] });
+  });
+
+  it('the only device decides the platform: only its apps are listed (Düzeltme 8)', async () => {
+    const { user } = await mount([computer()], [app(), iosApp, androidOld, iosOld]);
+    await open(user);
+    expect(screen.queryByTestId('device-choice-device')).toBeNull();
+    expect(await appOptions(user)).toEqual([
+      'Studio seçsin',
+      'Deneme Uygulaması · Android · 4.2.1 (902)',
+      'Deneme Uygulaması · Android · 4.1.9 (860)',
+    ]);
+    await pick(user, 'app', /4\.1\.9/);
+    expect(choice()).toEqual({ computerId: MAC, appIds: ['app-4'] });
+  });
+
+  it('the picked device decides the platform; an app that no longer fits is dropped (Düzeltme 8)', async () => {
+    const { user } = await mount(
+      [computer({ devices: [pixel, iphone] })],
+      [app(), iosApp, androidOld, iosOld],
+    );
+    await open(user);
+    expect((await appOptions(user)).length).toBe(5);
+    await pick(user, 'device', /Pixel 8/);
+    expect(await appOptions(user)).toEqual([
+      'Studio seçsin',
+      'Deneme Uygulaması · Android · 4.2.1 (902)',
+      'Deneme Uygulaması · Android · 4.1.9 (860)',
+    ]);
+    await pick(user, 'app', /4\.2\.1/);
+    expect(choice()).toEqual({ computerId: MAC, deviceId: 'emulator-5554', appIds: ['app-1'] });
+
+    // Another device of the same platform would keep the pick; the simulator does not.
+    await pick(user, 'device', /iPhone 16/);
+    expect(choice()).toEqual({ computerId: MAC, deviceId: 'SIM-1' });
+    expect(screen.getByTestId('device-choice-app').textContent).toContain('Studio seçsin');
+    expect(await appOptions(user)).toEqual([
+      'Studio seçsin',
+      'Deneme Uygulaması · iPhone simülatörü · 4.2.0 (880)',
+      'Deneme Uygulaması · iPhone simülatörü · 4.1.0 (870)',
+    ]);
+    // Back on the Android device the dropped pick does not come back by itself.
+    await pick(user, 'device', /Pixel 8/);
+    expect(choice()).toEqual({ computerId: MAC, deviceId: 'emulator-5554' });
+    // With the device left to Studio again, every app is listed and a pick stays.
+    await pick(user, 'app', /4\.1\.9/);
+    await pick(user, 'device', 'Studio seçsin');
+    expect(choice()).toEqual({ computerId: MAC, appIds: ['app-4'] });
+    expect((await appOptions(user)).length).toBe(5);
+  });
+
+  it('a picked device with one app of its platform: no app select, nothing of the other platform is sent', async () => {
+    const { user } = await mount([computer({ devices: [pixel, iphone] })], [app(), iosApp]);
+    await open(user);
+    await pick(user, 'app', /4\.2\.0/);
+    expect(choice()).toEqual({ computerId: MAC, appIds: ['app-2'] });
+    await pick(user, 'device', /Pixel 8/);
+    expect(screen.queryByTestId('device-choice-app')).toBeNull();
+    expect(choice()).toEqual({ computerId: MAC, deviceId: 'emulator-5554' });
   });
 
   it('"Studio seçsin" everywhere sends no choice, also after a pick is taken back', async () => {
-    const { user } = await mount([computer({ devices: [pixel, iphone] })], [app(), iosApp]);
+    const { user } = await mount(
+      [computer({ devices: [pixel, iphone] })],
+      [app(), iosApp, androidOld],
+    );
     await open(user);
     expect(choice()).toBeNull();
     await pick(user, 'device', /Pixel 8/);
     await pick(user, 'app', /4\.2\.1/);
-    expect(choice()).toEqual({ computerId: MAC, deviceId: 'emulator-5554', appId: 'app-1' });
+    expect(choice()).toEqual({ computerId: MAC, deviceId: 'emulator-5554', appIds: ['app-1'] });
     await pick(user, 'device', 'Studio seçsin');
     await pick(user, 'app', 'Studio seçsin');
     expect(choice()).toBeNull();

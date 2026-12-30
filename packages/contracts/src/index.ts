@@ -28,5 +28,6 @@ export * from './deployment.ts';
 export * from './devices.ts';
 export * from './device-bridge.ts';
 export * from './test-app.ts';
+export * from './test-app-choice.ts';
 export * from './skill-session.ts';
 export * from './api.ts';

@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { DefinitionName, ScenarioState, TaskType, TestPlan } from '@studio/contracts';
+import {
+  DefinitionName,
+  DeviceBridgeNoticeCode,
+  deviceWaitCode,
+  ScenarioState,
+  TaskType,
+  TestPlan,
+} from '@studio/contracts';
 import type {
   AgentQuestion,
   AgentRun,
@@ -104,6 +111,21 @@ function guarded(run: (args: Record<string, unknown>) => Promise<ToolResult> | T
       return await run(args);
     } catch (err) {
       if (err instanceof AppError) {
+        // Düzeltme 8: the device bridge said "not now". The model gets the sentence for the
+        // person and nothing of the inside (no code, no platform); the screen gets the code.
+        const notice = DeviceBridgeNoticeCode.safeParse(
+          err.details?.find((detail) => detail.path === 'deviceBridge')?.message,
+        );
+        if (notice.success)
+          return {
+            text: `${err.message}\nMobil test başlamadı. Bu cümleyi kişiye aynen ilet; kod, platform ya da iç ayrıntı yazma.`,
+            isError: true,
+            code: deviceWaitCode({
+              code: notice.data,
+              platform: err.details?.find((d) => d.path === 'deviceBridge.platform')?.message,
+              kind: err.details?.find((d) => d.path === 'deviceBridge.kind')?.message,
+            }),
+          };
         const details = (err.details ?? [])
           .slice(0, 20)
           .map((detail) => `- ${detail.path}: ${detail.message}`)

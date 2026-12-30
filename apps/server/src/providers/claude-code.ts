@@ -283,6 +283,12 @@ export const BROWSER_VAULT_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /** K-354: the run's own browser servers (K-330b names) among its skill-mode MCP servers. */
+/** Düzeltme 8: external tools the model is not shown at all (`ExternalMcpProfile.hidden`). */
+function hiddenTools(profile: TurnProfile): { disallowedTools?: string[] } {
+  const hidden = profile.externalMcp?.hidden ?? [];
+  return hidden.length > 0 ? { disallowedTools: [...hidden] } : {};
+}
+
 function browserServers(skill: { mcpServers: Record<string, unknown> }): string[] {
   return Object.keys(skill.mcpServers).filter(
     (name) => name === 'playwright' || name === 'playwright-mobil',
@@ -392,6 +398,7 @@ export function profileOptions(
         // K-332: the user's external MCP servers (their keys never shadow Studio's own).
         ...external.servers,
       },
+      ...hiddenTools(profile),
       permissionMode: 'bypassPermissions',
       allowDangerouslySkipPermissions: true,
       // K-331 (#513): the one guard of skill mode: credential files stay out of the context.
@@ -471,6 +478,7 @@ export function profileOptions(
       ...external.servers,
       ...(profile.tools.length > 0 ? { [MCP_SERVER]: server } : {}),
     },
+    ...hiddenTools(profile),
     // Every tool request goes through the gate below; nothing is pre-approved.
     permissionMode: 'default',
     canUseTool: async (name, _input, request) => {

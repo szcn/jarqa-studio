@@ -68,14 +68,14 @@ Ask in the chat, for example _"Test the Settings app on both Android and iPhone:
 
 **What you need**
 
-- A Mac with an Android emulator (Android Studio), an Android phone plugged in by cable, or the iPhone simulator (Xcode).
-- The app under test, already installed on that device. The repository ships no mobile app; the pictures use the devices' own Settings app.
+- A computer: a Mac (Android emulator, an Android phone plugged in by cable, or the iPhone simulator) or Windows (Android emulator or a plugged-in Android phone).
+- The app under test. On a shared server, upload it once under Ayarlar (Settings) → "Test uygulamaları" and Studio installs it on the device itself (Android `.apk`; for the iPhone simulator a `.zip` with one `.app` in it). With Studio on your own Mac, the app must already be installed on the device. The repository ships no mobile app; the pictures use the devices' own Settings app.
 - **Studio on your own Mac:** add a mobile automation MCP server (for example `@mobilenext/mobile-mcp`) under Bağlantılar (Connections) → "Dış MCP sunucuları".
-- **Studio shared on a server:** each person pastes one line into Terminal, shown under Ayarlar (Settings) → "MCP anahtarım". It connects their Mac and adds Studio to their Claude Desktop and Claude Code. The server runs the test; the phone, emulator or simulator is the one on their own computer. The server needs `STUDIO_MCP_KEYS_FILE` and skill mode (`STUDIO_GUARDS=off`); [`deploy/pod.example.yaml`](deploy/pod.example.yaml) lists the paths to leave outside the sign-in proxy and has a security note to read first.
+- **Studio shared on a server:** each person pastes one line on their own computer (Mac: Terminal, Windows: PowerShell), shown under Ayarlar (Settings) → "MCP anahtarım". It connects their computer and adds Studio to their Claude Desktop and Claude Code. The server runs the test; the phone, emulator or simulator is the one on their own computer. The server needs `STUDIO_MCP_KEYS_FILE` and skill mode (`STUDIO_GUARDS=off`); [`deploy/pod.example.yaml`](deploy/pod.example.yaml) lists the paths to leave outside the sign-in proxy and has a security note to read first.
 
 <p align="center"><img src="docs/screenshots/mobile-setup.png" alt="Settings: the one-line setup command and, below it, the connected computer with a Pixel 8 and an iPhone 17" width="700"></p>
 
-**Limits.** Real iPhones are not supported yet; iPhone tests run in the simulator. There is no bridge for Windows computers yet.
+**Limits.** Real iPhones are not supported yet; iPhone tests run in the simulator. The Windows setup has not yet been tried on a real Windows computer.
 
 ## User acceptance testing with a skill
 

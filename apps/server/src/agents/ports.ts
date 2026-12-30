@@ -368,7 +368,7 @@ export interface PreparedAgentRef {
 export interface TurnAsker {
   userId: string | null;
   device?:
-    | { computerId: string; deviceId?: string | undefined; appId?: string | undefined }
+    | { computerId: string; deviceId?: string | undefined; appIds?: string[] | undefined }
     | null
     | undefined;
 }

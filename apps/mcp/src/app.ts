@@ -583,35 +583,78 @@ export function createApp(cfg: AppConfig): express.Express {
           },
         );
     }
-    let appId: string | undefined;
+    let appIds: string[] | undefined;
     if (given.app !== undefined) {
       const name = given.app;
       const listed = await studio('GET', '/api/test-apps');
       const apps: Json[] = Array.isArray(listed.items) ? listed.items : [];
+      // Düzeltme 8: büyük/küçük harf, Türkçe harf ve fazla boşluk farkı yok sayılır.
+      const fold = (value: unknown): string =>
+        (typeof value === 'string' ? value : '')
+          .normalize('NFD')
+          .replace(/\p{M}/gu, '')
+          .toLowerCase()
+          .replace(/ı/g, 'i')
+          .replace(/\s+/g, ' ')
+          .trim();
+      const word = fold(name);
       const byId = apps.filter((a) => a.id === name);
-      const hits =
+      // "Notes 1.0" ya da "Notes 1.0 (10)": ad + sürüm o sürümü seçer.
+      const byVersion = apps.filter(
+        (a) =>
+          fold(a.version) !== '' &&
+          (word === fold(a.name) + ' ' + fold(a.version) ||
+            word === `${fold(a.name)} ${fold(a.version)} (${fold(a.build)})`),
+      );
+      let hits =
         byId.length > 0
-          ? byId
-          : apps.filter(
-              (a) => same(a.name, name) || same(a.package, name) || same(a.fileName, name),
-            );
+          ? byId.slice(0, 1)
+          : byVersion.length > 0
+            ? byVersion
+            : apps.filter(
+                (a) => word === fold(a.name) || word === fold(a.package) || same(a.fileName, name),
+              );
       const options = { apps: apps.map(testAppItem) };
       if (hits.length === 0)
         return refused(`"${name}" adında yüklü bir test uygulaması yok (list_test_apps).`, options);
-      // The same app in several versions: the newest (the list is newest first). Different apps: ask.
-      const first = hits[0]!;
-      if (hits.some((a) => a.package !== first.package || a.platform !== first.platform))
+      // Cihaz seçildiyse yalnız o platformun uygulaması kurulabilir.
+      const devicePlatform =
+        deviceId === undefined
+          ? undefined
+          : (Array.isArray(computers[0]!.devices) ? (computers[0]!.devices as Json[]) : []).find(
+              (d) => d.id === deviceId,
+            )?.platform;
+      if (devicePlatform !== undefined) {
+        hits = hits.filter((a) => a.platform === devicePlatform);
+        if (hits.length === 0)
+          return refused(
+            `"${name}" seçilen cihazın platformu (${String(devicePlatform)}) için yüklü değil.`,
+            options,
+          );
+      }
+      // Aynı uygulamanın birden çok kaydı (iki platform, birkaç sürüm) belirsizlik değildir: her
+      // platform için en yenisi (liste en yeni başta). Farklı uygulamalar eşleşirse seçenekler döner.
+      const packagesOf = (platform: unknown) =>
+        new Set(hits.filter((a) => a.platform === platform).map((a) => String(a.package)));
+      const platforms = [...new Set(hits.map((a) => a.platform))];
+      const oneApp =
+        platforms.every((platform) => packagesOf(platform).size === 1) &&
+        (new Set(hits.map((a) => fold(a.name))).size === 1 ||
+          new Set(hits.map((a) => String(a.package))).size === 1);
+      if (!oneApp)
         return refused(
-          `"${name}" birden çok uygulamaya uyuyor; uygulamanın kimliğiyle (id) seçin.`,
-          options,
+          `"${name}" birden çok uygulamaya uyuyor; uygulamanın paketiyle ya da kimliğiyle (id) seçin.`,
+          { apps: hits.map(testAppItem) },
         );
-      appId = String(first.id);
+      appIds = platforms
+        .map((platform) => String(hits.find((a) => a.platform === platform)!.id))
+        .slice(0, 2);
     }
     return {
       choice: {
         computerId: String(computers[0]!.computerId),
         ...(deviceId !== undefined ? { deviceId } : {}),
-        ...(appId !== undefined ? { appId } : {}),
+        ...(appIds !== undefined ? { appIds } : {}),
       },
       refused: null,
     };

@@ -13,12 +13,18 @@ import type {
   DeviceBridgePlatform,
   DeviceBridgeView,
 } from '@studio/contracts';
-import { DEVICE_BRIDGE_IPHONE_NOTE, deviceBridgeText } from '@studio/contracts';
+import {
+  DEVICE_BRIDGE_IPHONE_NOTE,
+  deviceBridgeText,
+  newestPerPackage,
+  pickApp,
+  resolveAppRef,
+} from '@studio/contracts';
 import { AppError } from '../errors.ts';
 import type { McpKeys } from '../identity/mcp-keys.ts';
 import type { Logger } from '../logger.ts';
 import type { ExternalMcpProfile, ExternalMcpServer } from '../providers/types.ts';
-import { BRIDGE_MOBILE_TOOLS } from './allowlist.ts';
+import { BRIDGE_HIDDEN_MOBILE_TOOLS, BRIDGE_MOBILE_TOOLS } from './allowlist.ts';
 import { DeviceBridgeBlocked, DeviceBridgeHub } from './hub.ts';
 import type { AppOutcome, HubOptions, JobResult, RunDeviceKind, RunPlatform } from './hub.ts';
 
@@ -131,29 +137,37 @@ export interface BridgeTestApp {
 
 export interface TestAppsPort {
   get(id: string): BridgeTestApp | null;
-  latestFor(platform: DeviceBridgePlatform): BridgeTestApp | null;
+  /** Every stored app, newest first. */
+  list(): BridgeTestApp[];
 }
 
 /** K-391: the computer, device and test app a person chose for a conversation's mobile test. */
 export interface DeviceChoice {
   computerId: string;
   deviceId?: string | undefined;
-  appId?: string | undefined;
+  /** Düzeltme 8: at most one per platform. */
+  appIds?: readonly string[] | undefined;
 }
 
 /** A device id as the bridge and the allow-list take it. */
 export const isDeviceRef = (text: string): boolean =>
   /^@?[A-Za-z0-9][A-Za-z0-9._:@#/=+-]{0,199}$/.test(text);
 
-/** What became of a platform's test app in a run; `app` null: none is uploaded for it. */
+/**
+ * What became of a platform's test app in a run. `app` null: none was installed, because none
+ * is uploaded for the platform or (`listed`) because several are and the request names none.
+ */
 interface AppNote {
   app: BridgeTestApp | null;
   outcome: AppOutcome | null;
+  listed?: BridgeTestApp[];
 }
 
 interface RunApps {
-  /** The app chosen for the run by hand; null: the newest of the platform. */
-  appId: string | null;
+  /** The apps chosen for the run by hand (at most one per platform). */
+  appIds: readonly string[];
+  /** The request, for the app it names (Düzeltme 8). */
+  text: string;
   asked: Map<DeviceBridgePlatform, Promise<AppNote>>;
   done: Map<DeviceBridgePlatform, AppNote>;
 }
@@ -168,17 +182,24 @@ const safe = (text: string, max: number): string =>
     .slice(0, max);
 
 /** The prompt's line about a platform's test app (K-391). */
+const describeApp = (app: BridgeTestApp): string =>
+  `${safe(app.name, 80)}, paket ${safe(app.package, 120)}, sürüm ${safe(app.version, 40)} (${safe(app.build, 30)})`;
+
 export function appLine(platform: DeviceBridgePlatform, note: AppNote): string {
   const label = PLATFORM_LABEL[platform];
+  if (note.listed !== undefined && note.listed.length > 0)
+    return (
+      `- Test uygulaması (${label}): Studio'da bu platform için birden çok uygulama yüklü ve istekte hiçbirinin adı geçmiyor; hiçbiri kurulmadı. Studio'da yüklü: ` +
+      note.listed.map(describeApp).join('; ') +
+      `. İşi okuyunca (ör. Jira kaydı) hangisinin test edileceği belli olursa onu device.use ile kurdur ({ platform: '${platform}', app: 'ad, paket ya da kimlik' }). Test cihazda zaten kurulu başka bir uygulama içinse hiçbirini kurdurma.`
+    );
   if (note.app === null || note.outcome === null)
     return `- Test uygulaması (${label}): Studio'da bu platform için yüklü test uygulaması yok; cihazda kurulu olan kullanılır.`;
   const app = note.app;
-  const what =
-    `${safe(app.name, 80)}, paket ${safe(app.package, 120)}, sürüm ${safe(app.version, 40)} (${safe(app.build, 30)})` +
-    (app.uploadedBy ? `, yükleyen ${safe(app.uploadedBy, 60)}` : '');
+  const what = describeApp(app) + (app.uploadedBy ? `, yükleyen ${safe(app.uploadedBy, 60)}` : '');
   if (note.outcome.status === 'failed')
     return `- Test uygulaması (${label}): ${what}. Cihaza KURULAMADI: ${note.outcome.message}`;
-  return `- Test uygulaması (${label}): ${what}. ${note.outcome.status === 'installed' ? 'Studio cihaza kurdu' : 'Cihazda zaten kuruluydu'}; sen kurma, testte bu paketi aç.`;
+  return `- Test uygulaması (${label}): ${what}. ${note.outcome.status === 'installed' ? 'Studio cihaza kurdu' : 'Cihazda zaten kuruluydu'}; sen kurma, test bu uygulama içinse bu paketi aç.`;
 }
 
 /** K-341: the mobile tools that may be handed a vault value (typed on the device). */
@@ -187,6 +208,8 @@ const VAULT_TOOLS = new Set(['mobile_type_keys']);
 const PROMPT = [
   '- Cihaz bu makinede değil: buradaki adb, xcrun ve emülatör komutları onu görmez, deneme. Cihazla yalnız mobil araçlarla konuşursun. Uygulama kurma, uygulama verisini silme, pano, ekran videosu ve ekran görüntüsünü dosyaya kaydetme kapalıdır; bunları deneme.',
   '- Bir mobil araç cihaz köprüsünden ya da bilgisayarın bağlı olmadığından söz eden bir hata döndürürse yeniden deneme: hatadaki cümleyi kullanıcıya aynen ilet ve dur.',
+  '- Araç zaman aşımı ya da bağlantı hatası verirse ekranı yeniden oku; bağlantı 90 saniye içinde dönebilir, hemen engelli yazma.',
+  '- mobile_batch_commands yok; adımları tek tek gönder.',
   '- mobile_take_screenshot ile aldığın her ekran görüntüsü rapora kendiliğinden girer; ayrıca kaydetmen gerekmez. Raporda "görüntü kaydedilmedi" ya da "belirsiz görünebilir" gibi bir not yazma.',
   "- Doğrulama: beklenen sonucu mobile_list_elements_on_screen ile ölç, sonucu gör, sonraki çağrıda run.case (action: 'check', source: 'screen', contains / notContains) ile bağla; testi outcome vermeden kapat. Böylece rapor kararı ölçümden çıkar.",
   "- İki platform: iş öteki platformu da istiyorsa (istekte ya da Jira metninde) önce bir platformun testlerini bitir, sonra device.use aracıyla ({ platform: 'android' | 'ios' }) ötekine geç; ondan sonra mobil araçlar yeni cihazı sürer. Cihaz verilemezse araç bir cümle döndürür: o platformun testlerini o cümleyle engelli (blocked) yaz ve önceki cihazla sürdür. Kişiden Studio'da cihaz seçmesini isteme: öyle bir adım yok.",
@@ -265,8 +288,8 @@ export class DeviceBridge {
     allowedOrigins: () => readonly string[];
     /** Masks the run's vault values in what the device shows back (screen list, logs). */
     mask?: (text: string) => string;
-    /** 2. teslim: the test app chosen by hand; absent: the newest of the device's platform. */
-    appId?: string | null;
+    /** The test apps chosen by hand (at most one per platform); absent: Studio's own rule. */
+    appIds?: readonly string[] | undefined;
     /** 2. teslim: the computer (and the device on it) chosen by hand. */
     computerId?: string | undefined;
     deviceId?: string | undefined;
@@ -296,7 +319,12 @@ export class DeviceBridge {
     const [command = 'mcp-server-mobile', ...args] = this.#options.mobileCommand ?? [];
     const origin = this.#options.origin;
     const runId = input.runId;
-    this.#apps.set(runId, { appId: input.appId ?? null, asked: new Map(), done: new Map() });
+    this.#apps.set(runId, {
+      appIds: input.appIds ?? [],
+      text: input.text,
+      asked: new Map(),
+      done: new Map(),
+    });
     const ensureApp = (platform: DeviceBridgePlatform): Promise<AppNote> =>
       this.#ensureApp(runId, platform);
     const apps = this.#apps;
@@ -328,6 +356,9 @@ export class DeviceBridge {
         return { [BRIDGE_SERVER]: server };
       },
       allows: (server, tool) => server === BRIDGE_SERVER && BRIDGE_MOBILE_TOOLS.includes(tool),
+      // Düzeltme 8: what is refused anyway is not shown to the model at all (the mobile server's
+      // own guidance recommends one of them, and every run spent its first call on it).
+      hidden: BRIDGE_HIDDEN_MOBILE_TOOLS.map((tool) => `mcp__${BRIDGE_SERVER}__${tool}`),
       mask: (text) => text.split(token).join(MASK),
       // Known only once the device is chosen and the app is on it: read after `launch`.
       promptAfterLaunch: () => {
@@ -361,10 +392,13 @@ export class DeviceBridge {
       blocked: () => hub.runInfo(runId)?.blocked?.message ?? null,
       appVersion: (platform) => {
         const note = apps.get(runId)?.done.get(platform);
+        // Düzeltme 8: only once the run really opened that package; an app that was put on
+        // the device and never used is not "the version under test".
         return note !== undefined &&
           note.app !== null &&
           note.outcome !== null &&
-          note.outcome.status !== 'failed'
+          note.outcome.status !== 'failed' &&
+          hub.launched(runId, platform, note.app.package)
           ? `${note.app.version} (${note.app.build})`
           : null;
       },
@@ -393,20 +427,86 @@ export class DeviceBridge {
     return this.#choices.get(conversationId) ?? null;
   }
 
+  /**
+   * Düzeltme 8: what the agent that hands the work out (it has no device of its own) is told
+   * about this person's mobile tests, so that "Notes'u test et" is not taken for a web page:
+   * the choice made by hand, or else the names of the uploaded apps. Empty: nothing to tell.
+   */
+  dispatchNote(input: { userId: string; conversationId: string }): string {
+    const rule =
+      'Bu bir mobil testtir: işi mobil test yapan ajana ver; web adresi sorma, tarayıcı testi başlatma.';
+    const stored = this.#stored();
+    const named = (app: BridgeTestApp): string =>
+      `${safe(app.name, 80)} ${safe(app.version, 40)} (${PLATFORM_LABEL[app.platform]})`;
+    const choice = this.choiceOf(input.conversationId);
+    if (choice !== null) {
+      const computer = this.hub
+        .view(input.userId)
+        .computers.find((item) => item.computerId === choice.computerId);
+      const device = computer?.devices.find((item) => item.id === choice.deviceId);
+      const where =
+        device !== undefined
+          ? `${safe(device.name, 80)} (${PLATFORM_LABEL[device.platform]}${device.osVersion ? ' ' + safe(device.osVersion, 20) : ''})`
+          : computer !== undefined
+            ? `${safe(computer.computer, 80)} bilgisayarındaki cihaz`
+            : 'kendi bilgisayarındaki cihaz';
+      const apps = stored.filter((app) => (choice.appIds ?? []).includes(app.id)).map(named);
+      return [
+        '',
+        '## Mobil test (kişinin seçimi)',
+        `- Kişi bu sohbetin mobil testi için cihaz seçti: ${where}${apps.length > 0 ? '; test uygulaması: ' + apps.join(', ') : ''}. ${rule}`,
+      ].join('\n');
+    }
+    if (stored.length === 0 || !this.hub.known(input.userId)) return '';
+    const names = newestPerPackage(stored)
+      .slice(0, 10)
+      .map((app) => `${safe(app.name, 80)} (${PLATFORM_LABEL[app.platform]})`);
+    return [
+      '',
+      '## Mobil uygulamalar (cihaz köprüsü)',
+      `- Kişinin bilgisayarı Studio'ya bağlı ve Studio'da şu test uygulamaları yüklü: ${names.join(', ')}. İstek bunlardan birini adıyla anıyorsa: ${rule}`,
+    ].join('\n');
+  }
+
   /** Düzeltme 6: the run moves to a device of the other platform (the device.use tool). */
   async use(
     runId: string,
     platform: DeviceBridgePlatform,
+    /** Düzeltme 8: the test app to put on that device (name, package or id); empty: the rule. */
+    appRef = '',
   ): Promise<
     | { ok: true; device: DeviceBridgeDevice; app: string | null }
-    | { ok: false; code: DeviceBridgeNoticeCode; message: string }
+    | { ok: false; code: DeviceBridgeNoticeCode; message: string; unknownApp?: true }
   > {
+    let asked: BridgeTestApp | null = null;
+    if (appRef.trim() !== '') {
+      // Known before anything moves: a word that names no app does not cost the run its device.
+      const stored = this.#stored().filter((app) => app.platform === platform);
+      const found = resolveAppRef(stored, appRef);
+      if (!found.ok) {
+        const listed = (found.candidates.length > 0 ? found.candidates : newestPerPackage(stored))
+          .slice(0, 10)
+          .map(describeApp)
+          .join('; ');
+        return {
+          ok: false,
+          code: 'app_failed',
+          unknownApp: true,
+          message:
+            (found.candidates.length > 0
+              ? `"${safe(appRef, 80)}" birden çok uygulamaya uyuyor.`
+              : `Studio'da ${PLATFORM_LABEL[platform]} için "${safe(appRef, 80)}" adında yüklü test uygulaması yok.`) +
+            (listed === '' ? '' : ` Studio'da yüklü: ${listed}.`),
+        };
+      }
+      asked = found.apps[0] ?? null;
+    }
     const before = this.hub.runInfo(runId)?.device ?? null;
     const got = await this.hub.use(runId, platform);
     if (!got.ok) return got;
     // 2. teslim: that platform's test app by the same rule. When it cannot be installed the run
     // goes back to the device it had: that platform's tests are blocked, the run is not.
-    const note = await this.#ensureApp(runId, platform);
+    const note = await this.#ensureApp(runId, platform, asked);
     if (note.outcome?.status !== 'failed')
       return { ...got, app: this.#apps.has(runId) ? appLine(platform, note) : null };
     if (before !== null && before.id !== got.device.id)
@@ -414,26 +514,44 @@ export class DeviceBridge {
     return { ok: false, code: 'app_failed', message: note.outcome.message };
   }
 
-  /** Which app (chosen by hand, else the platform's newest) and its installation, once per run. */
-  #ensureApp(runId: string, platform: DeviceBridgePlatform): Promise<AppNote> {
+  /** Every stored test app, newest first; nothing when they cannot be read. */
+  #stored(): BridgeTestApp[] {
+    try {
+      return this.#options.testApps?.()?.list() ?? [];
+    } catch (err) {
+      this.#options.logger.warn(
+        { errorName: err instanceof Error ? err.name : typeof err },
+        'test apps could not be read',
+      );
+      return [];
+    }
+  }
+
+  /**
+   * Which app a platform's device gets in a run, and its installation; once per run unless the
+   * agent asks for one by name (`asked`, the device.use tool). Düzeltme 8, in this order: the
+   * one chosen by hand; the one the request names; the only one there is; else none, and the
+   * prompt carries the list.
+   */
+  #ensureApp(
+    runId: string,
+    platform: DeviceBridgePlatform,
+    asked: BridgeTestApp | null = null,
+  ): Promise<AppNote> {
     const state = this.#apps.get(runId);
     if (state === undefined) return Promise.resolve({ app: null, outcome: null });
-    const asked = state.asked.get(platform);
-    if (asked !== undefined) return asked;
+    const known = state.asked.get(platform);
+    if (known !== undefined && asked === null) return known;
     const run = (async (): Promise<AppNote> => {
-      let app: BridgeTestApp | null = null;
-      try {
-        const port = this.#options.testApps?.() ?? null;
-        const chosen = state.appId !== null ? (port?.get(state.appId) ?? null) : null;
-        app =
-          chosen !== null && chosen.platform === platform
-            ? chosen
-            : (port?.latestFor(platform) ?? null);
-      } catch (err) {
-        this.#options.logger.warn(
-          { runId, errorName: err instanceof Error ? err.name : typeof err },
-          'test apps could not be read',
+      let app: BridgeTestApp | null = asked;
+      let listed: BridgeTestApp[] | undefined;
+      if (app === null) {
+        const picked = pickApp(
+          this.#stored().filter((stored) => stored.platform === platform),
+          { chosenIds: state.appIds, text: state.text },
         );
+        if (picked.kind === 'app') app = picked.app;
+        else if (picked.kind === 'open') listed = picked.listed;
       }
       const outcome =
         app === null
@@ -444,7 +562,7 @@ export class DeviceBridge {
               platform,
               package: app.package,
             });
-      const note = { app, outcome };
+      const note: AppNote = { app, outcome, ...(listed !== undefined ? { listed } : {}) };
       state.done.set(platform, note);
       return note;
     })();

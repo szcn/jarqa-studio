@@ -39,6 +39,27 @@ export const BRIDGE_MOBILE_TOOLS: readonly string[] = [
   'mobile_get_crash',
 ];
 
+/**
+ * Düzeltme 8: the other tools of the pinned mobile server. A bridged run is not shown them: the
+ * door would refuse each (`BRIDGE_MOBILE_TOOLS` is the list that counts), and the server's own
+ * guidance recommends `mobile_batch_commands`, whose steps would not pass the filter either.
+ * Kept complete by a test against the pinned version.
+ */
+export const BRIDGE_HIDDEN_MOBILE_TOOLS: readonly string[] = [
+  'mobile_batch_commands',
+  'mobile_install_app',
+  'mobile_uninstall_app',
+  'mobile_clear_app_data',
+  'mobile_clipboard',
+  'mobile_save_screenshot',
+  'mobile_start_screen_recording',
+  'mobile_stop_screen_recording',
+  'mobile_allocate_remote_device',
+  'mobile_release_remote_device',
+  'mobile_list_remote_devices',
+  'mobile_login_to_cloud_provider',
+];
+
 export type CliRefusal =
   'empty' | 'too_long' | 'not_listed' | 'bad_argument' | 'device' | 'url_scheme' | 'url_origin';
 

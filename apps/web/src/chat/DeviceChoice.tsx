@@ -39,6 +39,13 @@ export interface DeviceChoiceModel {
   /** The computer the test would be sent to: the picked one, or the only connected one. */
   computer: DeviceBridgeComputer | null;
   devices: DeviceBridgeDevice[];
+  /**
+   * The device the test will use, when that is known: the picked one, or the only one of the
+   * computer. Null: Studio picks among several.
+   */
+  device: DeviceBridgeDevice | null;
+  /** The apps that can be picked: those of the device's platform; all while no device is known. */
+  apps: TestApp[];
   showComputer: boolean;
   showDevice: boolean;
   showApp: boolean;
@@ -47,11 +54,17 @@ export interface DeviceChoiceModel {
 }
 
 export function deviceChoiceModel(lists: DeviceLists, pick: DevicePick): DeviceChoiceModel {
-  const { computers, apps } = lists;
+  const { computers } = lists;
   const computer =
     computers.find((entry) => entry.computerId === pick.computerId) ??
     (computers.length === 1 ? computers[0]! : null);
   const devices = computer?.devices ?? [];
+  const device =
+    devices.find((entry) => entry.id === pick.deviceId) ??
+    (devices.length === 1 ? devices[0]! : null);
+  // An app of the other platform cannot be installed on the device, so it is not offered.
+  const apps =
+    device === null ? lists.apps : lists.apps.filter((app) => app.platform === device.platform);
   const showComputer = computers.length > 1;
   const showDevice = devices.length > 1;
   // A choice needs a computer to be sent to (`computerId` is required by the contract).
@@ -60,6 +73,8 @@ export function deviceChoiceModel(lists: DeviceLists, pick: DevicePick): DeviceC
     real: showComputer || showDevice || showApp,
     computer,
     devices,
+    device,
+    apps,
     showComputer,
     showDevice,
     showApp,
@@ -67,21 +82,24 @@ export function deviceChoiceModel(lists: DeviceLists, pick: DevicePick): DeviceC
   };
 }
 
-/** A pick whose computer, device or app is no longer listed counts as not picked. */
+/**
+ * A pick whose computer, device or app is no longer listed counts as not picked. So does an app
+ * of another platform than the device's: picking another device drops it.
+ */
 function listedPick(lists: DeviceLists | null, pick: DevicePick): DevicePick {
   if (lists === null) return NOTHING;
   const computerId = lists.computers.some((entry) => entry.computerId === pick.computerId)
     ? pick.computerId
     : null;
-  const { devices, computer } = deviceChoiceModel(lists, { ...pick, computerId });
+  const { apps, computer } = deviceChoiceModel(lists, { ...pick, computerId });
   return {
     computerId,
+    // The model found the device among this computer's; one it did not find is not a pick.
     deviceId:
-      computer !== null && devices.some((entry) => entry.id === pick.deviceId)
+      computer !== null && computer.devices.some((entry) => entry.id === pick.deviceId)
         ? pick.deviceId
         : null,
-    appId:
-      computer !== null && lists.apps.some((entry) => entry.id === pick.appId) ? pick.appId : null,
+    appId: computer !== null && apps.some((entry) => entry.id === pick.appId) ? pick.appId : null,
   };
 }
 
@@ -100,7 +118,8 @@ export function toDeviceChoice(
   return {
     computerId: model.computer.computerId,
     ...(deviceId === null ? {} : { deviceId }),
-    ...(appId === null ? {} : { appId }),
+    // The contract takes up to one app per platform; this control picks one.
+    ...(appId === null ? {} : { appIds: [appId] }),
   };
 }
 
@@ -302,7 +321,7 @@ export function DeviceChoiceControl({ state }: { state: DeviceChoiceState }) {
               label={t('chat.deviceChoice.app')}
               testId="device-choice-app"
               value={pick.appId}
-              options={lists.apps.map((app) => ({ value: app.id, label: appLabel(app) }))}
+              options={model.apps.map((app) => ({ value: app.id, label: appLabel(app) }))}
               disabled={model.needsComputer}
               onChange={(appId) => setPick({ ...pick, appId })}
             />

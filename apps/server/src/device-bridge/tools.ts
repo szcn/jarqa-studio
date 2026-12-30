@@ -31,8 +31,17 @@ export function deviceBridgeToolModule(bridge: () => DeviceBridge | null): ToolM
         'device.use': (): ToolSpec => ({
           id: 'device.use',
           description:
-            "Mobil testte öteki platformun cihazına geçer (platform: 'android' | 'ios'). Yalnız testi isteyen kişinin bilgisayarındaki cihazla (cihaz köprüsü) koşan testte çalışır. Bir platformun testlerini bitirdikten sonra çağır. Başarılıysa mobil araçlar bundan sonra yeni cihazı sürer (kimliğini mobile_list_available_devices verir). Cihaz verilemezse dönen cümleyi o platformun testlerine engel nedeni olarak yaz; koşu önceki cihazla sürer.",
-          input: { platform: z.enum(['android', 'ios']) },
+            "Mobil testte öteki platformun cihazına geçer (platform: 'android' | 'ios'); app verilirse Studio'da yüklü o test uygulamasını o platformun cihazına kurar. Yalnız testi isteyen kişinin bilgisayarındaki cihazla (cihaz köprüsü) koşan testte çalışır. Bir platformun testlerini bitirdikten sonra çağır. Başarılıysa mobil araçlar bundan sonra yeni cihazı sürer (kimliğini mobile_list_available_devices verir). Cihaz verilemezse dönen cümleyi o platformun testlerine engel nedeni olarak yaz; koşu önceki cihazla sürer.",
+          input: {
+            platform: z.enum(['android', 'ios']),
+            app: z
+              .string()
+              .max(200)
+              .optional()
+              .describe(
+                "Studio'da yüklü bir test uygulaması: adı, paketi ya da kimliği. Verilirse o uygulama bu platformun cihazına kurulur (etkin cihaz o platformdaysa cihaz değişmez).",
+              ),
+          },
           summarize: (args) =>
             'cihaz: ' +
             (args.platform === 'ios' ? 'iOS' : args.platform === 'android' ? 'Android' : ''),
@@ -43,7 +52,18 @@ export function deviceBridgeToolModule(bridge: () => DeviceBridge | null): ToolM
                 text: 'Bu koşu cihaz köprüsüyle çalışmıyor; cihaz değiştirilemez. Elindeki cihazla sürdür.',
                 isError: true,
               };
-            const got = await current.use(context.runId, platform);
+            const got = await current.use(
+              context.runId,
+              platform,
+              typeof args.app === 'string' ? args.app : '',
+            );
+            if (!got.ok && got.unknownApp === true)
+              return {
+                text:
+                  got.message +
+                  ' Cihaz değişmedi; doğru adla yeniden çağır ya da uygulama kurdurmadan sürdür.',
+                isError: true,
+              };
             if (!got.ok)
               return {
                 text:

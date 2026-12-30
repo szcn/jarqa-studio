@@ -44,9 +44,23 @@ test('K-379 "Bilgisayarını bağla": a Mac line and a Windows line, each one pa
       },
     }),
   );
+  // Düzeltme 8 (H): the tab that is open at first is the person's own system. This browser is
+  // told to be a Windows one; the Mac line is one click away.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgentData', {
+      configurable: true,
+      get: () => ({ platform: 'Windows' }),
+    });
+  });
   await gotoConnected(page, '/settings');
   const bridge = page.getByTestId('mcp-key-bridge');
   await bridge.scrollIntoViewIfNeeded();
+  await expect(bridge.getByRole('tab', { name: 'Windows' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(bridge.getByTestId('mcp-key-bridge-windows-command')).toBeVisible();
+  await bridge.getByRole('tab', { name: 'Mac' }).click();
   await expect(bridge.getByTestId('mcp-key-bridge-command').locator('code')).toHaveText(
     `/bin/zsh -c "$(curl -fsSL ${install('mac')})"`,
   );

@@ -212,6 +212,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The hand-made choice of a conversation carries `appIds` (at most one per platform) in place
+  of `appId`. In the chat, the app list follows the platform of the chosen device.
+- Settings → "Bilgisayarını bağla" opens on the tab of the person's own operating system.
+- README: a Windows computer can be the bridge's host; test apps are uploaded once.
 - The live panel is named "Canlı ekran" and knows a phone: the picture of a device is shown
   whole, with "Cihaz: Pixel 8, Android 14" in place of the address and the page title, and the
   current step reads as a sentence ("Uygulamayı açıyor"). `GET /api/test-runs/:id/frame`
@@ -222,6 +226,24 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Device bridge: the right app, the right version, and commands that survive a short cut.
+  - Which test app a bridged run gets is now a rule, not "the newest upload": the one chosen by
+    hand; else the one whose name or package the request names (as a word of its own, whatever
+    the case or the Turkish letters, without an ending like ".com"; its newest version); else
+    the only package of the platform; else none is installed and the agent is given the list.
+    `device.use` takes an optional `app` (name, "name version", package or id).
+  - A report states the app version only when the run really opened that package.
+  - The agent that hands work out is told the person's choice, or the names of the uploaded
+    apps, and that a mobile request is not a web one.
+  - A command's time starts when the bridge takes it; one that nobody took waits until the
+    computer is back or 90 seconds have passed. Studio answers `--version` itself.
+  - The mobile tools the bridge does not let through are not shown to the model.
+  - A refused hand-over to the mobile agent reaches the model as one sentence for the person
+    (no code, no field name); the tool result carries a `device_wait_*` code and the screen
+    waits under the reply, then asks for the test again once. Under the answer to its own
+    "try again" the switch starts off.
+  - MCP: `app: "Notes"` that matches several records of one app is not ambiguous (the newest
+    per platform); "Notes 1.0" picks that version; only different apps return the list.
 - Device bridge for macOS (`mac/2`): `io drag` is allowed with `--hold` (the mobile tool sends it
   for press, hold and drag; Studio let it through and the bridge refused it), and a `/next`
   answer of 200 without a job line (a sign-in page on the way) counts as no answer. The

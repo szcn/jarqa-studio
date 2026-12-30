@@ -1,8 +1,10 @@
+import { deviceWaitCode } from '@studio/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEVICE_WAIT_INTERVAL_MS,
   DEVICE_WAIT_LIMIT_MS,
   isWaitableBridgeCode,
+  replyDeviceAsk,
   startDeviceWait,
   type DeviceWaitCheck,
 } from './deviceWait';
@@ -37,6 +39,44 @@ describe('the wait for a device (K-391)', () => {
     expect(isWaitableBridgeCode('guards_on')).toBe(false);
     expect(isWaitableBridgeCode('too_many')).toBe(false);
     expect(isWaitableBridgeCode(undefined)).toBe(false);
+  });
+
+  it('a reply waits only for its last hand-over, refused by the bridge with a notice worth waiting on', () => {
+    const call = (tool: string, status: 'failed' | 'completed' | 'denied', code?: string) => ({
+      tool,
+      status,
+      ...(code === undefined ? {} : { code }),
+    });
+    const refused = call('agent.run', 'failed', deviceWaitCode({ code: 'no_android' }));
+    expect(replyDeviceAsk([refused])).toEqual({ platform: 'any', kind: 'any' });
+    expect(
+      replyDeviceAsk([
+        call('skill.read', 'completed'),
+        call(
+          'agent.run',
+          'failed',
+          deviceWaitCode({ code: 'device_busy', platform: 'ios', kind: 'virtual' }),
+        ),
+        call('jira.issue.get', 'failed', 'jira_forbidden'),
+      ]),
+    ).toEqual({ platform: 'ios', kind: 'virtual' });
+    // Nothing to read, another tool, no code, a code of something else, the installation's setting.
+    expect(replyDeviceAsk(undefined)).toBeNull();
+    expect(replyDeviceAsk([])).toBeNull();
+    expect(replyDeviceAsk([{ ...refused, tool: 'run.start' }])).toBeNull();
+    expect(replyDeviceAsk([call('agent.run', 'failed')])).toBeNull();
+    expect(replyDeviceAsk([call('agent.run', 'failed', 'agent_not_found')])).toBeNull();
+    expect(replyDeviceAsk([call('agent.run', 'failed', 'device_wait_android_virtual_nope')])).toBe(
+      null,
+    );
+    expect(
+      replyDeviceAsk([call('agent.run', 'failed', deviceWaitCode({ code: 'guards_on' }))]),
+    ).toBeNull();
+    // A code on a call that did not fail is not a refusal.
+    expect(replyDeviceAsk([{ ...refused, status: 'denied' }])).toBeNull();
+    // Refused, then handed over after all in the same reply: the test ran.
+    expect(replyDeviceAsk([refused, call('agent.run', 'completed')])).toBeNull();
+    expect(replyDeviceAsk([call('agent.run', 'completed'), refused])).not.toBeNull();
   });
 
   it('asks every 3 seconds with the platform and kind, not before', async () => {

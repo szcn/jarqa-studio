@@ -279,6 +279,46 @@ export const DeviceBridgeViewQuery = z.object({
 });
 export type DeviceBridgeViewQuery = z.infer<typeof DeviceBridgeViewQuery>;
 
+/**
+ * Düzeltme 8 (bekleyen test, varsayılan yol): bir ajan işi mobil test ajanına verirken köprü
+ * "şimdi olmaz" derse `agent.run` çağrısının hata kodu. Tek satır, yalnız küçük harf ve alt
+ * çizgi (`ToolErrorCode`): `device_wait_<platform>_<tür>_<köprü kodu>`. Web bu koddan aynı
+ * "Cihaz hazır olunca başlat" denetimini gösterir; modele giden metinde kod yoktur.
+ */
+const DEVICE_WAIT_PREFIX = 'device_wait_';
+export function deviceWaitCode(input: {
+  code: DeviceBridgeNoticeCode;
+  platform?: string | undefined;
+  kind?: string | undefined;
+}): string {
+  const platform = DeviceBridgeViewQuery.shape.platform.unwrap().safeParse(input.platform);
+  const kind = DeviceBridgeViewQuery.shape.kind.unwrap().safeParse(input.kind);
+  return (
+    DEVICE_WAIT_PREFIX +
+    (platform.success ? platform.data : 'any') +
+    '_' +
+    (kind.success ? kind.data : 'any') +
+    '_' +
+    input.code
+  );
+}
+export function parseDeviceWaitCode(text: string | null | undefined): {
+  code: DeviceBridgeNoticeCode;
+  platform: 'android' | 'ios' | 'any';
+  kind: 'virtual' | 'real' | 'any';
+} | null {
+  const match = /^device_wait_(android|ios|any)_(virtual|real|any)_([a-z_]+)$/.exec(text ?? '');
+  if (match === null) return null;
+  const code = DeviceBridgeNoticeCode.safeParse(match[3]);
+  return code.success
+    ? {
+        code: code.data,
+        platform: match[1] as 'android' | 'ios' | 'any',
+        kind: match[2] as 'virtual' | 'real' | 'any',
+      }
+    : null;
+}
+
 /** `GET /api/device-bridge`: kişinin kendi köprüsü (Ayarlar, test ekranı, MCP). */
 export const DeviceBridgeView = z.object({
   /** Bu kurulumda köprü var mı (ortak kurulum + kişisel MCP anahtarı). */

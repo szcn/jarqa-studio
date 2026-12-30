@@ -1252,6 +1252,8 @@ export const tr = {
       waitDevice: 'Cihaz hazır olunca başlat',
       waitingDevice: 'Cihaz bekleniyor…',
       waitStopped: 'Bekleme durdu. Testi yeniden isteyebilirsin.',
+      /* Düzeltme 8: köprü hazır deyince açık sohbete bir kez gönderilen ileti. */
+      deviceReadyRetry: 'Cihaz hazır; testi yeniden dene.',
     },
     /* K-391: elle seçim. Yalnız yeni sohbetin ilk iletisinde, gerçek bir seçenek varken. */
     deviceChoice: {

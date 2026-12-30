@@ -37,7 +37,7 @@ import type {
   DeviceBridgeState,
   DeviceBridgeView,
 } from '@studio/contracts';
-import { checkCli, narrowDevices } from './allowlist.ts';
+import { checkCli, MOBILECLI_VERSION, narrowDevices } from './allowlist.ts';
 
 export type Lane = 'action' | 'frame';
 export type CloseReason = 'key_revoked' | 'stopped' | 'shutdown';
@@ -94,6 +94,8 @@ export interface JobResult {
   exit: number;
   stderr: string;
   body: Buffer;
+  /** Düzeltme 8: the job never reached the bridge and the computer did not come back in time. */
+  lost?: true;
 }
 
 interface Job {
@@ -104,6 +106,13 @@ interface Job {
   /** Null: no result is expected (`close`). */
   settle: ((result: JobResult) => void) | null;
   timer: NodeJS.Timeout | null;
+  /**
+   * Düzeltme 8: the job's own time starts when the bridge takes it, not when it is queued (a
+   * command that arrives while the computer is away would run out before it was ever handed
+   * over). Until then `patience` watches for the computer's return.
+   */
+  timeoutMs: number;
+  patience: NodeJS.Timeout | null;
 }
 
 interface LaneState {
@@ -151,6 +160,8 @@ interface Binding {
   deviceId: string;
   /** The switch to another platform in progress (`use`), if any. */
   switching: Promise<void> | null;
+  /** Düzeltme 8: the packages the run really opened, as `<platform>\n<package>`. */
+  launched: Set<string>;
   /** The computer came back after a break: the device is asked for again before the next command. */
   reprepare: boolean;
   /** The wait for the computer to come back (and the `prepare` after it) in progress, if any. */
@@ -355,7 +366,11 @@ export class DeviceBridgeHub {
     if (job === null) return;
     state.inFlight = null;
     if (job.kind === 'prepare' || job.kind === 'app') {
+      // Its time starts again when the bridge takes it again.
+      if (job.timer !== null) clearTimeout(job.timer);
+      job.timer = null;
       state.queue.unshift(job);
+      this.#watch(computer, job);
       return;
     }
     if (job.timer !== null) clearTimeout(job.timer);
@@ -389,7 +404,10 @@ export class DeviceBridgeHub {
         if (state.waiter === finish) state.waiter = null;
         if (job === null) return resolve(null);
         if (job.kind === 'close') this.#drop(computer);
-        else state.inFlight = job;
+        else {
+          state.inFlight = job;
+          this.#arm(computer, job);
+        }
         resolve([job.id, job.kind, ...job.args.map(b64)].join(' '));
       };
       const onAbort = (): void => finish(null);
@@ -451,6 +469,8 @@ export class DeviceBridgeHub {
       lane: 'action',
       settle: null,
       timer: null,
+      timeoutMs: 0,
+      patience: null,
     };
     state.queue.unshift(job);
     // `close` does not wait for the job in flight.
@@ -479,6 +499,8 @@ export class DeviceBridgeHub {
       waiter?.(null);
       for (const job of waiting) {
         if (job.timer !== null) clearTimeout(job.timer);
+        if (job.patience !== null) clearInterval(job.patience);
+        job.patience = null;
         job.settle?.({ exit: EXIT_BRIDGE, stderr: this.#gone(computer), body: Buffer.alloc(0) });
       }
     }
@@ -512,27 +534,88 @@ export class DeviceBridgeHub {
         body: Buffer.alloc(0),
       });
     return new Promise((resolve) => {
-      const job: Job = { id: this.#id(), kind, args, lane, settle: resolve, timer: null };
+      const job: Job = {
+        id: this.#id(),
+        kind,
+        args,
+        lane,
+        settle: resolve,
+        timer: null,
+        timeoutMs,
+        patience: null,
+      };
       const state = computer.lanes[lane];
-      job.timer = setTimeout(() => {
-        job.settle = null;
-        state.queue = state.queue.filter((other) => other !== job);
-        if (state.inFlight === job) {
-          state.inFlight = null;
-          this.#pump(computer, lane);
-        }
-        resolve({
-          exit: EXIT_TIMEOUT,
-          stderr: this.#connected(computer)
-            ? 'Bilgisayar zamanında yanıt vermedi.'
-            : this.#gone(computer),
-          body: Buffer.alloc(0),
-        });
-      }, timeoutMs);
-      job.timer.unref?.();
       state.queue.push(job);
+      // A device command, the device's preparation and the app's installation wait for the
+      // bridge to take them; a frame of the live view and the goodbye do not (nobody waits for
+      // those, and they must not pile up behind a computer that is away).
+      if (lane === 'action' && (kind === 'cli' || kind === 'prepare' || kind === 'app'))
+        this.#watch(computer, job);
+      else this.#arm(computer, job);
       this.#pump(computer, lane);
     });
+  }
+
+  /** The job's own time limit, from now. */
+  #arm(computer: Computer, job: Job): void {
+    if (job.patience !== null) clearInterval(job.patience);
+    job.patience = null;
+    if (job.timer !== null || job.settle === null) return;
+    const state = computer.lanes[job.lane];
+    job.timer = setTimeout(() => {
+      const settle = job.settle;
+      job.settle = null;
+      state.queue = state.queue.filter((other) => other !== job);
+      if (state.inFlight === job) {
+        state.inFlight = null;
+        this.#pump(computer, job.lane);
+      }
+      settle?.({
+        exit: EXIT_TIMEOUT,
+        stderr: this.#connected(computer)
+          ? 'Bilgisayar zamanında yanıt vermedi.'
+          : this.#gone(computer),
+        body: Buffer.alloc(0),
+      });
+    }, job.timeoutMs);
+    job.timer.unref?.();
+  }
+
+  /**
+   * Düzeltme 8: a queued job that the bridge has not taken yet. It waits as long as the computer
+   * may still come back: 90 seconds from the computer's last request. Then the run is told that
+   * the connection is lost.
+   */
+  #watch(computer: Computer, job: Job): void {
+    if (job.patience !== null) return;
+    const state = computer.lanes[job.lane];
+    job.patience = setInterval(
+      () => {
+        if (job.settle === null || !state.queue.includes(job)) {
+          if (job.patience !== null) clearInterval(job.patience);
+          job.patience = null;
+          return;
+        }
+        if (
+          this.#connected(computer) ||
+          this.#now() < computer.lastSeen + this.#wait('return', DEVICE_BRIDGE_RETURN_MS)
+        )
+          return;
+        clearInterval(job.patience!);
+        job.patience = null;
+        state.queue = state.queue.filter((other) => other !== job);
+        const settle = job.settle;
+        job.settle = null;
+        settle({
+          exit: EXIT_BRIDGE,
+          stderr: deviceBridgeText('connection_lost', { computer: computer.name }),
+          body: Buffer.alloc(0),
+          lost: true,
+        });
+      },
+      this.#wait('returnTick', 1000),
+    );
+    job.patience.unref?.();
   }
 
   #wait(
@@ -696,6 +779,7 @@ export class DeviceBridgeHub {
       reprepare: false,
       steadying: null,
       apps: new Map(),
+      launched: new Set(),
       iphoneNote: false,
     };
     picked.computer.runId = input.runId;
@@ -874,6 +958,14 @@ export class DeviceBridgeHub {
       stderr,
       body: Buffer.alloc(0),
     });
+    // Düzeltme 8: the tool's first question is the program's version. Studio knows it (the
+    // version every bridge installs); the person's computer is not asked.
+    if (args.length === 1 && args[0] === '--version')
+      return {
+        exit: 0,
+        stderr: '',
+        body: Buffer.from('mobilecli version ' + MOBILECLI_VERSION + '\n', 'utf8'),
+      };
     await this.prepare(binding.runId);
     // A switch to the other platform in progress: the command goes to the device it ends with.
     if (binding.switching !== null) await binding.switching;
@@ -906,6 +998,14 @@ export class DeviceBridgeHub {
           ? this.#wait('install', verdict.timeoutMs)
           : this.#wait('cli', verdict.timeoutMs);
     const result = await this.#send(binding.computer, 'cli', sent, 'action', wait);
+    if (result.lost === true) {
+      binding.blocked ??= {
+        code: 'connection_lost',
+        message: deviceBridgeText('connection_lost', { computer: binding.computer.name }),
+      };
+      return fail(1, binding.blocked.message);
+    }
+    if (result.exit === 0) this.#noteLaunch(binding, device.platform, sent, result.body);
     if (verdict.devices && result.exit === 0)
       return { ...result, body: narrowDevices(result.body, device.id) };
     // What is on the screen and in the device's logs may hold a value typed from the vault (a
@@ -1059,6 +1159,35 @@ export class DeviceBridgeHub {
       computerId: computer.computerId,
     });
     void this.#send(computer, 'release', [], 'action', this.#wait('release', 10_000));
+  }
+
+  /**
+   * Düzeltme 8: which app the run really works in. A package counts once the run opened it
+   * (`apps launch <package>` succeeded) or the device said it is in front.
+   */
+  #noteLaunch(
+    binding: Binding,
+    platform: DeviceBridgePlatform,
+    args: readonly string[],
+    body: Buffer,
+  ): void {
+    const note = (name: string): void => {
+      if (binding.launched.size < 200) binding.launched.add(platform + '\n' + name);
+    };
+    if (args[0] !== 'apps') return;
+    if (args[1] === 'launch' && typeof args[2] === 'string') note(args[2]);
+    else if (args[1] === 'foreground')
+      for (const name of body
+        .subarray(0, 4096)
+        .toString('utf8')
+        .match(/[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+/g)
+        ?.slice(0, 10) ?? [])
+        note(name);
+  }
+
+  /** Did the run open this package on a device of this platform? */
+  launched(runId: string, platform: DeviceBridgePlatform, name: string): boolean {
+    return this.#runs.get(runId)?.launched.has(platform + '\n' + name) === true;
   }
 
   /** A run that cannot go on, with the sentence for the person (its test app was not installed). */

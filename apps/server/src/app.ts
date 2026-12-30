@@ -652,6 +652,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
                 computerId: device?.computerId,
                 deviceId: device?.deviceId,
               }),
+        dispatchNote: ({ conversationId }) => {
+          const found = ownership.ownerOf('conversation', conversationId);
+          const owner = typeof found === 'object' ? found.owner : null;
+          return owner === null || deviceBridge.guarded() !== null
+            ? ''
+            : deviceBridge.dispatchNote({ userId: owner, conversationId });
+        },
         forRun: ({ runId, conversationId, mobile, text, ownMobile, allowedOrigins, mask }) => {
           if (!mobile) return null;
           const found = ownership.ownerOf('conversation', conversationId);
@@ -674,7 +681,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
               ? {
                   computerId: choice.computerId,
                   deviceId: choice.deviceId,
-                  appId: choice.appId ?? null,
+                  appIds: choice.appIds,
                 }
               : {}),
           });

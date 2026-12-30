@@ -111,9 +111,18 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: StudioCont
         throw new ValidationError([
           { path: 'body.device.deviceId', message: 'Cihaz kimliği geçersiz' },
         ]);
-      if (device.appId !== undefined && ctx.testApps.get(device.appId) === null)
+      // Düzeltme 8: at most one app per platform (an Android and an iPhone build of one app).
+      const chosen = (device.appIds ?? []).map((id) => ctx.testApps.get(id));
+      if (chosen.some((app) => app === null))
         throw new ValidationError([
-          { path: 'body.device.appId', message: 'Seçilen test uygulaması bulunamadı' },
+          { path: 'body.device.appIds', message: 'Seçilen test uygulaması bulunamadı' },
+        ]);
+      if (new Set(chosen.map((app) => app?.platform)).size !== chosen.length)
+        throw new ValidationError([
+          {
+            path: 'body.device.appIds',
+            message: 'Her platform için en çok bir uygulama seçilebilir',
+          },
         ]);
     }
     // K-360: knowledge settings are a setting; an ordinary user does not choose them.

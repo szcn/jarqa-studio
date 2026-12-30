@@ -181,17 +181,37 @@ describe('K-391: elle seçim', () => {
 
   it('ad ya da kimlik Studio’nun kimliklerine çevrilir', async () => {
     await run({ computer: 'ayse macbook', device: 'iPhone 17', app: 'app-2' });
-    expect(posted[0]!.device).toEqual({ computerId: 'c-1', deviceId: 'A1B2-0001', appId: 'app-2' });
-    // Yalnız uygulama: tek bilgisayar varsa o; aynı uygulamanın sürümlerinden en yenisi.
-    await run({ app: 'Ornek' });
-    expect(posted[1]!.device).toEqual({ computerId: 'c-1', appId: 'app-3' });
+    expect(posted[0]!.device).toEqual({
+      computerId: 'c-1',
+      deviceId: 'A1B2-0001',
+      appIds: ['app-2'],
+    });
+    // Düzeltme 8: yalnız ad. Aynı uygulamanın iki platformu ve birkaç sürümü belirsizlik
+    // değildir: her platform için en yenisi gider (büyük/küçük ve Türkçe harf farkı yok sayılır).
+    world.apps = [
+      app('app-3', 'android', 'Ornek', 'com.example.app', '4.2.1'),
+      app('app-2', 'ios', 'Ornek', 'com.example.ios', '4.1.9'),
+      app('app-1', 'android', 'Ornek', 'com.example.app', '4.2.0'),
+    ];
+    await run({ app: 'ORNEK' });
+    expect(posted[1]!.device).toMatchObject({ computerId: 'c-1' });
+    expect([...(posted[1]!.device.appIds as string[])].sort()).toEqual(['app-2', 'app-3']);
     // Paket adıyla da bulunur; cihaz kimlikle.
-    await run({ device: 'emulator-5554', app: 'com.example.ios' });
+    await run({ device: 'A1B2-0001', app: 'com.example.ios' });
     expect(posted[2]!.device).toEqual({
       computerId: 'c-1',
-      deviceId: 'emulator-5554',
-      appId: 'app-2',
+      deviceId: 'A1B2-0001',
+      appIds: ['app-2'],
     });
+    // Cihaz seçiliyse yalnız onun platformunun uygulaması; ad + sürüm o sürümü seçer.
+    await run({ device: 'emulator-5554', app: 'Ornek' });
+    expect(posted[3]!.device).toEqual({
+      computerId: 'c-1',
+      deviceId: 'emulator-5554',
+      appIds: ['app-3'],
+    });
+    await run({ app: 'Ornek 4.2.0' });
+    expect(posted[4]!.device).toEqual({ computerId: 'c-1', appIds: ['app-1'] });
   });
 
   it('cihaz hangi bilgisayardaysa o seçilir; iki bilgisayardan bağlı olan', async () => {
@@ -206,7 +226,7 @@ describe('K-391: elle seçim', () => {
       computer('c-2', 'Ayse Mini', [IPHONE]),
     ];
     await run({ app: 'app-1' });
-    expect(posted[1]!.device).toEqual({ computerId: 'c-2', appId: 'app-1' });
+    expect(posted[1]!.device).toEqual({ computerId: 'c-2', appIds: ['app-1'] });
   });
 
   it('tutmayan ya da belirsiz ad testi başlatmaz; seçenekler döner', async () => {
@@ -232,12 +252,18 @@ describe('K-391: elle seçim', () => {
     ];
     expect(data(await run({ device: 'Pixel 8' })).next).toContain('birden çok cihaza uyuyor');
     expect(data(await run({ app: 'app-1' })).next).toContain('birden çok bilgisayar var');
+    // Aynı adı taşıyan iki FARKLI uygulama (aynı platformda iki paket): liste döner.
     world.apps = [
       app('app-3', 'android', 'Ornek', 'com.example.app', '4.2.1'),
-      app('app-2', 'ios', 'Ornek', 'com.example.ios', '4.2.0'),
+      app('app-4', 'android', 'Ornek', 'com.example.baska', '1.0.0'),
     ];
-    expect(data(await run({ computer: 'c-1', app: 'Ornek' })).next).toContain(
-      'birden çok uygulamaya uyuyor',
+    const doubt = data(await run({ computer: 'c-1', app: 'Ornek' }));
+    expect(doubt.next).toContain('birden çok uygulamaya uyuyor');
+    expect((doubt.apps as Json[]).map((item) => item.id)).toEqual(['app-3', 'app-4']);
+    // Seçilen cihazın platformunda olmayan uygulama.
+    world.computers = [computer('c-1', 'Ayse MacBook', [PIXEL, IPHONE])];
+    expect(data(await run({ device: 'iPhone 17', app: 'app-3' })).next).toContain(
+      'seçilen cihazın platformu (ios) için yüklü değil',
     );
     world.bridge = false;
     expect(data(await run({ app: 'app-3' })).next).toContain('cihaz köprüsü yok');

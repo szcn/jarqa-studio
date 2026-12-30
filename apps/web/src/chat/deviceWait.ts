@@ -1,4 +1,9 @@
-import { DeviceBridgeNoticeCode, type DeviceBridgeViewQuery } from '@studio/contracts';
+import {
+  DeviceBridgeNoticeCode,
+  parseDeviceWaitCode,
+  type DeviceBridgeViewQuery,
+  type ToolCallRecord,
+} from '@studio/contracts';
 import { useEffect, useRef, useState } from 'react';
 import { deviceBridgeApi } from '../api/deviceBridge';
 import type { PendingSend } from './store';
@@ -100,7 +105,7 @@ export function startDeviceWait({
 const askBridge: DeviceWaitCheck = (query) => deviceBridgeApi.deviceBridge(query);
 
 export interface DeviceWait {
-  /** The switch is shown: a first message refused by the bridge with a notice worth waiting on. */
+  /** The switch is shown: a refusal by the bridge with a notice worth waiting on. */
   offered: boolean;
   /** The switch. */
   on: boolean;
@@ -111,32 +116,37 @@ export interface DeviceWait {
   gaveUp: boolean;
 }
 
-/**
- * The wait of one pending send (the owner remounts per `clientRequestId`, so a new send starts
- * with the switch on). `resend` is the same action as the card's "try again". After the one
- * re-send the switch is off: a second refusal shows its sentence and waits only if the person
- * turns the switch on again. Unmounting stops everything.
- */
-export function useDeviceWait(
-  pending: PendingSend,
-  resend: () => void,
-  options: Pick<DeviceWaitOptions, 'intervalMs' | 'limitMs' | 'timers'> & {
-    check?: DeviceWaitCheck;
-  } = {},
-): DeviceWait {
-  const { check = askBridge, intervalMs, limitMs, timers } = options;
-  const [on, setOn] = useState(true);
-  const [gaveUp, setGaveUp] = useState(false);
-  const error = pending.status === 'failed' ? pending.error : null;
-  const offered = pending.conversationId === null && isWaitableBridgeCode(error?.deviceBridge);
-  const waiting = offered && on;
-  const platform = error?.deviceBridgeAsk?.platform;
-  const kind = error?.deviceBridgeAsk?.kind;
+export type DeviceWaitHookOptions = Pick<DeviceWaitOptions, 'intervalMs' | 'limitMs' | 'timers'> & {
+  check?: DeviceWaitCheck;
+};
 
-  const latest = useRef(resend);
+/**
+ * The switch and its wait, shared by both places a refusal is shown. While `offered` and on, the
+ * bridge is asked; `ready` turns the switch off and calls `onReady` once. The limit turns it off
+ * too. The switch keeps its state while `offered` is false, so what was sent once is not sent
+ * again when the control comes back. Unmounting stops everything.
+ */
+function useWaitSwitch(
+  input: {
+    offered: boolean;
+    platform: DeviceBridgeViewQuery['platform'];
+    kind: DeviceBridgeViewQuery['kind'];
+    onReady(): void;
+    /** The switch's first position; on unless the caller has a reason. */
+    startOn?: boolean;
+  },
+  options: DeviceWaitHookOptions,
+): DeviceWait {
+  const { offered, platform, kind, onReady, startOn = true } = input;
+  const { check = askBridge, intervalMs, limitMs, timers } = options;
+  const [on, setOn] = useState(startOn);
+  const [gaveUp, setGaveUp] = useState(false);
+  const waiting = offered && on;
+
+  const latest = useRef(onReady);
   useEffect(() => {
-    latest.current = resend;
-  }, [resend]);
+    latest.current = onReady;
+  }, [onReady]);
 
   useEffect(() => {
     if (!waiting) return;
@@ -170,4 +180,76 @@ export function useDeviceWait(
     waiting,
     gaveUp: offered && gaveUp && !on,
   };
+}
+
+/**
+ * The wait of one pending send (the owner remounts per `clientRequestId`, so a new send starts
+ * with the switch on): the first message of a new conversation that the bridge refused.
+ * `resend` is the same action as the card's "try again". After the one re-send the switch is
+ * off: a second refusal shows its sentence and waits only if the person turns the switch on
+ * again.
+ */
+export function useDeviceWait(
+  pending: PendingSend,
+  resend: () => void,
+  options: DeviceWaitHookOptions = {},
+): DeviceWait {
+  const error = pending.status === 'failed' ? pending.error : null;
+  return useWaitSwitch(
+    {
+      offered: pending.conversationId === null && isWaitableBridgeCode(error?.deviceBridge),
+      platform: error?.deviceBridgeAsk?.platform,
+      kind: error?.deviceBridgeAsk?.kind,
+      onReady: resend,
+    },
+    options,
+  );
+}
+
+/** What a refused `agent.run` asked the bridge for. */
+export interface ReplyDeviceAsk {
+  platform: 'android' | 'ios' | 'any';
+  kind: 'virtual' | 'real' | 'any';
+}
+
+/** The tool an agent hands work to another agent with; the bridge refuses the mobile agent there. */
+const HANDOVER_TOOL = 'agent.run';
+
+/**
+ * Düzeltme 8, the default path: the person talks to the orchestrator, whose hand-over to the
+ * mobile agent the bridge refused. The server marks that failed call with `device_wait_…`. Only
+ * the reply's last hand-over counts: one that went through after a refusal needs no wait. Null:
+ * nothing to wait for (another tool, no code, a code of something else, or `guards_on`).
+ */
+export function replyDeviceAsk(
+  toolCalls: readonly Pick<ToolCallRecord, 'tool' | 'status' | 'code'>[] | undefined,
+): ReplyDeviceAsk | null {
+  const last = toolCalls?.findLast((call) => call.tool === HANDOVER_TOOL);
+  if (last === undefined || last.status !== 'failed') return null;
+  const parsed = parseDeviceWaitCode(last.code);
+  if (parsed === null || !isWaitableBridgeCode(parsed.code)) return null;
+  return { platform: parsed.platform, kind: parsed.kind };
+}
+
+/**
+ * The wait under a reply (the owner remounts per message, so a newer refusal starts with the
+ * switch on). `ask` null: nothing is offered. `any` is "no preference" and is not sent.
+ * `send` runs once when the bridge says `ready`; after it the switch is off.
+ */
+export function useReplyDeviceWait(
+  ask: ReplyDeviceAsk | null,
+  send: () => void,
+  options: DeviceWaitHookOptions & { startOn?: boolean } = {},
+): DeviceWait {
+  const { startOn, ...rest } = options;
+  return useWaitSwitch(
+    {
+      offered: ask !== null,
+      platform: ask === null || ask.platform === 'any' ? undefined : ask.platform,
+      kind: ask === null || ask.kind === 'any' ? undefined : ask.kind,
+      onReady: send,
+      ...(startOn === undefined ? {} : { startOn }),
+    },
+    rest,
+  );
 }

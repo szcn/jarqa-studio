@@ -36,14 +36,14 @@ Sohbete yazmanız yeter, örneğin _"Ayarlar uygulamasını hem Android'de hem i
 
 **Ne gerekir**
 
-- Bir Mac ve üstünde Android emülatörü (Android Studio), kabloyla takılı Android telefon ya da iPhone simülatörü (Xcode).
-- Test edilecek uygulama o cihazda kurulu olmalı. Depo mobil uygulama içermez; görüntülerde cihazların kendi Ayarlar uygulaması var.
+- Bir bilgisayar: Mac (Android emülatörü, kabloyla takılı Android telefon ya da iPhone simülatörü) veya Windows (Android emülatörü ya da takılı Android telefon).
+- Test edilecek uygulama. Ortak sunucuda Ayarlar → "Test uygulamaları"na bir kez yükleyin, Studio cihaza kendisi kurar (Android `.apk`; iPhone simülatörü için içinde tek `.app` olan `.zip`). Studio kendi Mac'inizdeyse uygulama cihazda kurulu olmalı. Depo mobil uygulama içermez; görüntülerde cihazların kendi Ayarlar uygulaması var.
 - **Studio kendi Mac'inizdeyse:** Bağlantılar → "Dış MCP sunucuları"na bir mobil otomasyon sunucusu (ör. `@mobilenext/mobile-mcp`) ekleyin.
-- **Studio ortak bir sunucudaysa:** herkes Ayarlar → "MCP anahtarım" altındaki tek satırı kendi Mac'inde Terminal'e yapıştırır. Bu satır Mac'i bağlar, Studio'yu Claude Desktop ve Claude Code'a ekler. Testi sunucu yönetir; telefon, emülatör ya da simülatör kişinin kendi bilgisayarındakidir. Sunucuda `STUDIO_MCP_KEYS_FILE` ve skill kipi (`STUDIO_GUARDS=off`) gerekir; giriş vekilinin dışında kalacak uçlar ve önce okunacak güvenlik notu [`deploy/pod.example.yaml`](deploy/pod.example.yaml) içinde.
+- **Studio ortak bir sunucudaysa:** herkes Ayarlar → "MCP anahtarım" altındaki tek satırı kendi bilgisayarında (Mac: Terminal, Windows: PowerShell) yapıştırır. Bu satır bilgisayarı bağlar, Studio'yu Claude Desktop ve Claude Code'a ekler. Testi sunucu yönetir; telefon, emülatör ya da simülatör kişinin kendi bilgisayarındakidir. Sunucuda `STUDIO_MCP_KEYS_FILE` ve skill kipi (`STUDIO_GUARDS=off`) gerekir; giriş vekilinin dışında kalacak uçlar ve önce okunacak güvenlik notu [`deploy/pod.example.yaml`](deploy/pod.example.yaml) içinde.
 
 <p align="center"><img src="docs/screenshots/mobile-setup.png" alt="Ayarlar: tek satırlık kurulum komutu ve altında bağlanan bilgisayar, Pixel 8 ve iPhone 17 ile" width="700"></p>
 
-**Sınırlar.** Gerçek iPhone henüz desteklenmiyor; iPhone testi simülatörde koşar. Windows bilgisayarlar için köprü henüz yok.
+**Sınırlar.** Gerçek iPhone henüz desteklenmiyor; iPhone testi simülatörde koşar. Windows kurulumu gerçek bir Windows bilgisayarda henüz denenmedi.
 
 ## Skill ile kullanıcı kabul testi (UAT)
 

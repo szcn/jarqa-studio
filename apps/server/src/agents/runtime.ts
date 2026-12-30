@@ -129,6 +129,12 @@ export interface DeviceBridgeRunPort {
     ownMobile: boolean;
     device: TurnAsker['device'];
   }): Error | null;
+  /**
+   * Düzeltme 8: lines for the prompt of the agent that hands the work out (it drives no device
+   * itself): the person's choice of device and app, or the names of the uploaded test apps.
+   * Empty: nothing to tell.
+   */
+  dispatchNote?(input: { conversationId: string }): string;
 }
 
 const originOf = (address: string): string => {
@@ -156,6 +162,7 @@ function withBridge(own: RunExternalMcp | null, bridge: RunBridge | null): RunEx
       allows: (server, tool) =>
         mine(server) ? bridge.profile.allows(server, tool) : own.profile.allows(server, tool),
       mask: (text) => bridge.profile.mask(own.profile.mask(text)),
+      hidden: [...(own.profile.hidden ?? []), ...(bridge.profile.hidden ?? [])],
       vaultInput: (server, tool) =>
         mine(server)
           ? bridge.profile.vaultInput?.(server, tool) === true
@@ -1442,6 +1449,27 @@ export class AgentRuntime implements AgentTurns {
           })
         : null;
     const externalMcp = withBridge(ownExternalMcp, bridge);
+    // Düzeltme 8: the agent that hands the work out is told what the person chose for the
+    // mobile test, or which test apps exist, so that an app's name is not taken for a web page.
+    let dispatchNote = '';
+    if (
+      bridge === null &&
+      conversationId !== null &&
+      !withoutTools &&
+      this.#deviceBridge?.dispatchNote !== undefined &&
+      definition.allowedTools.includes('agent.run')
+    )
+      try {
+        dispatchNote = this.#deviceBridge.dispatchNote({ conversationId });
+      } catch (err) {
+        this.#logger.warn(
+          { runId, errorName: err instanceof Error ? err.name : typeof err },
+          'mobile note could not be built',
+        );
+      }
+    const withNotes = (base: string): string =>
+      (externalMcp !== null ? `${base}\n${externalMcp.prompt}` : base) +
+      (dispatchNote === '' ? '' : '\n' + dispatchNote);
     const maskExternal = (text: string): string => externalMcp?.profile.mask(text) ?? text;
     for (const name of built.droppedSkills) skipped.push({ name, reason: 'too_large' });
     if (skipped.length > 0)
@@ -1617,12 +1645,13 @@ export class AgentRuntime implements AgentTurns {
           const execution = this.#execution;
           // K-390: the device a bridged run drives now is on the run's record (it may change).
           const driven = bridge?.device() ?? null;
-          if (
-            testRunId !== null &&
-            driven !== null &&
-            notedDevice !== testRunId + ' ' + driven.id
-          ) {
-            notedDevice = testRunId + ' ' + driven.id;
+          // Düzeltme 8: the app's version is known only once the run opened that app, so the
+          // key carries it: the device is written again when the version arrives.
+          const drivenApp = driven === null ? null : (bridge?.appVersion(driven.platform) ?? null);
+          const drivenKey =
+            driven === null ? '' : testRunId + ' ' + driven.id + ' ' + (drivenApp ?? '');
+          if (testRunId !== null && driven !== null && notedDevice !== drivenKey) {
+            notedDevice = drivenKey;
             try {
               execution?.noteRunDevice?.(testRunId, {
                 platform: driven.platform,
@@ -1630,7 +1659,7 @@ export class AgentRuntime implements AgentTurns {
                 osVersion: driven.osVersion ?? null,
                 kind: driven.kind,
                 // K-391: the test app Studio put on it, from the uploaded file.
-                appVersion: bridge?.appVersion(driven.platform) ?? undefined,
+                appVersion: drivenApp ?? undefined,
               });
             } catch (err) {
               this.#logger.warn(
@@ -1778,7 +1807,7 @@ export class AgentRuntime implements AgentTurns {
     // K-341: the values of this run's vault plan (memory only; gone with the turn).
     const planValues = new Map<string, string>();
     const profile: TurnProfile = {
-      systemPrompt: externalMcp !== null ? `${built.prompt}\n${externalMcp.prompt}` : built.prompt,
+      systemPrompt: withNotes(built.prompt),
       tools,
       ...(externalMcp !== null ? { externalMcp: externalMcp.profile } : {}),
       // K-330: no turn limit with guards off (the agent definition's limit is not enforced).
@@ -1883,7 +1912,7 @@ export class AgentRuntime implements AgentTurns {
             return {
               ...profile,
               // K-332: the external MCP list survives the K-331a rebuild.
-              systemPrompt: externalMcp !== null ? `${rebuilt}\n${externalMcp.prompt}` : rebuilt,
+              systemPrompt: withNotes(rebuilt),
             };
           }
         : undefined;

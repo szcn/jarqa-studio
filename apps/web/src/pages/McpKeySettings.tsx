@@ -12,6 +12,7 @@ import {
   MCP_REMOVE_COMMAND,
   mcpInstallCommand,
 } from '../lib/mcp-install';
+import { currentOs } from '../lib/os';
 
 /** The server's own words when it gave some, else nothing (the title already says what failed). */
 const reasonOf = (error: unknown): string | undefined =>
@@ -135,11 +136,13 @@ export function McpKeySettings() {
   const command = key === null ? null : mcpInstallCommand({ url: status.url, key, renewed });
   const bridgeCommand = bridgeInstallCommand(installMac);
   const windowsCommand = bridgeInstallCommandWindows(installWindows);
+  // The command is pasted on the computer the person sits at: its tab is the one open first.
+  const firstTab = currentOs() === 'windows' ? 'windows' : 'mac';
   const bridge =
     bridgeCommand === null ? null : (
       <section className="flex flex-col gap-2" data-testid="mcp-key-bridge">
         <h3 className="text-sm font-medium text-fg">{t('settings.mcpKey.bridge.title')}</h3>
-        <Tabs defaultValue="mac" className="flex min-w-0 flex-col gap-2">
+        <Tabs defaultValue={firstTab} className="flex min-w-0 flex-col gap-2">
           <div className="flex h-8 items-stretch border-b border-line-subtle">
             <TabList aria-label={t('settings.mcpKey.bridge.tabsLabel')}>
               <Tab value="mac">{t('settings.mcpKey.bridge.mac')}</Tab>

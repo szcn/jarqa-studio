@@ -112,6 +112,11 @@ export interface ExternalMcpProfile {
    * device bridge: which test app is on the device). Read after `launch`; empty = nothing.
    */
   promptAfterLaunch?(): string;
+  /**
+   * Düzeltme 8: tools of these servers the model is not shown at all, by their full names
+   * (`mcp__<key>__<tool>`). They would be refused by `allows` anyway.
+   */
+  hidden?: readonly string[];
 }
 
 /** K-330: see `TurnProfile.skillMode`. */

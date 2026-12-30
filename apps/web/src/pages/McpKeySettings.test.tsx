@@ -56,13 +56,23 @@ const bridgeView = (over: Partial<DeviceBridgeView> = {}): DeviceBridgeView => (
   ...over,
 });
 
-// Unless a test says otherwise this installation offers no device bridge (K-379).
+/** What the browser says its computer is; jsdom's own answer follows the machine the tests run on. */
+const onPlatform = (platform: string) =>
+  Object.defineProperty(navigator, 'platform', { value: platform, configurable: true });
+
+// Unless a test says otherwise this installation offers no device bridge (K-379), and the
+// person sits at a Mac.
 beforeEach(() => {
+  onPlatform('MacIntel');
   vi.spyOn(deviceBridgeApi, 'deviceBridge').mockResolvedValue(
     bridgeView({ available: false, installMac: null, installWindows: null }),
   );
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  // Back to jsdom's own getter on the prototype.
+  delete (navigator as { platform?: string }).platform;
+});
 
 const ADD =
   'claude mcp add --scope user --transport http jarqa-studio-mcp ' +
@@ -400,6 +410,26 @@ describe('McpKeySettings: "Bilgisayarını bağla" (K-379)', () => {
     expect(panel.textContent).toBe(t('settings.mcpKey.bridge.windowsSoon'));
     expect(panel.textContent).toContain('yakında');
     expect(screen.queryByTestId('mcp-key-bridge-command')).toBeNull();
+  });
+
+  it('in a browser on Windows the Windows tab is the one open first (Düzeltme 8)', async () => {
+    onPlatform('Win32');
+    const user = withBridge();
+    await screen.findByTestId('mcp-key-bridge');
+    const mac = screen.getByRole('tab', { name: t('settings.mcpKey.bridge.mac') });
+    const windows = screen.getByRole('tab', { name: t('settings.mcpKey.bridge.windows') });
+    expect(windows.getAttribute('aria-selected')).toBe('true');
+    expect(mac.getAttribute('aria-selected')).toBe('false');
+    expect(
+      screen.getByTestId('mcp-key-bridge-windows-command').querySelector('code')?.textContent,
+    ).toBe(BRIDGE_WINDOWS);
+    expect(screen.queryByTestId('mcp-key-bridge-command')).toBeNull();
+    // The Mac command is one click away.
+    await user.click(mac);
+    expect(screen.getByTestId('mcp-key-bridge-command').querySelector('code')?.textContent).toBe(
+      BRIDGE,
+    );
+    expect(screen.queryByTestId('mcp-key-bridge-windows')).toBeNull();
   });
 
   it('the key has its own copy button: the key alone goes to the clipboard', async () => {
