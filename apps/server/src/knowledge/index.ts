@@ -115,6 +115,17 @@ export function defaultAdapters(options: AdapterDefaults): SourceAdapter[] {
   ];
 }
 
+/**
+ * K-376: where the knowledge service's key is read. On a shared installation the cluster's
+ * secret (`STUDIO_KNOWLEDGE_API_KEY`) comes first; without it, the vault entry as before.
+ */
+export function knowledgeKeyEntry(
+  fromEnvironment: string | undefined,
+  vault: { get(): Promise<string | null> },
+): { get(): Promise<string | null> } {
+  return fromEnvironment === undefined ? vault : { get: async () => fromEnvironment };
+}
+
 export function createKnowledge(options: {
   sqlite: BetterSqlite3.Database;
   /** Studio's data directory: the code-derived document cache lives under it (never in a repo). */
@@ -122,6 +133,8 @@ export function createKnowledge(options: {
   bus: EventBus;
   logger: Logger;
   config: KnowledgeConfig;
+  /** K-376: a shared installation; the service may be reached by its name inside the cluster. */
+  clusterInternal?: boolean | undefined;
   /** K-342: the secret backend's entry of the knowledge API key (default: the keychain's). */
   apiKeyEntry?: { get(): Promise<string | null> } | undefined;
   overrides?: KnowledgeOptions | undefined;
@@ -145,6 +158,7 @@ export function createKnowledge(options: {
     options.apiKeyEntry ?? new MacKeychainStore('jarqa-studio', KNOWLEDGE_KEYCHAIN_ACCOUNT);
   const client = new HindsightClient({
     url: config.url,
+    clusterInternal: options.clusterInternal === true,
     apiKey: overrides.apiKey ?? (() => keychain.get()),
     ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
     timeoutMs: Math.max(config.timeoutMs, 10_000),

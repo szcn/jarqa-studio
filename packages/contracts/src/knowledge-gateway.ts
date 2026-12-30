@@ -454,7 +454,8 @@ export type KnowledgeReflectRequest = z.input<typeof KnowledgeReflectRequest>;
 
 /**
  * `llm_busy`: Hindsight'ın LLM'i meşgul ya da yavaş (içe alma sürüyor olabilir); `refused`: kip
- * ya da profil izin vermiyor; `abstained`: yeterli bilgi yok.
+ * ya da profil izin vermiyor; `abstained`: yeterli bilgi yok. `no_llm` (K-376): bilgi servisi
+ * yansıtma isteğini kabul etmedi (bu kurulumda dil modeli yok); arama çalışır.
  */
 export const KnowledgeReflectStatus = z.enum([
   'ok',
@@ -463,6 +464,7 @@ export const KnowledgeReflectStatus = z.enum([
   'llm_busy',
   'refused',
   'disabled',
+  'no_llm',
 ]);
 
 export const KnowledgeReflectResponse = z.object({

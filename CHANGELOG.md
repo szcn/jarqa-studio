@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Shared installation: the knowledge service can run as its own workload in the cluster.
+  With `STUDIO_DEPLOYMENT=pod`, `STUDIO_KNOWLEDGE_URL` may be a cluster-internal name (plain
+  `http` only to the loopback, a service name without a dot such as `http://hindsight:8888`, or a
+  name ending in `.svc` / `.svc.cluster.local`; anything else needs `https`), and
+  `STUDIO_KNOWLEDGE_API_KEY` is read from the environment (at least 16 characters; it comes
+  before the vault entry, is removed from the process environment once read, and never reaches
+  agents, skill scripts, MCP children, logs or any route). Local installations keep both rules
+  unchanged: loopback only, key in the keychain only.
+- Knowledge screen: when the knowledge service has no language model and refuses a synthesis
+  request, the screen says that synthesised answers are off on this installation and that search
+  works, instead of reporting the service as unreachable (new reflect status `no_llm`).
 - Shared installation: administrator keys for writing an environment's vault from outside the
   sign-in. An administrator issues a key on the Settings page (7, 30 or 90 days; shown once;
   kept as a digest; revocable). The key opens four routes under `/api/admin/vault` (list

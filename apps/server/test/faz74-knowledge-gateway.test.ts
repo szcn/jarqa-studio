@@ -773,6 +773,26 @@ describe('authorized reflect and documents', () => {
     expect(ctx.hs.calls.some((c) => c.method === 'PUT' && c.path.includes('profile'))).toBe(false);
   });
 
+  it('K-376: a service without a language model refuses reflect (400): said as such, not as "unreachable"', async () => {
+    const ctx = await setup();
+    ctx.hs.fail('reflect', { status: 400 }, 1);
+    const answer = await ctx.gateway.reflect({
+      query: 'favoriler',
+      bank: JIRA,
+      privacyMode: 'company_allowed',
+    });
+    expect(answer.status).toBe('no_llm');
+    expect(answer.text).toBeNull();
+    // A rejected key is still named as that.
+    ctx.hs.fail('reflect', { status: 401 }, 2);
+    const refused = await ctx.gateway.reflect({
+      query: 'favoriler',
+      bank: JIRA,
+      privacyMode: 'company_allowed',
+    });
+    expect([refused.status, refused.code]).toEqual(['unavailable', 'knowledge_auth']);
+  });
+
   it('documents: the user reads as stored; an agent gets the privacy mode and the guard', async () => {
     const ctx = await setup();
     const user = await ctx.app.inject({

@@ -69,11 +69,19 @@ spec:
             # Verilmezse Ayarlar'da "Android cihaz" bölümü görünmez. Pod'dan bu aralığa çıkış gerekir.
             # - name: STUDIO_ADB_ALLOWED_NETS
             #   value: 10.20.0.0/16
-            # Şirket bilgisi (Hindsight) aynı pod'da yan kap olarak çalışıyorsa:
+            # Şirket bilgisi (Hindsight). Aynı pod'da yan kap ise adres http://127.0.0.1:<port>.
+            # K-376: kümede ayrı iş yükü ise servis adı (düz http yalnız noktasız ada ya da
+            # .svc / .svc.cluster.local ile biten ada; başka her ad https ister) ve anahtar küme
+            # sırrından. Örnek ayrı iş yükü: deploy/hindsight.example.yaml.
             # - name: STUDIO_KNOWLEDGE_ENABLED
             #   value: "1"
             # - name: STUDIO_KNOWLEDGE_URL
-            #   value: http://127.0.0.1:8929
+            #   value: http://hindsight:8888
+            # - name: STUDIO_KNOWLEDGE_API_KEY
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: jarqa-studio
+            #       key: knowledge-api-key
           volumeMounts:
             - name: data
               mountPath: /data

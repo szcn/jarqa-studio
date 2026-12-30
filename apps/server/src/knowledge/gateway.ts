@@ -1359,9 +1359,12 @@ export class KnowledgeGateway {
           { bank: input.bank, code, durationMs: elapsed },
           'knowledge reflect failed',
         );
+      // K-376: the service is there and refused the request itself (400): an installation
+      // without a language model cannot reflect. Recall is unaffected.
+      const noModel = err instanceof KnowledgeServiceError && err.status === 400;
       return {
         ...base,
-        status: busy ? 'llm_busy' : 'unavailable',
+        status: busy ? 'llm_busy' : noModel ? 'no_llm' : 'unavailable',
         code,
         durationMs: elapsed,
       };

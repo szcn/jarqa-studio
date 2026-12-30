@@ -37,7 +37,7 @@ import type { JiraOptions } from './jira/index.ts';
 import { createComposition, jiraFocusPort } from './composition/index.ts';
 import { registerCompositionRoutes } from './routes/compositions.ts';
 import { jiraSearchAnchor } from './knowledge/anchor.ts';
-import { createKnowledge } from './knowledge/index.ts';
+import { createKnowledge, knowledgeKeyEntry } from './knowledge/index.ts';
 import type { KnowledgeOptions } from './knowledge/index.ts';
 import { knowledgeToolModule } from './knowledge/agent-tools.ts';
 import { knowledgePlanPort } from './knowledge/plan-port.ts';
@@ -500,7 +500,12 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           bus,
           logger,
           config: config.knowledge,
-          apiKeyEntry: secretBackend.entry(KNOWLEDGE_KEYCHAIN_ACCOUNT),
+          clusterInternal: config.deployment === 'pod',
+          // K-376: the cluster's secret first (pod), else the vault entry.
+          apiKeyEntry: knowledgeKeyEntry(
+            config.knowledgeApiKey,
+            secretBackend.entry(KNOWLEDGE_KEYCHAIN_ACCOUNT),
+          ),
           overrides: options.knowledge,
           // K-317: code documents through the subscription Claude provider (never the API key).
           claudeProvider: () => providers.get('claude-local'),
@@ -719,7 +724,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     );
     registerSkillKnowledgeRoutes(app, {
       origin: config.knowledge?.enabled ? config.knowledge.url : null,
-      apiKey: () => secretBackend.entry(KNOWLEDGE_KEYCHAIN_ACCOUNT).get(),
+      apiKey: () =>
+        knowledgeKeyEntry(
+          config.knowledgeApiKey,
+          secretBackend.entry(KNOWLEDGE_KEYCHAIN_ACCOUNT),
+        ).get(),
       tokenLive: (token) => agents.runtime.skillTokenLive(token),
     });
     registerPreferenceRoutes(app, ctx);

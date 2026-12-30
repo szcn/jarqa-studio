@@ -9,7 +9,7 @@
  * - Every request has a time limit; callers may also pass their own abort signal.
  */
 import type { KnowledgeErrorCode } from '@studio/contracts';
-import { isLoopbackHost } from '../config.ts';
+import { isClusterInternalHost, isLoopbackHost } from '../config.ts';
 
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -33,6 +33,8 @@ export interface HindsightClientOptions {
   url: string;
   /** The API key (keychain). Null: no key stored. */
   apiKey: () => Promise<string | null>;
+  /** K-376 (shared installation): the origin may be a cluster-internal name or any https one. */
+  clusterInternal?: boolean | undefined;
   fetch?: FetchLike;
   /** Ordinary calls (health, list, delete, recall). Default 10 s. */
   timeoutMs?: number;
@@ -153,8 +155,19 @@ export class HindsightClient {
 
   constructor(options: HindsightClientOptions) {
     const url = new URL(options.url);
-    if (!isLoopbackHost(url.hostname) || (url.protocol !== 'http:' && url.protocol !== 'https:'))
-      throw new Error('the knowledge service is reached over loopback only');
+    // K-376: on a shared installation the service may be another workload of the cluster. Plain
+    // http still never leaves the cluster; any other name or address is https.
+    const ok = options.clusterInternal
+      ? url.protocol === 'https:' ||
+        (url.protocol === 'http:' &&
+          (isLoopbackHost(url.hostname) || isClusterInternalHost(url.hostname)))
+      : isLoopbackHost(url.hostname) && (url.protocol === 'http:' || url.protocol === 'https:');
+    if (!ok)
+      throw new Error(
+        options.clusterInternal
+          ? 'the knowledge service is reached over loopback, a cluster-internal name or https only'
+          : 'the knowledge service is reached over loopback only',
+      );
     this.#origin = url.origin;
     this.#apiKey = options.apiKey;
     this.#fetch = options.fetch ?? ((input, init) => fetch(input, init));

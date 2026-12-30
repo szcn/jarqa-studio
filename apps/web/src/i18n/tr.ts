@@ -5420,6 +5420,8 @@ export const tr = {
         llm_busy: 'Hindsight’ın LLM’i meşgul ya da yavaş (içe alma sürüyor olabilir).',
         refused: 'Gizlilik kipi ya da profil bu bankada yansıtmaya izin vermiyor.',
         disabled: 'Company Knowledge kapalı.',
+        no_llm:
+          'Bu kurulumda özet yanıt kapalı (bilgi servisinde dil modeli yok). Arama çalışır: kaynaklar aşağıda.',
       },
     },
     settings: {
@@ -5524,7 +5526,8 @@ export const tr = {
       source_invalid: 'Kaynak beklenen biçimde değil.',
       item_unreadable: 'Belge okunamadı.',
       knowledge_unavailable: 'Bilgi servisine (Hindsight) ulaşılamadı.',
-      knowledge_auth: 'Bilgi servisi anahtarı kabul edilmedi ya da anahtar zincirinde yok.',
+      knowledge_auth:
+        'Bilgi servisi anahtarı kabul edilmedi ya da tanımlı değil (kurulumda anahtar yanlış ya da eksik).',
       knowledge_rate_limited: 'Bilgi servisi istek sınırına takıldı.',
       knowledge_rejected: 'Bilgi servisi belgeyi reddetti.',
       knowledge_bad_response: 'Bilgi servisinin yanıtı beklenen biçimde değil.',

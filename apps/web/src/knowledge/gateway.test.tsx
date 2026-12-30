@@ -542,6 +542,19 @@ describe('Knowledge Explorer: a slow recall (real median 20–30 s)', () => {
     );
     expect(screen.getByTestId('knowledge-explorer-synth-slow').dataset.kind).toBe('slow');
   });
+
+  it('K-376: an installation without a language model says so; it is not shown as an outage', () => {
+    const { container } = render(
+      <KnowledgeExplorer
+        {...explorer({
+          result: recallResponse(),
+          reflection: reflectResponse({ status: 'no_llm', text: null, documents: [] }),
+        })}
+      />,
+    );
+    expect(container.textContent).toContain(t('knowledge.explorer.synthStatus.no_llm'));
+    expect(screen.queryByTestId('knowledge-explorer-synth-slow')).toBeNull();
+  });
 });
 
 describe('knowledge settings (FAZ 7.4)', () => {

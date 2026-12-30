@@ -68,6 +68,13 @@ export interface Config {
    */
   admins?: string[];
   /**
+   * K-376 (`STUDIO_KNOWLEDGE_API_KEY`, pod only): the knowledge service's key from the cluster's
+   * secret; it comes before the vault entry. Taken out of the environment once read and kept as
+   * a NON-ENUMERABLE property: a dump or a copy of the configuration does not carry it. Locally
+   * the variable is refused (keychain only).
+   */
+  readonly knowledgeApiKey?: string;
+  /**
    * G-05 (`STUDIO_ALLOWED_HOSTS`): with `allowRemote`, the host names (besides loopback and a
    * non-wildcard `host`) a request's `Host` header may carry. DNS-rebinding defence stays on in
    * remote mode: a foreign domain pointed at Studio's address is refused. Unused on loopback.
@@ -609,10 +616,28 @@ const EnvSchema = z.object({
 });
 
 /**
+ * K-376: a name that resolves only inside the cluster: a service name without a dot, or one
+ * ending in `.svc` / `.svc.cluster.local`. Never an address.
+ */
+export function isClusterInternalHost(host: string): boolean {
+  const h = host.toLowerCase();
+  if (/^\d+$/.test(h)) return false;
+  return (
+    /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(h) ||
+    /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.svc(\.cluster\.local)?$/.test(h)
+  );
+}
+
+/**
  * K-163: the knowledge API's origin must be loopback (`http(s)://127.x.x.x|localhost|[::1]:port`)
  * with no credentials, path, query or fragment. Returns the normalised origin.
  */
-function parseKnowledgeUrl(raw: string, name = 'STUDIO_KNOWLEDGE_URL', example = 8928): string {
+function parseKnowledgeUrl(
+  raw: string,
+  name = 'STUDIO_KNOWLEDGE_URL',
+  example = 8928,
+  pod = false,
+): string {
   let url: URL | undefined;
   try {
     url = new URL(raw);
@@ -621,13 +646,24 @@ function parseKnowledgeUrl(raw: string, name = 'STUDIO_KNOWLEDGE_URL', example =
   }
   const ok =
     url !== undefined &&
-    (url.protocol === 'http:' || url.protocol === 'https:') &&
-    isLoopbackHost(url.hostname) &&
+    (pod
+      ? // K-376: plain http never leaves the pod or the cluster; anything else is https.
+        url.protocol === 'https:' ||
+        (url.protocol === 'http:' &&
+          (isLoopbackHost(url.hostname) || isClusterInternalHost(url.hostname)))
+      : (url.protocol === 'http:' || url.protocol === 'https:') && isLoopbackHost(url.hostname)) &&
     url.username === '' &&
     url.password === '' &&
     url.pathname === '/' &&
     url.search === '' &&
     url.hash === '';
+  if ((!ok || url === undefined) && pod)
+    throw new ConfigError(
+      `Invalid ${name}: on a shared installation expected an origin (no user name, password, path ` +
+        `or query): plain http only to the loopback, a service name without a dot ` +
+        `(http://hindsight:8888) or a name ending in .svc / .svc.cluster.local; any other name or ` +
+        `address needs https. A mistyped address must not send questions and the key out in clear.`,
+    );
   if (!ok || url === undefined)
     throw new ConfigError(
       `Invalid ${name}: expected a loopback origin such as http://127.0.0.1:${example} ` +
@@ -818,13 +854,24 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     );
   }
 
-  if (e.STUDIO_KNOWLEDGE_API_KEY !== undefined)
+  // K-376: in a pod the key may come from the cluster's secret. It leaves the environment here,
+  // so nothing this process starts (an agent, a skill script, an MCP child) inherits it.
+  const pod = e.STUDIO_DEPLOYMENT === 'pod';
+  const knowledgeApiKey = pod ? e.STUDIO_KNOWLEDGE_API_KEY?.trim() : undefined;
+  if (pod) delete env.STUDIO_KNOWLEDGE_API_KEY;
+  if (knowledgeApiKey !== undefined && knowledgeApiKey.length < 16)
+    throw new ConfigError(
+      'STUDIO_KNOWLEDGE_API_KEY is too short: expected the knowledge service key (at least 16 characters).',
+    );
+  if (!pod && e.STUDIO_KNOWLEDGE_API_KEY !== undefined)
     throw new ConfigError(
       `STUDIO_KNOWLEDGE_API_KEY is not accepted: the knowledge API key is kept in the macOS ` +
         `keychain only (service "jarqa-studio", account "${KNOWLEDGE_KEYCHAIN_ACCOUNT}"). Remove it from the environment.`,
     );
   const knowledgeUrl =
-    e.STUDIO_KNOWLEDGE_URL !== undefined ? parseKnowledgeUrl(e.STUDIO_KNOWLEDGE_URL) : null;
+    e.STUDIO_KNOWLEDGE_URL !== undefined
+      ? parseKnowledgeUrl(e.STUDIO_KNOWLEDGE_URL, 'STUDIO_KNOWLEDGE_URL', 8928, pod)
+      : null;
   if (e.STUDIO_KNOWLEDGE_ENABLED && knowledgeUrl === null)
     throw new ConfigError(
       'STUDIO_KNOWLEDGE_ENABLED=1 needs STUDIO_KNOWLEDGE_URL (a loopback origin such as http://127.0.0.1:8928).',
@@ -842,7 +889,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         'with deny, code documents are written by the local model only.',
     );
 
-  return {
+  const config: Config = {
     host: e.STUDIO_HOST,
     port: e.STUDIO_PORT,
     dataDir: path.resolve(REPO_ROOT, e.STUDIO_DATA_DIR),
@@ -999,4 +1046,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       runHoldLimitMs: e.STUDIO_RUN_HOLD_LIMIT_MINUTES * 60 * 1000,
     },
   };
+  if (knowledgeApiKey !== undefined)
+    Object.defineProperty(config, 'knowledgeApiKey', { value: knowledgeApiKey, enumerable: false });
+  return config;
 }

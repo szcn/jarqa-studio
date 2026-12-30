@@ -269,6 +269,7 @@ export const REFLECT_STATUS: Record<KnowledgeReflectStatus, StatusLabel> = {
   llm_busy: { labelKey: 'knowledge.explorer.synthStatus.llm_busy', tone: 'warning' },
   refused: { labelKey: 'knowledge.explorer.synthStatus.refused', tone: 'warning' },
   disabled: { labelKey: 'knowledge.explorer.synthStatus.disabled', tone: 'neutral' },
+  no_llm: { labelKey: 'knowledge.explorer.synthStatus.no_llm', tone: 'neutral' },
 };
 
 const FILTER_REASONS: readonly KnowledgeFilterReason[] = KnowledgeFilterReason.options;
