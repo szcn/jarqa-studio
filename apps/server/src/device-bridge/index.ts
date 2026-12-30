@@ -23,24 +23,43 @@ export const PROXY_PATH = fileURLToPath(new URL('./mobilecli-proxy.mjs', import.
 export const DEVICE_BRIDGE_PATH = '/api/device-bridge';
 const MASK = String.fromCharCode(8226).repeat(6);
 
+/**
+ * A request as people type it: lower case (Turkish rules) and without Turkish letters, so
+ * "SİMÜLATÖRDE", "simulatorde" and "simülatörde" read the same.
+ */
+function plain(text: string): string {
+  const letters: Record<string, string> = { ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u' };
+  return text
+    .toLocaleLowerCase('tr')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[çğıöşü]/g, (letter) => letters[letter] ?? letter);
+}
+
+/** Does a word of the text START with one of these? (A suffix may follow: "androidde".) */
+const starts = (text: string, words: string): boolean =>
+  new RegExp('(^|[^a-z0-9])(' + words + ')').test(text);
+
 /** The platform a request names; `any` when it names none or both. */
 export function platformOf(text: string): RunPlatform {
-  const ios = /\b(ios|iphone|ipad|simulator)\b/i.test(text) || /simülatör/i.test(text);
-  const android = /\b(android|emulator|apk)\b/i.test(text) || /emülatör/i.test(text);
+  const said = plain(text);
+  const ios = starts(said, 'ios|iphone|ipad|simulator');
+  const android = starts(said, 'android|apk|emulator');
   return ios === android ? 'any' : ios ? 'ios' : 'android';
 }
 
 /**
- * The kind of device a request names. Both or neither: empty (the bridge chooses). "telefonda"
- * alone does not mean a real phone: people say it of an emulator too.
+ * The kind of device a request names. Both or neither: empty (the bridge chooses), so "gerçek
+ * cihaz yoksa emülatörde" works. "telefonda" alone does not mean a real phone (people say it of
+ * an emulator too); "telefonumda" does.
  */
 export function deviceKindOf(text: string): RunDeviceKind {
-  const virtual =
-    /\b(emulator|simulator|virtual device)\b/i.test(text) ||
-    /emülatör|simülatör|sanal cihaz/i.test(text);
-  const real =
-    /\b(real device|real phone|physical)\b/i.test(text) ||
-    /gerçek cihaz|gerçek telefon|fiziksel/i.test(text);
+  const said = plain(text);
+  const virtual = starts(said, 'emulator|simulator|sanal cihaz|sanal telefon|virtual device');
+  const real = starts(
+    said,
+    'gercek (cihaz|telefon|android|iphone)|fiziksel|telefonum|takili telefon|real (device|phone)|physical',
+  );
   return virtual === real ? '' : virtual ? 'virtual' : 'real';
 }
 

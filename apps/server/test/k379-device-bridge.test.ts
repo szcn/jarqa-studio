@@ -244,6 +244,33 @@ describe('K-379: the allow-list', () => {
     expect(deviceKindOf('telefonda ilan ara')).toBe('');
     expect(deviceKindOf('emülatörde değil gerçek cihazda')).toBe('');
     expect(deviceKindOf('uygulamayı aç')).toBe('');
+    // As people type it: no Turkish letters, capitals, a suffix on the word.
+    for (const said of [
+      'emulatorde aç',
+      'emülatorde',
+      'simulatörde',
+      'simülatorda çalıştır',
+      'iphone simulatoru',
+      'SİMÜLATÖRDE',
+      'sanal telefonda',
+    ])
+      expect(deviceKindOf(said), said).toBe('virtual');
+    for (const said of [
+      'gercek cihazda',
+      'telefonumda aç',
+      'GERÇEK TELEFONDA',
+      'takılı telefonda dene',
+      'gerçek iphone',
+      'on a real phone',
+    ])
+      expect(deviceKindOf(said), said).toBe('real');
+    expect(deviceKindOf('gerçek cihaz yoksa emülatörde')).toBe('');
+    for (const said of ['androidde ilan ara', 'emulatorde aç', 'ANDROID', 'apkyı kur'])
+      expect(platformOf(said), said).toBe('android');
+    for (const said of ['iosta giriş', 'iphone simulatoru', 'SİMÜLATÖRDE', 'IOS', 'ipadde'])
+      expect(platformOf(said), said).toBe('ios');
+    expect(platformOf('androidde ve iosta')).toBe('any');
+    expect(platformOf('telefonumda aç')).toBe('any');
   });
 });
 
