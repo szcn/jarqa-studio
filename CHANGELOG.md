@@ -15,7 +15,9 @@ All notable changes to this project are documented here. The format follows
   `STUDIO_KNOWLEDGE_API_KEY` is read from the environment (at least 16 characters; it comes
   before the vault entry, is removed from the process environment once read, and never reaches
   agents, skill scripts, MCP children, logs or any route). Local installations keep both rules
-  unchanged: loopback only, key in the keychain only.
+  unchanged: loopback only, key in the keychain only. `deploy/hindsight.example.yaml` is an
+  example of such a workload (Hindsight with an embedding service in one pod, no language model,
+  persistent disks, a Service, and a NetworkPolicy that admits only Studio).
 - Knowledge screen: when the knowledge service has no language model and refuses a synthesis
   request, the screen says that synthesised answers are off on this installation and that search
   works, instead of reporting the service as unreachable (new reflect status `no_llm`).

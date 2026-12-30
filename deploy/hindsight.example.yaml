@@ -1,0 +1,215 @@
+# Example cluster definition for Hindsight (the knowledge service): its own Deployment. Adapt it to your setup.
+#
+# One pod, two containers:
+#   hindsight  API (8888), embedded PostgreSQL and the reranker model
+#   gomme      Ollama; only the bge-m3 embedding model, reachable only from inside the pod (127.0.0.1:11434)
+#
+# NO language model (HINDSIGHT_API_LLM_PROVIDER=none): search works, a synthesised answer (reflect) returns 400,
+# and a written document is stored as raw chunks, without fact extraction.
+#
+# Before applying:
+#   1. A secret named "hindsight" holding api-key (random, at least 32 characters). The Studio container gets the SAME value.
+#   2. The model list, from two files of your knowledge-service installation package (not part of this repository):
+#        kubectl create configmap hindsight-models-lock \
+#          --from-file=models/MODELS.lock.json --from-file=scripts/fetch_models.py
+#   3. For the download at first start: egress from the pod to huggingface.co and registry.ollama.ai (≈ 3.9 GB in total).
+#      Without egress, fill the hindsight-models disk beforehand; the init containers then only verify it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hindsight-db
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi # size it for your data
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hindsight-models
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 8Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hindsight
+spec:
+  replicas: 1 # embedded database: a single replica is mandatory
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app: hindsight }
+  template:
+    metadata:
+      labels: { app: hindsight }
+    spec:
+      terminationGracePeriodSeconds: 90 # let the database shut down cleanly
+      securityContext:
+        runAsUser: 1000 # the image does not start as another user
+        runAsGroup: 1000
+        fsGroup: 1000
+        # The default (Always) makes the database directory group-writable at every start; PostgreSQL then refuses the second start.
+        fsGroupChangePolicy: OnRootMismatch
+      initContainers:
+        # If fsGroup changed the permissions anyway, puts back the 0700 PostgreSQL requires.
+        - name: veri-izni
+          image: &hindsight_image ghcr.io/vectorize-io/hindsight:1.3.3@sha256:02d0e7a6abf72f3cc20e86bc2baf2086492064fafeec3c8bbf438313c7cbabfd
+          command: ['sh', '-c', 'for d in /home/hindsight/.pg0/instances/*/data; do if [ -d "$d" ]; then chmod 700 "$d"; fi; done']
+          volumeMounts:
+            - { name: db, mountPath: /home/hindsight/.pg0 }
+        # Reranker model: downloads it if missing, verifies it by sha256 at every start.
+        - name: siralayici-modeli
+          image: *hindsight_image
+          command: ['python3', '-I', '/lock/fetch_models.py', 'fetch']
+          env:
+            - { name: HF_HUB_OFFLINE, value: '0' }
+            - { name: HF_HUB_DISABLE_TELEMETRY, value: '1' }
+          volumeMounts:
+            - { name: models, mountPath: /models }
+            - { name: lock, mountPath: /lock }
+        # Embedding model: downloads it if missing, checks the digest of the weights file.
+        - name: gomme-modeli
+          image: &ollama_image ollama/ollama:0.40.16@sha256:910d0d8107b538fb0894e63163eb195de0cc7aefcbc666dc62d3b18f71124592
+          command: ['sh', '-c']
+          args:
+            - |
+              set -eu
+              ollama serve >/tmp/ollama-hazirlik.log 2>&1 &
+              i=0; until ollama list >/dev/null 2>&1; do i=$((i+1)); [ $i -lt 60 ] || { echo "ollama açılmadı"; exit 1; }; sleep 1; done
+              n=0; until ollama list | grep -q '^bge-m3'; do n=$((n+1)); [ $n -le 5 ] || { echo "bge-m3 indirilemedi"; exit 1; }; ollama pull bge-m3 || sleep 5; done
+              ollama show bge-m3 --modelfile | grep -q 'daec91ffb5dd0c27411bd71f29932917c49cf529a641d0168496c3a501e3062c' || { echo "bge-m3 ağırlığı beklenen sürüm değil"; exit 1; }
+              echo "bge-m3 hazır"
+          env: &ollama_env
+            - { name: HOME, value: /tmp }
+            - { name: OLLAMA_HOST, value: '127.0.0.1:11434' }
+            - { name: OLLAMA_MODELS, value: /models/ollama }
+            - { name: OLLAMA_KEEP_ALIVE, value: '-1' } # keep the model in memory
+            - { name: OLLAMA_NO_CLOUD, value: '1' } # no requests to ollama.com
+          volumeMounts:
+            - { name: models, mountPath: /models }
+      containers:
+        - name: gomme
+          image: *ollama_image
+          args: ['serve']
+          env: *ollama_env
+          volumeMounts:
+            - { name: models, mountPath: /models }
+          readinessProbe: # bound to 127.0.0.1, so it cannot be probed with httpGet
+            exec: { command: ['ollama', 'list'] }
+            periodSeconds: 15
+            timeoutSeconds: 10
+          resources:
+            requests: { cpu: 500m, memory: 1536Mi }
+            limits: { cpu: '4', memory: 3Gi }
+        - name: hindsight
+          image: *hindsight_image
+          ports:
+            - { name: api, containerPort: 8888 }
+          env:
+            - name: HINDSIGHT_API_TENANT_API_KEY
+              valueFrom:
+                secretKeyRef: { name: hindsight, key: api-key }
+            # Control panel off: turned on, it needs two more secrets (HINDSIGHT_CP_*).
+            - { name: HINDSIGHT_ENABLE_CP, value: 'false' }
+            # No language model. The address is still given: WAIT_FOR_DEPS waits for it (the embedding service) at start.
+            - { name: HINDSIGHT_API_LLM_PROVIDER, value: none }
+            - { name: HINDSIGHT_API_LLM_BASE_URL, value: 'http://127.0.0.1:11434/v1' }
+            - { name: HINDSIGHT_WAIT_FOR_DEPS, value: 'true' }
+            - { name: HINDSIGHT_RETRY_INTERVAL, value: '5' }
+            - { name: HINDSIGHT_API_DECISION_MODEL_PROVIDER, value: none }
+            - { name: HINDSIGHT_API_RETAIN_CHUNK_SIZE, value: '12000' }
+            - { name: HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS, value: '8192' }
+            # Embeddings (1024 dimensions). If the model changes, all data must be embedded again.
+            - { name: HINDSIGHT_API_EMBEDDINGS_PROVIDER, value: openai }
+            - { name: HINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL, value: 'http://127.0.0.1:11434/v1' }
+            - { name: HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL, value: bge-m3 }
+            - { name: HINDSIGHT_API_EMBEDDINGS_OPENAI_API_KEY, value: ollama-local } # not a secret; an empty value is refused
+            - { name: HINDSIGHT_API_EMBEDDINGS_MAX_INPUT_TOKENS, value: '4096' }
+            - { name: HINDSIGHT_API_EMBEDDINGS_OPENAI_BATCH_SIZE, value: '32' }
+            - { name: HINDSIGHT_API_EMBEDDINGS_MAX_CONCURRENT_REQUESTS, value: '2' }
+            # Reranker: int8 ONNX, on the CPU. The thread count is read from the cpu limit.
+            - { name: HINDSIGHT_API_RERANKER_PROVIDER, value: onnx }
+            - { name: HINDSIGHT_API_RERANKER_ONNX_MODEL_PATH, value: /models/bge-reranker-v2-m3-onnx/onnx/model_int8.onnx }
+            - { name: HINDSIGHT_API_RERANKER_ONNX_TOKENIZER_NAME_OR_PATH, value: /models/bge-reranker-v2-m3 }
+            - { name: HINDSIGHT_API_RERANKER_MAX_CANDIDATES, value: '100' }
+            - { name: HINDSIGHT_API_RERANKER_MAX_CANDIDATES_LOW, value: '40' }
+            - { name: HINDSIGHT_API_RERANKER_ONNX_BATCH_SIZE, value: '16' }
+            - { name: HINDSIGHT_API_RERANKER_ONNX_MAX_TOKENS, value: '384' }
+            - { name: HINDSIGHT_API_TEXT_SEARCH_EXTENSION, value: native }
+            - { name: HINDSIGHT_API_TEXT_SEARCH_EXTENSION_NATIVE_LANGUAGE, value: turkish }
+            # Security and privacy
+            - { name: HINDSIGHT_API_TENANT_EXTENSION, value: 'hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension' }
+            - { name: HINDSIGHT_API_MCP_ENABLED, value: 'false' }
+            - { name: HINDSIGHT_API_ENABLE_KB, value: 'false' }
+            - { name: HINDSIGHT_API_ENABLE_SESSIONS, value: 'false' }
+            - { name: HINDSIGHT_API_FILE_PARSER, value: markitdown }
+            - { name: HINDSIGHT_API_FILE_PARSER_ALLOWLIST, value: markitdown }
+            - { name: HINDSIGHT_API_OTEL_TRACES_ENABLED, value: 'false' }
+            - { name: HINDSIGHT_API_AUDIT_LOG_ENABLED, value: 'false' }
+            - { name: HINDSIGHT_API_LLM_TRACE_DETAIL, value: metadata }
+            - { name: HF_HUB_OFFLINE, value: '1' }
+            - { name: TRANSFORMERS_OFFLINE, value: '1' }
+            - { name: HF_HUB_DISABLE_TELEMETRY, value: '1' }
+            - { name: DO_NOT_TRACK, value: '1' }
+            - { name: HINDSIGHT_API_WORKER_ID, value: hindsight-1 }
+            - { name: HINDSIGHT_API_LOG_LEVEL, value: info }
+          volumeMounts:
+            - { name: db, mountPath: /home/hindsight/.pg0 }
+            - { name: models, mountPath: /models, readOnly: true }
+            - { name: shm, mountPath: /dev/shm }
+          startupProbe:
+            httpGet: { path: /health, port: 8888 }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /health, port: 8888 }
+            periodSeconds: 15
+            timeoutSeconds: 10
+          livenessProbe: # a search saturates the CPU; do not restart at once
+            httpGet: { path: /health, port: 8888 }
+            periodSeconds: 30
+            timeoutSeconds: 15
+            failureThreshold: 6
+          resources:
+            requests: { cpu: '2', memory: 3Gi }
+            limits: { cpu: '6', memory: 6Gi }
+      volumes:
+        - name: db
+          persistentVolumeClaim: { claimName: hindsight-db }
+        - name: models
+          persistentVolumeClaim: { claimName: hindsight-models }
+        - name: lock
+          configMap: { name: hindsight-models-lock }
+        - name: shm
+          emptyDir: { medium: Memory, sizeLimit: 1Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hindsight
+spec:
+  selector: { app: hindsight }
+  ports:
+    - { name: api, port: 8888, targetPort: 8888 }
+---
+# Only the Studio pod may reach the API.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hindsight
+spec:
+  podSelector:
+    matchLabels: { app: hindsight }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: jarqa-studio }
+      ports:
+        - { protocol: TCP, port: 8888 }

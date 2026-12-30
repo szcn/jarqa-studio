@@ -80,8 +80,8 @@ spec:
             # - name: STUDIO_KNOWLEDGE_API_KEY
             #   valueFrom:
             #     secretKeyRef:
-            #       name: jarqa-studio
-            #       key: knowledge-api-key
+            #       name: hindsight
+            #       key: api-key
           volumeMounts:
             - name: data
               mountPath: /data
