@@ -1028,17 +1028,18 @@ export class DeviceBridgeHub {
   }
 
   /** The live view's frame of a run's device (JPEG), on the frame lane; null when none. */
-  async frame(runId: string): Promise<Buffer | null> {
+  async frame(runId: string): Promise<{ body: Buffer; platform: 'android' | 'ios' } | null> {
     const binding = this.#runs.get(runId);
     if (binding === undefined || binding.device === null || binding.blocked !== null) return null;
+    const { id, platform } = binding.device;
     const result = await this.#send(
       binding.computer,
       'cli',
-      ['screenshot', '--device', binding.device.id, ...FRAME_ARGS],
+      ['screenshot', '--device', id, ...FRAME_ARGS],
       'frame',
       this.#wait('screenshot', 25_000),
     );
-    return result.exit === 0 && result.body.length > 0 ? result.body : null;
+    return result.exit === 0 && result.body.length > 0 ? { body: result.body, platform } : null;
   }
 
   /** The run is over: its token dies and the computer is free for the next one. */

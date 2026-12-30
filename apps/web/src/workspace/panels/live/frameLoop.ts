@@ -52,6 +52,8 @@ export interface ShownFrame {
   /** Address and title of the page, when known for this frame. */
   url: string | null;
   title: string | null;
+  /** Which kind of device this is a picture of; null for a browser's. */
+  platform: LiveFrameImage['platform'];
 }
 
 export interface FrameLoopState {
@@ -167,6 +169,7 @@ export function createFrameLoop(options: FrameLoopOptions): FrameLoop {
       capturedAt: image.capturedAt,
       sensitive: image.sensitive,
       src: draw ? createUrl(image.blob) : null,
+      platform: image.platform,
       ...describe(image.sequence),
     };
     release(shown);
@@ -213,6 +216,7 @@ export function createFrameLoop(options: FrameLoopOptions): FrameLoop {
         src: null,
         url: meta.url,
         title: meta.title,
+        platform: null,
       },
     });
     return true;

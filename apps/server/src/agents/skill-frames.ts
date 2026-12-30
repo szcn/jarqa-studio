@@ -28,6 +28,8 @@ import {
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { RunDevice } from '@studio/contracts';
+import { devicePlatform } from '../execution/surfaces.ts';
 
 export const FRAME_FILE_ENV = 'STUDIO_SKILL_FRAME_FILE';
 
@@ -84,6 +86,14 @@ export interface SkillFrame {
   capturedAt: string;
   contentType: 'image/jpeg' | 'image/png';
   body: Buffer;
+  /** Which kind of device this is a picture of; null for a browser's. */
+  platform: RunDevice['platform'] | null;
+}
+
+/** A capture taken beside the device itself (the device bridge). */
+export interface RemoteFrame {
+  body: Buffer;
+  platform: RunDevice['platform'];
 }
 
 export interface SkillFramePlan {
@@ -102,7 +112,7 @@ export interface SkillFramesOptions {
    * has none and the device is read here; a promise = the capture comes from there and the
    * device beside the server is never read for it (the same serial may be somebody else's).
    */
-  remote?: (agentRunId: string) => Promise<Buffer | null> | undefined;
+  remote?: (agentRunId: string) => Promise<RemoteFrame | null> | undefined;
   /** Makes a capture smaller (tests); default `sips` where it exists, else the PNG as it is. */
   shrink?: (png: Buffer) => Promise<{ contentType: 'image/jpeg' | 'image/png'; body: Buffer }>;
   /** How long one Android capture serves every viewer. */
@@ -327,6 +337,7 @@ export class SkillFrames {
       capturedAt: new Date(newest.mtimeMs).toISOString(),
       contentType: 'image/jpeg',
       body,
+      platform: null,
     });
   }
 
@@ -350,9 +361,16 @@ export class SkillFrames {
     agentRunId: string,
   ): Promise<SkillFrame | null> {
     let png: Buffer | null;
+    // The run may be on its way to another device: a bridged capture says itself what it is of.
+    let platform: RunDevice['platform'] = devicePlatform(device);
     try {
       const far = this.#remote?.(agentRunId);
-      png = far !== undefined ? await far : await this.#capture(device);
+      if (far === undefined) png = await this.#capture(device);
+      else {
+        const taken = await far;
+        png = taken?.body ?? null;
+        platform = taken?.platform ?? platform;
+      }
     } catch {
       png = null;
     }
@@ -371,7 +389,12 @@ export class SkillFrames {
     } catch {
       small = { contentType: isJpeg(png) ? 'image/jpeg' : 'image/png', body: png };
     }
-    return this.#show(testRunId, key, { capturedAt: new Date(at).toISOString(), ...small }, at);
+    return this.#show(
+      testRunId,
+      key,
+      { capturedAt: new Date(at).toISOString(), platform, ...small },
+      at,
+    );
   }
 
   #adbText(args: string[]): Promise<string | null> {

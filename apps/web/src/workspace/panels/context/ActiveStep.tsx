@@ -3,6 +3,7 @@ import { useRunSteps, useTestRun } from '../../../api/runQueries';
 import { Badge, StatusIndicator } from '../../../ds';
 import { t, type MessageKey } from '../../../i18n';
 import { formatTime } from '../../../lib/format';
+import { stepText } from '../../../lib/stepText';
 import { RunControls } from '../../../runs/RunControls';
 import { STEP_STATUS, runControls } from '../../../runs/status';
 import { isOnline } from '../../../connection/machine';
@@ -97,8 +98,12 @@ export function ActiveStep({
               <span className="font-mono text-xs text-fg-muted">
                 {t('timeline.stepNumber', { n: step.index + 1 })}
               </span>{' '}
-              <span className="font-medium" data-testid="active-step-title">
-                {step.title === '' ? step.tool : step.title}
+              <span
+                className="font-medium [overflow-wrap:anywhere]"
+                data-testid="active-step-title"
+                title={step.title || undefined}
+              >
+                {step.title === '' ? step.tool : stepText(step.title)}
               </span>
             </p>
             <StatusIndicator
@@ -126,8 +131,12 @@ export function ActiveStep({
       ) : fallback !== null ? (
         <p className="min-w-0 text-sm break-words text-fg">
           <span className="kicker mr-2">{t('context.step.active')}</span>
-          <span className="font-medium" data-testid="active-step-title">
-            {fallback}
+          <span
+            className="font-medium [overflow-wrap:anywhere]"
+            data-testid="active-step-title"
+            title={fallback ?? undefined}
+          >
+            {stepText(fallback)}
           </span>
         </p>
       ) : null}

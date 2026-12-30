@@ -45,7 +45,7 @@ A local, chat-driven QA workspace. Specialist agents plan the test, drive a real
 | **Test environments**         | You name each environment, its base URL, allowed origins and whether writes are allowed. Agents stay inside the allowed origins; `production` environments run read-only.                                                                                                                                                                                                                                                                                                          |
 | **Jira (optional)**           | Read issues as test input; draft comments and defects. Writing to a real Jira site is off by default (`STUDIO_JIRA_WRITE=1` turns it on) and always needs your approval.                                                                                                                                                                                                                                                                                                           |
 | **Knowledge base (optional)** | Connect a [Hindsight](docs/KNOWLEDGE.md) service so agents can recall product rules, with per-source privacy policies. A fresh install starts with an empty Hindsight: the repository ships no knowledge, you generate it from your own code and documents.                                                                                                                                                                                                                        |
-| **Mobile (optional)**         | Plug in a mobile automation MCP server (for example `@mobilenext/mobile-mcp`) with Android SDK or Xcode.                                                                                                                                                                                                                                                                                                                                                                           |
+| **Mobile (optional)**         | Plug in a mobile automation MCP server (for example `@mobilenext/mobile-mcp`) with Android SDK or Xcode. See [Mobile tests on Android and iPhone](#mobile-tests-on-android-and-iphone).                                                                                                                                                                                                                                                                                            |
 | **MCP server**                | Drive Studio from any MCP client (for example Claude Desktop or Claude Code): list environments, start a run, watch it live in the browser, read the report, and answer the agent's questions from the chat or from the live page. Optional personal keys give each teammate their own key and their own Claude account (connected from a card in the chat), and an invite-code page lets them register themselves with a limited user role. See [`apps/mcp`](apps/mcp/README.md). |
 
 </details>
@@ -54,7 +54,28 @@ A local, chat-driven QA workspace. Specialist agents plan the test, drive a real
 
 <p align="center"><img src="docs/assets/test-types.svg" alt="Three kinds of test in one workspace: UI tests in a real browser (UI Test Expert), API tests over real HTTP (API Test Expert) and read-only security checks (Security QA Expert). Each check records evidence and the server decides the verdict." width="900"></p>
 
-One workspace, one verdict rule. The UI Test Expert drives a real browser, the API Test Expert sends real HTTP requests, and the Security QA Expert runs read-only checks. Every check keeps its evidence; the server decides pass or fail. A mobile expert is available when you plug in a mobile automation server.
+One workspace, one verdict rule. The UI Test Expert drives a real browser, the API Test Expert sends real HTTP requests, and the Security QA Expert runs read-only checks. Every check keeps its evidence; the server decides pass or fail. Mobile apps have [their own section](#mobile-tests-on-android-and-iphone).
+
+## Mobile tests on Android and iPhone
+
+<p align="center"><img src="docs/screenshots/mobile-run.gif" alt="A live run (animated): the agent opens the Settings app and its Accessibility page, first on a Pixel 8 emulator, then on an iPhone 17 simulator. On the left the test in progress; on the right the device's name, the latest step and its live screen." width="900"></p>
+
+Ask in the chat, for example _"Test the Settings app on both Android and iPhone: it opens, and its Accessibility page opens."_ The Mobile Test Expert works on the real screen; the run view shows the device, the current step and a live picture. The animation is a real run on an emulator and a simulator: four tests in 56 seconds.
+
+<p align="center"><img src="docs/screenshots/mobile-report.png" alt="The report: a bar for iOS and one for Android, the two devices by name, and one Android test opened with the steps taken, the expected and actual result and the phone's screenshot" width="900"></p>
+
+**The report** lists each platform with its device and, for every test, the steps taken, what was expected, what happened and the device's screenshots.
+
+**What you need**
+
+- A Mac with an Android emulator (Android Studio), an Android phone plugged in by cable, or the iPhone simulator (Xcode).
+- The app under test, already installed on that device. The repository ships no mobile app; the pictures use the devices' own Settings app.
+- **Studio on your own Mac:** add a mobile automation MCP server (for example `@mobilenext/mobile-mcp`) under Bağlantılar (Connections) → "Dış MCP sunucuları".
+- **Studio shared on a server:** each person pastes one line into Terminal, shown under Ayarlar (Settings) → "MCP anahtarım". It connects their Mac and adds Studio to their Claude Desktop and Claude Code. The server runs the test; the phone, emulator or simulator is the one on their own computer. The server needs `STUDIO_MCP_KEYS_FILE` and skill mode (`STUDIO_GUARDS=off`); [`deploy/pod.example.yaml`](deploy/pod.example.yaml) lists the paths to leave outside the sign-in proxy and has a security note to read first.
+
+<p align="center"><img src="docs/screenshots/mobile-setup.png" alt="Settings: the one-line setup command and, below it, the connected computer with a Pixel 8 and an iPhone 17" width="700"></p>
+
+**Limits.** Real iPhones are not supported yet; iPhone tests run in the simulator. There is no bridge for Windows computers yet.
 
 ## User acceptance testing with a skill
 
@@ -64,7 +85,7 @@ Skills teach agents how your team works. Import a `SKILL.md` folder, bind it to 
 
 ## Screenshots
 
-The UI is currently in Turkish. Every screenshot is from a real run against **Pazar**, the fixture app in this repository.
+The UI is currently in Turkish. Every screenshot below is from a real run against **Pazar**, the fixture app in this repository.
 
 <p align="center">
   <img src="docs/screenshots/skill-mode.png" alt="Skill Mode: the conversation on the left with the orchestrator's verdict, and on the right the workspace showing the UI Test Expert's skills and tool calls" width="900">

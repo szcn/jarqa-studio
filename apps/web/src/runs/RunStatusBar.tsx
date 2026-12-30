@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import { Badge } from '../ds';
 import { t } from '../i18n';
+import { stepText } from '../lib/stepText';
 import { activeAgent, isLiveState, runProgress, runScopedSkills } from './model';
 import { ProxyNote, ResultLabel, RunDuration, RunStateLabel, VerdictSourceLabel } from './parts';
 import { RUN_STATE } from './status';
@@ -204,7 +205,13 @@ export function RunStatusBar({
               {currentCase ? currentCase.title : muted(t('run.status.noCase'))}
             </Cell>
             <Cell label={t('run.status.currentStep')} testId="run-current-step">
-              {run.currentStep ?? muted(t('run.status.noStep'))}
+              {run.currentStep === null ? (
+                muted(t('run.status.noStep'))
+              ) : (
+                <span className="[overflow-wrap:anywhere]" title={run.currentStep}>
+                  {stepText(run.currentStep)}
+                </span>
+              )}
             </Cell>
           </>
         ) : null}

@@ -22,7 +22,28 @@ Depo hiçbir test verisi, hesap ya da bilgi deposu içeriğiyle gelmez; ortamlar
 
 <p align="center"><img src="docs/assets/test-types.svg" alt="Tek çalışma alanında üç test türü: gerçek tarayıcıda UI testi (UI Test Expert), gerçek HTTP ile API testi (API Test Expert) ve yalnız okuyan güvenlik denetimleri (Security QA Expert). Her denetim kanıtını kaydeder, sonucu sunucu verir." width="900"></p>
 
-Tek çalışma alanı, tek sonuç kuralı. UI Test Expert gerçek tarayıcıyı, API Test Expert gerçek HTTP isteklerini kullanır; Security QA Expert yalnız okuyan denetimler yapar. Her denetim kanıtını saklar; geçti ya da kaldı kararını sunucu verir. Bir mobil otomasyon sunucusu bağlanınca mobil uzman da kullanılabilir.
+Tek çalışma alanı, tek sonuç kuralı. UI Test Expert gerçek tarayıcıyı, API Test Expert gerçek HTTP isteklerini kullanır; Security QA Expert yalnız okuyan denetimler yapar. Her denetim kanıtını saklar; geçti ya da kaldı kararını sunucu verir. Mobil uygulamalar için: [Android ve iPhone'da mobil test](#android-ve-iphoneda-mobil-test).
+
+## Android ve iPhone'da mobil test
+
+<p align="center"><img src="docs/screenshots/mobile-run.gif" alt="Canlı koşu (animasyonlu): ajan Ayarlar uygulamasını açıp Erişilebilirlik sayfasına gidiyor, önce Pixel 8 emülatöründe, sonra iPhone 17 simülatöründe; solda süren test, sağda cihazın adı, son adım ve canlı ekranı" width="900"></p>
+
+Sohbete yazmanız yeter, örneğin _"Ayarlar uygulamasını hem Android'de hem iPhone'da test et: açılıyor mu, Erişilebilirlik sayfası açılıyor mu?"_ Mobile Test Expert gerçek ekranı kullanır; koşu ekranında cihazın adı, süren adım ve canlı görüntü durur. Animasyon gerçek bir koşudandır: emülatör ve simülatörde dört test, 56 saniye.
+
+<p align="center"><img src="docs/screenshots/mobile-report.png" alt="Rapor: iOS ve Android için birer çubuk, iki cihazın adı ve açılmış bir Android testi; yapılan adımlar, beklenen ve gerçekleşen sonuç, telefonun ekran görüntüsü" width="900"></p>
+
+**Rapor** her platformu cihazıyla, her testi de yapılan adımlar, beklenen, gerçekleşen ve cihazın ekran görüntüleriyle gösterir.
+
+**Ne gerekir**
+
+- Bir Mac ve üstünde Android emülatörü (Android Studio), kabloyla takılı Android telefon ya da iPhone simülatörü (Xcode).
+- Test edilecek uygulama o cihazda kurulu olmalı. Depo mobil uygulama içermez; görüntülerde cihazların kendi Ayarlar uygulaması var.
+- **Studio kendi Mac'inizdeyse:** Bağlantılar → "Dış MCP sunucuları"na bir mobil otomasyon sunucusu (ör. `@mobilenext/mobile-mcp`) ekleyin.
+- **Studio ortak bir sunucudaysa:** herkes Ayarlar → "MCP anahtarım" altındaki tek satırı kendi Mac'inde Terminal'e yapıştırır. Bu satır Mac'i bağlar, Studio'yu Claude Desktop ve Claude Code'a ekler. Testi sunucu yönetir; telefon, emülatör ya da simülatör kişinin kendi bilgisayarındakidir. Sunucuda `STUDIO_MCP_KEYS_FILE` ve skill kipi (`STUDIO_GUARDS=off`) gerekir; giriş vekilinin dışında kalacak uçlar ve önce okunacak güvenlik notu [`deploy/pod.example.yaml`](deploy/pod.example.yaml) içinde.
+
+<p align="center"><img src="docs/screenshots/mobile-setup.png" alt="Ayarlar: tek satırlık kurulum komutu ve altında bağlanan bilgisayar, Pixel 8 ve iPhone 17 ile" width="700"></p>
+
+**Sınırlar.** Gerçek iPhone henüz desteklenmiyor; iPhone testi simülatörde koşar. Windows bilgisayarlar için köprü henüz yok.
 
 ## Skill ile kullanıcı kabul testi (UAT)
 
@@ -32,7 +53,7 @@ Skill'ler ajanlara ekibinizin çalışma biçimini öğretir. Bir `SKILL.md` kla
 
 ## Ekran görüntüleri
 
-Görüntülerin hepsi, bu depodaki örnek uygulama **Pazar** üzerinde yapılmış gerçek koşulardandır.
+Aşağıdaki görüntülerin hepsi, bu depodaki örnek uygulama **Pazar** üzerinde yapılmış gerçek koşulardandır.
 
 <p align="center">
   <img src="docs/screenshots/skill-mode.png" alt="Skill Mode: solda sohbet ve orkestratörün kararı, sağda UI Test Expert ajanının skill'lerini ve araç çağrılarını gösteren çalışma alanı" width="900">
@@ -155,7 +176,7 @@ Hiçbiri temel kullanım için gerekmez.
 - **Bilgi deposu (Hindsight).** Ajanların gereksinim ve alan bilgisini hatırlaması için. Hindsight ayrı kurulur; Studio onu kurmaz ve paketlemez. Depoya konan veri tümüyle size aittir: kendi kaynaklarınızı siz içe alırsınız. Ayrıntı: `docs/KNOWLEDGE.md`.
 - **Jira.** Bağlantılar ekranından kendi Jira sitenizi ve API belirtecinizi tanımlarsınız; okuma, koşuyu işe bağlama ve onaya bağlı yazma. Ayrıntı: `docs/JIRA.md`.
 - **Dış MCP sunucuları.** Bağlantılar → "Dış MCP sunucuları" ile kendi MCP sunucularınızı (ör. bir veritabanı sorgu sunucusu) ajanlara verebilirsiniz. Ayrıntı: `docs/EXECUTION.md` → "Dış MCP bağlantıları".
-- **Mobil test.** `mobile-test-expert` ajanı iOS/Android uygulamasını bir mobil otomasyon MCP sunucusu üzerinden, bu makinede açık bir simülatör ya da emülatörde sürer. Mobil MCP sunucusunu ve test uygulamasını (simülatör derlemesi ya da APK) siz sağlarsınız; depo ikisini de içermez.
+- **Mobil test.** `mobile-test-expert` ajanı iOS/Android uygulamasını bir mobil otomasyon MCP sunucusu üzerinden, bu makinede açık bir simülatör ya da emülatörde sürer. Mobil MCP sunucusunu ve test uygulamasını (simülatör derlemesi ya da APK) siz sağlarsınız; depo ikisini de içermez. Ortak kurulumda cihaz kişinin kendi bilgisayarındadır: [Android ve iPhone'da mobil test](#android-ve-iphoneda-mobil-test).
 - **Uzaktan kullanım (MCP sarmalayıcı).** `apps/mcp`, Studio'nun yerel API'sini bir MCP sunucusu olarak sunar; bir MCP istemcisinden koşu başlatıp raporu okuyabilirsiniz. İsteğe bağlı kişisel anahtarlarla her ekip arkadaşı kendi anahtarını ve kendi Claude hesabını kullanır (hesap sohbetteki karttan bağlanır); davet kodlu kayıt sayfasıyla kişi anahtarını kendisi alır ve sınırlı kullanıcı rolüyle çalışır. Belirteç, anahtarlar ve tünel kurulumu: `apps/mcp/README.md` (İngilizce).
 
 ## Test

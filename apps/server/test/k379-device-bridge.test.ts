@@ -17,7 +17,7 @@ import {
   MOBILE_MCP_VERSION,
   narrowDevices,
 } from '../src/device-bridge/allowlist.ts';
-import { SkillFrames } from '../src/agents/skill-frames.ts';
+import { SkillFrames, type SkillFramesOptions } from '../src/agents/skill-frames.ts';
 import { maskOutput } from '../src/device-bridge/hub.ts';
 import { judgeMeasurement, measureSourceOf } from '../src/execution/measured.ts';
 import { unsoundPass } from '../src/reports/outcome.ts';
@@ -1006,7 +1006,9 @@ describe("K-379: a run and its owner's computer", () => {
       'frame',
     );
     expect(got.args.slice(0, 3)).toEqual(['screenshot', '--device', DEVICE]);
-    expect([...(await frame)!]).toEqual([0xff, 0xd8, 0xff, 1]);
+    const shot = (await frame)!;
+    expect([...shot.body]).toEqual([0xff, 0xd8, 0xff, 1]);
+    expect(shot.platform).toBe('android');
   });
 });
 
@@ -1213,7 +1215,7 @@ describe('K-379: a mobile run (skill mode)', () => {
 
 describe('K-379: the live frame of a bridged run', () => {
   const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
-  const frames = (remote: (id: string) => Promise<Buffer | null> | undefined, local: string[]) =>
+  const frames = (remote: SkillFramesOptions['remote'], local: string[]) =>
     new SkillFrames({
       dir: path.join(tempDir(), 'frames'),
       adb: null,
@@ -1231,7 +1233,8 @@ describe('K-379: the live frame of a bridged run', () => {
     const store = frames((id) => {
       if (id !== 'run-kopru') return undefined;
       asked.push(id);
-      return Promise.resolve(Buffer.concat([PNG, Buffer.from([7])]));
+      // The run is on its way to the iPhone; its last tool call named the Android device.
+      return Promise.resolve({ body: Buffer.concat([PNG, Buffer.from([7])]), platform: 'ios' });
     }, local);
     for (const agentRunId of ['run-kopru', 'run-yerel'])
       store.note({
@@ -1242,11 +1245,13 @@ describe('K-379: the live frame of a bridged run', () => {
       });
     const far = await store.frame({ testRunId: 't1', agentRunIds: ['run-kopru'], live: true });
     expect(far!.body.at(-1)).toBe(7);
+    expect(far!.platform).toBe('ios');
     expect(asked).toEqual(['run-kopru']);
     expect(local).toEqual([]);
     // A run without a bridge is read here, as before.
     const near = await store.frame({ testRunId: 't2', agentRunIds: ['run-yerel'], live: true });
     expect(near!.body.equals(PNG)).toBe(true);
+    expect(near!.platform).toBe('android');
     expect(local).toEqual([DEVICE]);
   });
 
