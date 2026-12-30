@@ -228,9 +228,14 @@ export function registerDeviceBridgeRoutes(
   // configured one, never the request's own host name.
   const script = (name: string) => async (_request: FastifyRequest, reply: FastifyReply) => {
     if (publicUrl === null) throw new NotFoundError('Bu kurulumun dış adresi ayarlı değil');
+    const read = (file: string): string =>
+      readFileSync(new URL('../device-bridge/install/' + file, import.meta.url), 'utf8');
     let text: string;
     try {
-      text = readFileSync(new URL('../device-bridge/install/' + name, import.meta.url), 'utf8');
+      // A line `@@file@@` stands for that file: the setup writes the two programs it carries.
+      text = read(name).replace(/^@@([a-z-]+\.zsh)@@$/gm, (_line, file: string) =>
+        read(file).trimEnd(),
+      );
     } catch {
       throw new NotFoundError('Kurulum betiği bu sürümde yok');
     }
@@ -239,5 +244,5 @@ export function registerDeviceBridgeRoutes(
       .type('text/plain; charset=utf-8')
       .send(text.split('__STUDIO_URL__').join(publicUrl));
   };
-  app.get(DEVICE_BRIDGE_PREFIX + '/install/mac', script('mac.sh'));
+  app.get(DEVICE_BRIDGE_PREFIX + '/install/mac', script('kur-mac.zsh'));
 }

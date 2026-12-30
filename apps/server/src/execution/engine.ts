@@ -2238,7 +2238,7 @@ export class ExecutionEngine implements RunTools {
       if (picked === null || picked[1].caseId !== caseId)
         throw new ExecutionRefusal(
           'invalid_state',
-          'Bu testte kayıtlı ölçüm yok. Önce Playwright MCP ile ölç (browser_evaluate ya da browser_network_requests), sonucu gör, sonra doğrula.',
+          'Bu testte kayıtlı ölçüm yok. Önce ölç (web: Playwright MCP browser_evaluate ya da browser_network_requests; mobil: mobile_list_elements_on_screen), sonucu gör, sonra doğrula.',
         );
       const [tool, measurement] = picked;
       const outcome = judgeMeasurement(tool, measurement, input.expect);

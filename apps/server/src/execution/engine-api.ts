@@ -243,7 +243,7 @@ export interface RunTools {
     runId: string,
     input: {
       description: string;
-      source?: 'evaluate' | 'network' | undefined;
+      source?: 'evaluate' | 'network' | 'screen' | undefined;
       expect:
         | { equals: string | number | boolean | null }
         | { contains: string }
@@ -252,7 +252,7 @@ export interface RunTools {
     caller: RunCaller,
   ): Promise<{
     assertion: Assertion;
-    measured: { tool: 'evaluate' | 'network'; title: string };
+    measured: { tool: 'evaluate' | 'network' | 'screen'; title: string };
   }>;
 
   /** Açık testi kapatır; sonucu motor türetir. */

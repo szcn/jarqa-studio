@@ -27,6 +27,10 @@ export const DeviceBridgePlatformState = z.enum([
   'no_xcode',
   'needs_mac',
   'start_failed',
+  // Düzeltme 4, madde 8: istenen türde (sanal / gerçek) ya da seçilen kimlikte cihaz yok.
+  'no_emulator',
+  'no_phone',
+  'device_gone',
 ]);
 export type DeviceBridgePlatformState = z.infer<typeof DeviceBridgePlatformState>;
 
@@ -81,6 +85,8 @@ export const DeviceBridgePrepareResult = z.object({
   android: DeviceBridgePlatformState.optional(),
   ios: DeviceBridgePlatformState.optional(),
   iphonePlugged: z.boolean().optional(),
+  /** Açılamayan cihazın adı (`start_failed` cümlesi için) ya da null. */
+  failed: z.string().max(200).nullable().optional(),
 });
 export type DeviceBridgePrepareResult = z.infer<typeof DeviceBridgePrepareResult>;
 
@@ -97,6 +103,9 @@ export const DeviceBridgeNoticeCode = z.enum([
   'device_busy',
   'bridge_outdated',
   'guards_on',
+  'no_emulator',
+  'no_phone',
+  'device_gone',
 ]);
 export type DeviceBridgeNoticeCode = z.infer<typeof DeviceBridgeNoticeCode>;
 
@@ -121,6 +130,11 @@ export const DEVICE_BRIDGE_TEXT: Record<DeviceBridgeNoticeCode, string> = {
   device_busy: 'Bu cihazda başka bir test sürüyor. O bitince yeniden iste.',
   bridge_outdated: 'Köprünün yeni sürümü var. "MCP anahtarım" ekranındaki komutu yeniden yapıştır.',
   guards_on: "Bu Studio'da mobil test kapalı, çünkü ajan korumaları açık. Studio yöneticisine sor.",
+  no_emulator:
+    "Bu bilgisayarda Android emülatörü yok. Android Studio'dan bir sanal cihaz oluştur ya da testi takılı telefonunda iste.",
+  no_phone:
+    'Takılı ve izinli Android telefon yok. Telefonunu USB hata ayıklaması açık tak ya da testi emülatörde iste.',
+  device_gone: 'Seçtiğin cihaz şu an bağlı değil. Cihazı açıp ya da takıp testi yeniden iste.',
 };
 /** Engel değil, bilgi: takılı iPhone atlandı. */
 export const DEVICE_BRIDGE_IPHONE_NOTE =
@@ -146,6 +160,12 @@ export function deviceBridgeNoticeOf(state: DeviceBridgePlatformState): DeviceBr
       return 'needs_mac';
     case 'start_failed':
       return 'start_failed';
+    case 'no_emulator':
+      return 'no_emulator';
+    case 'no_phone':
+      return 'no_phone';
+    case 'device_gone':
+      return 'device_gone';
   }
 }
 

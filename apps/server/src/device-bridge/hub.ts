@@ -36,11 +36,44 @@ import { checkCli, narrowDevices } from './allowlist.ts';
 export type Lane = 'action' | 'frame';
 export type CloseReason = 'key_revoked' | 'stopped' | 'shutdown';
 export type RunPlatform = DeviceBridgePlatform | 'any';
+/** The kind of device a request names: a real one, a virtual one, or (empty) either. */
+export type RunDeviceKind = 'real' | 'virtual' | '';
 
 /** The oldest bridge this Studio still talks to (`mac/<n>`, `windows/<n>`). */
 export const MIN_BRIDGE_VERSION = 1;
 export const SESSION_PREFIX = 'dbs_';
 export const RUN_TOKEN_PREFIX = 'dbr_';
+/** The commands whose output is text of the device's screen or logs (`dump ui`, `device logs`, `device crashes`). */
+const textOutput = (args: readonly string[]): boolean =>
+  args[0] === 'dump' || (args[0] === 'device' && (args[1] === 'logs' || args[1] === 'crashes'));
+
+const mapStrings = (value: unknown, fn: (text: string) => string): unknown =>
+  typeof value === 'string'
+    ? fn(value)
+    : Array.isArray(value)
+      ? value.map((item) => mapStrings(item, fn))
+      : value !== null && typeof value === 'object'
+        ? Object.fromEntries(
+            Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+              fn(key),
+              mapStrings(item, fn),
+            ]),
+          )
+        : value;
+
+/**
+ * A text output with the run's vault values masked. JSON is masked string by string (a value
+ * with a quote or a backslash is escaped in the raw text and would not be found there); what is
+ * not JSON is masked as it is.
+ */
+export function maskOutput(body: Buffer, mask: (text: string) => string): Buffer {
+  const raw = body.toString('utf8');
+  try {
+    return Buffer.from(JSON.stringify(mapStrings(JSON.parse(raw), mask)), 'utf8');
+  } catch {
+    return Buffer.from(mask(raw), 'utf8');
+  }
+}
 /** The bridge's own exit codes (the contract). */
 export const EXIT_REFUSED = 126;
 export const EXIT_TIMEOUT = 124;
@@ -99,7 +132,9 @@ interface Binding {
   userId: string;
   computer: Computer;
   platform: RunPlatform;
+  kind: RunDeviceKind;
   allowedOrigins: () => readonly string[];
+  mask: (text: string) => string;
   device: DeviceBridgeDevice | null;
   /** Why the run cannot use a device (the sentence shown to the person); null while it can. */
   blocked: { code: DeviceBridgeNoticeCode; message: string } | null;
@@ -527,8 +562,12 @@ export class DeviceBridgeHub {
     runId: string;
     userId: string;
     platform: RunPlatform;
+    /** `virtual`: the bridge never touches a plugged phone; `real`: never starts an emulator. */
+    kind?: RunDeviceKind;
     /** Read at every call: the run's environment is known only once it opened its test run. */
     allowedOrigins: () => readonly string[];
+    /** Masks the run's vault values in a text (value → reference); default: nothing to mask. */
+    mask?: (text: string) => string;
   }): { token: string; computer: string } {
     const picked = this.#pick(input.userId, input.platform);
     if (!picked.ok) throw new DeviceBridgeBlocked(picked.code, picked.message);
@@ -538,7 +577,9 @@ export class DeviceBridgeHub {
       userId: input.userId,
       computer: picked.computer,
       platform: input.platform,
+      kind: input.kind ?? '',
       allowedOrigins: input.allowedOrigins,
+      mask: input.mask ?? ((text) => text),
       device: null,
       blocked: null,
       prepared: null,
@@ -568,7 +609,8 @@ export class DeviceBridgeHub {
       const result = await this.#send(
         binding.computer,
         'prepare',
-        [binding.platform],
+        // Platform, kind, device id (no way to choose one yet: always empty).
+        [binding.platform, binding.kind, ''],
         'action',
         this.#wait('prepare', 240_000),
       );
@@ -593,7 +635,7 @@ export class DeviceBridgeHub {
       if (parsed.status !== 'ready' || parsed.device === null)
         return block(
           parsed.status === 'ready' ? 'start_failed' : deviceBridgeNoticeOf(parsed.status),
-          binding.computer.state?.starting ?? null,
+          parsed.failed ?? binding.computer.state?.starting ?? null,
         );
       binding.device = parsed.device;
       binding.iphoneNote = parsed.iphonePlugged === true && parsed.device.kind === 'simulator';
@@ -666,9 +708,17 @@ export class DeviceBridgeHub {
           ? this.#wait('install', verdict.timeoutMs)
           : this.#wait('cli', verdict.timeoutMs);
     const result = await this.#send(binding.computer, 'cli', sent, 'action', wait);
-    return verdict.devices && result.exit === 0
-      ? { ...result, body: narrowDevices(result.body, device.id) }
-      : result;
+    if (verdict.devices && result.exit === 0)
+      return { ...result, body: narrowDevices(result.body, device.id) };
+    // What is on the screen and in the device's logs may hold a value typed from the vault (a
+    // field that is not a password field shows it): the model gets the reference, not the value.
+    if (textOutput(sent))
+      return {
+        ...result,
+        stderr: binding.mask(result.stderr),
+        body: maskOutput(result.body, binding.mask),
+      };
+    return result;
   }
 
   /** The live view's frame of a run's device (JPEG), on the frame lane; null when none. */

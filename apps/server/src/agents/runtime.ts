@@ -110,6 +110,7 @@ export interface DeviceBridgeRunPort {
     /** The run already has a `mobile` connection of the installation's own (K-372). */
     ownMobile: boolean;
     allowedOrigins: () => readonly string[];
+    mask: (text: string) => string;
   }): RunBridge | null;
 }
 
@@ -1354,6 +1355,17 @@ export class AgentRuntime implements AgentTurns {
                 return live === null ? [] : [originOf(live.environment.baseUrl)];
               } catch {
                 return [];
+              }
+            },
+            // The live test run's vault: what the device shows back never carries a value.
+            mask: (shown) => {
+              try {
+                const live = this.#execution?.activeFor({ conversationId, graph: null }) ?? null;
+                return live !== null && this.#execution?.maskFor
+                  ? this.#execution.maskFor(live.id, shown)
+                  : shown;
+              } catch {
+                return shown;
               }
             },
           })

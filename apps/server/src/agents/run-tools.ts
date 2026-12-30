@@ -594,10 +594,10 @@ const SKILL_MODE_SHAPES = {
           .max(500)
           .describe('Neyin doğrulandığı (ör. "giriş sonrası kullanıcı menüsü görünür")'),
         source: z
-          .enum(['evaluate', 'network'])
+          .enum(['evaluate', 'network', 'screen'])
           .optional()
           .describe(
-            'Hangi ölçüm: evaluate = son browser_evaluate, network = son browser_network_requests. Verilmezse bu testteki en son ölçüm.',
+            'Hangi ölçüm: evaluate = son browser_evaluate, network = son browser_network_requests, screen = mobil testte son mobile_list_elements_on_screen (yalnız contains / notContains). Verilmezse bu testteki en son ölçüm.',
           ),
         equals: z
           .union([z.boolean(), z.number(), z.string(), z.null()])
@@ -740,7 +740,7 @@ const DESCRIPTIONS: Record<ExecutionToolId, string> = {
 /** K-330 (skill mode): the descriptions of the tools whose shape changes. */
 const SKILL_MODE_DESCRIPTIONS: Record<keyof typeof SKILL_MODE_SHAPES, string> = {
   'run.case':
-    "Studio'nun koşu kaydında bir testi açar (`action: 'begin'` + `title`, `kind`, `technique`, `expected`; plan varsa `scenarioId`, `requirementIds`) ya da açık testi kapatır (`action: 'end'`). Skill kipinde testin sonucu SENİN KARARINDIR: kapanışta `outcome` (`passed` | `failed` | `blocked` | `skipped` | `inconclusive`) ve `reason` (gerekçe ve kanıt) ver. Kayıtta \"ajan kararı\" olarak gösterilir; ama raporun kararı ölçülmüş doğrulama ister: doğrulaması olmayan `passed` raporda BELİRSİZ kalır. ÖLÇÜLEN DOĞRULAMA (`action: 'check'` + `check`): beklenen sonucu Playwright MCP ile ölç (`browser_evaluate` tek bir boolean ya da değer döndürsün; ağ için `browser_network_requests`), sonucu gör, SONRAKİ çağrıda `check` ile bağla (`equals` | `contains` | `notContains`). Sunucu, kaydettiği araç çıktısını beklenenle karşılaştırır ve sayılan doğrulama olarak yazar; senin beyanın değil, ölçümün sayılır. Ölçümle doğrulamayı aynı anda (paralel) çağırma. `outcome` vermezsen sonuç doğrulamalardan türetilir (sunucu kararı). `action: 'retract'` (+ `caseId`, `reason`): yanlış kurduğun testi geri çeker; geri çekilen test koşu kararına sayılmaz.",
+    "Studio'nun koşu kaydında bir testi açar (`action: 'begin'` + `title`, `kind`, `technique`, `expected`; plan varsa `scenarioId`, `requirementIds`) ya da açık testi kapatır (`action: 'end'`). Skill kipinde testin sonucu SENİN KARARINDIR: kapanışta `outcome` (`passed` | `failed` | `blocked` | `skipped` | `inconclusive`) ve `reason` (gerekçe ve kanıt) ver. Kayıtta \"ajan kararı\" olarak gösterilir; ama raporun kararı ölçülmüş doğrulama ister: doğrulaması olmayan `passed` raporda BELİRSİZ kalır. ÖLÇÜLEN DOĞRULAMA (`action: 'check'` + `check`): beklenen sonucu Playwright MCP ile ölç (`browser_evaluate` tek bir boolean ya da değer döndürsün; ağ için `browser_network_requests`), sonucu gör, SONRAKİ çağrıda `check` ile bağla (`equals` | `contains` | `notContains`). Sunucu, kaydettiği araç çıktısını beklenenle karşılaştırır ve sayılan doğrulama olarak yazar; senin beyanın değil, ölçümün sayılır. MOBİL TESTTE ölçüm `mobile_list_elements_on_screen` çıktısıdır (`source: 'screen'`, yalnız `contains` | `notContains`): ekranı listele, sonucu gör, sonraki çağrıda `check` ile bağla. Ölçümle doğrulamayı aynı anda (paralel) çağırma. `outcome` vermezsen sonuç doğrulamalardan türetilir (sunucu kararı). `action: 'retract'` (+ `caseId`, `reason`): yanlış kurduğun testi geri çeker; geri çekilen test koşu kararına sayılmaz.",
   'run.finish':
     'Koşuyu kapatır: açık testleri ve tarayıcıyı kapatır, özeti kaydeder. Skill kipinde koşunun kararı SENİNDİR: `verdict` (`passed` | `failed` | `partial` | `inconclusive` | `blocked`), `notes` ve `evidenceRefs` ver. Verilmezse testlerin kararlarından türetilir (geri çekilenler sayılmaz). Kayıtta "ajan kararı" olarak gösterilir.',
 };

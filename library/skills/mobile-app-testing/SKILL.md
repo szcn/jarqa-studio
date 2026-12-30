@@ -3,7 +3,7 @@ name: mobile-app-testing
 description: Bir iOS/Android yerel uygulamayı (test APK/IPA) simülatörde, emülatörde ya da gerçek cihazda, bir mobil otomasyon MCP'siyle uçtan uca test eder ve "TEST RAPORU" biçiminde rapor + sonuc.json yazar. Ekranın erişilebilirlik ağacını okur, dokunur/yazar/kaydırır, platforma özgü davranışları (izin, geri, dönme, çevrimdışı, derin bağlantı) sınar ve doğrulamayı erişilebilirlik ağacından ÖLÇEREK yapar. "mobil test", "uygulamayı test et", "iOS/Android test" isteklerinde ve bir mobil MCP bağlıyken kullanılır; skill kipinde çalışır.
 metadata:
   studio-title: Mobile App Testing
-  studio-version: 1.5.0
+  studio-version: 1.5.1
   studio-author: JARQA Studio
   studio-domain: mobile
   studio-tags: "ios, android, native, mobil, erişilebilirlik, skill kipi, mobile-mcp"
@@ -21,7 +21,7 @@ Bir iOS/Android **yerel uygulamanın** (test imzalı APK/IPA) bir akışının k
 
 Bu skill yalnız skill kipinde (`STUDIO_GUARDS=off`) ve bir **mobil otomasyon MCP'si** bağlıyken çalışır: Studio'nun yerel mobil `browser.*` karşılığı yoktur; cihazı mobil MCP sürer (araçlar `mcp__<ad>__*`). Claude'un yerleşik araçları (Bash, Read, Write), `bin/` yardımcıları ve `bin/jira-oku` da açıktır.
 
-**Cihaz köprüsüyle koşu (K-379).** İstemde "Mobil cihaz (cihaz köprüsü)" bölümü varsa cihaz bu makinede değil, testi isteyen kişinin kendi bilgisayarındadır ve Studio onu senin yerine seçmiştir. O zaman bu skill'deki `adb` / `xcrun` adımları **uygulanmaz** (buradaki `adb` o cihazı görmez): cihaz seçimi, uygulama kurma, uygulama verisini temizleme ve `adb` ile ekran videosu atlanır; raporda "Video: cihaz köprüsünde yok" ve kurulu sürüm "kişinin cihazında kurulu olan" diye yazılır. Kanıt, mobil MCP'nin ekran görüntüsü ve erişilebilirlik ağacıdır. Bir mobil araç köprüden ya da bilgisayarın bağlı olmadığından söz eden bir hata verirse yeniden deneme: cümleyi kullanıcıya aynen ilet, sonucu KOŞULAMADI yaz.
+**Cihaz köprüsüyle koşu (K-379).** İstemde "Mobil cihaz (cihaz köprüsü)" bölümü varsa cihaz bu makinede değil, testi isteyen kişinin kendi bilgisayarındadır ve Studio onu senin yerine seçmiştir. O zaman bu skill'deki `adb` / `xcrun` adımları **uygulanmaz** (buradaki `adb` o cihazı görmez): cihaz seçimi, uygulama kurma, uygulama verisini temizleme ve `adb` ile ekran videosu atlanır; raporda "Video: cihaz köprüsünde yok" ve kurulu sürüm "kişinin cihazında kurulu olan" diye yazılır. Kanıt, mobil MCP'nin ekran görüntüsü ve erişilebilirlik ağacıdır; `mobile_take_screenshot` görüntüsü rapora kendiliğinden girer. Bir mobil araç köprüden ya da bilgisayarın bağlı olmadığından söz eden bir hata verirse yeniden deneme: cümleyi kullanıcıya aynen ilet, sonucu KOŞULAMADI yaz.
 
 ## Ne zaman kullanılır
 
@@ -58,7 +58,7 @@ Bu skill yalnız skill kipinde (`STUDIO_GUARDS=off`) ve bir **mobil otomasyon MC
    - **Log/çökme:** MCP cihaz log'u/çökme raporu sunuyorsa adım sonunda tara; çökme/ANR senaryo geçse bile "gözlem".
 6. **Doğrula — gözle değil, ölçerek (zorunlu).** Bir senaryoyu `geçti`/`kaldı` yaparken dayanağın "ekranda gördüm" değil, **erişilebilirlik ağacından ya da ölçümden** gelen bir değer olmalı: beklenen öğe ağaçta **var mı / görünür mü**, etiket/değer ne, hangi ekran/aktivite etkin, öğe çerçevesi/konumu ne (hizalama için). Dönen bu değeri (var/yok, metin, ölçü) o satırın kanıtı yap; ekran görüntüsünü de ekle. Birden çok sinyal uygunsa (öğe + ekran kimliği + değer) birkaçını birden ölç. "Gördüm" tek başına kanıt değildir.
 7. **Platforma özgü davranışı sına** (zorunlu, uygulanabilir olanlar) — İzin diyalogu (ver/reddet ayrı), donanım/kaydırma geri, arka plana al→öne getir (durum korunuyor mu), dönme (dikey/yatay), çevrimdışı/uçak modu, uygulamayı öldür→yeniden aç (oturum korunuyor mu), derin bağlantı. iOS ve Android aynı akışta farklı davranıyorsa iki platformu da not et.
-8. **Koşu ve kararlar** (zorunlu) — Teste başlamadan `run.start` (başlık + ortam). Her senaryoyu `run.case` `begin`/`end` ile aç/kapat; sonuç `passed | failed | blocked | skipped | inconclusive`, gerekçe ve kanıtla. Koşu senin açtığınsa `run.finish` ile kapat.
+8. **Koşu ve kararlar** (zorunlu) — Teste başlamadan `run.start` (başlık + ortam). Her senaryoyu `run.case` `begin`/`end` ile aç/kapat; sonuç `passed | failed | blocked | skipped | inconclusive`, gerekçe ve kanıtla. **Sayılan doğrulama (mobil):** beklenen sonucu `mobile_list_elements_on_screen` ile ölç, çıktıyı gör, SONRAKİ çağrıda `run.case` (`action: 'check'`, `check.source: 'screen'`, `contains` ya da `notContains`) ile bağla; sunucu kaydettiği ekran listesini beklenenle karşılaştırır. Doğrulaması olmayan "geçti" raporda BELİRSİZ kalır. Bu, cihaz köprüsünde de ortak telefonda da geçerlidir. Koşu senin açtığınsa `run.finish` ile kapat.
 9. **Raporu yaz** (zorunlu) — `out/<KEY>/rapor.md` ve `out/<KEY>/sonuc.json` ("Çıktılar").
 
 ## Karar noktaları

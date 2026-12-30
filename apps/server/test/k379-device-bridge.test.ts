@@ -6,7 +6,7 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DeviceBridgeView, SaveMcpConnectionRequest } from '@studio/contracts';
@@ -17,7 +17,11 @@ import {
   narrowDevices,
 } from '../src/device-bridge/allowlist.ts';
 import { SkillFrames } from '../src/agents/skill-frames.ts';
-import { PROXY_PATH, platformOf } from '../src/device-bridge/index.ts';
+import { maskOutput } from '../src/device-bridge/hub.ts';
+import { judgeMeasurement, measureSourceOf } from '../src/execution/measured.ts';
+import { unsoundPass } from '../src/reports/outcome.ts';
+import { CASE, rig } from './execution-fakes.ts';
+import { deviceKindOf, PROXY_PATH, platformOf } from '../src/device-bridge/index.ts';
 import { isClassifiedRoute } from '../src/identity/ownership.ts';
 import { McpKeys } from '../src/identity/mcp-keys.ts';
 import { serverConfig } from '../src/mcp/launch.ts';
@@ -36,6 +40,7 @@ const dev = (...args: string[]) => [...args, '--device', DEVICE];
 const web = (who: string) => ({ 'x-forwarded-email': who });
 const bearer = (token: string) => ({ authorization: 'Bearer ' + token });
 const BRIDGE = '/api/device-bridge';
+const STUDIO_URL = 'https://studio.example.test';
 const hello = (computerId = 'aaaaaaaa-0001', computer = 'Ayse MacBook') => ({
   protocol: 1,
   bridge: 'mac/1',
@@ -102,6 +107,11 @@ describe('K-379: the allow-list', () => {
       dev('apps', 'terminate', 'com.example.app'),
       dev('io', 'tap', '120,640'),
       dev('io', 'tap', 'e12'),
+      // The tool names an element as its screen list does: `@e11`.
+      dev('io', 'tap', '@e12'),
+      dev('io', 'doubletap', '@e12'),
+      dev('io', 'longpress', '@e12', '--duration', '800'),
+      dev('io', 'drag', '@e3,@e9'),
       dev('io', 'doubletap', '120,640'),
       dev('io', 'longpress', '120,640', '--duration', '800'),
       dev('io', 'swipe', '540,1200,540,800'),
@@ -223,6 +233,17 @@ describe('K-379: the allow-list', () => {
     expect(platformOf('Android uygulamasında ilan ara')).toBe('android');
     expect(platformOf('iPhone simülatöründe giriş')).toBe('ios');
     expect(platformOf('uygulamayı aç, BMW ara')).toBe('any');
+    // Which kind of device the request names: an emulator request never touches a plugged phone.
+    expect(deviceKindOf('Android emülatörde ilan ara')).toBe('virtual');
+    expect(deviceKindOf('iPhone simulator üzerinde giriş')).toBe('virtual');
+    expect(deviceKindOf('sanal cihazda dene')).toBe('virtual');
+    expect(deviceKindOf('gerçek cihazda ilan ver')).toBe('real');
+    expect(deviceKindOf('Gerçek telefonda dene')).toBe('real');
+    expect(deviceKindOf('fiziksel cihaz')).toBe('real');
+    expect(deviceKindOf('run on a real device')).toBe('real');
+    expect(deviceKindOf('telefonda ilan ara')).toBe('');
+    expect(deviceKindOf('emülatörde değil gerçek cihazda')).toBe('');
+    expect(deviceKindOf('uygulamayı aç')).toBe('');
   });
 });
 
@@ -542,6 +563,42 @@ describe('K-379: the door', () => {
     expect(ok.body).toContain('https://studio.example.test');
     expect(ok.body).not.toContain('__STUDIO_URL__');
   });
+
+  it('sends the setup as one script that carries its two programs', async () => {
+    const w = await world();
+    const body = (await w.call('GET', BRIDGE + '/install/mac')).body;
+    const install = path.resolve(import.meta.dirname, '../src/device-bridge/install');
+    const programs = ['jarqa-mcp.zsh', 'jarqa-kopru.zsh'].map((name) =>
+      readFileSync(path.join(install, name), 'utf8'),
+    );
+    // Every `@@file@@` line was replaced by that file, and no placeholder is left anywhere.
+    expect(body.split('\n').filter((line) => /^@@.*@@$/.test(line))).toEqual([]);
+    expect(body).not.toContain('__STUDIO_URL__');
+    for (const program of programs) {
+      expect(body).toContain(program.trimEnd().split('__STUDIO_URL__').join(STUDIO_URL));
+      // The setup writes each program up to this line: a program may not hold it.
+      expect(program.split('\n')).not.toContain('JARQA_DOSYA_SONU');
+    }
+    // The shell reads the whole of it without a syntax error.
+    const file = path.join(tempDir(), 'kur.zsh');
+    writeFileSync(file, body);
+    const checked = await new Promise<string>((resolve) => {
+      execFile('zsh', ['-n', file], (error, _stdout, stderr) =>
+        resolve(error === null ? '' : stderr || String(error)),
+      );
+    });
+    expect(checked).toBe('');
+    // The image copies the server's sources whole, and nothing keeps these three out of it.
+    const root = path.resolve(import.meta.dirname, '../../..');
+    expect(readFileSync(path.join(root, 'Dockerfile'), 'utf8')).toContain(
+      'COPY apps/server ./apps/server',
+    );
+    const ignored = readFileSync(path.join(root, '.dockerignore'), 'utf8');
+    expect(/zsh|install|device-bridge/.test(ignored)).toBe(false);
+    for (const name of ['kur-mac.zsh', 'jarqa-mcp.zsh', 'jarqa-kopru.zsh'])
+      expect(existsSync(path.join(install, name)), name).toBe(true);
+    expect(existsSync(path.join(install, 'mac.sh'))).toBe(false);
+  });
 });
 
 describe("K-379: a run and its owner's computer", () => {
@@ -570,7 +627,7 @@ describe("K-379: a run and its owner's computer", () => {
     );
     const devices = await w.bridge.exec(bound.token, ['devices']);
     expect(JSON.parse(devices!.body.toString()).data.devices).toEqual([{ id: DEVICE }]);
-    const shot = await w.bridge.exec(bound.token, [
+    const shot = (await w.bridge.exec(bound.token, [
       'screenshot',
       '--device',
       DEVICE,
@@ -578,7 +635,7 @@ describe("K-379: a run and its owner's computer", () => {
       'png',
       '--output',
       '-',
-    ]);
+    ]))!;
     expect([...shot!.body]).toEqual([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 255]);
     const failed = await w.bridge.exec(bound.token, dev('apps', 'launch', 'com.example.app'));
     expect(failed).toMatchObject({ exit: 3, stderr: 'uygulama yok' });
@@ -604,7 +661,7 @@ describe("K-379: a run and its owner's computer", () => {
     expect(await w.bridge.exec(bound.token, ['devices'])).toBeNull();
     await loop.stop();
     expect(loop.seen.map((job) => job.kind)).toEqual(['prepare', 'cli', 'cli', 'cli', 'release']);
-    expect(loop.seen[0]!.args).toEqual(['android']);
+    expect(loop.seen[0]!.args).toEqual(['android', '', '']);
     expect(loop.seen.some((job) => job.args.includes('install'))).toBe(false);
   });
 
@@ -723,6 +780,51 @@ describe("K-379: a run and its owner's computer", () => {
     expect(result!.exit).toBe(1);
     expect(result!.stderr).toContain('açılamadı');
     expect(w.bridge.runNote('r1')).toContain('açılamadı');
+  });
+
+  it('tells the bridge which kind of device was asked for, and says what is missing', async () => {
+    const w = await world();
+    const ayse = await w.userId(AYSE);
+    const session = await w.connect(AYSE);
+    const cases = [
+      ['virtual', 'no_emulator', /Android emülatörü yok/],
+      ['real', 'no_phone', /Takılı ve izinli Android telefon yok/],
+      ['', 'device_gone', /Seçtiğin cihaz şu an bağlı değil/],
+    ] as const;
+    for (const [kind, status, sentence] of cases) {
+      const runId = 'r-' + status;
+      const bound = w.bridge.hub.bind({
+        runId,
+        userId: ayse,
+        platform: 'android',
+        kind,
+        allowedOrigins: () => [],
+      });
+      const pending = w.bridge.exec(bound.token, dev('device', 'info'));
+      const job = await w.serve(session, () => ({
+        body: JSON.stringify({ status, device: null, failed: null }),
+      }));
+      // Platform, kind, device id: an emulator request never reaches for the plugged phone.
+      expect(job).toMatchObject({ kind: 'prepare', args: ['android', kind, ''] });
+      const result = await pending;
+      expect(result!.exit).toBe(1);
+      expect(result!.stderr).toMatch(sentence);
+      expect(w.bridge.runNote(runId)).toMatch(sentence);
+      w.bridge.hub.release(runId);
+      await w.serve(session, () => ({}));
+    }
+    // The name of the device that would not start comes from the bridge.
+    const bound = w.bridge.hub.bind({
+      runId: 'r-ad',
+      userId: ayse,
+      platform: 'android',
+      allowedOrigins: () => [],
+    });
+    const pending = w.bridge.exec(bound.token, dev('device', 'info'));
+    await w.serve(session, () => ({
+      body: JSON.stringify({ status: 'start_failed', device: null, failed: 'Pixel 9 API 36' }),
+    }));
+    expect((await pending)!.stderr).toContain('Pixel 9 API 36 açılamadı');
   });
 
   it('keeps the live frame on its own lane', async () => {
@@ -1007,6 +1109,74 @@ describe('K-379: the proxy in the image', () => {
     expect(nobody.statusCode).toBe(401);
   });
 
+  it("masks the run's vault values in what the device shows back", async () => {
+    const w = await world();
+    const ayse = await w.userId(AYSE);
+    const session = await w.connect(AYSE);
+    // A value with a quote and a backslash: escaped inside JSON, so not found in the raw text.
+    const secret = 'Gizli"9f3a\\x';
+    const mask = (text: string) => text.split(secret).join('{{vault:uye.parola}}');
+    const bound = w.bridge.hub.bind({
+      runId: 'run-kasa',
+      userId: ayse,
+      platform: 'any',
+      allowedOrigins: () => [],
+      mask,
+    });
+    const screen = JSON.stringify({
+      status: 'ok',
+      data: { elements: [{ type: 'EditText', text: secret, label: 'Not', ref: '@e4' }] },
+    });
+    expect(screen).not.toContain(secret);
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, ...Buffer.from(secret)]);
+    const loop = w.bridgeLoop(session, (args) =>
+      args[0] === 'screenshot'
+        ? { body: png }
+        : args[0] === 'device' && args[1] === 'logs'
+          ? { body: 'I/App: yazilan ' + secret + '\n', stderr: 'uyari ' + secret }
+          : { body: screen },
+    );
+    const dumped = (await w.bridge.exec(bound.token, dev('dump', 'ui')))!;
+    expect(dumped.exit).toBe(0);
+    expect(JSON.parse(dumped.body.toString('utf8')).data.elements[0]).toEqual({
+      type: 'EditText',
+      text: '{{vault:uye.parola}}',
+      label: 'Not',
+      ref: '@e4',
+    });
+    const logs = (await w.bridge.exec(bound.token, [
+      'device',
+      'logs',
+      '--limit',
+      '50',
+      '--device',
+      DEVICE,
+    ]))!;
+    expect(logs.body.toString('utf8')).toBe('I/App: yazilan {{vault:uye.parola}}\n');
+    expect(logs.stderr).toBe('uyari {{vault:uye.parola}}');
+    const crashes = (await w.bridge.exec(bound.token, dev('device', 'crashes', 'list')))!;
+    expect(crashes.body.toString('utf8')).not.toContain('9f3a');
+    // A picture is bytes, not text: it goes through as it came.
+    const shot = (await w.bridge.exec(bound.token, [
+      'screenshot',
+      '--device',
+      DEVICE,
+      '--format',
+      'png',
+      '--output',
+      '-',
+    ]))!;
+    expect(shot.body.equals(png)).toBe(true);
+    await loop.stop();
+    // Keys are masked too; what is not JSON is masked as text.
+    expect(maskOutput(Buffer.from(JSON.stringify({ [secret]: 1 })), mask).toString()).toBe(
+      '{"{{vault:uye.parola}}":1}',
+    );
+    expect(maskOutput(Buffer.from('duz ' + secret), mask).toString()).toBe(
+      'duz {{vault:uye.parola}}',
+    );
+  });
+
   it('keeps typed text, the key and the tokens out of the log', async () => {
     const { logger, lines } = await captureLogger('debug');
     const w = await world({ logger });
@@ -1211,9 +1381,37 @@ describe.skipIf(!process.env.STUDIO_TEST_MOBILE_MCP)('K-379: the real mobile MCP
               JSON.stringify(answer).slice(0, 300),
           );
       }
+      // The same tools by element reference, the way a model calls them after listing the screen
+      // (`@e5`): the reference reaches the door as the tool writes it.
+      const byRef: string[] = [];
+      for (const tool of listed.tools.filter((entry) => BRIDGE_MOBILE_TOOLS.includes(entry.name))) {
+        const refs = Object.keys(tool.inputSchema.properties ?? {}).filter((name) =>
+          /ref$/i.test(name),
+        );
+        if (refs.length === 0) continue;
+        byRef.push(tool.name);
+        const before = refused.length;
+        const answer = await rpc('tools/call', {
+          name: tool.name,
+          arguments: {
+            device: DEVICE,
+            ...Object.fromEntries(refs.map((name, index) => [name, '@e' + String(index + 3)])),
+          },
+        });
+        if ((answer.result as { isError?: boolean } | undefined)?.isError === true)
+          answers.push(tool.name + ' (ref): ' + JSON.stringify(answer.result).slice(0, 200));
+        if (refused.length > before)
+          failures.push(tool.name + ' (ref): ' + refused.slice(before).join(','));
+      }
+      expect(byRef.length).toBeGreaterThanOrEqual(4);
       expect(failures).toEqual([]);
       // Every tool of the list did its work against the fake device.
       expect(answers).toEqual([]);
+      const sentRefs = loop.seen
+        .filter((job) => job.kind === 'cli' && job.args[0] === 'io')
+        .flatMap((job) => job.args.filter((arg) => arg.startsWith('@e')));
+      expect(sentRefs).toContain('@e3');
+      expect(sentRefs.some((arg) => arg.includes(','))).toBe(true);
       const ops = new Set(
         loop.seen.filter((job) => job.kind === 'cli').map((job) => job.args.slice(0, 2).join(' ')),
       );
@@ -1288,5 +1486,91 @@ describe('K-379: keys', () => {
     expect(keys.verify(issued.key)).toBeNull();
     expect(keys.holds(found!.sha256)).toBe(false);
     expect(keys.verify('baska_onek')).toBeNull();
+  });
+});
+
+describe('K-379: the screen list is a measurement the server judges', () => {
+  const TOOL = 'mobile:mobile_list_elements_on_screen';
+  const LIST = [
+    'Found these elements on screen:',
+    '@e1 Button "Ara" (540,180)',
+    '@e2 StaticText "128 ilan bulundu" (540,320)',
+  ].join('\n');
+  const listed = (output: string, status: 'succeeded' | 'failed' = 'succeeded') => ({
+    tool: TOOL,
+    kind: 'browser' as const,
+    title: 'mobile_list_elements_on_screen',
+    status,
+    startedAt: new Date().toISOString(),
+    finishedAt: new Date().toISOString(),
+    output,
+  });
+
+  it('judges contains / notContains, and nothing else', () => {
+    expect(measureSourceOf(TOOL)).toBe('screen');
+    expect(measureSourceOf('mobile:mobile_take_screenshot')).toBeNull();
+    const seen = { succeeded: true, output: LIST };
+    expect(judgeMeasurement('screen', seen, { contains: '128 ilan bulundu' })).toMatchObject({
+      type: 'mcp.screen.contains',
+      status: 'passed',
+    });
+    expect(judgeMeasurement('screen', seen, { contains: 'Sonuç yok' }).status).toBe('failed');
+    expect(judgeMeasurement('screen', seen, { notContains: 'Hata' }).status).toBe('passed');
+    expect(judgeMeasurement('screen', seen, { notContains: 'Ara' }).status).toBe('failed');
+    expect(judgeMeasurement('screen', seen, { equals: true }).status).toBe('error');
+    expect(
+      judgeMeasurement('screen', { succeeded: true, output: ' ' }, { contains: 'x' }),
+    ).toMatchObject({
+      status: 'error',
+    });
+    expect(
+      judgeMeasurement('screen', { succeeded: false, output: LIST }, { contains: 'Ara' }).status,
+    ).toBe('error');
+    // A list cut when it was recorded still shows what it holds, but proves no absence.
+    const cut = { succeeded: true, output: 'a'.repeat(19_999) + String.fromCharCode(8230) };
+    expect(judgeMeasurement('screen', cut, { contains: 'aaa' }).status).toBe('passed');
+    expect(judgeMeasurement('screen', cut, { notContains: 'Hata' }).status).toBe('error');
+    expect(judgeMeasurement('screen', cut, { notContains: 'aaa' }).status).toBe('failed');
+  });
+
+  it('a mobile case with a screen check is passed by the engine, sound for the report', async () => {
+    const r = await rig({ config: { guards: 'off' } });
+    const runId = await r.startRun();
+    await r.tools.beginCase(runId, CASE, r.caller());
+    const recorded = await r.tools.recordAgentStep!(runId, listed(LIST), 'mobile-test-expert');
+    const { assertion, measured } = await r.tools.checkMeasured!(
+      runId,
+      {
+        description: 'Arama sonucu listelenir',
+        source: 'screen',
+        expect: { contains: '128 ilan' },
+      },
+      r.caller(),
+    );
+    expect(measured.tool).toBe('screen');
+    expect(assertion).toMatchObject({
+      type: 'mcp.screen.contains',
+      status: 'passed',
+      source: 'deterministic',
+      stepId: recorded!.id,
+    });
+    const ended = await r.tools.endCase(runId, {}, r.caller());
+    expect(ended.testCase).toMatchObject({ result: 'passed', verdictSource: 'engine' });
+    const store = r.execution.store;
+    expect(
+      unsoundPass(
+        {
+          testCase: ended.testCase,
+          steps: store.listCaseSteps(ended.testCase.id).map(({ step: s }) => ({
+            id: s.id,
+            index: s.index,
+            status: s.status,
+            error: s.error,
+          })),
+          assertions: store.listCaseAssertions(ended.testCase.id).map((row) => row.assertion),
+        },
+        { has: (id) => store.getEvidence(id) !== undefined },
+      ),
+    ).toBeNull();
   });
 });

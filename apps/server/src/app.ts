@@ -609,7 +609,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       bridgeFrame = (agentRunId) =>
         deviceBridge.hub.bound(agentRunId) ? deviceBridge.hub.frame(agentRunId) : undefined;
       agents.runtime.useDeviceBridge({
-        forRun: ({ runId, conversationId, mobile, text, ownMobile, allowedOrigins }) => {
+        forRun: ({ runId, conversationId, mobile, text, ownMobile, allowedOrigins, mask }) => {
           if (!mobile) return null;
           const found = ownership.ownerOf('conversation', conversationId);
           const owner = typeof found === 'object' ? found.owner : null;
@@ -619,7 +619,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           // The bridge works in skill mode; with guards on a mobile run does not start.
           const guarded = deviceBridge.guarded();
           if (guarded !== null) throw guarded;
-          return deviceBridge.attach({ runId, userId: owner, text, allowedOrigins });
+          return deviceBridge.attach({ runId, userId: owner, text, allowedOrigins, mask });
         },
       });
     }

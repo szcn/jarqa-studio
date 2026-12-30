@@ -62,7 +62,7 @@ const code = (n: number): string => String.fromCharCode(n);
 const CONTROL = new RegExp('[' + code(0) + '-' + code(31) + ']');
 const INT = /^\d{1,6}$/;
 const POINT = /^-?\d{1,5},-?\d{1,5}$/;
-const REF = /^[A-Za-z0-9][A-Za-z0-9._:@#/=+-]{0,199}$/;
+const REF = /^@?[A-Za-z0-9][A-Za-z0-9._:@#/=+-]{0,199}$/;
 const FOUR = /^-?\d{1,5},-?\d{1,5},-?\d{1,5},-?\d{1,5}$/;
 const PACKAGE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 const NAME = /^[A-Za-z0-9_-]{1,40}$/;

@@ -70,8 +70,7 @@ spec:
             # çalışır; korumalar açıkken mobil test başlamaz. Giriş vekili varsa /api/device-bridge/
             # altındaki sessions, next, results/*, state, sessions/current ve install/* uçları girişin
             # DIŞINDA kalmalı (her biri anahtarla ya da oturum belirteciyle kendini kanıtlar);
-            # /api/device-bridge/exec dışarı hiç açılmamalı. Yoklama 25 sn açık kalır: vekilin boşta
-            # kalma süresi en az 60 sn olmalı.
+            # /api/device-bridge/exec dışarı hiç açılmamalı. Vekilin boşta kalma süresi en az 60 sn.
             # UYARI: skill kipinde ajanlar aynı kapta ve aynı kullanıcıyla çalışır. Bir ajan, süren
             # başka bir koşunun köprü belirtecini okuyabilir ve o koşu bitene dek o kişinin seçilen
             # cihazına izinli komutları (dokunma, yazma, ekran görüntüsü) gönderebilir. Köprüyü yalnız

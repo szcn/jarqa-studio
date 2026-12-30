@@ -23,6 +23,14 @@ All notable changes to this project are documented here. The format follows
   guards on a mobile run does not start. **Read the warning in `deploy/pod.example.yaml` before
   enabling it**: in skill mode agents share a container, and one agent can read another run's
   bridge token while that run lasts. New setting: `STUDIO_DEVICE_BRIDGE_MOBILE_COMMAND`.
+- Device bridge, after the first runs with a real model and real devices: element references as
+  the mobile tool writes them (`@e11`) pass the allow-list; the macOS setup is one script that
+  carries its two programs; the screen list of `mobile_list_elements_on_screen` is a measurement
+  the server judges (`run.case` check with `source: 'screen'`, `contains` / `notContains`), so a
+  passed mobile test is "passed" in the report; vault values are masked in the screen list and
+  device logs before the model sees them; a request that names an emulator never touches a
+  plugged phone (`prepare` takes platform, kind and device id; `no_emulator`, `no_phone`,
+  `device_gone`).
 - The mobile MCP tool no longer reports usage to its maker: `MOBILEMCP_DISABLE_TELEMETRY=1` in
   the image, and `DO_NOT_TRACK=1` for a connection named `mobile`.
 - Settings, "MCP anahtarım": the moment a personal MCP key is shown, the page also shows the

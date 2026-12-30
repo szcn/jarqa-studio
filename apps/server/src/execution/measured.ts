@@ -1,5 +1,6 @@
 /**
  * K-340 (skill mode): a measurement the agent took with Playwright MCP, judged by the server.
+ * K-379: also a device's screen as the mobile MCP tool listed it (`screen`).
  *
  * In skill mode the agent measures with `browser_evaluate` and `browser_network_requests`. The
  * tool's result reaches Studio on the provider's stream and is stored as the step's evidence;
@@ -11,12 +12,19 @@ import type { AssertionStatus, Json } from '@studio/contracts';
 export const MEASURE_TOOLS = {
   evaluate: 'playwright:browser_evaluate',
   network: 'playwright:browser_network_requests',
+  /** K-379: a device's screen as its mobile tool lists it (text only: contains / notContains). */
+  screen: 'mobile:mobile_list_elements_on_screen',
 } as const;
+
+/** The recorded output of an external tool is cut at this length (`redactKeepLines`). */
+const RECORD_LIMIT = 20_000;
+const ELLIPSIS = String.fromCharCode(8230);
 export type MeasureSource = keyof typeof MEASURE_TOOLS;
 
 export function measureSourceOf(tool: string): MeasureSource | null {
   if (tool === MEASURE_TOOLS.evaluate) return 'evaluate';
   if (tool === MEASURE_TOOLS.network) return 'network';
+  if (tool === MEASURE_TOOLS.screen) return 'screen';
   return null;
 }
 
@@ -68,6 +76,38 @@ export function judgeMeasurement(
     reason,
   });
   if (!measurement.succeeded) return unmeasured('Ölçüm aracı hatayla bitti; değer yok.');
+  if (source === 'screen') {
+    // The mobile tool's list is plain text, one element per line; no sections.
+    const screen = measurement.output;
+    if ('equals' in expect)
+      return unmeasured(
+        'Ekran listesi (`screen`) yalnız `contains` / `notContains` ile doğrulanır.',
+      );
+    if (screen.trim() === '') return unmeasured('Ekran listesi boş.');
+    if ('contains' in expect) {
+      const found = screen.includes(expect.contains);
+      return {
+        type,
+        status: found ? 'passed' : 'failed',
+        expected,
+        actual: { found },
+        reason: found ? null : 'Beklenen metin ekran listesinde yok.',
+      };
+    }
+    const found = screen.includes(expect.notContains);
+    // A list that was cut when it was recorded cannot prove that something is absent.
+    if (!found && screen.length >= RECORD_LIMIT - 1 && screen.endsWith(ELLIPSIS))
+      return unmeasured(
+        'Ekran listesi kayda kırpılarak girdi; olmayan bir metin bu kayıtla kanıtlanamaz.',
+      );
+    return {
+      type,
+      status: found ? 'failed' : 'passed',
+      expected,
+      actual: { found },
+      reason: found ? 'Olmaması gereken metin ekran listesinde var.' : null,
+    };
+  }
   const error = mcpSection(measurement.output, 'Error');
   if (error !== null && error !== '') return unmeasured(`Ölçüm hata verdi: ${clip(error, 300)}`);
   const result = mcpSection(measurement.output, 'Result');

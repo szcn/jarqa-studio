@@ -15,7 +15,7 @@ import type { Logger } from '../logger.ts';
 import type { ExternalMcpProfile, ExternalMcpServer } from '../providers/types.ts';
 import { BRIDGE_MOBILE_TOOLS } from './allowlist.ts';
 import { DeviceBridgeBlocked, DeviceBridgeHub } from './hub.ts';
-import type { HubOptions, JobResult, RunPlatform } from './hub.ts';
+import type { HubOptions, JobResult, RunDeviceKind, RunPlatform } from './hub.ts';
 
 /** The server key of the mobile tool: its tools are `mcp__mobile__<tool>`, as they always were. */
 export const BRIDGE_SERVER = 'mobile';
@@ -28,6 +28,20 @@ export function platformOf(text: string): RunPlatform {
   const ios = /\b(ios|iphone|ipad|simulator)\b/i.test(text) || /simülatör/i.test(text);
   const android = /\b(android|emulator|apk)\b/i.test(text) || /emülatör/i.test(text);
   return ios === android ? 'any' : ios ? 'ios' : 'android';
+}
+
+/**
+ * The kind of device a request names. Both or neither: empty (the bridge chooses). "telefonda"
+ * alone does not mean a real phone: people say it of an emulator too.
+ */
+export function deviceKindOf(text: string): RunDeviceKind {
+  const virtual =
+    /\b(emulator|simulator|virtual device)\b/i.test(text) ||
+    /emülatör|simülatör|sanal cihaz/i.test(text);
+  const real =
+    /\b(real device|real phone|physical)\b/i.test(text) ||
+    /gerçek cihaz|gerçek telefon|fiziksel/i.test(text);
+  return virtual === real ? '' : virtual ? 'virtual' : 'real';
 }
 
 /** A run that may not start; the message is the sentence shown to the person. */
@@ -61,6 +75,8 @@ const VAULT_TOOLS = new Set(['mobile_type_keys']);
 const PROMPT = [
   '- Cihaz bu makinede değil: buradaki adb, xcrun ve emülatör komutları onu görmez, deneme. Cihazla yalnız mobil araçlarla konuşursun. Uygulama kurma, uygulama verisini silme, pano, ekran videosu ve ekran görüntüsünü dosyaya kaydetme kapalıdır; bunları deneme.',
   '- Bir mobil araç cihaz köprüsünden ya da bilgisayarın bağlı olmadığından söz eden bir hata döndürürse yeniden deneme: hatadaki cümleyi kullanıcıya aynen ilet ve dur.',
+  '- mobile_take_screenshot ile aldığın her ekran görüntüsü rapora kendiliğinden girer; ayrıca kaydetmen gerekmez. Raporda "görüntü kaydedilmedi" ya da "belirsiz görünebilir" gibi bir not yazma.',
+  "- Doğrulama: beklenen sonucu mobile_list_elements_on_screen ile ölç, sonucu gör, sonraki çağrıda run.case (action: 'check', source: 'screen', contains / notContains) ile bağla; testi outcome vermeden kapat. Böylece rapor kararı ölçümden çıkar.",
   '- Parolayı mobile_type_keys aracına {{secret:AD}} biçiminde ver (AD kasadaki girdinin adı); değer cihaza giderken yerine konur. Başka araca kasa değeri verilmez.',
 ];
 
@@ -102,6 +118,8 @@ export class DeviceBridge {
     userId: string;
     text: string;
     allowedOrigins: () => readonly string[];
+    /** Masks the run's vault values in what the device shows back (screen list, logs). */
+    mask?: (text: string) => string;
   }): RunBridge {
     let bound: { token: string; computer: string };
     try {
@@ -109,7 +127,9 @@ export class DeviceBridge {
         runId: input.runId,
         userId: input.userId,
         platform: platformOf(input.text),
+        kind: deviceKindOf(input.text),
         allowedOrigins: input.allowedOrigins,
+        ...(input.mask !== undefined ? { mask: input.mask } : {}),
       });
     } catch (error) {
       if (error instanceof DeviceBridgeBlocked) throw blockedError(error.code, error.message);
