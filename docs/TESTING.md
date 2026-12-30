@@ -119,6 +119,14 @@ Başarısız testin izi `test-results/`, HTML raporu `playwright-report/`, testl
 - Kullanıcı akışı `tests/e2e` altında yeni numaralı bir dosyaya ya da ilgili dosyaya eklenir. Yeni bir model davranışı gerekiyorsa `test-server.ts` içine yeni işaret eklenir ve dosyanın başındaki açıklamaya yazılır; testte model yanıtı başka yolla taklit edilmez.
 - Testte sabit port, gerçek adres, gerçek kimlik bilgisi ya da şirkete özgü veri bulunmaz; adresler `ports.ts` ve yardımcı sabitlerinden, veriler fikstürlerden gelir.
 
+### Raporun okuma düzeni (K-385 – K-387)
+
+- `packages/contracts/test/report-view.test.ts`: durum adı ("Ürüne sorulacak" dahil), platform grupları, türler, metnin maddelere bölünmesi, açılan testin kutuları, satır metni; alan sınırları.
+- `apps/server/test/k385-report-fields.test.ts`: alanlar iki kipte (`STUDIO_GUARDS` açık / kapalı), platform ve sürüm kuralları, `sonuc.json`, geri çekme, 0029 düzeyindeki veri klasörüyle açılış. Cihaz komutları (`adb`, `simctl`) yerine konmuştur: hem `device` hem uygulama adı taşıyan bir mobil araç olayı gönderen test `execution.appVersion` vermelidir, yoksa gerçek cihaza sorulur.
+- `apps/server/test/k386-report-view.test.ts`: dosyanın düzeni, süzgeç kuralları, kaçışlama, görüntüler; hata özetinin tek metin oluşu, uzunluğu, maskesi ve bağlantısı.
+- `apps/web/src/reports/view/ReportReader.test.tsx`, `pages/runs/RunReportPage.test.tsx`: ekran. Önceki bölümler kapalı "Ayrıntılı kayıt"tadır; onları sınayan test önce `report-record-toggle`'a basar (E2E'de `openRecord` / `openReport`, `helpers/faz6.ts`).
+- `tests/e2e/51-report-view.spec.ts` (`[[run-reader]]`): gerçek koşunun raporu, panoya kopyalanan metin, betik ve ağ kapalıyken indirilen dosya, axe, 390 px.
+
 ## Gerçek modelle deneme
 
 Depodaki otomatik testlerin hiçbiri gerçek Claude'u, gerçek Jira'yı ya da gerçek bir bilgi deposunu çağırmaz. Bu bütünleşmeler elle denenir: `./pnpm dev` ile Studio açılır, Bağlantılar ekranında sağlayıcının durumu görülür ve hedef olarak `./pnpm target-app` kullanılır. Böyle bir deneme abonelik kotası harcar.

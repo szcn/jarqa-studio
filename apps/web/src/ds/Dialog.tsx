@@ -18,6 +18,8 @@ export interface DialogProps {
   /** Action row, right aligned. */
   footer?: ReactNode;
   closeLabel: string;
+  /** `wide`: as large as its content, up to the window (a picture). */
+  size?: 'md' | 'wide';
 }
 
 /** Modal dialog: focus is trapped, Esc and backdrop click close, focus returns to the opener. */
@@ -29,6 +31,7 @@ export function Dialog({
   children,
   footer,
   closeLabel,
+  size = 'md',
 }: DialogProps) {
   return (
     <Base.Root open={open} onOpenChange={onOpenChange}>
@@ -36,7 +39,8 @@ export function Dialog({
         <Base.Backdrop className={backdropClass} />
         <Base.Popup
           className={cx(
-            'fixed top-1/2 left-1/2 z-overlay w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2',
+            'fixed top-1/2 left-1/2 z-overlay -translate-x-1/2 -translate-y-1/2',
+            size === 'wide' ? 'w-max max-w-[calc(100vw-2rem)]' : 'w-[calc(100vw-2rem)] max-w-md',
             'rounded-lg border border-line-strong bg-panel shadow-popup outline-none',
             'transition-[opacity,scale] motion-base data-starting-style:scale-[0.98] data-starting-style:opacity-0 data-ending-style:scale-[0.98] data-ending-style:opacity-0',
           )}

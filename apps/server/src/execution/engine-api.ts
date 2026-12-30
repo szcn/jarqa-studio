@@ -31,6 +31,7 @@ import type {
 } from '@studio/contracts';
 
 import type { ActResult, HttpExchange, LocatorProblem, PageObservation } from './ports.ts';
+import type { CaseReportFields } from './report-fields.ts';
 
 export class ExecutionRefusal extends Error {
   /**
@@ -190,7 +191,14 @@ export type CaseInput = Pick<
   TestCase,
   'title' | 'kind' | 'technique' | 'requirement' | 'expected'
 > &
-  Pick<Partial<TestCase>, 'scenarioId' | 'requirementIds' | 'tags'>;
+  Pick<Partial<TestCase>, 'scenarioId' | 'requirementIds' | 'tags' | 'platform' | 'testType'>;
+
+/**
+ * K-385: what the agent wrote for the report, as it wrote it: the engine masks it, cuts it and
+ * leaves out what does not fit (`report-fields.ts`). `appVersion`: the tested app's version on
+ * this test's platform.
+ */
+export type CaseReportInput = Partial<Record<keyof CaseReportFields | 'appVersion', unknown>>;
 
 export interface RunTools {
   /** Konuşmanın canlı, konuşma düzeyi (grafik dışı) koşusu; yoksa null. */
@@ -262,6 +270,7 @@ export interface RunTools {
     input: {
       outcome?: 'passed' | 'failed' | 'blocked' | 'skipped' | 'inconclusive';
       reason?: string;
+      report?: CaseReportInput;
     },
     caller: RunCaller,
   ): Promise<{ testCase: TestCase } & Omit<StepEnvelope, 'step'>>;
@@ -427,6 +436,21 @@ export interface RunTools {
     agentId: string | null,
   ): Promise<Evidence | null>;
 
+  /**
+   * K-390: the device a live run drives, one per platform: a later device of the same platform
+   * replaces the earlier one. Stored on the run for the report; the name is cut to the contract's
+   * lengths and not masked (a device name is not a secret). Nothing when the run is not live.
+   */
+  noteRunDevice?(
+    runId: string,
+    device: {
+      platform: 'android' | 'ios';
+      name: string;
+      osVersion: string | null;
+      kind: 'phone' | 'emulator' | 'simulator';
+    },
+  ): void;
+
   /** K-330: `text` through the live run's vault mask (unchanged when the run is not live). */
   maskFor?(runId: string, text: string): string;
   /**
@@ -497,6 +521,10 @@ export interface RunTools {
         technique?: 'negative' | 'boundary' | undefined;
         /** K-364: the scenario's tags, already normalised. */
         tags?: string[] | undefined;
+        /** K-385: the scenario's expected result. */
+        expected?: string | undefined;
+        /** K-385: the scenario's report fields. */
+        report?: CaseReportInput | undefined;
       }>;
     },
     agentId: string | null,
@@ -512,6 +540,11 @@ export interface AgentStepInput {
   status: 'succeeded' | 'failed';
   startedAt: string;
   finishedAt: string;
+  /**
+   * K-385: what the call was made on: a mobile tool's device and app, the width a browser window
+   * was resized to. They tell the test's platform and which app's version to read.
+   */
+  target?: { device?: string; app?: string; width?: number } | undefined;
   /** The tool's text output (already cut to a reasonable size); stored as `log` evidence. */
   output?: string | null | undefined;
   /** Images the tool returned (Playwright MCP screenshots); stored as `screenshot` evidence. */

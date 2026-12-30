@@ -7,10 +7,12 @@ import type {
   EvidenceExportMode,
   EvidenceType,
   ReportCaseCategory,
+  ReportCaseStatus,
   ReportReasonCode,
   ReportVerdict,
   RequirementStatus,
   RunState,
+  TestPlatform,
   TestResult,
 } from '@studio/contracts';
 
@@ -35,6 +37,30 @@ export const RESULT_LABEL: Record<TestResult, string> = {
   cancelled: 'İptal',
 };
 
+/** K-386: a test's status as the report shows it. */
+export const STATUS_LABEL: Record<ReportCaseStatus, string> = {
+  ...RESULT_LABEL,
+  question: 'Ürüne sorulacak',
+  open: 'Kapanmadı',
+};
+
+export const PLATFORM_LABEL: Record<TestPlatform, string> = {
+  web: 'Web',
+  mobile_web: 'Mobil web',
+  ios: 'iOS',
+  android: 'Android',
+  api: 'API',
+};
+
+const TYPE_LABEL: Record<string, string> = {
+  functional: 'Fonksiyonel',
+  event: 'Event',
+  design: 'Tasarım',
+};
+
+/** A type Studio does not know is shown as it was written. */
+export const testTypeLabel = (type: string): string => TYPE_LABEL[type] ?? type;
+
 export const STATE_LABEL: Record<RunState, string> = {
   created: 'Oluşturuldu',
   planning: 'Planlanıyor',
@@ -51,20 +77,19 @@ export const STATE_LABEL: Record<RunState, string> = {
 
 export const REASON_TEXT: Record<ReportReasonCode, (n: number, total: number) => string> = {
   run_in_progress: () => 'Koşu henüz bitmedi; karar verilmedi.',
-  failed_tests: (n, total) =>
-    `${total} testten ${n} tanesinde deterministik doğrulama başarısız oldu.`,
+  failed_tests: (n, total) => `${total} testten ${n} tanesi başarısız oldu.`,
   run_cancelled: () => 'Koşu durduruldu; bitmemiş testler sonuç üretmedi.',
   run_technical_end: () =>
     'Koşu teknik nedenle bitti (sağlayıcı, tavan ya da altyapı); sonuçlar eksik olabilir.',
   no_tests: () => 'Koşuda hiç test yok. Test olmadan "geçti" denmez.',
   technical_error_tests: (n, total) =>
     `${total} testten ${n} tanesi teknik hatayla bitti; ürün hakkında karar vermez.`,
-  all_passed: (n) =>
-    `${n} testin tamamı geçti; her birinin deterministik doğrulaması ve kanıtı var.`,
+  all_passed: (n) => `${n} testin tamamı geçti; her birinin ölçülmüş doğrulaması ve kanıtı var.`,
   missing_required_check: (n) =>
-    `${n} test "geçti" görünüyor ama deterministik doğrulaması yok (zorunlu kontrol eksik).`,
+    `${n} test "geçti" görünüyor ama ölçülmüş doğrulaması yok (zorunlu kontrol eksik).`,
   insufficient_evidence: (n) =>
     `${n} test "geçti" görünüyor ama geçen doğrulamasının kayıtlı kanıtı yok.`,
+  agent_pass_unmeasured: (n) => `${n} testte ölçülmüş doğrulama yok; sonucu ajan verdi.`,
   blocked_majority: (n, total) => `${total} testin ${n} tanesi engellendi.`,
   not_all_passed: (n, total) =>
     `${total} testten ${n} tanesi geçti; kalanı engelli, atlanmış ya da belirsiz.`,
@@ -124,9 +149,53 @@ export const EXPORT_LABEL: Record<EvidenceExportMode, string> = {
 
 export const T = {
   reportTitle: 'Test koşusu raporu',
+  // K-386: the reader's part of the exported file.
+  reportShort: 'Test raporu',
+  rerunChip: 'Yeniden koşu',
+  failureSummary: 'Hata özeti',
+  failureSummaryHint:
+    'Metnin içine bir kez tıklayınca tamamı seçilir; kopyalayıp kayda ya da yazışmaya yapıştırabilirsin.',
+  all: 'Tümü',
+  openAll: 'Hepsini aç',
+  closeAll: 'Hepsini kapat',
+  platform: 'Platform',
+  platformUnknown: 'Platformu belirtilmemiş',
+  testType: 'Tür',
+  typeOther: 'Öteki',
+  typeUnknown: 'Türü belirtilmemiş',
+  testCount: (n: number): string => `${n} test`,
+  allTests: 'Bütün testler',
+  noTests: 'Bu koşuda test yok.',
+  noMatch: 'Bu seçime uyan test yok.',
+  whatWasDone: 'Ne yapıldı',
+  whyNotRun: 'Neden koşulmadı',
+  questionTitle: 'Ürüne sorulacak',
+  screenshotN: (n: number): string => `Ekran ${n}`,
+  enlarge: (caption: string): string => `Görüntüyü büyüt: ${caption}`,
+  looseShots: 'Öteki ekran görüntüleri',
+  looseShotsNote: 'Bir teste bağlanmamış görüntüler',
+  record: 'Ayrıntılı kayıt',
+  recordNote: 'Sürümler, ölçümler, izlenebilirlik, adım ve kanıt dökümü',
+  imageAbove: 'görüntü yukarıda',
+  question: 'Soru',
+  steps: 'Adımlar',
+  date: 'Tarih',
+  environmentShort: 'Ortam',
+  appVersions: 'Uygulama sürümü',
+  summaryFailed: 'BAŞARISIZ TESTLER',
+  summaryQuestions: 'ÜRÜNE SORULACAK',
+  summaryNothing: 'Başarısız ya da ürüne sorulacak test yok.',
+  summaryRunning: 'Koşu henüz bitmedi; sonuçlar eksik.',
+  summaryLink: 'Rapor',
+  summaryMoreTests: (n: number): string => `… ve ${n} test daha (raporda)`,
+  summaryMoreSteps: (n: number): string => `… ve ${n} adım daha (raporda)`,
   generatedAt: 'Rapor üretildi',
-  offlineNote:
-    'Bu dosya tek başına açılır: dış bağlantı, betik ve izleme içermez. Sayılar ve karar kayıtlı deterministik doğrulamalardan hesaplanmıştır; model üretimi değildir.',
+  offlineNote: 'Bu dosya tek başına açılır: dış bağlantı, betik ve izleme içermez.',
+  resultsByServer:
+    'Sonuçlar, sayılar ve karar sunucunun kayıtlı doğrulamalarından hesaplanır; sonucu model yazmaz.',
+  resultsByAgent:
+    'Koşunun sonucunu testi koşan ajan verdi; sayılar ve karar kayıtlardan hesaplanır.',
+  agentResult: 'Ajan kararı',
   sanitizedNote:
     'Dışa aktarımda gizli alanlar, kimlik bilgileri, çerezler, erişim belirteçleri, iz kayıtları ve hassas ekran görüntüleri çıkarılmıştır.',
   verdict: 'Test kararı',
@@ -225,7 +294,6 @@ export const T = {
   attempts: 'Yeniden doğrulama yinelemeleri',
   attemptsNote: 'Yinelemeler ayrı test sayılmaz.',
   noAttempts: 'Yinelenmedi',
-  steps: 'Adımlar',
   step: 'Adım',
   tool: 'Araç',
   brittle: 'kırılgan bulucu',
@@ -280,6 +348,18 @@ export const T = {
     updated: 'Güncellendi',
   },
 } as const;
+
+const WHEN = new Intl.DateTimeFormat('tr-TR', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  timeZoneName: 'short',
+});
+
+/** `30 Aralık 2026 14:05 GMT+3`: the server's time zone, named (a file cannot ask the reader's). */
+export const formatWhen = (iso: string): string => WHEN.format(new Date(iso));
 
 /** `2 dk 5 sn`, `850 ms`. */
 export function formatDuration(ms: number | null): string {

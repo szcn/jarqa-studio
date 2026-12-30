@@ -39,6 +39,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { DefinitionName, proxyUrl } from '@studio/contracts';
 import type { EnvironmentProxy } from '@studio/contracts';
+import type { CaseReportInput } from '../execution/engine-api.ts';
 import { normalizeTags } from '../execution/tags.ts';
 
 /** What the runtime needs to put an executor run into skill mode. */
@@ -829,6 +830,10 @@ export interface SkillResult {
     technique?: 'negative' | 'boundary' | undefined;
     /** K-364: the scenario's tags (`etiketler` / `tags`), normalised. */
     tags?: string[] | undefined;
+    /** K-385: the scenario's expected result (`beklenen` / `expected`). */
+    expected?: string | undefined;
+    /** K-385: its report fields as written; the engine normalises them. */
+    report?: CaseReportInput | undefined;
   }>;
 }
 
@@ -867,8 +872,30 @@ function caseOutcome(label: string): SkillResult['cases'][number]['outcome'] | n
   if (key === 'kosulamadi' || key === 'blocked') return 'blocked';
   // `N/A` and `bilgi` (an observation outside the decision) count for nothing.
   if (key === 'n/a' || key === 'na' || key === 'skipped' || key === 'bilgi') return 'skipped';
-  if (key === 'inconclusive' || key === 'sonucsuz') return 'inconclusive';
+  if (key === 'inconclusive' || key === 'sonucsuz' || key === 'urunesorulacak')
+    return 'inconclusive';
   return null;
+}
+
+/**
+ * K-385: a scenario's report fields, in the team's words or Studio's. The platform and the app's
+ * version may stand once at the top of the file (`"app": "com.example.app/1.2.0"`).
+ */
+function reportFieldsOf(
+  c: Record<string, unknown>,
+  file: Record<string, unknown>,
+): CaseReportInput {
+  const app = typeof file.app === 'string' ? /\d+(?:\.\d+)+(?:\s*\([^)]*\))?/.exec(file.app) : null;
+  const fields: CaseReportInput = {
+    platform: c.platform ?? file.platform,
+    testType: c.tur ?? c.testType,
+    summary: c.ozet ?? c.summary,
+    actual: c.gerceklesen ?? c.actual,
+    steps: c.adimlar ?? c.steps,
+    productQuestion: c.urunSorusu ?? c.productQuestion,
+    appVersion: c.appVersion ?? file.appVersion ?? app?.[0],
+  };
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => (value ?? null) !== null));
 }
 
 /**
@@ -922,6 +949,8 @@ export function parseSkillResult(file: string, text: string): SkillResult | null
           ? ('boundary' as const)
           : undefined;
     const tags = normalizeTags(c.etiketler ?? c.tags);
+    const expected = str(c.beklenen) ?? str(c.expected);
+    const report = reportFieldsOf(c, record);
     cases.push({
       title: (id !== null && !title.startsWith(id) ? `${id} · ${title}` : title).slice(0, 300),
       outcome,
@@ -929,6 +958,8 @@ export function parseSkillResult(file: string, text: string): SkillResult | null
       ...(criteria.length > 0 ? { criteria } : {}),
       ...(technique !== undefined ? { technique } : {}),
       ...(tags.length > 0 ? { tags } : {}),
+      ...(expected !== null ? { expected } : {}),
+      ...(Object.keys(report).length > 0 ? { report } : {}),
     });
   }
   if (verdict === null && cases.length === 0) return null;

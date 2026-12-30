@@ -40,7 +40,7 @@ export type RunPlatform = DeviceBridgePlatform | 'any';
 export type RunDeviceKind = 'real' | 'virtual' | '';
 
 /** The oldest bridge this Studio still talks to (`mac/<n>`, `windows/<n>`). */
-export const MIN_BRIDGE_VERSION = 1;
+export const MIN_BRIDGE_VERSION = 2;
 export const SESSION_PREFIX = 'dbs_';
 export const RUN_TOKEN_PREFIX = 'dbr_';
 /** The commands whose output is text of the device's screen or logs (`dump ui`, `device logs`, `device crashes`). */
@@ -139,6 +139,8 @@ interface Binding {
   /** Why the run cannot use a device (the sentence shown to the person); null while it can. */
   blocked: { code: DeviceBridgeNoticeCode; message: string } | null;
   prepared: Promise<void> | null;
+  /** The switch to another platform in progress (`use`), if any. */
+  switching: Promise<void> | null;
   iphoneNote: boolean;
 }
 
@@ -200,6 +202,10 @@ export class DeviceBridgeHub {
     return (
       computer.lanes.action.waiter !== null ||
       computer.lanes.frame.waiter !== null ||
+      // The bridge asks no lane while it prepares a device (an emulator may take minutes to
+      // start): with that job at the bridge the computer is connected. The job's own time limit
+      // ends it, and then the rule is the old one.
+      computer.lanes.action.inFlight?.kind === 'prepare' ||
       this.#now() - computer.lastSeen < DEVICE_BRIDGE_ALIVE_MS
     );
   }
@@ -583,6 +589,7 @@ export class DeviceBridgeHub {
       device: null,
       blocked: null,
       prepared: null,
+      switching: null,
       iphoneNote: false,
     };
     picked.computer.runId = input.runId;
@@ -601,52 +608,117 @@ export class DeviceBridgeHub {
     return this.#of(userId).length > 0;
   }
 
+  /**
+   * One `prepare` at the bridge: the device it chose (and, when needed, started), or the notice
+   * for the person. Args: platform, kind, device id.
+   */
+  async #prepareOnce(
+    binding: Binding,
+    args: [RunPlatform, RunDeviceKind, string],
+  ): Promise<
+    | { ok: true; device: DeviceBridgeDevice; iphoneNote: boolean }
+    | { ok: false; code: DeviceBridgeNoticeCode; message: string }
+  > {
+    const result = await this.#send(
+      binding.computer,
+      'prepare',
+      args,
+      'action',
+      this.#wait('prepare', 240_000),
+    );
+    const block = (code: DeviceBridgeNoticeCode, device?: string | null) => ({
+      ok: false as const,
+      code,
+      message: deviceBridgeText(code, { device, computer: binding.computer.name }),
+    });
+    if (result.exit !== 0)
+      return result.exit === EXIT_BRIDGE || !this.#connected(binding.computer)
+        ? block('disconnected')
+        : block('start_failed');
+    let parsed: DeviceBridgePrepareResult;
+    try {
+      parsed = DeviceBridgePrepareResult.parse(JSON.parse(result.body.toString('utf8')));
+    } catch {
+      return block('start_failed');
+    }
+    if (parsed.status !== 'ready' || parsed.device === null)
+      return block(
+        parsed.status === 'ready' ? 'start_failed' : deviceBridgeNoticeOf(parsed.status),
+        parsed.failed ?? binding.computer.state?.starting ?? null,
+      );
+    this.#options.onEvent?.({
+      type: 'prepared',
+      userId: binding.userId,
+      computerId: binding.computer.computerId,
+      detail: parsed.device.platform + ' ' + parsed.device.kind,
+    });
+    return {
+      ok: true,
+      device: parsed.device,
+      iphoneNote: parsed.iphonePlugged === true && parsed.device.kind === 'simulator',
+    };
+  }
+
   /** The bridge chooses (and, when needed, starts) the run's device. Once per run. */
   prepare(runId: string): Promise<void> {
     const binding = this.#runs.get(runId);
     if (binding === undefined) return Promise.resolve();
     binding.prepared ??= (async () => {
-      const result = await this.#send(
-        binding.computer,
-        'prepare',
-        // Platform, kind, device id (no way to choose one yet: always empty).
-        [binding.platform, binding.kind, ''],
-        'action',
-        this.#wait('prepare', 240_000),
-      );
-      const block = (code: DeviceBridgeNoticeCode, device?: string | null): void => {
-        binding.blocked = {
-          code,
-          message: deviceBridgeText(code, { device, computer: binding.computer.name }),
-        };
-      };
-      if (result.exit !== 0) {
-        if (result.exit === EXIT_BRIDGE || !this.#connected(binding.computer))
-          block('disconnected');
-        else block('start_failed');
+      // Platform, kind, device id (no way to choose one yet: always empty).
+      const got = await this.#prepareOnce(binding, [binding.platform, binding.kind, '']);
+      if (!got.ok) {
+        binding.blocked = { code: got.code, message: got.message };
         return;
       }
-      let parsed: DeviceBridgePrepareResult;
-      try {
-        parsed = DeviceBridgePrepareResult.parse(JSON.parse(result.body.toString('utf8')));
-      } catch {
-        return block('start_failed');
-      }
-      if (parsed.status !== 'ready' || parsed.device === null)
-        return block(
-          parsed.status === 'ready' ? 'start_failed' : deviceBridgeNoticeOf(parsed.status),
-          parsed.failed ?? binding.computer.state?.starting ?? null,
-        );
-      binding.device = parsed.device;
-      binding.iphoneNote = parsed.iphonePlugged === true && parsed.device.kind === 'simulator';
-      this.#options.onEvent?.({
-        type: 'prepared',
-        userId: binding.userId,
-        computerId: binding.computer.computerId,
-        detail: parsed.device.platform + ' ' + parsed.device.kind,
-      });
+      binding.device = got.device;
+      binding.iphoneNote = got.iphoneNote;
     })();
     return binding.prepared;
+  }
+
+  /**
+   * Düzeltme 6: the run moves to a device of the other platform on the same computer (a job
+   * that asks for both). When there is none, the run goes back to the device it had and keeps
+   * working with it; the answer carries the sentence for the person.
+   */
+  async use(
+    runId: string,
+    platform: DeviceBridgePlatform,
+  ): Promise<
+    | { ok: true; device: DeviceBridgeDevice }
+    | { ok: false; code: DeviceBridgeNoticeCode; message: string }
+  > {
+    const binding = this.#runs.get(runId);
+    if (binding === undefined)
+      return { ok: false, code: 'not_connected', message: deviceBridgeText('not_connected') };
+    await this.prepare(runId);
+    if (binding.blocked !== null) return { ok: false, ...binding.blocked };
+    const previous = binding.device;
+    if (previous !== null && previous.platform === platform) return { ok: true, device: previous };
+    // One switch at a time: the device a command is checked against never changes under it.
+    const switching = (binding.switching ?? Promise.resolve()).then(async () => {
+      const got = await this.#prepareOnce(binding, [platform, binding.kind, '']);
+      if (got.ok) {
+        binding.device = got.device;
+        binding.iphoneNote = got.iphoneNote;
+        return { ok: true as const, device: got.device };
+      }
+      if (previous !== null) {
+        const back = await this.#prepareOnce(binding, [previous.platform, '', previous.id]);
+        if (back.ok) binding.device = back.device;
+        else
+          binding.blocked = {
+            code: back.code === 'disconnected' ? 'disconnected' : 'device_gone',
+            message: back.code === 'disconnected' ? back.message : deviceBridgeText('device_gone'),
+          };
+      }
+      return { ok: false as const, code: got.code, message: got.message };
+    });
+    binding.switching = switching.then(
+      () => undefined,
+      () => undefined,
+    );
+    return switching;
   }
 
   /** What a run was given (after `prepare`): its computer and device, or why it has none. */
@@ -681,6 +753,8 @@ export class DeviceBridgeHub {
       body: Buffer.alloc(0),
     });
     await this.prepare(binding.runId);
+    // A switch to the other platform in progress: the command goes to the device it ends with.
+    if (binding.switching !== null) await binding.switching;
     if (binding.blocked !== null) return fail(1, binding.blocked.message);
     const device = binding.device;
     if (device === null) return fail(1, deviceBridgeText('start_failed'));

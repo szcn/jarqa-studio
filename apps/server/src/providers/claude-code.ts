@@ -142,6 +142,22 @@ export function externalToolName(name: string): string {
   return (mcp ? `${mcp[1]}:${mcp[2]}` : name).slice(0, 120);
 }
 
+/** K-355, K-385: what a mobile or browser tool call works on; nothing else of its input is read. */
+export function targetOf(input: Record<string, unknown>): {
+  device?: string;
+  app?: string;
+  width?: number;
+} {
+  const app = input.packageName ?? input.bundleId ?? input.bundle_id ?? input.appId;
+  return {
+    ...(typeof input.device === 'string' && input.device.length <= 100
+      ? { device: input.device }
+      : {}),
+    ...(typeof app === 'string' && app.length <= 200 ? { app } : {}),
+    ...(typeof input.width === 'number' ? { width: input.width } : {}),
+  };
+}
+
 const str = (value: unknown, max = 200): string =>
   typeof value === 'string' ? value.slice(0, max) : '';
 
@@ -1169,9 +1185,7 @@ export class ClaudeCodeProvider implements AIProvider {
                   phase: 'started',
                   toolUseId: block.id,
                   ...call,
-                  ...(typeof args.device === 'string' && args.device.length <= 100
-                    ? { device: args.device }
-                    : {}),
+                  ...targetOf(args),
                 };
                 continue;
               }

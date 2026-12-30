@@ -8,6 +8,24 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Test report, reader layout: a case can carry optional reader fields (platform, test type,
+  one-line summary, steps, actual result, product question) and a run its app versions; the
+  report screen and the single-file HTML share one layout (top box with a result bar per
+  platform, filters, tests grouped by platform, the detailed record closed below) and one
+  failure summary text. Migration `0030_case_report_fields.sql`.
+- A run whose agent closed it as passed keeps "passed" as its headline when some tests lack a
+  measured check; the report says so as a warning (`agent_pass_unmeasured`). A passed test
+  contradicted by a failed deterministic assertion still lowers the headline.
+- MCP: the report link (`/r/:runId`) of a finished run shows Studio's single-file report in the
+  reader layout; a run with a usable video links to the previous page.
+- Device bridge: a bridged mobile run can move to the other platform's device on the same
+  computer with the `device.use` tool; a request naming both platforms starts on Android. When
+  no device can be given the run returns to the device it had and the tool answers with the
+  sentence for the person. The run's devices are recorded (migration `0031_run_devices.sql`)
+  and shown in the report's top box next to the app version. The bridge must report `mac/2` or
+  newer, and a computer preparing a device counts as connected.
+- Report reader on a phone: a landscape screenshot takes 88% of the strip so the next one's
+  edge shows (web reader and single-file HTML).
 - Device bridge (shared installations with personal MCP keys): a mobile test runs on a phone,
   emulator or simulator at the requesting person's own computer. A small bridge on that computer
   signs in with the person's MCP key at `/api/device-bridge` and long-polls for work; Studio

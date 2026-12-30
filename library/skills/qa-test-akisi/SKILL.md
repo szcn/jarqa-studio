@@ -3,7 +3,7 @@ name: qa-test-akisi
 description: Bir Jira işini ekibin QA akışıyla uçtan uca test eder ve "TEST RAPORU" biçiminde rapor ile sonuc.json yazar. İşi okur, kapsamı ve senaryoları açıklamadan ve geliştirici yorumlarından çıkarır, gerektiğinde şirket bilgisine sorar, test ortamında tarayıcıyla (JS, ağ, dataLayer) ve betiklerle (toplu HTTP) koşar. Hesaplar Studio kasasından gelir. "<KEY> işini test et", "QA yap", "test raporu yaz" isteklerinde kullanılır; skill kipinde çalışır.
 metadata:
   studio-title: QA Test Akışı
-  studio-version: 1.4.0
+  studio-version: 1.5.1
   studio-author: JARQA Studio
   studio-domain: qa-general
   studio-tags: "jira, uçtan uca, test raporu, skill kipi, playwright"
@@ -70,7 +70,7 @@ Bu skill yalnız skill kipinde (Studio'nun `STUDIO_GUARDS=off` yürütücüsü) 
    ```
 
    Yalnız test ortamının kökenlerine istek at. Kimlik gerektiren API çağrısında belirteci tarayıcı oturumundan al (`browser_evaluate` ile); belirteci dosyaya ya da rapora yazma, betiğe ortam değişkeniyle ver.
-9. **Karar ver** (zorunlu) — Her senaryonun sonucu: `geçti`, `kaldı`, `koşulamadı`, `N/A` (kapsam dışı ya da uygulanamaz), `bilgi` (gözlem, karar dışı). İşin kararı "Karar noktaları"ndaki ölçütlerle verilir.
+9. **Karar ver** (zorunlu) — Her senaryonun sonucu: `geçti`, `kaldı`, `koşulamadı`, `ürüne sorulacak` (doğru davranış hiçbir kaynakta yazmıyor; `urunSorusu` alanına tek soru yaz), `N/A` (kapsam dışı ya da uygulanamaz), `bilgi` (gözlem, karar dışı). İşin kararı "Karar noktaları"ndaki ölçütlerle verilir.
 
    **Doğrulama deterministik olmalı — gözle değil, ölçerek (zorunlu).** Bir senaryoyu `geçti`/`kaldı` yaparken dayanağın "ekranda gördüm" değil, **tarayıcının hesapladığı** bir değer olmalı. Beklenen koşulu, sayfanın kendisi ölçsün ve sana boolean/değer döndürsün — bir sonraki adım olarak doğrulama ekle, tıpkı otomasyondaki `assert` gibi:
    - Öğe/metin var mı: `browser_evaluate` → `!!document.querySelector('a[href*="cikis"]')` ya da `document.body.innerText.includes('Çıkış Yap')`
@@ -78,8 +78,8 @@ Bu skill yalnız skill kipinde (Studio'nun `STUDIO_GUARDS=off` yürütücüsü) 
    - Değer/ölçü (UI/UX): `getComputedStyle(el).<özellik>`, `el.getBoundingClientRect()`, `window.dataLayer`, DOM'daki sayı/satır
    - Ağ/belirteç: `browser_network_requests` ile isteğin yöntemi/yolu, durum kodu ve ilgili gövde alanı
    Dönen bu değeri (boolean/sayı/durum kodu) o satırın kanıtı olarak kaydet; ayrıca `browser_take_screenshot` ile görsel kanıt bırak. **"Gördüm" tek başına kanıt değildir** — her `geçti`/`kaldı`'nın yanında onu **ölçen** bir `browser_evaluate` ya da ağ gözlemi bulunmalı. Birden çok kanıt yolu uygunsa (ör. hem "Çıkış Yap" öğesi, hem `location.pathname`, hem `AMemberType` çerezi) güveni artırmak için birkaçını birden ölç. Ölçtüğün değer koşulu karşılamıyorsa sonuç `kaldı`'dır; varsayımla "geçti" yazma.
-10. **Raporu yaz** (zorunlu) — `out/<KEY>/rapor.md` ve `out/<KEY>/sonuc.json` ("Çıktılar" bölümündeki biçimde).
-11. **Koşuyu kapat** (zorunlu) — `run.finish` ile `verdict` (GEÇTİ → `passed`, KOŞULLU → `partial`, KALDI → `failed`, KOŞULAMADI → `blocked`) ve kısa `notes`. Tarayıcıyı `browser_close` ile kapat. Son yanıt kısa: karar ve rapor dosyası.
+10. **Raporu yaz** (zorunlu) — `out/<KEY>/rapor.md` ve `out/<KEY>/sonuc.json` ("Çıktılar" bölümündeki biçimde). Studio'nun raporunu açan kişi ve geliştirici her senaryoda önce `ozet`, sonra `adimlar`, `beklenen` ve `gerceklesen` alanlarını okur: ekranda gördüğün adlarla, kısa cümlelerle yaz; araç, seçici, kod yazma. `run.case` kullanıyorsan aynı bilgiyi testi kapatırken ver (`summary`, `steps`, `actual`, `testType`, `productQuestion`).
+11. **Koşuyu kapat** (zorunlu) — `run.finish` ile `verdict` (GEÇTİ → `passed`, KOŞULLU → `partial`, KALDI → `failed`, KOŞULAMADI → `blocked`) ve kısa `notes`. Tarayıcıyı `browser_close` ile kapat. Son yanıt kısa: karar ve tek cümle özet. Son yanıtta dosya yolu (`out/…`) yazma: kişi o klasörü göremez, rapor Studio'da koşu kartındadır.
 
 ## Karar noktaları
 
@@ -167,7 +167,19 @@ Sonuç simgeleri: ✅ Geçti · ❌ Kaldı · ⚠️ Bilgi · ⏭️ N/A · 🚫
   "environment": "<ortam adı>",
   "roles": ["<rol kodu>"],
   "scenarios": [
-    { "id": "F1", "title": "…", "result": "geçti | kaldı | koşulamadı | N/A | bilgi", "note": "…" }
+    {
+      "id": "F1",
+      "title": "…",
+      "result": "geçti | kaldı | koşulamadı | ürüne sorulacak | N/A | bilgi",
+      "platform": "web | mobile_web | api",
+      "tur": "functional | event | design",
+      "ozet": "ne çıktı, tek cümle",
+      "adimlar": ["ne yaptın, en çok 12 kısa cümle"],
+      "beklenen": "…",
+      "gerceklesen": "geçmeyende: ekranda ya da yanıtta ne görüldü",
+      "urunSorusu": "yalnız ürüne sorulacakta: tek soru",
+      "note": "…"
+    }
   ],
   "bugs": [{ "title": "…", "severity": "kritik | yüksek | orta | düşük", "scenario": "F3" }],
   "hindsightQueries": 0,

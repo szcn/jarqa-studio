@@ -65,6 +65,8 @@ export interface ExecutionOptions {
   secretStore?: SecretStore;
   /** K-359: the knowledge settings in force for a conversation; written on its runs' records. */
   knowledgeOf?(conversationId: string): RunKnowledge | null;
+  /** K-385: the version of an app installed on a device; null when it cannot be read. */
+  appVersion?(target: { device: string; app: string }): Promise<string | null>;
 }
 
 /**
@@ -193,6 +195,7 @@ export function createExecution(options: ExecutionOptions): Execution {
     http: options.http,
     dataDir: options.dataDir,
     ...(options.knowledgeOf ? { knowledgeOf: options.knowledgeOf } : {}),
+    ...(options.appVersion ? { appVersion: options.appVersion } : {}),
     probe: options.probe ?? httpProbe,
     cancelAgentRun: options.cancelAgentRun,
     ...(options.onRunEnded ? { onRunEnded: options.onRunEnded } : {}),

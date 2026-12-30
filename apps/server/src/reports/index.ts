@@ -25,10 +25,11 @@ import type { ProviderRegistry } from '../providers/registry.ts';
 import type { SkillService } from '../skills/service.ts';
 import { compareReports } from './compare.ts';
 import type { RerunLineage } from './compare.ts';
+import { failureSummaryText } from './failure-summary.ts';
 import { renderReportHtml } from './html.ts';
 import type { EmbeddedImages } from './html.ts';
 import { NarrativeService } from './narrative.ts';
-import { decideVerdict, needsCaseChecks, unsoundPass } from './outcome.ts';
+import { contradictedPass, decideVerdict, needsCaseChecks, unsoundPass } from './outcome.ts';
 import type { VerdictDecision } from './outcome.ts';
 import { buildReport, EMBED_MAX_BYTES, readEvidenceBytes } from './report.ts';
 import { predictRerun } from '../execution/rerun-predict.ts';
@@ -53,6 +54,8 @@ export interface ReportsOptions {
   registry: ProviderRegistry;
   /** Report cache bounds (I-01); tests make them small. */
   cache?: { maxEntries?: number; maxBytes?: number };
+  /** K-387: a report's address for the people who get the failure summary; null: not known. */
+  reportUrl?(runId: string): string | null;
 }
 
 export interface Reports {
@@ -166,7 +169,7 @@ export function listVerdicts(
     runs.filter((run) => needsCaseChecks(run.state, run.counts)).map((run) => run.id),
   );
   return runs.map((run) => {
-    const unsound = { missingRequiredCheck: 0, insufficientEvidence: 0 };
+    const unsound = { missingRequiredCheck: 0, insufficientEvidence: 0, contradicted: 0 };
     const input = checked.get(run.id);
     if (input)
       for (const testCase of input.cases) {
@@ -178,10 +181,20 @@ export function listVerdicts(
           },
           input.evidence,
         );
+        if (contradictedPass({ testCase, assertions: input.assertions.get(testCase.id) ?? [] }))
+          unsound.contradicted += 1;
         if (why === 'missing_required_check') unsound.missingRequiredCheck += 1;
         else if (why === 'insufficient_evidence') unsound.insufficientEvidence += 1;
       }
-    return { run, verdict: decideVerdict({ state: run.state, counts: run.counts, unsound }) };
+    return {
+      run,
+      verdict: decideVerdict({
+        state: run.state,
+        counts: run.counts,
+        unsound,
+        agentPassed: run.verdictSource === 'agent' && run.result === 'passed',
+      }),
+    };
   });
 }
 
@@ -242,6 +255,8 @@ export function createReports(options: ReportsOptions): Reports {
     if (execution.evidence.probeRun(runId) > 0) key = keyOf(runId, stamp);
     const built = await buildReport(deps, runId);
     if (!built) return undefined;
+    // K-387: once, here; every reader below gets this text.
+    built.failureSummaryText = failureSummaryText(built, options.reportUrl?.(runId) ?? null);
     if (key !== null) cache.set(runId, key, built);
     return { key, report: built };
   };
@@ -252,11 +267,16 @@ export function createReports(options: ReportsOptions): Reports {
   const exported = async (runId: string): Promise<RunReport | undefined> => {
     const found = await cached(runId);
     if (!found) return undefined;
-    const kept =
-      found.key === null
-        ? undefined
-        : cache.exported(runId, found.key, () => sanitizeDeep(found.report));
-    return kept ? structuredClone(kept) : sanitizeDeep(found.report);
+    // The summary text is made of cleaned parts already; cleaned again as one text, a mask could
+    // run from one line into the next.
+    const clean = (): RunReport => ({
+      ...sanitizeDeep(found.report),
+      ...(found.report.failureSummaryText !== undefined
+        ? { failureSummaryText: found.report.failureSummaryText }
+        : {}),
+    });
+    const kept = found.key === null ? undefined : cache.exported(runId, found.key, clean);
+    return kept ? structuredClone(kept) : clean();
   };
   /**
    * When one run descends from the other over more than one rerun generation: for each case

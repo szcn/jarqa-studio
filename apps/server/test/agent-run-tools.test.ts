@@ -148,6 +148,8 @@ describe('execution tools: offered only when listed and an engine is wired', () 
       ...FAZ8_UNWIRED_TOOLS,
       // K-333: off without an acquisition definition.
       'account.acquire',
+      // K-390: off without the device bridge.
+      'device.use',
     ]);
     expect(list.items.find((agent) => agent.id === 'ui-test-expert')!.unavailableTools).toEqual(
       UI_TOOLS.filter((tool) => tool !== 'user.ask'),
@@ -180,7 +182,8 @@ describe('execution tools: offered only when listed and an engine is wired', () 
           tool.available ||
           tool.id.startsWith('knowledge.') ||
           pending.includes(tool.id) ||
-          tool.id === 'account.acquire',
+          tool.id === 'account.acquire' ||
+          tool.id === 'device.use',
       ),
     ).toBe(true);
     expect(list.tools.filter((tool) => tool.mutating).map((tool) => tool.id)).toEqual([
@@ -199,6 +202,8 @@ describe('execution tools: offered only when listed and an engine is wired', () 
       'review.reverify',
       // K-333: resets a test account's password on the test site.
       'account.acquire',
+      // K-390: changes the device a bridged mobile run drives.
+      'device.use',
     ]);
     expect(list.items.every((agent) => agent.unavailableTools.length === 0)).toBe(true);
 

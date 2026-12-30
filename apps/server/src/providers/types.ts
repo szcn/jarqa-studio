@@ -216,6 +216,9 @@ export type RuntimeEvent =
       external?: boolean;
       /** K-355: the `device` input of an external tool's start (a mobile tool's target). */
       device?: string;
+      /** K-385: its app (package / bundle id) and, for a browser resize, the new width. */
+      app?: string;
+      width?: number;
       output?: string;
       images?: { mediaType: string; data: Buffer }[];
     }

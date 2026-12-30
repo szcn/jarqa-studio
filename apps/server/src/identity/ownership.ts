@@ -599,7 +599,7 @@ export const ROUTE_SCOPES: Record<string, string> = {
   'POST /api/test-runs/:id/pause': 'run',
   'GET /api/test-runs/:id/report': 'run',
   'GET /api/test-runs/:id/report.html': 'run',
-  'GET /api/test-runs/:id/report.json': 'run',
+  'GET /api/test-runs/:id/report.json': 'user run',
   'GET /api/test-runs/:id/report/narrative': 'run',
   'POST /api/test-runs/:id/report/narrative': 'run',
   'POST /api/test-runs/:id/rerun': 'run',

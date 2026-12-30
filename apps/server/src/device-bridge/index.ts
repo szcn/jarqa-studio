@@ -7,7 +7,12 @@
  * signs in with the person's key. Elsewhere nothing here exists and a mobile run works as before.
  */
 import { fileURLToPath } from 'node:url';
-import type { DeviceBridgeNoticeCode, DeviceBridgeView } from '@studio/contracts';
+import type {
+  DeviceBridgeDevice,
+  DeviceBridgeNoticeCode,
+  DeviceBridgePlatform,
+  DeviceBridgeView,
+} from '@studio/contracts';
 import { DEVICE_BRIDGE_IPHONE_NOTE, deviceBridgeText } from '@studio/contracts';
 import { AppError } from '../errors.ts';
 import type { McpKeys } from '../identity/mcp-keys.ts';
@@ -40,12 +45,15 @@ function plain(text: string): string {
 const starts = (text: string, words: string): boolean =>
   new RegExp('(^|[^a-z0-9])(' + words + ')').test(text);
 
-/** The platform a request names; `any` when it names none or both. */
+/**
+ * The platform a request names; `any` when it names none. Both (Düzeltme 6): the run starts on
+ * Android and moves to the other one itself (`device.use`).
+ */
 export function platformOf(text: string): RunPlatform {
   const said = plain(text);
   const ios = starts(said, 'ios|iphone|ipad|simulator');
   const android = starts(said, 'android|apk|emulator');
-  return ios === android ? 'any' : ios ? 'ios' : 'android';
+  return android ? 'android' : ios ? 'ios' : 'any';
 }
 
 /**
@@ -72,6 +80,8 @@ export interface RunBridge {
   profile: ExternalMcpProfile;
   /** The lines the run's system prompt gets. */
   prompt: string;
+  /** The device the run drives now (it may change with device.use); null before one is chosen. */
+  device(): DeviceBridgeDevice | null;
   /** The run is over. */
   release(): void;
 }
@@ -96,6 +106,8 @@ const PROMPT = [
   '- Bir mobil araç cihaz köprüsünden ya da bilgisayarın bağlı olmadığından söz eden bir hata döndürürse yeniden deneme: hatadaki cümleyi kullanıcıya aynen ilet ve dur.',
   '- mobile_take_screenshot ile aldığın her ekran görüntüsü rapora kendiliğinden girer; ayrıca kaydetmen gerekmez. Raporda "görüntü kaydedilmedi" ya da "belirsiz görünebilir" gibi bir not yazma.',
   "- Doğrulama: beklenen sonucu mobile_list_elements_on_screen ile ölç, sonucu gör, sonraki çağrıda run.case (action: 'check', source: 'screen', contains / notContains) ile bağla; testi outcome vermeden kapat. Böylece rapor kararı ölçümden çıkar.",
+  "- İki platform: iş öteki platformu da istiyorsa (istekte ya da Jira metninde) önce bir platformun testlerini bitir, sonra device.use aracıyla ({ platform: 'android' | 'ios' }) ötekine geç; ondan sonra mobil araçlar yeni cihazı sürer. Cihaz verilemezse araç bir cümle döndürür: o platformun testlerini o cümleyle engelli (blocked) yaz ve önceki cihazla sürdür. Kişiden Studio'da cihaz seçmesini isteme: öyle bir adım yok.",
+  '- Son iletide dosya yolu (out/... gibi) yazma: kişi o klasörü göremez, rapor zaten koşu kartında.',
   '- Parolayı mobile_type_keys aracına {{secret:AD}} biçiminde ver (AD kasadaki girdinin adı); değer cihaza giderken yerine konur. Başka araca kasa değeri verilmez.',
 ];
 
@@ -190,11 +202,22 @@ export class DeviceBridge {
         '## Mobil cihaz (cihaz köprüsü)',
         '- Mobil araçlar (mcp__mobile__*) testi isteyen kişinin kendi bilgisayarındaki cihazı sürer (bilgisayar: ' +
           bound.computer.replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 80) +
-          '). Cihazı Studio seçti: mobile_list_available_devices yalnız onu gösterir, başka cihaz yok.',
+          '). Etkin cihazı Studio verir: mobile_list_available_devices yalnız onu gösterir.',
         ...PROMPT,
       ].join('\n'),
+      device: () => hub.runInfo(runId)?.device ?? null,
       release: () => hub.release(runId),
     };
+  }
+
+  /** Düzeltme 6: the run moves to a device of the other platform (the device.use tool). */
+  use(runId: string, platform: DeviceBridgePlatform) {
+    return this.hub.use(runId, platform);
+  }
+
+  /** Is this run bound to somebody's computer? */
+  bound(runId: string): boolean {
+    return this.hub.runInfo(runId) !== null;
   }
 
   /** One call of the proxy in the image. Null: the token is nobody's. */

@@ -14,6 +14,7 @@ export * from './workspace.ts';
 export * from './events.ts';
 export * from './transport.ts';
 export * from './report.ts';
+export * from './report-view.ts';
 export * from './jira.ts';
 export * from './knowledge-refs.ts';
 export * from './knowledge.ts';

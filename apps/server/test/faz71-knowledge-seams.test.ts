@@ -330,6 +330,8 @@ describe('tool modules and the per-agent allowlist (K-162)', () => {
       'review.reverify',
       // K-333: the account module.
       'account.acquire',
+      // K-390: the device bridge module.
+      'device.use',
       ...FAZ8_PENDING_TOOLS,
     ];
     expect(Object.keys(CORE_TOOL_INFO).sort()).toEqual(

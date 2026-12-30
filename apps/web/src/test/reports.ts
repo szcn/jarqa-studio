@@ -477,7 +477,7 @@ export function defectReportExample(id = 'run-1', over: ReportOver = {}): RunRep
       reasons: [
         {
           code: 'failed_tests',
-          message: '2 testten 1 tanesinde deterministik doğrulama başarısız oldu.',
+          message: '2 testten 1 tanesi başarısız oldu.',
         },
       ],
     },

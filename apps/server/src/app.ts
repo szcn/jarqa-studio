@@ -80,6 +80,7 @@ import { Ownership } from './identity/ownership.ts';
 import { registerDeviceRoutes } from './routes/devices.ts';
 import { registerDeviceBridgeRoutes } from './routes/device-bridge.ts';
 import { DeviceBridge } from './device-bridge/index.ts';
+import { deviceBridgeToolModule } from './device-bridge/tools.ts';
 import type { HubOptions } from './device-bridge/hub.ts';
 import { McpKeys } from './identity/mcp-keys.ts';
 import { registerMeRoutes } from './routes/me.ts';
@@ -92,6 +93,7 @@ import { registerAccountAcquisitionRoutes } from './routes/account-acquisitions.
 import { registerSkillSessionRoutes } from './routes/skill-sessions.ts';
 import { findAdb, SkillFrames } from './agents/skill-frames.ts';
 import { AndroidDevices, parseNets } from './devices/android.ts';
+import { createAppVersionReader } from './devices/app-version.ts';
 import { SkillSessions } from './agents/skill-session.ts';
 import { accountToolModule, createAccountAcquisition } from './accounts/index.ts';
 import type { AccountAcquisitionOverrides } from './accounts/index.ts';
@@ -152,7 +154,9 @@ export interface BuildAppOptions {
    * Execution engine parts. Defaults to the real browser (Playwright) and HTTP engines, a real
    * reachability probe and the standard ceilings; tests inject their own.
    */
-  execution?: Partial<Pick<ExecutionOptions, 'browser' | 'http' | 'probe' | 'limits' | 'lookup'>>;
+  execution?: Partial<
+    Pick<ExecutionOptions, 'browser' | 'http' | 'probe' | 'limits' | 'lookup' | 'appVersion'>
+  >;
   /**
    * Jira (FAZ 7). Defaults to the OS keychain and the real network; tests inject an in-memory
    * secret store (never the real keychain) and may switch test mode on.
@@ -456,6 +460,17 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       ...(options.execution?.probe ? { probe: options.execution.probe } : {}),
       ...(options.execution?.limits ? { limits: options.execution.limits } : {}),
       ...(options.execution?.lookup ? { lookup: options.execution.lookup } : {}),
+      // K-385: read from the device the mobile tools named, with the live view's device lookup.
+      ...(options.execution?.appVersion
+        ? { appVersion: options.execution.appVersion }
+        : skillFrames !== undefined
+          ? {
+              appVersion: createAppVersionReader({
+                adb: findAdb(),
+                serialOf: (device) => skillFrames.serialOf(device),
+              }),
+            }
+          : {}),
       secretStore: options.environmentSecrets ?? keyedSecrets,
       // A stopped test run stops the agent driving it: the chat answer it belongs to, or the
       // standalone agent run.
@@ -486,6 +501,16 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       skills,
       agents,
       registry: providers,
+      // K-387: a shared installation has no address of its own to guess: without
+      // `STUDIO_PUBLIC_URL` the failure summary carries no link.
+      reportUrl: (runId) => {
+        const origin =
+          config.publicUrl ??
+          (config.deployment === 'pod'
+            ? null
+            : (listeningOrigin ?? `http://127.0.0.1:${config.port}`));
+        return origin === null ? null : `${origin}/runs/${encodeURIComponent(runId)}/report`;
+      },
     });
     agents.runtime.useConversations(engine);
     // After the reports: the run link reads the report's traceability.
@@ -645,6 +670,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       overrides: options.accountAcquisition,
     });
     agents.registerToolModule(accountToolModule(() => accounts));
+    // K-390: a bridged mobile run moves to the other platform's device with `device.use`.
+    agents.registerToolModule(deviceBridgeToolModule(() => deviceBridge));
 
     // FAZ 8 package C (K-247, K-248): skill composition (`skill.compose`) and co-authoring.
     const composition = createComposition({

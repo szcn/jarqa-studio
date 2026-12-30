@@ -42,6 +42,7 @@ Sırayla ilk uyan:
 5. Hiç test yok → `no_tests` (test olmadan "geçti" denmez).
 6. Herhangi bir test `error` → `technical_error`.
 7. Bütün testler `passed` → her biri zorunlu kontrolü (en az bir deterministik doğrulama) ve kanıt koşulunu (her geçen doğrulamanın kayıtlı kanıtı) sağlıyorsa `passed`; sağlamayan varsa `inconclusive` (`missing_required_check` / `insufficient_evidence`). Kayıtlı `passed`, bugünkü kayıtlarla `deriveCaseResult` ile yeniden sınanır.
+   - **K-388 (korumalar kapalı):** koşunun sonucu ajanınsa ve ajan `passed` dediyse eksik kontrol / kanıt kararı düşürmez: `passed`, gerekçe `agent_pass_unmeasured` ("N testte ölçülmüş doğrulama yok; sonucu ajan verdi."). Geçen testin kendi ölçümü kaldıysa ya da ölçülemediyse yine `inconclusive`.
 8. Testlerin yarısından fazlası `blocked` → `blocked`.
 9. Aksi `inconclusive`.
 
@@ -91,6 +92,45 @@ Her ölçüt pay, payda ve Türkçe açıklama taşır; payda `null` ise oran yo
 - `warnings[]` kodları: `no_tests`, `unfinished_tests`, `run_not_final`, `snapshot_absent`, `definition_not_recorded`, `definition_unavailable`, `definition_changed`, `plan_absent`, `evidence_missing`, `evidence_sensitive`, `evidence_oversized`, `missing_required_check` (geçti görünen ya da belirsiz/teknik kapanan testin deterministik doğrulaması yok), `insufficient_evidence` (geçen doğrulamanın kanıtı yok), `unlinked_cases`, `unknown_plan_reference`.
 - `run.reruns[]` bu koşudan türeyen yeniden koşular (kimlik, ad, durum, sonuç); `run.rerunOf` + `run.rerunOfTitle` kaynak koşu.
 
+## Raporun okuru için alanlar (K-385)
+
+Asıl okur testi isteyen kişi ve geliştiricidir. Testin kaydına onun için birkaç alan eklenir. Hepsi isteğe bağlıdır: verilmeyen alan yanıtta da ekranda da yoktur, eksik ya da yanlış biçimli alan testi reddettirmez; uzun metin kesilir, kasa maskesi kesmeden önce uygulanır. Sözleşme: `execution.ts` (`TestCase`, `TestRun.appVersions`), aynı adlarla `report.ts` (`ReportCase`, `RunReport.run`).
+
+| Alan                | Sınır                                                                                                                                                   | Kim yazar                                                                                                                                              |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `platform`          | `web`, `mobile_web`, `ios`, `android`, `api`                                                                                                            | Studio (aşağıda); bilemezse ajanın yazdığı                                                                                                             |
+| `testType`          | Bilinenler `functional`, `event`, `design`; başka tür kendi kısa adıyla (küçük harf, rakam, `-`, `_`; en çok 24). Yeni tür sözleşme değişikliği istemez | Ajan                                                                                                                                                   |
+| `summary`           | Tek cümle, 200 karakter                                                                                                                                 | Ajan. Yoksa rapor, geçmeyen testte gerekçenin, o da yoksa gerçekleşenin ilk cümlesini kullanır                                                         |
+| `actual`            | 2000 karakter                                                                                                                                           | Ajan. Yoksa rapor, başarısız testte ilk başarısız doğrulamanın gerçek değerini kullanır                                                                |
+| `steps`             | En çok 12 cümle, cümle başına 300 karakter; fazlası son cümlede birleşir                                                                                | Ajan. Yoksa rapor, başarısız testte yeniden üretim adımlarını kullanır (dış araç adımlarının ham metni okunur olmadığı için o testte adım gösterilmez) |
+| `productQuestion`   | 500 karakter                                                                                                                                            | Ajan, yalnız beklenti yazılı olmadığı için karar verilemeyen testte                                                                                    |
+| `run.appVersions[]` | Platform başına bir sürüm, 60 karakter; `source`: `device` ya da `agent`                                                                                | Mobilde Studio cihazdan okur; okuyamazsa ajanın yazdığı                                                                                                |
+| `run.devices[]`     | Platform başına bir cihaz: `name` (120), `osVersion` (40, bilinmiyorsa boş), `kind`: `phone`, `emulator`, `simulator` (K-390)                           | Cihaz köprüsüyle koşan mobil testte Studio yazar; başka koşuda yok                                                                                     |
+
+- **Kaynak.** `run.case` `end` girdisi ya da skill kipinde `sonuc.json` senaryosu (`ozet`, `adimlar`, `beklenen`, `gerceklesen`, `urunSorusu`, `tur`, `platform`, `appVersion`; İngilizce adlar da geçer). İki kipte de çalışır (`STUDIO_GUARDS` açık / kapalı). `summary` ve `steps` verilmediyse aracın yanıtı bunu bir satırla hatırlatır; test yine kaydedilir.
+- **Platformu Studio bilir** (`execution/surfaces.ts`). Test açıkken yapılan araç çağrılarına bakar: tarayıcı 768 px'ten darsa ya da mobil kipteyse `mobile_web`, değilse `web`; mobil araçta cihazın kimliği UDID ise `ios`, değilse `android`; yalnız HTTP ise `api`. Ajanın yazdığı değer, test sırasında gerçekten kullanılan ekranlardan biri değilse yok sayılır. Kendisi hiçbir ekrana dokunmayan test (sonradan yazılan ya da yürütülmeyen) ajanın dediğini, o da yoksa koşunun tek ekranını alır; koşuda birden çok ekran varsa boş kalır.
+- **Sürüm cihazdan** (`devices/app-version.ts`). Mobil araç bir uygulamayı adıyla açınca okunur: Android'de `dumpsys package`, iOS simülatöründe yüklü paketin `Info.plist`'i. Yalnız okuma; sistem uygulamaları (tarayıcı, ayarlar), gerçek iPhone ve cihazın sunucuya bağlı olmadığı durum okunmaz. Aynı platformda cihazdan okunan sürüm ajanın yazdığının önüne geçer. Koşu kapandıktan sonra gelen sürüm rapora yine eklenir.
+- **Ürüne sorulacak.** Yeni bir sonuç değeri yoktur: sonucu `inconclusive` olan testte `productQuestion` doluysa raporda durumu "Ürüne sorulacak"tır ve soru görünür; boşsa "Belirsiz" kalır. Karar kuralları, sayılar (`counts`) ve ölçütler değişmez.
+- **Eski koşular.** Göç 0030 ve 0031 (cihazlar) sütunları boş ekler, kayıt değiştirmez. Eski koşunun raporu yukarıdaki yedeklerle ve platform grubu olmadan ("Bütün testler") açılır.
+
+## Okuma düzeni: ekran ve tek dosya (K-386)
+
+Rapor ekranı (`apps/web/src/reports/view/`) ve indirilen HTML (`reports/html-view.ts`) aynı düzendedir. Hangi testin hangi durumda, grupta ve kutuda olduğu tek yerdedir: `packages/contracts/src/report-view.ts`.
+
+1. **Üst kutu.** Koşunun adı, karar ve gerekçesi; platform başına sonuç çubuğu; durum sayıları; ortam, uygulama sürümleri ve cihaz (platform başına tek satır: "4.2.1 (902) · Pixel 8, Android 15"; sürüm bilinmiyorsa yalnız cihaz), tarih, süre. Ajanın verdiği sonuç (skill kipi) bu karardan farklıysa yanında "Ajan kararı: …" yazar.
+2. **Süzgeçler.** Sonuç, platform, tür; tek değeri olan süzgeç gösterilmez. "Hepsini aç" grupları (tek grup varsa testleri) açar. Ekranda 41 ve üstü testte arama da vardır.
+3. **Testler**, platforma göre gruplu. Kapalı satır: ad, durum, kısa özet. Açılınca: ne yapıldı, ne oldu, ne beklendi, ekran görüntüleri (basınca büyür). Geçmeyen testte önce olan, geçende önce beklenen; yürütülmeyen testte nedeni. Boş alan başlık üretmez.
+4. **Ayrıntılı kayıt**, kapalı. Önceki raporun tamamı buradadır: sürümler, ölçümler, izlenebilirlik, adım ve kanıt dökümü, hata taslağı, dışa aktarım, Claude anlatımı. Ekranda kapalıyken okunmaz; testin satırındaki "Kayıttaki ayrıntı" o testin kaydına götürür. Açık olup olmadığı adrestedir (`?record=open`): sayfa yenilenince ya da geri dönülünce bırakıldığı gibi bulunur.
+
+- **Dosyada betik yoktur.** Açıp kapama `details`; süzgeç `<main>`den önceki seçim düğmeleri ve kardeş seçicili CSS; büyütme onay kutusu. Bu yüzden dosyada arama ve kopyalama düğmesi yoktur: hata özeti, bir kez tıklayınca tamamı seçilen metindir. `::details-content` bilmeyen tarayıcı kapalı grubu süzgeçle açamaz; orada "Hepsini aç" sunulmaz, gruplar elle açılır.
+- Dosya açık ve koyu temayı işletim sisteminden alır; yazdırılınca bütün testler açık basılır. Studio ekranı yalnız koyu temadadır (K-014).
+
+## Hata özeti (K-387)
+
+`failureSummaryText` (`reports/failure-summary.ts`) kayda ya da yazışmaya yapıştırılacak düz metindir: koşunun adı ve ortamı, sürümler, tarih, sayılar; her başarısız test için ad, platform, beklenen, gerçekleşen, adımlar; ürüne sorulacaklar ayrı başlıkta; en sonda raporun bağlantısı. Bir kez, sunucuda üretilir: ekrandaki "Hata özetini kopyala", dosyadaki "Hata özeti", `report.json` ve MCP `get_report` aynı metni verir. En çok 20 000 karakter; sığmayan testler "… ve N test daha (raporda)" olur, sorulara her zaman yer kalır. Parçalar birleştirilmeden önce maskelenir.
+
+Bağlantı: `STUDIO_PUBLIC_URL` verildiyse o; yerel kurulumda Studio'nun kendi adresi (`http://127.0.0.1:<port>`, başka makinede açılmaz); ortak kurulumda (`pod`) değişken yoksa bağlantı satırı yazılmaz.
+
 ## Dışa aktarım (`report.json`, `report.html`)
 
 - `GET …/report.json` aynı modeldir; bütün metinler bir kez daha maskelenmiş (`sanitizeDeep`). `GET …/report.html` tek dosya. İkisi de `?download=1` ile `Content-Disposition: attachment`.
@@ -127,7 +167,7 @@ Her ölçüt pay, payda ve Türkçe açıklama taşır; payda `null` ise oran yo
 ## Sınırlar
 
 - Rapor en çok 5000 adım/kanıt kaydı ve 5000 doğrulama listeler (`truncated`); sayılar, test sınıfları ve karar her zaman TÜM kayıtlardan (yalın sorgu: durum, bağlantı, kanıt varlığı) hesaplanır; listedeki kesinti kararı değiştirmez.
-- **Önbellek.** Bitmiş koşunun kurulmuş raporu bellekte tutulur (en çok 24 koşu ve tahmini 64 MB — rapor ağacı ile dışa aktarım kopyasının JSON uzunluğu; ikisinden biri aşılınca en az yakın kullanılan düşer; bütçeden büyük tek rapor tutulmaz, her okumada yeniden kurulur; `reports/cache.ts`). Anahtar, raporun değişebilecek girdilerinin özetidir: test sonuçları ve doğrulama/geri çekme/kusur kayıtları, adım, doğrulama, kanıt ve kayıp kanıt sayıları, sonuç geçmişi, yeniden koşular ve durumları, anlık görüntünün kilidi; ayrıca `skill.changed` / `agent.changed` olaylarıyla artan tanım kuşağı ve koşunun kanıt dizinlerinin damgası (koşu dizini ile içindeki her dizinin değişiklik zamanı: birkaç `stat`; dosya silmek dizinin zamanını değiştirir, elle silinen dosya önbellekteki raporun arkasında kalmaz). Biri değişince sonraki okuma yeniden kurar. Süren koşu önbelleğe girmez. Anlatım raporun parçası değildir, önbelleği etkilemez.
+- **Önbellek.** Bitmiş koşunun kurulmuş raporu bellekte tutulur (en çok 24 koşu ve tahmini 64 MB — rapor ağacı ile dışa aktarım kopyasının JSON uzunluğu; ikisinden biri aşılınca en az yakın kullanılan düşer; bütçeden büyük tek rapor tutulmaz, her okumada yeniden kurulur; `reports/cache.ts`). Anahtar, raporun değişebilecek girdilerinin özetidir: test sonuçları ve doğrulama/geri çekme/kusur kayıtları, adım, doğrulama, kanıt ve kayıp kanıt sayıları, sonuç geçmişi, yeniden koşular ve durumları, uygulama sürümleri, anlık görüntünün kilidi; ayrıca `skill.changed` / `agent.changed` olaylarıyla artan tanım kuşağı ve koşunun kanıt dizinlerinin damgası (koşu dizini ile içindeki her dizinin değişiklik zamanı: birkaç `stat`; dosya silmek dizinin zamanını değiştirir, elle silinen dosya önbellekteki raporun arkasında kalmaz). Biri değişince sonraki okuma yeniden kurar. Süren koşu önbelleğe girmez. Anlatım raporun parçası değildir, önbelleği etkilemez.
 - Yineleme ayrıntısı `test.verify` kayıt kanıtından okunur; okunamazsa yalnız toplamlar (`outcome: 'unknown'`).
 - Anlatım özeti en çok 150 test / 150 doğrulama / 150 kanıt; en çok 12 ifade; 180 sn zaman aşımı.
 - Serbest metindeki etiketsiz parola (örn. "hesap: ayse / Pazar123!") desenle yakalanamaz; kimlik bilgisi "Parola: …" biçiminde ya da `user.ask` gizli girdisiyle verilmelidir.
@@ -135,6 +175,8 @@ Her ölçüt pay, payda ve Türkçe açıklama taşır; payda `null` ise oran yo
 ## Betikli işaret (E2E)
 
 `tests/e2e/helpers/test-server.ts`: `[[run-planned:<baseUrl>]]` plan gönderir (R1←S1, R2←S2, R3 senaryosuz), koşu açar ve S1/R1'e bağlı geçen bir test yürütür: R1 `verified`, R2 `planned_not_run`, R3 `not_covered`, kapsam 1/3. Anlatım çağrısı betikli yanıtla karşılanır: özetin GERÇEKTEN taşıdığı ilk test/doğrulama/kanıt adlarına başvurur, en az bir testi olan her koşuda `ready` (`droppedStatements` 1); testsiz koşuda ya da görevde `[[narrative-fail]]` varsa `failed`.
+
+`[[run-reader:<baseUrl>]]` raporun okuru için alanları doldurur: üç platformda üç test (başarısız, ürüne sorulacak, geçen); platformları ajan yazmaz, Studio bulur. `tests/e2e/51-report-view.spec.ts` ekranı ve dosyayı (betiksiz, ağsız) bununla sınar.
 
 Karşılaştırılabilir yeniden koşu (E2E): `[[run-api:<baseUrl>]]` girişsiz iki API testi yürütür. Hedef uygulama `/__control` ile açılmışsa (`startTargetApp({ faults: true })` ya da `TARGET_APP_CONTROL=1`) koşudan önce `POST /__control/fault {"kind":"api_500","path":"/api/listings"}`, yeniden koşudan önce `POST /__control/clear`: "İlan listesi" `fixed`, "Sağlık ucu 404 döner" `unchanged_fail`; öngörüler `will_run`. `[[run-login-fail]]` ise yeniden koşuda `blocked` kalır (parola maskeli; öngörü `setup_blocked`).
 

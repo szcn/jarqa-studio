@@ -170,6 +170,8 @@ export const ReportReasonCode = z.enum([
   'all_passed',
   'missing_required_check',
   'insufficient_evidence',
+  // K-388: ajanın "geçti" dediği koşuda eksik doğrulama sonucu düşürmez, uyarı olur.
+  'agent_pass_unmeasured',
   'blocked_majority',
   'not_all_passed',
   'open_tests',
@@ -341,6 +343,18 @@ export const ReportCase = z.object({
   technique: TestCase.shape.technique,
   /** K-364 (eklemeli): testin etiketleri. */
   tags: TestCase.shape.tags,
+  /**
+   * K-385 (eklemeli): testin rapor alanları (`TestCase`). Raporda üçünün yedeği vardır; o da
+   * yoksa alan yoktur. `summary`: geçmeyen testte gerekçenin ilk cümlesi. `actual`: kalan testte
+   * hata kaydındaki ya da doğrulamadaki gerçek değer. `steps`: kalan testte yeniden üretim
+   * adımları (`ReportFailure.reproduction`; ajanın cümlelerinden uzun olabilir).
+   */
+  platform: TestCase.shape.platform,
+  testType: TestCase.shape.testType,
+  summary: z.string().optional(),
+  actual: z.string().optional(),
+  steps: z.array(z.string()).optional(),
+  productQuestion: z.string().optional(),
   /** Beklenen sonucun dayanağı (serbest metin). */
   requirement: z.string().nullable(),
   expected: z.string(),
@@ -623,6 +637,9 @@ export type ReportWarning = z.infer<typeof ReportWarning>;
 
 export const RUN_REPORT_SCHEMA_VERSION = 1;
 
+/** K-387: hata özeti metninin üst sınırı; sığmayan testler "raporda" diye sayıyla bildirilir. */
+export const FAILURE_SUMMARY_MAX = 20_000;
+
 /**
  * `GET /api/test-runs/:id/report` → `RunReport`. Her çağrıda kayıtlardan türetilir; yazmaz.
  * `GET /api/test-runs/:id/report.json` aynı modeldir (indirilebilir, yeniden maskelenmiş).
@@ -657,6 +674,10 @@ export const RunReport = z.object({
     ),
     /** Ajanın yazdığı özet metni. Sayı ve karar kaynağı DEĞİLDİR. */
     agentSummary: z.string().nullable(),
+    /** K-385 (eklemeli): denenen uygulamanın sürümleri, platform başına. */
+    appVersions: TestRun.shape.appVersions,
+    /** K-390 (eklemeli): koşunun cihazları, platform başına. */
+    devices: TestRun.shape.devices,
     jiraKey: z.string().nullable(),
     createdAt: Timestamp,
     startedAt: Timestamp.nullable(),
@@ -697,6 +718,12 @@ export const RunReport = z.object({
   evidence: z.array(ReportEvidence),
   sections: ReportSections,
   failures: z.array(ReportFailure),
+  /**
+   * K-387 (eklemeli): kalan testlerin ve ürüne sorulacakların düz metin özeti. Sunucuda tek yerde
+   * üretilir (temizlenmiş rapordan): ekrandaki kopyala düğmesi, indirilen HTML ve MCP
+   * `get_report` aynı metni verir. Yoksa eski bir JSON dışa aktarımıdır.
+   */
+  failureSummaryText: z.string().max(FAILURE_SUMMARY_MAX).optional(),
   warnings: z.array(ReportWarning),
   /** Dışa aktarım sınırları (bayt). */
   limits: z.object({

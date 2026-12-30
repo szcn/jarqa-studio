@@ -2,6 +2,7 @@ import type BetterSqlite3 from 'better-sqlite3';
 import { EnvironmentProxy, RUN_TERMINAL_STATES } from '@studio/contracts';
 import { z } from 'zod';
 import type {
+  AppVersion,
   Assertion,
   AssertionStatus,
   Environment,
@@ -9,6 +10,7 @@ import type {
   EvidenceType,
   RecordedAction,
   RunDataScope,
+  RunDevice,
   RunKnowledge,
   RunInstruction,
   RunStep,
@@ -16,6 +18,7 @@ import type {
   TestCase,
   TestRun,
 } from '@studio/contracts';
+import type { CaseReportFields } from './report-fields.ts';
 import { countCases } from './verdict.ts';
 
 /** `test.compare` as recorded: enough to read and compare both values again. */
@@ -85,6 +88,36 @@ function toEnvironment(row: Row): Environment {
   };
 }
 
+/** K-385: only the fields that were written (absent on older rows). */
+function toReportFields(row: Row): CaseReportFields {
+  const platform = text(row.platform) as TestCase['platform'] | null;
+  const testType = text(row.test_type);
+  const summary = text(row.summary);
+  const actual = text(row.actual);
+  const steps = jsonOrNull<string[]>(row.steps_json) ?? [];
+  const productQuestion = text(row.product_question);
+  return {
+    ...(platform !== null ? { platform } : {}),
+    ...(testType !== null ? { testType } : {}),
+    ...(summary !== null ? { summary } : {}),
+    ...(actual !== null ? { actual } : {}),
+    ...(steps.length > 0 ? { steps } : {}),
+    ...(productQuestion !== null ? { productQuestion } : {}),
+  };
+}
+
+/** The columns of the given fields; one that is not given is left as it is. */
+export function reportFieldColumns(fields: CaseReportFields): CasePatch {
+  return {
+    ...(fields.platform !== undefined ? { platform: fields.platform } : {}),
+    ...(fields.testType !== undefined ? { test_type: fields.testType } : {}),
+    ...(fields.summary !== undefined ? { summary: fields.summary } : {}),
+    ...(fields.actual !== undefined ? { actual: fields.actual } : {}),
+    ...(fields.steps !== undefined ? { steps_json: JSON.stringify(fields.steps) } : {}),
+    ...(fields.productQuestion !== undefined ? { product_question: fields.productQuestion } : {}),
+  };
+}
+
 function toCase(row: Row): TestCase {
   return {
     id: row.id as string,
@@ -97,6 +130,7 @@ function toCase(row: Row): TestCase {
     ...((jsonOrNull<string[]>(row.tags_json) ?? []).length > 0
       ? { tags: jsonOrNull<string[]>(row.tags_json) ?? [] }
       : {}),
+    ...toReportFields(row),
     requirement: text(row.requirement),
     scenarioId: text(row.scenario_id),
     requirementIds: jsonOrNull<string[]>(row.requirement_ids_json) ?? [],
@@ -217,6 +251,8 @@ export type RunPatch = Partial<{
   current_case_id: Value;
   current_step: Value;
   summary: Value;
+  app_versions_json: Value;
+  devices_json: Value;
   question_id: Value;
   started_at: Value;
   finished_at: Value;
@@ -230,6 +266,12 @@ export type CasePatch = Partial<{
   has_side_effects: Value;
   verification_json: Value;
   defect_json: Value;
+  platform: Value;
+  test_type: Value;
+  summary: Value;
+  actual: Value;
+  steps_json: Value;
+  product_question: Value;
   start_url: Value;
   started_at: Value;
   finished_at: Value;
@@ -377,6 +419,12 @@ export class RunStore {
         : {}),
       ...(row.knowledge_json !== null && row.knowledge_json !== undefined
         ? { knowledge: json<RunKnowledge>(row.knowledge_json) }
+        : {}),
+      ...(row.app_versions_json !== null && row.app_versions_json !== undefined
+        ? { appVersions: json<AppVersion[]>(row.app_versions_json) }
+        : {}),
+      ...(row.devices_json !== null && row.devices_json !== undefined
+        ? { devices: json<RunDevice[]>(row.devices_json) }
         : {}),
       createdAt: row.created_at as string,
       startedAt,
@@ -538,8 +586,8 @@ export class RunStore {
     this.#run(
       `INSERT INTO test_cases (id, run_id, idx, title, kind, technique, requirement, expected, state,
          agent_id, has_side_effects, start_url, source_case_id, started_at, scenario_id,
-         requirement_ids_json, tags_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         requirement_ids_json, tags_json, platform, test_type)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       c.id,
       c.runId,
       c.index,
@@ -557,6 +605,8 @@ export class RunStore {
       c.scenarioId ?? null,
       JSON.stringify(c.requirementIds ?? []),
       c.tags !== undefined && c.tags.length > 0 ? JSON.stringify(c.tags) : null,
+      c.platform ?? null,
+      c.testType ?? null,
     );
   }
 

@@ -43,7 +43,7 @@ const BRIDGE = '/api/device-bridge';
 const STUDIO_URL = 'https://studio.example.test';
 const hello = (computerId = 'aaaaaaaa-0001', computer = 'Ayse MacBook') => ({
   protocol: 1,
-  bridge: 'mac/1',
+  bridge: 'mac/2',
   computerId,
   computer,
   os: 'macos',
@@ -269,7 +269,8 @@ describe('K-379: the allow-list', () => {
       expect(platformOf(said), said).toBe('android');
     for (const said of ['iosta giriş', 'iphone simulatoru', 'SİMÜLATÖRDE', 'IOS', 'ipadde'])
       expect(platformOf(said), said).toBe('ios');
-    expect(platformOf('androidde ve iosta')).toBe('any');
+    // Both named (Düzeltme 6): the run starts on Android and moves on with `device.use`.
+    expect(platformOf('androidde ve iosta')).toBe('android');
     expect(platformOf('telefonumda aç')).toBe('any');
   });
 });
@@ -289,6 +290,7 @@ async function world(
     guards?: 'on' | 'off';
     logger?: Logger;
     onEvent?: (event: { type: string; detail?: string }) => void;
+    now?: () => number;
   } = {},
 ) {
   const dataDir = tempDir();
@@ -310,6 +312,7 @@ async function world(
       pollMs: 150,
       timeouts: { cli: 700, screenshot: 700, prepare: 700, release: 200 },
       ...(options.onEvent !== undefined ? { onEvent: options.onEvent } : {}),
+      ...(options.now !== undefined ? { now: options.now } : {}),
     },
   });
   const call = (
@@ -385,6 +388,8 @@ async function world(
   const bridgeLoop = (
     session: string,
     run: (args: string[]) => { exit?: number; body?: string | Buffer; stderr?: string },
+    /** What `prepare` answers (platform, kind, device id); default: the Android emulator. */
+    prepare?: (args: string[]) => string,
   ) => {
     const seen: { kind: string; args: string[] }[] = [];
     let stop = false;
@@ -392,7 +397,7 @@ async function world(
       while (!stop) {
         const got = await serve(session, (kind, args) => {
           seen.push({ kind, args });
-          if (kind === 'prepare') return { body: prepared };
+          if (kind === 'prepare') return { body: prepare?.(args) ?? prepared };
           if (kind === 'release' || kind === 'close') return kind === 'close' ? null : {};
           return run(args);
         });
@@ -809,6 +814,36 @@ describe("K-379: a run and its owner's computer", () => {
     expect(w.bridge.runNote('r1')).toContain('açılamadı');
   });
 
+  it('counts the computer as connected while it prepares a device, however long that takes', async () => {
+    let clock = Date.now();
+    const w = await world({ now: () => clock });
+    const ayse = await w.userId(AYSE);
+    const session = await w.connect(AYSE);
+    const connected = async () =>
+      (await w.call('GET', BRIDGE, web(AYSE))).json().computers[0].connected as boolean;
+    w.bridge.hub.bind({
+      runId: 'r-uzun',
+      userId: ayse,
+      platform: 'android',
+      allowedOrigins: () => [],
+    });
+    const prepared = w.bridge.hub.prepare('r-uzun');
+    // The bridge took the job and asks nothing while the emulator starts.
+    const got = await w.serve(session, () => null);
+    expect(got.kind).toBe('prepare');
+    clock += 120_000;
+    expect(await connected()).toBe(true);
+    // The job's own time limit ends it (700 ms here); then silence means gone, as before.
+    await prepared;
+    expect(await connected()).toBe(false);
+    // An old bridge is told to update.
+    const old = await w.call('POST', BRIDGE + '/sessions', bearer(await w.key(BORA)), {
+      ...hello('bbbbbbbb-0002', 'Bora MacBook'),
+      bridge: 'mac/1',
+    });
+    expect(old.statusCode).toBe(426);
+  });
+
   it('tells the bridge which kind of device was asked for, and says what is missing', async () => {
     const w = await world();
     const ayse = await w.userId(AYSE);
@@ -964,6 +999,102 @@ describe('K-379: a mobile run (skill mode)', () => {
     expect(loop.seen.map((job) => job.kind)).toEqual(['prepare', 'release']);
     expect((await w.call('GET', BRIDGE, web(AYSE))).json().computers[0].busy).toBe(false);
     expect(await w.bridge.exec(token, ['devices'])).toBeNull();
+  });
+
+  it('moves to the other platform with device.use, and goes back when there is no device', async () => {
+    const w = await world();
+    const session = await w.connect(AYSE);
+    const IPHONE = {
+      id: 'A1B2C3D4-0000-4000-8000-000000000001',
+      platform: 'ios',
+      kind: 'simulator',
+      name: 'iPhone 17',
+      osVersion: '26.1',
+      online: true,
+    };
+    let iosThere = true;
+    const loop = w.bridgeLoop(
+      session,
+      () => ({
+        body: JSON.stringify({
+          status: 'ok',
+          data: { devices: [{ id: DEVICE }, { id: IPHONE.id }] },
+        }),
+      }),
+      (args) =>
+        args[0] === 'ios'
+          ? iosThere
+            ? JSON.stringify({ status: 'ready', device: IPHONE, android: 'ready', ios: 'ready' })
+            : JSON.stringify({
+                status: 'no_simulator',
+                device: null,
+                android: 'ready',
+                ios: 'no_simulator',
+              })
+          : w.prepared,
+    );
+    const said: { text: string; isError?: boolean }[] = [];
+    const shown: string[] = [];
+    const { sent, seen } = await w.ask(
+      AYSE,
+      'mobile-test-expert',
+      'Hem Androidde hem iPhoneda ilan ara',
+      async (input) => {
+        const launched = await input.profile!.externalMcp!.launch();
+        const token = (launched.mobile as { env: Record<string, string> }).env
+          .STUDIO_BRIDGE_RUN_TOKEN!;
+        const tool = input.profile!.tools.find((spec) => spec.id === 'device.use')!;
+        const use = (platform: string) =>
+          tool.run({ platform }) as Promise<{
+            text: string;
+            isError?: boolean;
+          }>;
+        const devices = async () =>
+          (
+            JSON.parse((await w.bridge.exec(token, ['devices']))!.body.toString()) as {
+              data: { devices: { id: string }[] };
+            }
+          ).data.devices.map((device) => device.id);
+        shown.push((await devices()).join());
+        said.push(await use('ios'));
+        shown.push((await devices()).join());
+        said.push(await use('android'));
+        shown.push((await devices()).join());
+        // No simulator now: the sentence comes back and the run keeps the Android device.
+        iosThere = false;
+        said.push(await use('ios'));
+        shown.push((await devices()).join());
+      },
+    );
+    expect(sent.statusCode, sent.body).toBe(202);
+    // Two platforms named: the run starts on Android.
+    expect(shown).toEqual([DEVICE, IPHONE.id, DEVICE, DEVICE]);
+    expect(said[0]).toMatchObject({
+      text: expect.stringContaining('iPhone 17 (iOS 26.1, simülatör)'),
+    });
+    expect(said[0]!.isError).toBeUndefined();
+    expect(said[1]!.text).toContain('Pixel 8 (Android 15, emülatör)');
+    expect(said[2]!.isError).toBe(true);
+    expect(said[2]!.text).toContain('iOS cihazına geçilemedi');
+    expect(said[2]!.text).toContain('önceki cihazla sürüyor');
+    expect(seen!.profile!.systemPrompt).toContain('device.use');
+    expect(seen!.profile!.systemPrompt).not.toContain("Studio'da seç");
+    await loop.stop();
+    expect(loop.seen.filter((job) => job.kind === 'prepare').map((job) => job.args)).toEqual([
+      ['android', '', ''],
+      ['ios', '', ''],
+      ['android', '', ''],
+      ['ios', '', ''],
+      // Back to the device the run had, by its id.
+      ['android', '', DEVICE],
+    ]);
+  });
+
+  it('does not offer device.use to a run that is not a mobile one', async () => {
+    const w = await world();
+    await w.connect(AYSE);
+    const other = await w.ask(AYSE, 'ui-test-expert', 'Mağazayı denetle');
+    expect(other.seen!.profile!.tools.some((spec) => spec.id === 'device.use')).toBe(false);
   });
 
   it('leaves every other run as it was', async () => {

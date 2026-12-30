@@ -412,6 +412,9 @@ const SERVICE_ROUTES = new Set([
   'GET /api/test-runs/:id/assertions',
   'GET /api/test-runs/:id/evidence',
   'GET /api/test-runs/:id/summary',
+  // K-387: what `get_report` quotes, and the file behind its download link.
+  'GET /api/test-runs/:id/report.json',
+  'GET /api/test-runs/:id/report.html',
   'GET /api/test-runs/:id/frame',
   'GET /api/evidence/:id/content',
   'GET /api/conversations/:id',

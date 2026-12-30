@@ -13,10 +13,15 @@ import {
   sameProxy,
   REVIEW_MAX_REVERIFY_CASES,
   REVIEW_MAX_ROUNDS,
+  RUN_DEVICE_NAME_MAX,
+  RUN_DEVICE_OS_MAX,
+  RunDevice,
+  TestPlatform,
 } from '@studio/contracts';
 import type {
   AgentRunVerdict,
   AgentRunVerdictValue,
+  AppVersion,
   Assertion,
   AssertionStatus,
   BrowserAction,
@@ -55,6 +60,7 @@ import type {
   AgentStepInput,
   AssertionEnvelope,
   CaseInput,
+  CaseReportInput,
   InputReceipt,
   VaultTarget,
   ParallelLimits,
@@ -123,7 +129,11 @@ import {
   vaultSessionCookies,
 } from './secrets.ts';
 import { isSensitiveHeader } from './http/mask.ts';
+import { normalizeReportFields, parseAppVersion } from './report-fields.ts';
+import type { CaseReportFields } from './report-fields.ts';
+import { reportFieldColumns } from './store.ts';
 import type { CompareRecord, ReplayableStep, RunStore, StepReplay } from './store.ts';
+import { browserPlatform, devicePlatform, DrivenSurfaces } from './surfaces.ts';
 import {
   applyVerification,
   classifyAttempts,
@@ -194,6 +204,8 @@ export interface ExecutionEngineOptions {
   guards?: (() => 'off' | 'on') | undefined;
   /** K-359: the knowledge settings in force for a conversation; written on its runs' records. */
   knowledgeOf?(conversationId: string): RunKnowledge | null;
+  /** K-385: the version of an app installed on a device; null when it cannot be read. */
+  appVersion?(target: { device: string; app: string }): Promise<string | null>;
 }
 
 export const DEFAULT_RUN_HOLD_LIMIT_MS = 120 * 60 * 1000;
@@ -316,6 +328,12 @@ interface LiveRun {
    * `browser_network_requests`), as recorded from the provider's stream. Cleared with the case.
    */
   readonly measurements: Map<MeasureSource, Measurement>;
+  /** K-385: the browsers and devices driven so far, by the run and by its open case. */
+  readonly surfaces: DrivenSurfaces;
+  /** K-385: the page's current width: the run's setting until a `viewport` action changes it. */
+  viewWidth: number;
+  /** K-385: apps whose version was already read (`device app`), once per run. */
+  readonly appsRead: Set<string>;
   /**
    * Recorded actions as they were given, for steps whose stored record had a literal credential
    * masked. Memory only: `test.verify` can replay them while the run lives, nothing later can.
@@ -569,7 +587,10 @@ export class ExecutionEngine implements RunTools {
    * K-330: the vault masker of an agent run that has just ended, by run: the agent's report files
    * arrive when its agent run ends, after `run.finish`. In memory only, for `RETIRED_MASK_MS`.
    */
-  readonly #retiredMasks = new Map<string, { mask: (text: string) => string; until: number }>();
+  readonly #retiredMasks = new Map<
+    string,
+    { mask: (text: string) => string; surfaces: DrivenSurfaces; until: number }
+  >();
 
   #retiredMask(runId: string): ((text: string) => string) | null {
     const now = Date.now();
@@ -1173,6 +1194,16 @@ export class ExecutionEngine implements RunTools {
   /* ------------------------------ sessions ------------------------------ */
 
   async #browser(live: LiveRun): Promise<BrowserSession> {
+    const session = await this.#browserSession(live);
+    // K-385: every browser tool and every replay comes through here.
+    live.surfaces.note(
+      browserPlatform({ mobile: live.config.mobile, width: live.viewWidth }),
+      live.caseId !== null,
+    );
+    return session;
+  }
+
+  async #browserSession(live: LiveRun): Promise<BrowserSession> {
     if (live.browser && !live.browser.closed) return live.browser;
     if (live.browser) {
       // F-01 (K-134): the session went away without the run closing it (Chromium crashed or
@@ -1201,6 +1232,7 @@ export class ExecutionEngine implements RunTools {
       throw live.endRefusal ?? new ExecutionRefusal('run_not_active', 'Koşu sona erdi.');
     }
     live.browser = session;
+    live.viewWidth = live.config.viewport.width;
     // Fixed for this session: the frames of an earlier session of the run stay below it (also
     // of one that went away without being closed here).
     live.frameOffset = live.frameHigh;
@@ -1251,6 +1283,7 @@ export class ExecutionEngine implements RunTools {
 
   #http(live: LiveRun): HttpSession {
     live.http ??= this.#o.http.createSession({ runId: live.id, policy: live.policy });
+    live.surfaces.note('api', live.caseId !== null);
     return live.http;
   }
 
@@ -1603,6 +1636,9 @@ export class ExecutionEngine implements RunTools {
       passwordFilled: false,
       stepsUsed: 0,
       measurements: new Map(),
+      surfaces: new DrivenSurfaces(),
+      viewWidth: run.browser.viewport.width,
+      appsRead: new Set(),
       deadline: Date.now() + run.limits.maxDurationMs,
       heldMs: null,
       timer: null,
@@ -2044,6 +2080,8 @@ export class ExecutionEngine implements RunTools {
         kind: input.kind,
         technique: input.technique,
         ...(input.tags !== undefined && input.tags.length > 0 ? { tags: input.tags } : {}),
+        ...(input.platform !== undefined ? { platform: input.platform } : {}),
+        ...(input.testType !== undefined ? { testType: input.testType } : {}),
         requirement: input.requirement,
         scenarioId: input.scenarioId ?? null,
         requirementIds: input.requirementIds ?? [],
@@ -2066,6 +2104,65 @@ export class ExecutionEngine implements RunTools {
     return this.#store.getCase(id)!;
   }
 
+  /**
+   * K-385: the report fields of a case that is being closed: the agent's, masked and cut, with
+   * the platform Studio saw (`surfaces.ts`). `open`: it is the case the tools worked in.
+   */
+  #reportFields(
+    live: LiveRun,
+    testCase: TestCase | undefined,
+    report: CaseReportInput,
+    open: boolean,
+  ): CaseReportFields {
+    const mask = (text: string): string => live.vault.mask(text);
+    const fields = normalizeReportFields(report, mask);
+    const claimed = fields.platform ?? testCase?.platform;
+    const platform =
+      testCase === undefined ? claimed : live.surfaces.platformOf(testCase.kind, claimed, open);
+    const version = parseAppVersion(report.appVersion, mask);
+    if (version !== undefined && platform !== undefined)
+      this.#noteAppVersion(live.id, { platform, version, source: 'agent' });
+    return { ...fields, ...(platform !== undefined ? { platform } : {}) };
+  }
+
+  /** One version per platform; what was read from the device is never replaced by a claim. */
+  #noteAppVersion(runId: string, entry: AppVersion): void {
+    const known = this.#store.getRun(runId)?.appVersions ?? [];
+    const same = known.find((item) => item.platform === entry.platform);
+    if (same?.source === 'device' && entry.source === 'agent') return;
+    const next = [...known.filter((item) => item !== same), entry];
+    const order = TestPlatform.options;
+    next.sort((a, b) => order.indexOf(a.platform) - order.indexOf(b.platform));
+    this.#store.updateRun(runId, { app_versions_json: JSON.stringify(next) });
+  }
+
+  /**
+   * K-385: the version of the app a mobile tool just opened, read from the device in the
+   * background. It may arrive after the run ended: the record is completed then.
+   */
+  #readAppVersion(live: LiveRun, device: string, app: string): void {
+    const key = `${device} ${app}`;
+    if (this.#o.appVersion === undefined || live.appsRead.has(key)) return;
+    live.appsRead.add(key);
+    void this.#o
+      .appVersion({ device, app })
+      .then((read) => {
+        const version = parseAppVersion(read);
+        // Asked again with the app's next call (it may not have been installed yet).
+        if (version === undefined) live.appsRead.delete(key);
+        if (version === undefined || !this.#store.getRun(live.id)) return;
+        this.#noteAppVersion(live.id, {
+          platform: devicePlatform(device),
+          version,
+          source: 'device',
+        });
+        this.#publishState(live.id);
+      })
+      .catch((err: unknown) =>
+        this.#o.logger.debug({ err, runId: live.id }, 'app version could not be read'),
+      );
+  }
+
   /** Closes a case with a derived result and stores its definition (the recorded actions). */
   async #finishCase(
     live: LiveRun,
@@ -2074,12 +2171,16 @@ export class ExecutionEngine implements RunTools {
     closing = false,
     /** K-330: written only with guards off (absent = engine on older and guards-on rows). */
     source: 'agent' | 'engine' | null = null,
+    /** K-385: what the agent gave for the report. */
+    report: CaseReportInput = {},
   ): Promise<TestCase> {
     const steps = this.#store.listCaseSteps(caseId);
     const derived = derive(toFacts(steps, this.#store.listCaseAssertions(caseId)));
     const record = this.#store.getCaseRecord(caseId);
     const now = new Date().toISOString();
+    const fields = this.#reportFields(live, record?.testCase, report, live.caseId === caseId);
     this.#store.updateCase(caseId, {
+      ...reportFieldColumns(fields),
       state: 'finished',
       result: derived.result,
       result_reason:
@@ -2091,6 +2192,7 @@ export class ExecutionEngine implements RunTools {
     if (live.caseId === caseId) {
       live.caseId = null;
       live.measurements.clear();
+      live.surfaces.endCase();
       this.#store.updateRun(live.id, { current_case_id: null });
     }
     const plan = planReplay(steps, record?.startUrl ?? null);
@@ -2139,7 +2241,7 @@ export class ExecutionEngine implements RunTools {
 
   async endCase(
     runId: string,
-    input: { outcome?: AgentCaseOutcome; reason?: string },
+    input: { outcome?: AgentCaseOutcome; reason?: string; report?: CaseReportInput },
     caller: RunCaller,
   ): Promise<{ testCase: TestCase } & Omit<StepEnvelope, 'step'>> {
     const live = this.#requireLive(runId);
@@ -2180,6 +2282,7 @@ export class ExecutionEngine implements RunTools {
           },
           false,
           'agent',
+          input.report,
         );
         return { testCase, ...this.#envelope(live) };
       }
@@ -2194,6 +2297,7 @@ export class ExecutionEngine implements RunTools {
         (facts) => deriveCaseResult({ ...facts, outcome: agentOutcome, reason: input.reason }),
         false,
         this.#guardsOff ? 'engine' : null,
+        input.report,
       );
       return { testCase, ...this.#envelope(live) };
     });
@@ -2340,6 +2444,12 @@ export class ExecutionEngine implements RunTools {
       for (const testCase of this.#store.listCases(live.id))
         if (testCase.state !== 'finished')
           await this.#finishCase(live, testCase.id, options.open, true);
+      // K-385: a test closed before anything was driven belongs to the run's only screen too.
+      const only = live.surfaces.only;
+      if (only !== undefined)
+        for (const testCase of this.#store.listCases(live.id))
+          if (testCase.platform === undefined)
+            this.#store.updateCase(testCase.id, { platform: only });
       for (const instruction of this.#store.closeQueuedInstructions(live.id, 'expired', now()))
         this.#publishInstruction(live, instruction);
     } catch (err) {
@@ -2386,6 +2496,7 @@ export class ExecutionEngine implements RunTools {
           this.#retiredMasks.delete(this.#retiredMasks.keys().next().value!);
         this.#retiredMasks.set(live.id, {
           mask: live.vault.masker(),
+          surfaces: live.surfaces,
           until: Date.now() + RETIRED_MASK_MS,
         });
       }
@@ -2481,6 +2592,7 @@ export class ExecutionEngine implements RunTools {
         const { live } = ctx;
         if (action.action === 'goto') this.#assertAllowed(live, action.url);
         const session = await this.#browser(live);
+        if (action.action === 'viewport') live.viewWidth = action.viewport.width;
         ctx.brittle = usesCss('target' in action ? action.target : undefined);
         let recorded: BrowserAction = action;
         if (
@@ -3183,6 +3295,9 @@ export class ExecutionEngine implements RunTools {
       result_reason: `Geri çekildi: ${text}`.slice(0, 2000),
       verification_json: JSON.stringify(verification),
       defect_json: null,
+      // K-385: both spoke of the withdrawn result; the reason above is the report's line now.
+      summary: null,
+      product_question: null,
     });
     // A finished run's result was derived from its cases: derive it again.
     if (run.state === 'completed')
@@ -3666,8 +3781,14 @@ export class ExecutionEngine implements RunTools {
       (live === undefined || live.caseId === null)
     ) {
       const now = new Date().toISOString();
+      const surfaces = live?.surfaces ?? this.#retiredMasks.get(runId)?.surfaces;
       for (const c of result.cases) {
         const id = randomUUID();
+        const fields = normalizeReportFields(c.report ?? {}, mask);
+        const platform = surfaces?.platformOf('other', fields.platform, false) ?? fields.platform;
+        const version = parseAppVersion(c.report?.appVersion, mask);
+        if (version !== undefined && platform !== undefined)
+          this.#noteAppVersion(runId, { platform, version, source: 'agent' });
         this.#store.insertCase({
           testCase: {
             id,
@@ -3681,7 +3802,7 @@ export class ExecutionEngine implements RunTools {
             scenarioId: null,
             // K-348: the criteria the skill's own result file names for the scenario.
             requirementIds: c.criteria ?? [],
-            expected: '',
+            expected: mask(c.expected ?? '').slice(0, 2000),
             state: 'finished',
             result: null,
             resultReason: null,
@@ -3698,6 +3819,7 @@ export class ExecutionEngine implements RunTools {
         });
         // The skill's own words are the reason; nothing of Studio's is added (K-330b).
         this.#store.updateCase(id, {
+          ...reportFieldColumns({ ...fields, ...(platform !== undefined ? { platform } : {}) }),
           state: 'finished',
           result: c.outcome,
           result_reason: c.reason === null ? null : mask(c.reason).slice(0, 2000),
@@ -3752,6 +3874,29 @@ export class ExecutionEngine implements RunTools {
     return { text: live.vault.resolve(text) };
   }
 
+  /** K-390: see `RunTools.noteRunDevice`. What does not fit the contract is left out. */
+  noteRunDevice(runId: string, device: RunDevice): void {
+    const live = this.#live.get(runId);
+    if (!live || live.ended) return;
+    const clip = (value: unknown, max: number): string =>
+      typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max).trimEnd() : '';
+    const parsed = RunDevice.safeParse({
+      platform: device.platform,
+      name: clip(device.name, RUN_DEVICE_NAME_MAX),
+      osVersion: clip(device.osVersion, RUN_DEVICE_OS_MAX) || null,
+      kind: device.kind,
+    });
+    if (!parsed.success) return;
+    const entry = parsed.data;
+    const known = this.#store.getRun(runId)?.devices ?? [];
+    const next = [...known.filter((item) => item.platform !== entry.platform), entry];
+    const order: readonly string[] = TestPlatform.options;
+    next.sort((a, b) => order.indexOf(a.platform) - order.indexOf(b.platform));
+    if (JSON.stringify(next) === JSON.stringify(known)) return;
+    this.#store.updateRun(runId, { devices_json: JSON.stringify(next) });
+    this.#publishState(runId);
+  }
+
   maskFor(runId: string, text: string): string {
     const live = this.#live.get(runId);
     if (live) return live.vault.mask(text);
@@ -3791,6 +3936,9 @@ export class ExecutionEngine implements RunTools {
         evidenceIds: [],
       };
       live.stepsUsed += 1;
+      live.surfaces.noteTool({ tool: input.tool, ...input.target }, live.caseId !== null);
+      if (input.target?.device && input.target.app && input.status === 'succeeded')
+        this.#readAppVersion(live, input.target.device, input.target.app);
       this.#store.insertStep(step, null);
       this.#store.updateStep(step.id, {
         status: input.status,

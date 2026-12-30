@@ -288,6 +288,8 @@ describe('K-371: the MCP server itself (a page behind a link it signed), with no
       '/api/test-runs/yok/evidence',
       '/api/test-runs/yok/assertions',
       '/api/test-runs/yok/summary',
+      '/api/test-runs/yok/report.json',
+      '/api/test-runs/yok/report.html',
       '/api/test-runs/yok/frame',
       '/api/evidence/yok/content',
       '/api/questions/yok',
@@ -308,6 +310,8 @@ describe('K-371: the MCP server itself (a page behind a link it signed), with no
       ['POST', '/api/conversations'],
       ['GET', '/api/conversations'],
       ['GET', '/api/environments'],
+      ['GET', '/api/test-runs/yok/report'],
+      ['POST', '/api/test-runs/yok/report/narrative'],
       ['POST', '/api/questions/yok/dismiss'],
       ['GET', '/api/agents'],
     ] as const)

@@ -558,6 +558,59 @@ export const TestTag = z.string().regex(/^[a-z][a-z0-9_-]{0,23}$/);
 export type TestTag = z.infer<typeof TestTag>;
 export const TEST_TAGS_MAX = 5;
 
+/**
+ * K-385: testin yürüdüğü yüzey. Studio koşudan kendisi yazar (tarayıcı kipi ve görünüm genişliği,
+ * mobil araçta cihazın platformu, yalnız HTTP isteği); ajanın yazdığı değer bununla çelişirse
+ * Studio'nunki geçerlidir. Bilinmiyorsa alan yoktur.
+ */
+export const TestPlatform = z.enum(['web', 'mobile_web', 'ios', 'android', 'api']);
+export type TestPlatform = z.infer<typeof TestPlatform>;
+
+/**
+ * K-385: testin türü. Bilinenler `KNOWN_TEST_TYPES` (`event`: ölçüm / analitik olayı, `design`:
+ * tasarım uygunluğu); liste kapalı değildir, bilinmeyen tür yazıldığı gibi gösterilir. Teknik
+ * (`technique`) başka eksendir.
+ */
+export const TestType = z.string().regex(/^[a-z][a-z0-9_-]{0,23}$/);
+export type TestType = z.infer<typeof TestType>;
+export const KNOWN_TEST_TYPES = ['functional', 'event', 'design'] as const;
+
+/** K-385: rapor alanlarının sınırları (karakter / öğe). Uzun metin kırpılır, test reddedilmez. */
+export const TEST_SUMMARY_MAX = 200;
+export const TEST_ACTUAL_MAX = 2000;
+export const TEST_STEPS_MAX = 12;
+export const TEST_STEP_MAX = 300;
+export const TEST_QUESTION_MAX = 500;
+export const APP_VERSION_MAX = 60;
+
+/**
+ * K-385: denenen uygulamanın sürümü, platform başına bir kayıt. `device`: Studio cihazdan okudu;
+ * `agent`: ajan yazdı (cihazdan okunan her zaman öndedir).
+ */
+export const AppVersion = z.object({
+  platform: TestPlatform,
+  version: z.string().min(1).max(APP_VERSION_MAX),
+  source: z.enum(['device', 'agent']),
+});
+export type AppVersion = z.infer<typeof AppVersion>;
+
+/** K-390: cihaz kaydının sınırları (karakter / öğe). Uzun ad kırpılır. */
+export const RUN_DEVICE_NAME_MAX = 120;
+export const RUN_DEVICE_OS_MAX = 40;
+export const RUN_DEVICES_MAX = 4;
+
+/**
+ * K-390: koşunun sürdüğü cihaz, platform başına bir kayıt (aynı platformun sonraki cihazı öncekinin
+ * yerini alır). `osVersion`: işletim sistemi sürümü (`15`, `18.2`); bilinmiyorsa null.
+ */
+export const RunDevice = z.object({
+  platform: z.enum(['android', 'ios']),
+  name: z.string().min(1).max(RUN_DEVICE_NAME_MAX),
+  osVersion: z.string().min(1).max(RUN_DEVICE_OS_MAX).nullable(),
+  kind: z.enum(['phone', 'emulator', 'simulator']),
+});
+export type RunDevice = z.infer<typeof RunDevice>;
+
 export const TestCase = z.object({
   id: Id,
   runId: Id,
@@ -567,6 +620,20 @@ export const TestCase = z.object({
   technique: z.enum(['positive', 'negative', 'boundary', 'consistency', 'exploratory', 'other']),
   /** K-364 (eklemeli): etiketler; yoksa alan yoktur. */
   tags: z.array(TestTag).max(TEST_TAGS_MAX).optional(),
+  /** K-385 (eklemeli; bu ve aşağıdaki beş alan): bilinmiyorsa ya da ajan vermediyse yoktur. */
+  platform: TestPlatform.optional(),
+  testType: TestType.optional(),
+  /** Tek cümle: ne çıktı. Rapor satırı kapalıyken görünür. */
+  summary: z.string().max(TEST_SUMMARY_MAX).optional(),
+  /** Gerçekleşen sonuç (ekranda / yanıtta ne görüldü). */
+  actual: z.string().max(TEST_ACTUAL_MAX).optional(),
+  /** Ne yapıldı: testi yineleyecek kişinin okuyacağı kısa cümleler (araç kaydı değildir). */
+  steps: z.array(z.string().max(TEST_STEP_MAX)).max(TEST_STEPS_MAX).optional(),
+  /**
+   * Beklenti belli değilse ürüne sorulacak soru. `inconclusive` sonuçlu testte doluysa raporda
+   * "Ürüne sorulacak" diye görünür (`reportCaseStatus`); boşsa sonucun kendi etiketi kalır.
+   */
+  productQuestion: z.string().max(TEST_QUESTION_MAX).optional(),
   /** Beklenen sonucun dayanağı (gereksinim, sözleşme, kullanıcı yanıtı). */
   requirement: z.string().max(1000).nullable(),
   /**
@@ -708,6 +775,10 @@ export const TestRun = z.object({
    * bilgisi kapalıysa, konuşmasız koşuda ve eski kayıtlarda yok.
    */
   knowledge: RunKnowledge.nullable().optional(),
+  /** K-385 (eklemeli): denenen uygulamanın sürümleri; bilinmiyorsa alan yoktur. */
+  appVersions: z.array(AppVersion).max(TestPlatform.options.length).optional(),
+  /** K-390 (eklemeli): koşunun cihazları, platform başına bir; cihaz yoksa alan yoktur. */
+  devices: z.array(RunDevice).max(RUN_DEVICES_MAX).optional(),
   createdAt: Timestamp,
   startedAt: Timestamp.nullable(),
   finishedAt: Timestamp.nullable(),

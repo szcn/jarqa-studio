@@ -133,6 +133,20 @@ export const BASE_INSTRUCTIONS = [
 const REPORT_NOTE =
   'reportUrl tarayıcıda açılan HTML rapordur (ekran görüntüleri, video, bulgular). Kullanıcıya bağlantı olarak göster. Bağlantı yalnız bu raporu açar ve sürelidir. watchUrl varsa koşu sürerken ekranı canlı gösteren sayfadır: koşu başlar başlamaz kullanıcıya göster.';
 
+/** K-385: testin rapor alanları; kayıtta olmayan alan dönüşte de yoktur. */
+const REPORT_FIELDS = [
+  'platform',
+  'testType',
+  'summary',
+  'actual',
+  'steps',
+  'productQuestion',
+] as const;
+const reportFields = (item: Json | undefined): Json =>
+  Object.fromEntries(
+    REPORT_FIELDS.filter((key) => item?.[key] !== undefined).map((key) => [key, item![key]]),
+  );
+
 /** Bir maddenin yanıtı; çok seçimli maddede `values`. */
 interface GivenAnswer {
   itemId: string;
@@ -1443,17 +1457,23 @@ export function createApp(cfg: AppConfig): express.Express {
       'get_report',
       {
         description:
-          "Bir koşunun raporu: özet (summary), doğrulamalar (assertions) ve kanıt (evidence) listesinin özeti, yapılandırılmış JSON olarak. Dönüşteki reportUrl ekran görüntüleri ve videoyla birlikte tam HTML rapordur; kullanıcıya mutlaka gösterin (jiraReportUrl / conversationReportUrl: birleşik rapor). Koşu bittiyse ve bir Jira işine bağlıysa nextActions döner: soruları kullanıcıya sorun, taslağı gösterin, kullanıcı açıkça onaylamadan Jira'ya hiçbir şey yazmayın.",
+          "Bir koşunun raporu: özet (summary), doğrulamalar (assertions) ve kanıt (evidence) listesinin özeti, yapılandırılmış JSON olarak. Dönüşteki reportUrl ekran görüntüleri ve videoyla birlikte tam HTML rapordur; kullanıcıya mutlaka gösterin (jiraReportUrl / conversationReportUrl: birleşik rapor). failureSummaryText kalan testlerin ve ürüne sorulacakların hazır metnidir (ne beklendi, ne oldu, nasıl yinelenir): kullanıcı hata özeti isterse değiştirmeden verin. downloadUrl aynı raporu görselleri içinde tek HTML dosyası olarak indirir. productQuestion dolu olan belirsiz (inconclusive) test hata değildir, ürün sahibine sorulacak sorudur. Koşu bittiyse ve bir Jira işine bağlıysa nextActions döner: soruları kullanıcıya sorun, taslağı gösterin, kullanıcı açıkça onaylamadan Jira'ya hiçbir şey yazmayın.",
         inputSchema: { runId: z.string().min(1).describe('Koşu kimliği') },
       },
       safe(async ({ runId }) => {
         const id = enc(runId);
-        const [summary, assertions, evidence, detail] = await Promise.all([
+        const [summary, assertions, evidence, detail, report] = await Promise.all([
           studio('GET', `/api/test-runs/${id}/summary`),
           studio('GET', `/api/test-runs/${id}/assertions`),
           studio('GET', `/api/test-runs/${id}/evidence`),
           studio('GET', `/api/test-runs/${id}`).catch((): Json => ({})),
+          // K-387: testlerin rapor alanları ve hata özeti Studio'nun kendi raporundan gelir; burada
+          // yeniden üretilmez. Okunamazsa dönüş onlarsız, eskisi gibi kalır.
+          studio('GET', `/api/test-runs/${id}/report.json`).catch((): Json => ({})),
         ]);
+        const reported = new Map<string, Json>(
+          (Array.isArray(report.cases) ? (report.cases as Json[]) : []).map((c) => [c.id, c]),
+        );
         const run: Json = summary.run ?? detail.run ?? {};
         // Ayrıntı kaydı (gereksinim, beklenen) ile özet kaydı (neden, sınıflandırma) birleşir;
         // biri boş gelirse diğeri yeter.
@@ -1482,12 +1502,15 @@ export function createApp(cfg: AppConfig): express.Express {
           // K-359: koşunun başladığı bilgi ayarı (bankalar, kip); yoksa null.
           knowledge: run.knowledge ?? null,
           ...links,
+          downloadUrl: absLinks.download(String(run.id ?? runId)),
           environment: summary.environmentName ?? run.environment?.name ?? null,
+          appVersions: report.run?.appVersions ?? [],
           status: run.state ?? null,
           verdict: run.result ?? null,
           final: summary.final ?? null,
           durationMs: summary.durationMs ?? run.durationMs ?? null,
           summaryText: run.summary ?? null,
+          failureSummaryText: report.failureSummaryText ?? null,
           counts: summary.counts ?? null,
           steps: summary.steps ?? null,
           cases: (summary.cases ?? []).map((c: Json) => ({
@@ -1501,6 +1524,7 @@ export function createApp(cfg: AppConfig): express.Express {
             state: c.state,
             result: c.result ?? null,
             reason: c.reason ?? null,
+            ...reportFields(reported.get(c.id)),
             classification: c.classification ?? null,
             hasDefect: c.hasDefect ?? false,
             counts: c.counts ?? null,
@@ -1562,9 +1586,9 @@ export function createApp(cfg: AppConfig): express.Express {
 
   type Target = { scope: LinkScope; id: string };
 
-  /** /r/:koşu, /c/:konuşma, /j/:JIRA, /m/:kanıt adreslerini tanır. */
+  /** /r/:koşu, /c/:konuşma, /j/:JIRA, /m/:kanıt, /w ve /f/:koşu, /d/:koşu adreslerini tanır. */
   function pageTarget(path: string): Target | null {
-    const m = /^\/(r|c|j|m|w|f)\/([^/]+)$/.exec(path);
+    const m = /^\/(r|c|j|m|w|f|d)\/([^/]+)$/.exec(path);
     if (!m) return null;
     let id: string;
     try {
@@ -1920,9 +1944,86 @@ export function createApp(cfg: AppConfig): express.Express {
   const sendPage = (res: Response, page: ReportResult) =>
     res.status(page.status).set(reportHeaders(page.nonce)).send(page.html);
 
+  /**
+   * K-389: biten koşunun raporu, Studio'nun tek dosyalık raporudur (okur düzeni, K-386); burada
+   * indirilmeden, Studio'nun kendi CSP'siyle sayfa olarak gösterilir. Videosu olan koşuda üste
+   * tek bağlantı eklenir: eski sayfa (`?gorunum=kayit`), video oynatıcısı orada. `null`: bu
+   * sayfa verilemiyor (koşu sürüyor, kayıt yok, Studio raporu üretemedi); eski sayfa gösterilir.
+   */
+  const readerPage = async (runId: string): Promise<{ html: Buffer; csp: string } | null> => {
+    const get = (path: string, ms: number) =>
+      fetch(`${STUDIO_BASE}/api/test-runs/${enc(runId)}${path}`, {
+        headers: serviceHeader(),
+        signal: AbortSignal.timeout(ms),
+      });
+    try {
+      const summary = await get('/summary', STUDIO_TIMEOUT_MS);
+      if (!summary.ok) {
+        await summary.body?.cancel();
+        return null;
+      }
+      if (((await summary.json()) as { final?: unknown }).final !== true) return null;
+      const [up, evidence] = await Promise.all([
+        get('/report.html', Math.max(STUDIO_TIMEOUT_MS, 120_000)),
+        get('/evidence', STUDIO_TIMEOUT_MS)
+          .then(async (r) => (r.ok ? ((await r.json()) as { items?: unknown }) : {}))
+          .catch((): { items?: unknown } => ({})),
+      ]);
+      if (!up.ok || !/^text\/html\b/i.test(up.headers.get('content-type') ?? '')) {
+        await up.body?.cancel();
+        return null;
+      }
+      const items = Array.isArray(evidence.items)
+        ? (evidence.items as Record<string, unknown>[])
+        : [];
+      const hasVideo = items.some(
+        (e) =>
+          (e.type === 'video' || String(e.mediaType ?? '').startsWith('video/')) &&
+          e.missing !== true &&
+          e.sensitive !== true &&
+          VIDEO_TYPES.test(String(e.mediaType ?? '')),
+      );
+      let html = Buffer.from(await up.arrayBuffer());
+      if (hasVideo) {
+        const text = html.toString('utf8');
+        const at = text.indexOf('<body>');
+        if (at >= 0) {
+          const href = `${relLinks.run(runId)}&gorunum=kayit`.replace(/&/g, '&amp;');
+          html = Buffer.from(
+            `${text.slice(0, at + 6)}\n<p style="margin:12px 16px"><a href="${href}">Video</a></p>${text.slice(at + 6)}`,
+            'utf8',
+          );
+        }
+      }
+      return {
+        html,
+        csp: up.headers.get('content-security-policy') ?? "default-src 'none'; sandbox",
+      };
+    } catch {
+      return null;
+    }
+  };
+
   // Koşu raporu. `?by=conversation` yalnız eski (ana belirteçli) bağlantılar içindir.
+  // `?gorunum=kayit`: eski sayfa (video oynatıcısı, adım adım kayıt).
   app.get('/r/:runId', async (req, res) => {
     const opts = reportOpts(res);
+    const legacy = req.query.by === 'conversation' && opts.access === 'master';
+    if (!legacy && req.query.gorunum !== 'kayit' && ID_RE.test(String(req.params.runId))) {
+      const reader = await readerPage(String(req.params.runId));
+      if (reader !== null)
+        return void res
+          .status(200)
+          .set({
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'Content-Security-Policy': reader.csp,
+            'Referrer-Policy': 'no-referrer',
+            'X-Content-Type-Options': 'nosniff',
+            'X-Robots-Tag': 'noindex, nofollow',
+          })
+          .end(reader.html);
+    }
     sendPage(
       res,
       await buildReport(
@@ -1939,6 +2040,43 @@ export function createApp(cfg: AppConfig): express.Express {
   });
   app.get('/j/:jiraKey', async (req, res) => {
     sendPage(res, await buildCombined('j', normJira(String(req.params.jiraKey)), reportOpts(res)));
+  });
+
+  // K-387: Studio'nun tek dosyalık raporu (görseller içinde, betiksiz) olduğu gibi iner.
+  app.get('/d/:runId', async (req, res) => {
+    const runId = String(req.params.runId);
+    const plain = (status: number, text: string) =>
+      res.status(status).set('Cache-Control', 'no-store').type('text/plain').send(text);
+    if (!ID_RE.test(runId)) return void plain(404, 'Rapor bulunamadı');
+    try {
+      const up = await fetch(`${STUDIO_BASE}/api/test-runs/${enc(runId)}/report.html?download=1`, {
+        headers: serviceHeader(),
+        signal: AbortSignal.timeout(Math.max(STUDIO_TIMEOUT_MS, 120_000)),
+      });
+      const type = up.headers.get('content-type') ?? '';
+      if (!up.ok || !/^text\/html\b/i.test(type)) {
+        await up.body?.cancel();
+        return void plain(
+          up.status === 404 ? 404 : 502,
+          up.status === 404 ? 'Rapor bulunamadı' : 'Rapor alınamadı',
+        );
+      }
+      res
+        .status(200)
+        .set({
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Disposition': `attachment; filename="jarqa-rapor-${runId.slice(0, 36)}.html"`,
+          'Cache-Control': 'no-store',
+          'Content-Security-Policy':
+            up.headers.get('content-security-policy') ?? "default-src 'none'; sandbox",
+          'Referrer-Policy': 'no-referrer',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Robots-Tag': 'noindex, nofollow',
+        })
+        .end(Buffer.from(await up.arrayBuffer()));
+    } catch {
+      plain(502, 'Rapor alınamadı');
+    }
   });
 
   // Medya: ekran görüntüsü ve video. Studio bayt aralığı (Range) vermediği için video burada

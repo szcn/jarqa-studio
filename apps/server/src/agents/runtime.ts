@@ -15,7 +15,12 @@ import type {
 import { ToolCallOutcome, ToolErrorCode } from '@studio/contracts';
 import { AppError, ConflictError, NotFoundError, ValidationError } from '../errors.ts';
 import type { EventBus } from '../events/bus.ts';
-import type { InputReceipt, RunGraphBinding, RunTools } from '../execution/engine-api.ts';
+import type {
+  AgentStepInput,
+  InputReceipt,
+  RunGraphBinding,
+  RunTools,
+} from '../execution/engine-api.ts';
 import { currentActor } from '../identity/actor.ts';
 import { REFERENCE, SecretVault, secretRefs } from '../execution/secrets.ts';
 import { allowsExternalModel } from '../jira/policy.ts';
@@ -260,6 +265,7 @@ export interface GraphQuestionPort {
  * delegate otherwise never gets these (the run belongs to the agent that delegated).
  */
 const TASK_RUN_TOOLS: readonly StudioTool[] = ['run.start', 'run.finish'];
+const DEVICE_USE_TOOL: StudioTool = 'device.use';
 
 /** FAZ 8: a graph task's run is offered this in place of `user.ask` (K-246). */
 const GRAPH_INPUT_TOOL: StudioTool = 'task.needs_input';
@@ -431,6 +437,22 @@ export const SUPERSEDED_RUN_REASON =
  * and its own provider session. Every run is recorded: what it was given, what it called,
  * what it answered.
  */
+/**
+ * K-385: what a tool call was aimed at, for the step record. In a bridged run (K-379) the device
+ * is at the person's computer: a device of the same name beside the server must not lend its
+ * app's version, so the app is left out there and the agent writes the version.
+ */
+export function stepTarget(
+  event: { device?: string | undefined; app?: string | undefined; width?: number | undefined },
+  bridged: boolean,
+): NonNullable<AgentStepInput['target']> {
+  return {
+    ...(event.device !== undefined ? { device: event.device } : {}),
+    ...(event.app !== undefined && !bridged ? { app: event.app } : {}),
+    ...(event.width !== undefined ? { width: event.width } : {}),
+  };
+}
+
 export class AgentRuntime implements AgentTurns {
   readonly #agents: AgentService;
   readonly #skills: SkillPort;
@@ -958,6 +980,19 @@ export class AgentRuntime implements AgentTurns {
         withheld.push({ tool: info, reason: 'yalnız sohbet içinde kullanılabilir' });
       else candidates.push(id);
     }
+    // K-390: a mobile run that may be driven through the device bridge can move to the other
+    // platform's device (`device.use`), whatever its definition lists: a job often names both.
+    if (
+      !withoutTools &&
+      this.#deviceBridge !== null &&
+      this.guards === 'off' &&
+      conversationId !== null &&
+      prepared.providerKind === 'claude-local' &&
+      definition.capabilities.includes('mobile_testing') &&
+      !candidates.includes(DEVICE_USE_TOOL) &&
+      this.#tools.isAvailable(DEVICE_USE_TOOL)
+    )
+      candidates.push(DEVICE_USE_TOOL);
     // K-246: a graph task asks the user through its parent; an agent whose definition may ask
     // (`user.ask`, withheld from delegates) gets `task.needs_input` in its place.
     if (
@@ -1440,6 +1475,9 @@ export class AgentRuntime implements AgentTurns {
     };
     /** testRunId of each open tool call: the run it started in. */
     const callTestRun = new Map<string, string | null>();
+    /** K-385: what each open external call works on (told by its start only). */
+    const callTarget = new Map<string, NonNullable<AgentStepInput['target']>>();
+    let notedDevice = '';
     this.#publish({
       type: 'agent.run.started',
       ...envelope,
@@ -1500,6 +1538,8 @@ export class AgentRuntime implements AgentTurns {
             tool: event.tool,
             device: event.device,
           });
+        if (event.external === true && event.phase === 'started')
+          callTarget.set(event.toolUseId, stepTarget(event, bridge !== null));
         let call = calls.find((c) => c.id === event.toolUseId);
         if (!call) {
           call = {
@@ -1539,6 +1579,28 @@ export class AgentRuntime implements AgentTurns {
             output === '' ? null : output.replace(/\s+/g, ' ').trim().slice(0, 600),
           );
           const execution = this.#execution;
+          // K-390: the device a bridged run drives now is on the run's record (it may change).
+          const driven = bridge?.device() ?? null;
+          if (
+            testRunId !== null &&
+            driven !== null &&
+            notedDevice !== testRunId + ' ' + driven.id
+          ) {
+            notedDevice = testRunId + ' ' + driven.id;
+            try {
+              execution?.noteRunDevice?.(testRunId, {
+                platform: driven.platform,
+                name: driven.name,
+                osVersion: driven.osVersion ?? null,
+                kind: driven.kind,
+              });
+            } catch (err) {
+              this.#logger.warn(
+                { runId, errorName: err instanceof Error ? err.name : typeof err },
+                'run device could not be recorded',
+              );
+            }
+          }
           if (testRunId !== null && execution?.recordAgentStep)
             execution
               .recordAgentStep(
@@ -1550,6 +1612,7 @@ export class AgentRuntime implements AgentTurns {
                   status: event.phase === 'completed' ? 'succeeded' : 'failed',
                   startedAt: call.startedAt,
                   finishedAt: call.finishedAt ?? new Date().toISOString(),
+                  target: callTarget.get(event.toolUseId),
                   output: output === '' ? null : output,
                   ...(event.images !== undefined && event.images.length > 0
                     ? { images: event.images }
@@ -1563,6 +1626,7 @@ export class AgentRuntime implements AgentTurns {
                   'external tool step could not be recorded',
                 ),
               );
+          callTarget.delete(event.toolUseId);
         } else if (event.phase === 'completed')
           closeCall(call, 'completed', null, undefined, event.outcome);
         else if (event.phase === 'failed') {

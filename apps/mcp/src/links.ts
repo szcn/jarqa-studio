@@ -1,12 +1,12 @@
 /**
  * Kapsamlı, süreli bağlantılar. Rapor ve medya adresleri ana MCP belirtecini taşımaz; her adres
  * yalnız tek bir koşuyu (r), konuşmayı (c), Jira işini (j), kanıt dosyasını (m), koşunun canlı
- * izleme sayfasını (w) ya da son karesini (f) açar.
+ * izleme sayfasını (w), son karesini (f) ya da tek dosyalık raporunu (d) açar.
  * İmza: HMAC-SHA256(türetilmiş anahtar, kapsam + kimlik + bitiş saniyesi).
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-export type LinkScope = 'r' | 'c' | 'j' | 'm' | 'w' | 'f';
+export type LinkScope = 'r' | 'c' | 'j' | 'm' | 'w' | 'f' | 'd';
 
 export interface Signer {
   sign(scope: LinkScope, id: string, exp: number): string;
@@ -42,6 +42,8 @@ export interface LinkMaker {
   watch(runId: string): string;
   /** Koşunun son karesi (izleme sayfasının görsel kaynağı). */
   frame(runId: string): string;
+  /** Studio'nun tek dosyalık raporu (indirilir). */
+  download(runId: string): string;
 }
 
 /** Jira anahtarı adreste ve imzada hep büyük harftir. */
@@ -69,5 +71,6 @@ export function makeLinks(
     media: (id) => link('m', id, ttl.mediaSec),
     watch: (id) => link('w', id, ttl.pageSec),
     frame: (id) => link('f', id, ttl.pageSec),
+    download: (id) => link('d', id, ttl.pageSec),
   };
 }

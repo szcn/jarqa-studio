@@ -3,44 +3,31 @@
  * No script, no external request, inline CSS only, a strict CSP. Every value that comes from a
  * run goes through `esc`; addresses are written as text and never become a link (the file has no
  * `href` at all). The report given here is already sanitised (`sanitizeDeep`).
+ *
+ * K-386: the reader's part comes first (`html-view.ts`); what follows here is the complete
+ * technical record, closed until it is asked for.
  */
 import type { ReportCase, ReportEvidence, ReportExchange, RunReport } from '@studio/contracts';
+import { esc } from './html-escape.ts';
+import { omittedText, renderReportView } from './html-view.ts';
+import type { EmbeddedImages } from './html-view.ts';
 import {
   CATEGORY_LABEL,
   EVIDENCE_TYPE_LABEL,
   EXPORT_LABEL,
   formatBytes,
   formatDuration,
+  formatWhen,
   REQUIREMENT_LABEL,
   RESULT_LABEL,
   STATE_LABEL,
   T,
 } from './strings.ts';
 
+export { esc } from './html-escape.ts';
+export type { EmbeddedImages } from './html-view.ts';
+
 export const REPORT_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
-
-const ESCAPES: Record<string, string> = {
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;',
-  '`': '&#96;',
-};
-
-/** Text and attribute contexts alike. Control characters (except tab, LF, CR) are dropped. */
-export function esc(value: unknown): string {
-  const text =
-    typeof value === 'string' ? value : value === null || value === undefined ? '' : String(value);
-  let out = '';
-  for (const char of text) {
-    const code = char.codePointAt(0) ?? 0;
-    const control =
-      (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0x7f;
-    if (!control) out += ESCAPES[char] ?? char;
-  }
-  return out;
-}
 
 /**
  * An address as the report shows it: text, never a link. The file then holds no `href` at all,
@@ -58,43 +45,44 @@ const show = (value: unknown): string => {
   return text.length > 800 ? `${text.slice(0, 800)}…` : text;
 };
 
-const CSS = `
-:root{color-scheme:light}
-*{box-sizing:border-box}
-body{margin:0;padding:24px;font:14px/1.5 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#1c2024;background:#f7f8fa}
-main{max-width:1080px;margin:0 auto}
-h1{font-size:22px;margin:0 0 4px}
-h2{font-size:17px;margin:32px 0 8px;padding-bottom:4px;border-bottom:1px solid #d5d9df}
-h3{font-size:15px;margin:20px 0 6px}
-h4{font-size:13px;margin:12px 0 4px;color:#4a5260}
-p{margin:6px 0}
-.muted{color:#5b6472}
-.note{background:#eef1f5;border-radius:6px;padding:8px 12px;margin:8px 0;color:#3b4452}
-table{border-collapse:collapse;width:100%;margin:6px 0;background:#fff}
-th,td{border:1px solid #d5d9df;padding:5px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
-th{background:#eef1f5;font-weight:600}
-td.num{text-align:right;white-space:nowrap}
-dl{display:grid;grid-template-columns:max-content 1fr;gap:2px 16px;margin:6px 0}
-dt{color:#5b6472}
-dd{margin:0;overflow-wrap:anywhere}
-pre{background:#fff;border:1px solid #d5d9df;border-radius:4px;padding:8px;margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.45 ui-monospace,Menlo,Consolas,monospace}
+/** The technical record keeps its own plain look, in the colours of the page around it. */
+const RECORD_CSS = `
+.kayit{margin-top:38px;font-size:14px;line-height:1.5}
+.kayit>summary{display:flex;align-items:center;gap:14px;min-height:62px;padding:10px 22px}
+.kayit>summary h2{flex:none;margin:0;font-size:16px}
+.kayit>summary>span{flex:1}
+.kayit>div{padding:0 22px 22px;border-top:1px solid var(--line)}
+.kayit h2{font-size:17px;margin:32px 0 8px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+.kayit>summary h2{padding:0;border:0}
+.kayit h3{font-size:15px;margin:20px 0 6px}
+.kayit h4{font-size:13px;margin:12px 0 4px;color:var(--mut)}
+.kayit p{margin:6px 0}
+.kayit .note{background:var(--soft);border-radius:6px;padding:8px 12px;margin:8px 0}
+.kayit table{border-collapse:collapse;width:100%;margin:6px 0;background:var(--card)}
+.kayit th,.kayit td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.kayit th{background:var(--soft);font-weight:600;white-space:nowrap}
+.kayit td.num{text-align:right;white-space:nowrap}
+.kayit dl{display:grid;grid-template-columns:max-content 1fr;gap:2px 16px;margin:6px 0}
+.kayit dt{color:var(--mut)}
+.kayit dd{overflow-wrap:anywhere}
+.kayit pre{background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:8px;margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.45 ui-monospace,Menlo,Consolas,monospace}
 code,.mono,.url{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}
-.card{background:#fff;border:1px solid #d5d9df;border-radius:6px;padding:12px 14px;margin:10px 0}
+.kayit .card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:12px 14px;margin:10px 0}
+.kayit .card>h3:first-child{margin-top:0}
 .verdict{display:flex;gap:24px;flex-wrap:wrap}
 .verdict>div{flex:1 1 260px}
 .big{font-size:20px;font-weight:700}
-.badge{display:inline-block;border-radius:10px;padding:1px 8px;font-size:12px;font-weight:600;border:1px solid #b8bfc9;background:#fff}
-.b-passed{background:#e3f4e8;border-color:#7fc494;color:#14532d}
-.b-failed{background:#fde4e4;border-color:#e58a8a;color:#7f1d1d}
-.b-blocked,.b-skipped,.b-inconclusive,.b-cancelled,.b-open{background:#fff4d6;border-color:#dcb85a;color:#6b4a00}
-.b-error{background:#ece7fb;border-color:#a595e0;color:#3b2a86}
-.warn{border-left:4px solid #dcb85a;padding-left:10px}
-figure{margin:8px 0}
-figure img{max-width:100%;border:1px solid #d5d9df}
-figcaption{font-size:12px;color:#5b6472}
-.placeholder{border:1px dashed #b8bfc9;border-radius:4px;padding:8px;color:#5b6472;background:#fff}
-ul,ol{margin:4px 0;padding-left:22px}
-@media print{body{background:#fff;padding:0}.card{break-inside:avoid}}
+.badge{display:inline-block;border-radius:10px;padding:1px 8px;font-size:12px;font-weight:600;border:1px solid var(--line);background:var(--soft)}
+.b-passed{background:var(--okbg);color:var(--ok)}
+.b-failed{background:var(--redbg);color:var(--red)}
+.b-blocked,.b-skipped,.b-inconclusive,.b-cancelled,.b-open{background:var(--ambbg);color:var(--amb)}
+.b-error{background:var(--viobg);color:var(--vio)}
+.kayit .warn{border-left:4px solid var(--amb);padding-left:10px}
+.placeholder{border:1px dashed var(--line);border-radius:4px;padding:8px;margin:4px 0;color:var(--mut)}
+.kayit ul,.kayit ol{margin:4px 0;padding-left:22px}
+.kayit .scroll{overflow-x:auto}
+@media(max-width:720px){.kayit>div,.kayit>summary{padding-left:16px;padding-right:16px}.kayit>summary>span{display:none}.kayit>summary h2{flex:1}.kayit dl{grid-template-columns:minmax(0,1fr);gap:0 0}.kayit dd{margin-bottom:6px}}
+@media print{body{background:#fff}.kayit .card{break-inside:avoid}}
 `;
 
 const badge = (result: string | null, label: string): string =>
@@ -104,7 +92,7 @@ const row = (cells: string[], tag = 'td'): string =>
   `<tr>${cells.map((cell) => `<${tag}>${cell}</${tag}>`).join('')}</tr>`;
 
 const table = (head: string[], rows: string[][]): string =>
-  `<table><thead>${row(head.map(esc), 'th')}</thead><tbody>${rows.map((r) => row(r)).join('')}</tbody></table>`;
+  `<div class="scroll"><table><thead>${row(head.map(esc), 'th')}</thead><tbody>${rows.map((r) => row(r)).join('')}</tbody></table></div>`;
 
 const dl = (pairs: [string, string][]): string =>
   `<dl>${pairs.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
@@ -116,18 +104,10 @@ const list = (items: readonly string[], ordered = false): string => {
     : `<${tag}>${items.map((item) => `<li>${esc(item)}</li>`).join('')}</${tag}>`;
 };
 
-/** Screenshot bytes the caller read for the evidence marked `embedded`. */
-export type EmbeddedImages = ReadonlyMap<
-  string,
-  { mediaType: 'image/png' | 'image/jpeg'; base64: string }
->;
-
+/** The picture itself is above, once, with its test; the record says which one and where it is. */
 function evidenceHtml(item: ReportEvidence, images: EmbeddedImages): string {
   const caption = `${esc(item.title)} · ${esc(EVIDENCE_TYPE_LABEL[item.type])} · ${esc(formatBytes(item.sizeBytes))} · <span class="mono">${esc(item.id)}</span>`;
-  const image = images.get(item.id);
-  if (item.export === 'embedded' && image && /^[A-Za-z0-9+/=]*$/.test(image.base64))
-    return `<figure><img alt="${esc(item.title)}" src="data:${image.mediaType};base64,${image.base64}"><figcaption>${caption}</figcaption></figure>`;
-  const why = item.export === 'embedded' ? EXPORT_LABEL.omitted_missing : EXPORT_LABEL[item.export];
+  const why = images.has(item.id) ? T.imageAbove : omittedText(item);
   return `<div class="placeholder">${esc(why)} — ${caption}</div>`;
 }
 
@@ -173,12 +153,9 @@ export function renderReportHtml(report: RunReport, images: EmbeddedImages = new
     out.push(html);
   };
 
-  /* ---- header, verdict ---- */
-  push(`<h1>${esc(T.reportTitle)}: ${esc(run.title)}</h1>
-<p class="muted">${esc(T.generatedAt)}: ${esc(report.generatedAt)} · ${esc(T.runId)}: <span class="mono">${esc(run.id)}</span></p>
-<p class="note">${esc(T.offlineNote)} ${esc(T.sanitizedNote)}</p>`);
+  /* ---- verdict ---- */
   push(`<div class="card verdict">
-<div><div class="muted">${esc(T.verdict)}</div><div class="big" id="verdict" data-verdict="${esc(report.verdict.overall)}">${esc(report.verdict.label)}</div>
+<div><div class="muted">${esc(T.verdict)}</div><div class="big">${esc(report.verdict.label)}</div>
 <div class="muted">${esc(T.storedResult)}: ${esc(report.verdict.result === null ? T.none : RESULT_LABEL[report.verdict.result])}</div>
 ${verdictSourceHtml(report)}
 <h4>${esc(T.reasons)}</h4>${list(report.verdict.reasons.map((reason) => reason.message))}</div>
@@ -200,12 +177,12 @@ ${verdictSourceHtml(report)}
     ['open', T.open, c.open],
   ];
   push(
-    `<h2>${esc(T.counts)}</h2><table id="counts"><thead>${row(
+    `<h2>${esc(T.counts)}</h2><div class="scroll"><table id="counts"><thead>${row(
       countCells.map(([, label]) => esc(label)),
       'th',
     )}</thead><tbody><tr>${countCells
       .map(([key, , value]) => `<td class="num" data-count="${esc(key)}">${esc(value)}</td>`)
-      .join('')}</tr></tbody></table>`,
+      .join('')}</tr></tbody></table></div>`,
   );
   push(
     `<h2>${esc(T.metrics)}</h2>${table(
@@ -411,13 +388,8 @@ ${
         item.hasSideEffects ? T.sideEffects : null,
       ] as (string | null)[]
     ).filter((flag): flag is string => flag !== null);
-    // K-364: the test's tags, as badges and as an attribute a reader can filter on.
-    const tags = item.tags ?? [];
-    const tagBadges = tags
-      .map((tag) => `<span class="badge">${esc(tag === 'security' ? T.tagSecurity : tag)}</span>`)
-      .join(' ');
-    push(`<div class="card" data-case="${esc(item.id)}" data-result="${esc(item.result ?? 'open')}"${tags.length > 0 ? ` data-tags="${esc(tags.join(' '))}"` : ''}>
-<h3>#${esc(item.index + 1)} ${esc(item.title)} ${resultBadge(item)}${tagBadges ? ` ${tagBadges}` : ''}</h3>
+    push(`<div class="card" data-record="${esc(item.id)}">
+<h3>#${esc(item.index + 1)} ${esc(item.title)} ${resultBadge(item)}</h3>
 ${dl([
   [T.classification, esc(CATEGORY_LABEL[item.category])],
   [T.kind, esc(`${item.kind} · ${item.technique}`)],
@@ -588,6 +560,7 @@ ${dl([
   if (run.agentSummary) push(`<h2>${esc(T.agentSummary)}</h2><pre>${esc(run.agentSummary)}</pre>`);
   push(`<p class="muted">${esc(T.narrativeAbsent)}</p>`);
 
+  const view = renderReportView(report, images);
   return `<!DOCTYPE html>
 <html lang="tr">
 <head>
@@ -596,11 +569,17 @@ ${dl([
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(T.reportTitle)}: ${esc(run.title)}</title>
-<style>${CSS}</style>
+<style>${view.css}${RECORD_CSS}</style>
 </head>
 <body>
+${view.controls}
 <main>
+${view.main}
+<details class="kart kayit"><summary><h2>${esc(T.record)}</h2><span class="muted">${esc(T.recordNote)}</span></summary><div>
 ${out.join('\n')}
+</div></details>
+<p class="dip">${esc(T.offlineNote)} ${esc(report.verdict.source === 'agent' ? T.resultsByAgent : T.resultsByServer)} ${esc(T.sanitizedNote)}</p>
+<p class="dip">${esc(T.generatedAt)}: ${esc(formatWhen(report.generatedAt))} · ${esc(T.runId)}: <span class="mono">${esc(run.id)}</span></p>
 </main>
 </body>
 </html>

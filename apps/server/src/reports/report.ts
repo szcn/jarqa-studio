@@ -3,7 +3,12 @@
  * It starts nothing and stores nothing; counts and verdict come from `outcome.ts` (which reuses
  * `execution/verdict.ts`), never from a model.
  */
-import { HttpExchangeContent, RUN_REPORT_SCHEMA_VERSION } from '@studio/contracts';
+import {
+  HttpExchangeContent,
+  RUN_REPORT_SCHEMA_VERSION,
+  TEST_SUMMARY_MAX,
+  textPoints,
+} from '@studio/contracts';
 import type {
   Assertion,
   CaseResultChange,
@@ -273,6 +278,49 @@ function failureOf(
   };
 }
 
+/** Studio's own tools title their steps in plain words; other tools with their raw input. */
+const OWN_TOOL = /^(?:browser|http|test)\./;
+
+/** The first sentence, cut to the length of a summary. */
+function firstSentence(text: string): string {
+  const sentence = textPoints(text)[0] ?? '';
+  return sentence.length > TEST_SUMMARY_MAX
+    ? `${sentence.slice(0, TEST_SUMMARY_MAX - 1).trimEnd()}…`
+    : sentence;
+}
+
+/**
+ * K-385: the case's report fields: what the agent wrote, else what the record itself says (an
+ * older run, an agent that gave none). A field nobody can fill is left out.
+ */
+function reportFieldsOf(
+  testCase: TestCase,
+  failure: ReportFailure | null,
+  steps: readonly RunStep[],
+): Pick<ReportCase, 'platform' | 'testType' | 'summary' | 'actual' | 'steps' | 'productQuestion'> {
+  const measured = testCase.result === 'failed' ? failure : null;
+  const actual = testCase.actual ?? (measured?.actual === '—' ? undefined : measured?.actual);
+  // A failure measured by an assertion has no reason of its own: what was measured is the line.
+  const why = testCase.resultReason ?? actual;
+  const summary =
+    testCase.summary ??
+    (testCase.result !== 'passed' && why !== undefined ? firstSentence(why) : undefined);
+  const readable =
+    measured?.reproductionSource === 'defect_report' ||
+    steps.every((step) => step.kind === 'verification' || OWN_TOOL.test(step.tool));
+  const done = testCase.steps ?? (readable ? measured?.reproduction : undefined) ?? [];
+  return {
+    ...(testCase.platform !== undefined ? { platform: testCase.platform } : {}),
+    ...(testCase.testType !== undefined ? { testType: testCase.testType } : {}),
+    ...(summary !== undefined && summary !== '' ? { summary } : {}),
+    ...(actual !== undefined && actual !== '' ? { actual } : {}),
+    ...(done.length > 0 ? { steps: done } : {}),
+    ...(testCase.productQuestion !== undefined
+      ? { productQuestion: testCase.productQuestion }
+      : {}),
+  };
+}
+
 const ATTEMPT_LINE = /^Yineleme (\d+): (.*)$/;
 /** A verification log is a few lines; anything bigger is not one. */
 const VERIFY_LOG_MAX_BYTES = 256 * 1024;
@@ -367,7 +415,12 @@ export async function buildReport(deps: ReportDeps, runId: string): Promise<RunR
   const leanSteps = group(inputs.steps, (step) => step.caseId);
   const leanAssertions = group(inputs.assertions, (assertion) => assertion.caseId);
   const outcome = computeOutcome({
-    run: { state: run.state as RunState, stateReason: run.stateReason, result: run.result },
+    run: {
+      state: run.state as RunState,
+      stateReason: run.stateReason,
+      result: run.result,
+      verdictSource: run.verdictSource ?? null,
+    },
     cases: cases.map((testCase) => ({
       testCase,
       steps: leanSteps.get(testCase.id) ?? [],
@@ -495,6 +548,7 @@ export async function buildReport(deps: ReportDeps, runId: string): Promise<RunR
       kind: testCase.kind,
       technique: testCase.technique,
       ...(testCase.tags !== undefined ? { tags: testCase.tags } : {}),
+      ...reportFieldsOf(testCase, failure, caseSteps),
       requirement: testCase.requirement,
       expected: testCase.expected,
       agentId: testCase.agentId,
@@ -742,6 +796,8 @@ export async function buildReport(deps: ReportDeps, runId: string): Promise<RunR
         result: item.result as TestResult | null,
       })),
       agentSummary: run.summary,
+      ...(run.appVersions !== undefined ? { appVersions: run.appVersions } : {}),
+      ...(run.devices !== undefined ? { devices: run.devices } : {}),
       jiraKey: run.jiraKey ?? null,
       createdAt: run.createdAt,
       startedAt: run.startedAt,

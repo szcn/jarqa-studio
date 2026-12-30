@@ -59,7 +59,8 @@ function htmlCounts(html: string): Record<string, number> {
  * attributes are what is checked (an escaped `onerror=` inside a text or an `alt` is only text).
  */
 const ALLOWED_TAGS = new Set(
-  'html head meta title style body main h1 h2 h3 h4 p div span strong em code pre table thead tbody tr th td dl dt dd ul ol li figure img figcaption section header footer br small'.split(
+  // K-386: `details` opens a test, `input` + `label` are the filters (CSS only, no form).
+  'html head meta title style body main h1 h2 h3 h4 p div span strong em code pre table thead tbody tr th td dl dt dd ul ol li figure img figcaption section header footer br small details summary input label'.split(
     ' ',
   ),
 );
@@ -279,6 +280,10 @@ describe('run snapshot', () => {
           agent_verdict_json: agentVerdict,
           // K-359: the knowledge settings a run started with; an old run has none.
           knowledge_json: knowledge,
+          // K-385: the tested app's versions; an old run has none.
+          app_versions_json: appVersions,
+          // K-390: the devices a run drove; an old run has none.
+          devices_json: devices,
           ...rest
         }) => {
           expect([
@@ -290,7 +295,9 @@ describe('run snapshot', () => {
             verdictSource,
             agentVerdict,
             knowledge,
-          ]).toEqual([null, null, null, null, null, null, null, null]);
+            appVersions,
+            devices,
+          ]).toEqual([null, null, null, null, null, null, null, null, null, null]);
           return rest;
         },
       ),

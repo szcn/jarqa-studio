@@ -62,6 +62,11 @@ export interface Config {
   /** K-371 (`STUDIO_MCP_PUBLIC_URL`): the MCP server's address as people add it to Claude. */
   mcpPublicUrl?: string;
   /**
+   * K-387 (`STUDIO_PUBLIC_URL`, optional): the address
+   * people open Studio at. The failure summary links to the report with it.
+   */
+  publicUrl?: string;
+  /**
    * K-372 (`STUDIO_ADB_ALLOWED_NETS`, comma-separated CIDRs): the networks an Android device may
    * be connected from over the network (Settings → Android cihaz). Unset = that operation is off.
    */
@@ -477,6 +482,7 @@ const EnvSchema = z.object({
   STUDIO_MCP_KEYS_FILE: z.string().trim().min(1).max(1000).optional(),
   STUDIO_ADB_ALLOWED_NETS: z.string().trim().max(2000).optional(),
   STUDIO_ADMINS: z.string().trim().max(8000).optional(),
+  STUDIO_PUBLIC_URL: z.string().trim().max(500).optional(),
   STUDIO_MCP_PUBLIC_URL: z
     .string()
     .trim()
@@ -745,6 +751,35 @@ function parseOrigins(raw: string, variable = 'STUDIO_ALLOWED_ORIGINS'): string[
   return origins;
 }
 
+/** An `https` origin without a path; plain `http` only on loopback (tests, local). */
+function publicAddress(
+  name: string,
+  raw: string | undefined,
+  pathAllowed: boolean,
+  needs = 'Invalid',
+): string {
+  let url: URL | null;
+  try {
+    url = raw ? new URL(raw) : null;
+  } catch {
+    url = null;
+  }
+  const loopback = url !== null && url.protocol === 'http:' && isLoopbackHost(url.hostname);
+  if (
+    url === null ||
+    !(url.protocol === 'https:' || loopback) ||
+    url.username !== '' ||
+    url.password !== '' ||
+    url.search !== '' ||
+    url.hash !== '' ||
+    (!pathAllowed && url.pathname !== '/')
+  )
+    throw new ConfigError(
+      `${needs} ${name}: an https address${pathAllowed ? '' : ' without a path'} (http only on loopback), no query, no credentials.`,
+    );
+  return (url.origin + (pathAllowed ? url.pathname : '')).replace(/\/+$/, '');
+}
+
 /** `0.0.0.0` / `::`: every interface; not a name a browser sends as `Host`. */
 export function isWildcardHost(host: string): boolean {
   const h = host.toLowerCase().replace(/^\[|\]$/g, '');
@@ -895,6 +930,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         'with deny, code documents are written by the local model only.',
     );
 
+  const publicUrl = e.STUDIO_PUBLIC_URL
+    ? publicAddress('STUDIO_PUBLIC_URL', e.STUDIO_PUBLIC_URL, false)
+    : undefined;
   const config: Config = {
     host: e.STUDIO_HOST,
     port: e.STUDIO_PORT,
@@ -913,6 +951,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     ...(e.STUDIO_MCP_PUBLIC_URL !== undefined
       ? { mcpPublicUrl: e.STUDIO_MCP_PUBLIC_URL.replace(/\/+$/, '') }
       : {}),
+    ...(publicUrl !== undefined ? { publicUrl } : {}),
     ...(adbAllowedNets !== undefined ? { adbAllowedNets } : {}),
     ...(admins !== undefined && admins.length > 0 ? { admins } : {}),
     ...(e.STUDIO_DEPLOYMENT === 'pod'

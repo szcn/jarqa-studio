@@ -61,6 +61,10 @@ spec:
             #   value: /data/mcp/keys.json
             # - name: STUDIO_MCP_PUBLIC_URL
             #   value: https://studio.example.com/mcp
+            # Studio'nun genel adresi (isteğe bağlı): hata özetindeki rapor bağlantısı bundan kurulur
+            # (K-387).
+            # - name: STUDIO_PUBLIC_URL
+            #   value: https://studio.example.com
             # K-374: yöneticiler (giriş e-postaları, virgülle). Herkesin sohbetini ve koşusunu görür,
             # yalnız kendi işini değiştirir. Verilmezse yönetici yoktur.
             # - name: STUDIO_ADMINS

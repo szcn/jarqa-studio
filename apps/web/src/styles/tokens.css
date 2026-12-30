@@ -112,6 +112,7 @@
   --layout-sidebar-w-collapsed: 52px;
   --layout-content-w: 720px; /* reading / composer column */
   --layout-page-w: 880px; /* settings-like pages */
+  --layout-report-w: 1120px; /* report page: steps and results side by side, screenshots */
   --layout-rail-w: 40px; /* collapsed workspace rail */
   --layout-control-h: 32px;
   --layout-control-h-sm: 28px;

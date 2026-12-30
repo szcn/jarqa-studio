@@ -75,6 +75,8 @@ export const StudioTool = z.enum([
    * tanım dosyası (`STUDIO_ACCOUNT_ACQUISITION_FILE`) yoksa "bu sunucuda kapalı" görünür.
    */
   'account.acquire',
+  /* K-390: köprülü mobil koşuda öteki platformun cihazına geçiş (cihaz köprüsü modülü) */
+  'device.use',
 ]);
 export type StudioTool = z.infer<typeof StudioTool>;
 

@@ -8,7 +8,7 @@ import {
 } from '@tanstack/react-router';
 import { SNAPSHOT_CAPTURE_FAILED_NOTE } from '@studio/contracts';
 import type { RunNarrative, RunReport } from '@studio/contracts';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evidenceApi } from '../../api/evidence';
@@ -61,7 +61,11 @@ function serve(report: RunReport | null, narrative: RunNarrative = runNarrative(
   };
 }
 
-async function mount(id = 'run-1') {
+/** `record`: also open the complete record (K-386), which starts closed. */
+async function mount(
+  id = 'run-1',
+  { record = true, search = '' }: { record?: boolean; search?: string } = {},
+) {
   const root = createRootRoute({
     component: () => (
       <TooltipProvider>
@@ -84,13 +88,15 @@ async function mount(id = 'run-1') {
         component: RunReportPage,
       }),
     ]),
-    history: createMemoryHistory({ initialEntries: [`/runs/${id}/report`] }),
+    history: createMemoryHistory({ initialEntries: [`/runs/${id}/report${search}`] }),
   });
   await act(async () => {
     render(<RouterProvider router={router} />);
     await router.load();
   });
-  return { router, user: userEvent.setup() };
+  const user = userEvent.setup();
+  if (record) await user.click(await screen.findByTestId('report-record-toggle'));
+  return { router, user };
 }
 
 const count = (result: string) => {
@@ -119,6 +125,64 @@ describe('/runs/$runId/report — one read, nothing derived', () => {
   });
 });
 
+describe('/runs/$runId/report — the record under the reader’s part (K-386)', () => {
+  it('starts closed and reads nothing of its own until it is opened', async () => {
+    const reads = serve(defectReportExample());
+    const { user } = await mount('run-1', { record: false });
+    const toggle = await screen.findByTestId('report-record-toggle');
+    expect(screen.getByTestId('report-overview')).toBeTruthy();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByTestId('report-verdict')).toBeNull();
+    expect(reads.narrative).not.toHaveBeenCalled();
+    expect(reads.exportInfo).not.toHaveBeenCalled();
+    await user.click(toggle);
+    for (const part of ['report-header', 'report-verdict', 'report-trace', 'report-sections'])
+      expect(await screen.findByTestId(part)).toBeTruthy();
+    for (const part of ['report-failures', 'report-export', 'report-narrative'])
+      expect(await screen.findByTestId(part)).toBeTruthy();
+    expect(reads.narrative).toHaveBeenCalled();
+    await user.click(toggle);
+    expect(screen.queryByTestId('report-record')).toBeNull();
+  });
+
+  it('is left as it was found: its state is in the address, without a history step', async () => {
+    serve(defectReportExample());
+    const { router, user } = await mount('run-1', { record: false });
+    const steps = router.history.length;
+    const toggle = await screen.findByTestId('report-record-toggle');
+    await user.click(toggle);
+    expect(router.state.location.href).toBe('/runs/run-1/report?record=open');
+    await user.click(toggle);
+    expect(router.state.location.href).toBe('/runs/run-1/report');
+    expect(router.history.length).toBe(steps);
+    cleanup();
+    await mount('run-1', { record: false, search: '?record=open' });
+    expect(await screen.findByTestId('report-record')).toBeTruthy();
+  });
+
+  it('opens at the entry of the test somebody asked about', async () => {
+    serve(defectReportExample());
+    const seen: string[] = [];
+    // jsdom has no layout; only which element is asked for matters.
+    Element.prototype.scrollIntoView = function (this: Element) {
+      seen.push(this.getAttribute('data-testid') ?? '');
+    };
+    const { user } = await mount('run-1', { record: false });
+    await screen.findByTestId('report-overview');
+    // A failed test has its own entry among the failures, any other one in the list of tests.
+    for (const [id, entry] of [
+      ['case-2', 'report-failure-case-2'],
+      ['case-1', 'report-case-case-1'],
+    ] as const) {
+      const row = screen.getByTestId(`report-row-${id}`);
+      await user.click(within(row).getAllByRole('button')[0]!);
+      await user.click(within(row).getByTestId('report-row-record'));
+      expect(screen.getByTestId('report-record')).toBeTruthy();
+      expect(seen.at(-1)).toBe(entry);
+    }
+  });
+});
+
 describe('/runs/$runId/report — verdict, counts, metrics, warnings', () => {
   it('shows technical ending and test verdict in two boxes, each from its own field', async () => {
     serve(defectReportExample());
@@ -138,9 +202,7 @@ describe('/runs/$runId/report — verdict, counts, metrics, warnings', () => {
     const reason = within(decision).getByTestId('report-verdict-reasons').querySelector('li')!;
     expect(reason.getAttribute('data-code')).toBe('failed_tests');
     expect(reason.textContent).toContain(t('report.verdict.reasonCode.failed_tests'));
-    expect(reason.textContent).toContain(
-      '2 testten 1 tanesinde deterministik doğrulama başarısız oldu.',
-    );
+    expect(reason.textContent).toContain('2 testten 1 tanesi başarısız oldu.');
     expect(screen.getByText(t('report.verdict.apartNote'))).toBeTruthy();
   });
 
@@ -1094,8 +1156,9 @@ describe('/runs/$runId/report — narrative and page states', () => {
         },
       }),
     );
-    await mount();
+    await mount('run-1', { record: false });
     expect(await screen.findByTestId('report-live')).toBeTruthy();
+    expect(screen.queryByTestId('report-overview')).toBeNull();
     expect(screen.getByTestId('report-live-open').getAttribute('href')).toBe('/runs/run-1');
     expect(screen.queryByTestId('report-verdict')).toBeNull();
     expect(screen.queryByTestId('report-narrative')).toBeNull();
@@ -1104,7 +1167,7 @@ describe('/runs/$runId/report — narrative and page states', () => {
 
   it('says so when the run does not exist', async () => {
     serve(null);
-    await mount('run-yok');
+    await mount('run-yok', { record: false });
     expect(await screen.findByTestId('report-missing')).toBeTruthy();
     expect(screen.getByText(t('run.missingTitle'))).toBeTruthy();
   });
@@ -1112,17 +1175,17 @@ describe('/runs/$runId/report — narrative and page states', () => {
   it('shows a report that cannot be read as a failure, with a retry', async () => {
     const reads = serve(defectReportExample());
     reads.report.mockRejectedValue(new Error('bozuk'));
-    const { user } = await mount();
+    const { user } = await mount('run-1', { record: false });
     expect(await screen.findByTestId('report-error')).toBeTruthy();
     reads.report.mockResolvedValue(defectReportExample());
     await user.click(screen.getByRole('button', { name: t('common.retry') }));
-    expect(await screen.findByTestId('report-verdict')).toBeTruthy();
+    expect(await screen.findByTestId('report-overview')).toBeTruthy();
   });
 
   it('says the report cannot be read while the server is unreachable', async () => {
     useConnection.setState(initialConnectionState);
     const reads = serve(defectReportExample());
-    await mount();
+    await mount('run-1', { record: false });
     expect(await screen.findByTestId('report-offline')).toBeTruthy();
     expect(screen.getByText(t('report.offlineNoData'))).toBeTruthy();
     expect(reads.report).not.toHaveBeenCalled();
@@ -1148,7 +1211,7 @@ describe('/runs/$runId/report — K-136', () => {
     async (failure) => {
       const reads = serve(defectReportExample());
       reads.report.mockRejectedValue(failure.error());
-      await mount();
+      await mount('run-1', { record: false });
       if (failure.name === '404') {
         expect(await screen.findByTestId('report-missing')).toBeTruthy();
         expect(screen.queryByTestId('report-error')).toBeNull();

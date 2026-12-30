@@ -51,7 +51,7 @@ describe('agent catalogue routes', () => {
       missingSkills: [],
       skills: ['form-validation'],
     });
-    expect(body.tools).toHaveLength(38);
+    expect(body.tools).toHaveLength(39);
     // The app wires an execution engine: every tool of the catalogue works, except the knowledge
     // tools, whose module is off here (`STUDIO_KNOWLEDGE_ENABLED`, FAZ 7.4), and the FAZ 8 tools,
     // whose modules are not registered yet (C0), and `review.reverify`, registered but not wired
@@ -59,7 +59,11 @@ describe('agent catalogue routes', () => {
     const pending: readonly string[] = [...FAZ8_PENDING_TOOLS, ...FAZ8_UNWIRED_TOOLS];
     // K-333: `account.acquire` is off without an acquisition definition.
     const knowledgeOff = (id: string) =>
-      id.startsWith('knowledge.') || pending.includes(id) || id === 'account.acquire';
+      id.startsWith('knowledge.') ||
+      pending.includes(id) ||
+      id === 'account.acquire' ||
+      // K-390: off without the device bridge.
+      id === 'device.use';
     expect(
       body.tools.every(
         (tool) => (tool.available || knowledgeOff(tool.id)) && tool.plannedPhase === null,
@@ -71,6 +75,8 @@ describe('agent catalogue routes', () => {
       ...FAZ8_PENDING_TOOLS,
       ...FAZ8_UNWIRED_TOOLS,
       'account.acquire',
+      // K-390: off without the device bridge.
+      'device.use',
     ]);
     // K-314: the knowledge tools are in this version, only off on this server: the catalogue
     // says so, and a working tool never carries the mark.
@@ -78,6 +84,7 @@ describe('agent catalogue routes', () => {
       'knowledge.recall',
       'knowledge.source',
       'account.acquire',
+      'device.use',
     ]);
 
     const tools = ToolListResponse.parse(

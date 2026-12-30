@@ -1,0 +1,75 @@
+/**
+ * K-390 (Düzeltme 6): device.use as a ToolModule. A bridged mobile run starts on one device; a
+ * job that asks for both platforms moves to the other one with this tool. Studio asks the same
+ * computer for a device of that platform; when there is none the run keeps the device it had.
+ */
+import { z } from 'zod';
+import type { StudioTool } from '@studio/contracts';
+import type { ToolModule } from '../agents/tool-catalog.ts';
+import type { ToolSpec } from '../providers/types.ts';
+import type { DeviceBridge } from './index.ts';
+
+const PLATFORM_LABEL = { android: 'Android', ios: 'iOS' } as const;
+const KIND_LABEL = { phone: 'telefon', emulator: 'emülatör', simulator: 'simülatör' } as const;
+
+export function deviceBridgeToolModule(bridge: () => DeviceBridge | null): ToolModule {
+  return {
+    id: 'device-bridge',
+    tools: {
+      'device.use': {
+        title: 'Cihaz değiştir',
+        description:
+          'Cihaz köprüsüyle koşan mobil testte öteki platformun cihazına geçer (Android ↔ iOS). Cihaz yoksa nedeni tek cümleyle döner ve koşu önceki cihazla sürer.',
+        mutating: true,
+      },
+    },
+    available: () => bridge() !== null,
+    build: (context) => {
+      const current = bridge();
+      if (!current) return {};
+      return {
+        'device.use': (): ToolSpec => ({
+          id: 'device.use',
+          description:
+            "Mobil testte öteki platformun cihazına geçer (platform: 'android' | 'ios'). Yalnız testi isteyen kişinin bilgisayarındaki cihazla (cihaz köprüsü) koşan testte çalışır. Bir platformun testlerini bitirdikten sonra çağır. Başarılıysa mobil araçlar bundan sonra yeni cihazı sürer (kimliğini mobile_list_available_devices verir). Cihaz verilemezse dönen cümleyi o platformun testlerine engel nedeni olarak yaz; koşu önceki cihazla sürer.",
+          input: { platform: z.enum(['android', 'ios']) },
+          summarize: (args) =>
+            'cihaz: ' +
+            (args.platform === 'ios' ? 'iOS' : args.platform === 'android' ? 'Android' : ''),
+          run: async (args) => {
+            const platform = args.platform === 'ios' ? 'ios' : 'android';
+            if (!current.bound(context.runId))
+              return {
+                text: 'Bu koşu cihaz köprüsüyle çalışmıyor; cihaz değiştirilemez. Elindeki cihazla sürdür.',
+                isError: true,
+              };
+            const got = await current.use(context.runId, platform);
+            if (!got.ok)
+              return {
+                text:
+                  PLATFORM_LABEL[platform] +
+                  ' cihazına geçilemedi: ' +
+                  got.message +
+                  ' Bu platformun testlerini bu cümleyle engelli (blocked) yaz; koşu önceki cihazla sürüyor.',
+                isError: true,
+              };
+            const device = got.device;
+            return {
+              text:
+                'Etkin cihaz: ' +
+                device.name +
+                ' (' +
+                PLATFORM_LABEL[device.platform] +
+                (device.osVersion ? ' ' + device.osVersion : '') +
+                ', ' +
+                KIND_LABEL[device.kind] +
+                '), kimliği ' +
+                device.id +
+                '. Mobil araçlar bundan sonra bu cihazı sürer.',
+            };
+          },
+        }),
+      } satisfies Partial<Record<StudioTool, () => ToolSpec | null>>;
+    },
+  };
+}

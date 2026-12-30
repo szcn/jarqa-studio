@@ -1,7 +1,7 @@
-import { Link, useParams } from '@tanstack/react-router';
-import { ArrowLeft, FileText } from 'lucide-react';
+import { Link, useNavigate, useParams, useRouterState } from '@tanstack/react-router';
+import { ArrowLeft, ChevronDown, FileText } from 'lucide-react';
 import type { RunReport } from '@studio/contracts';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Notice } from '../../agents/parts';
 import { useGenerateNarrative, useRunNarrative, useRunReport } from '../../api/runReport';
 import { isOnline } from '../../connection/machine';
@@ -9,6 +9,7 @@ import { useConnection } from '../../connection/monitor';
 import { Button, buttonClass, EmptyState, ErrorState, Skeleton } from '../../ds';
 import { readFailureText } from '../../api/readFailure';
 import { t } from '../../i18n';
+import { cx } from '../../lib/cx';
 import { formatDateTime } from '../../lib/format';
 import {
   ReportEvidenceProvider,
@@ -22,11 +23,12 @@ import { ReportNarrative } from '../../reports/ReportNarrative';
 import { ReportSections } from '../../reports/ReportSections';
 import { ReportTraceability } from '../../reports/ReportTraceability';
 import { ReportVerdict } from '../../reports/ReportVerdict';
+import { ReportReader } from '../../reports/view/ReportReader';
 import { RerunButton } from '../../runs/rerun';
 import { useDocumentItem } from '../../shell/itemTitle';
 
 const frame =
-  'mx-auto flex w-full max-w-(--layout-page-w) flex-col gap-4 px-4 py-6 @2xl:px-8 @2xl:py-8';
+  'mx-auto flex w-full max-w-(--layout-report-w) flex-col gap-6 px-4 py-6 @2xl:px-8 @2xl:py-8';
 const back =
   'inline-flex items-center gap-1.5 rounded-xs text-sm text-fg-secondary underline-offset-2 hover:text-fg hover:underline';
 
@@ -68,9 +70,106 @@ function Narrative({ runId, online }: { runId: string; online: boolean }) {
   );
 }
 
+/**
+ * Whether the complete record is open. Kept in the address (`?record=open`), so a reload and
+ * coming back from a page the record links to find it as it was left; opening and closing it is
+ * not a step of its own in the history.
+ */
+function useRecordOpen(runId: string): [boolean, (open: boolean) => void] {
+  const open = useRouterState({
+    select: (state) => (state.location.search as { record?: unknown }).record === 'open',
+  });
+  const navigate = useNavigate();
+  const setOpen = useCallback(
+    (next: boolean) =>
+      void navigate({
+        to: '/runs/$runId/report',
+        params: { runId },
+        search: (next ? { record: 'open' } : {}) as never,
+        replace: true,
+      }),
+    [navigate, runId],
+  );
+  return [open, setOpen];
+}
+
+/**
+ * K-386: the complete technical record under the reader's part, closed until it is asked for:
+ * versions, metrics, traceability, steps and evidence, defect drafts, exports, the narrative.
+ * Nothing in it is read while it is closed. `caseId` is the test somebody asked about: the
+ * record opens at its entry.
+ */
+function Record({
+  report,
+  online,
+  open,
+  onOpenChange,
+  at,
+}: {
+  report: RunReport;
+  online: boolean;
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  at: { caseId: string } | null;
+}) {
+  const box = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!open || at === null) return;
+    const entry =
+      box.current?.querySelector(`[data-testid="report-failure-${CSS.escape(at.caseId)}"]`) ??
+      box.current?.querySelector(`[data-testid="report-case-${CSS.escape(at.caseId)}"]`);
+    entry?.scrollIntoView({ block: 'start' });
+  }, [open, at]);
+  return (
+    <section
+      ref={box}
+      aria-labelledby="report-record-title"
+      className="flex min-w-0 flex-col gap-4"
+    >
+      <h2>
+        <button
+          type="button"
+          className="flex min-h-14 w-full items-center gap-3 rounded-lg border border-line bg-panel px-4 py-2 text-left transition-colors motion-fast hover:bg-hover @xl:px-5"
+          aria-expanded={open}
+          aria-controls={open ? 'report-record' : undefined}
+          onClick={() => onOpenChange(!open)}
+          data-testid="report-record-toggle"
+        >
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span id="report-record-title" className="text-md font-semibold text-fg">
+              {t('report.view.record')}
+            </span>
+            <span className="text-sm text-fg-secondary">{t('report.view.recordNote')}</span>
+          </span>
+          <ChevronDown
+            className={cx(
+              'size-4 shrink-0 text-fg-muted transition-transform motion-fast',
+              open && 'rotate-180',
+            )}
+            aria-hidden="true"
+          />
+        </button>
+      </h2>
+      {open ? (
+        <div id="report-record" className="flex min-w-0 flex-col gap-4" data-testid="report-record">
+          <ReportHeader report={report} />
+          <ReportVerdict report={report} />
+          <ReportTraceability report={report} />
+          <ReportSections report={report} />
+          <ReportFailures report={report} />
+          <ReportExportBar report={report} />
+          <Narrative runId={report.run.id} online={online} />
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function Report({ report, online }: { report: RunReport; online: boolean }) {
   const { run } = report;
   const lookup = useMemo(() => reportLookup(report), [report]);
+  const [recordOpen, setRecordOpen] = useRecordOpen(run.id);
+  const [recordAt, setRecordAt] = useState<{ caseId: string } | null>(null);
   // From a piece of evidence straight to a rerun of the test it belongs to (kabul 6). Evidence
   // that is not tied to a test offers no rerun here.
   const evidenceActions = useCallback(
@@ -91,22 +190,17 @@ function Report({ report, online }: { report: RunReport; online: boolean }) {
       data-verdict={report.verdict.overall}
     >
       <BackLinks runId={run.id} />
-      <header className="flex min-w-0 flex-col gap-1">
-        <p className="kicker">{t('report.kicker')}</p>
-        <h1
-          className="text-xl font-semibold text-pretty break-words text-fg"
-          data-testid="report-title"
-        >
-          {run.title}
-        </h1>
-        <p className="text-xs text-fg-muted">
-          {t('run.idLabel')}: <span className="font-mono">{run.id}</span>
-          {' · '}
-          <span data-testid="report-generated">
-            {t('report.generatedAt', { at: formatDateTime(report.generatedAt) })}
-          </span>
-        </p>
-      </header>
+      {report.technical.final ? null : (
+        <header className="flex min-w-0 flex-col gap-1">
+          <p className="kicker">{t('report.kicker')}</p>
+          <h1
+            className="text-xl font-semibold text-pretty break-words text-fg"
+            data-testid="report-title"
+          >
+            {run.title}
+          </h1>
+        </header>
+      )}
       {online ? null : (
         <Notice tone="warning" testId="report-offline">
           {t('run.offline')}
@@ -122,13 +216,23 @@ function Report({ report, online }: { report: RunReport; online: boolean }) {
             steps={report.steps}
             actions={evidenceActions}
           >
-            <ReportHeader report={report} />
-            <ReportVerdict report={report} />
-            <ReportTraceability report={report} />
-            <ReportSections report={report} />
-            <ReportFailures report={report} />
-            <ReportExportBar report={report} />
-            <Narrative runId={run.id} online={online} />
+            <ReportReader
+              report={report}
+              onOpenRecord={(caseId) => {
+                setRecordOpen(true);
+                setRecordAt({ caseId });
+              }}
+            />
+            <Record
+              report={report}
+              online={online}
+              open={recordOpen}
+              onOpenChange={(open) => {
+                setRecordAt(null);
+                setRecordOpen(open);
+              }}
+              at={recordAt}
+            />
           </ReportEvidenceProvider>
         </ReportLookupContext.Provider>
       ) : (
@@ -149,15 +253,23 @@ function Report({ report, online }: { report: RunReport; online: boolean }) {
           <p>{t('report.live.body')}</p>
         </Notice>
       )}
+      <p className="text-xs text-fg-muted">
+        {t('run.idLabel')}: <span className="font-mono">{run.id}</span>
+        {' · '}
+        <span data-testid="report-generated">
+          {t('report.generatedAt', { at: formatDateTime(report.generatedAt) })}
+        </span>
+      </p>
     </div>
   );
 }
 
 /**
  * `/runs/$runId/report`: the report of a finished run. Everything shown is the server's
- * `RunReport` (`api/runReport.ts`), one read; Claude's narrative is a separate box at the end
- * with a read of its own, and the report is complete without it. A run that is still live has no report yet: the
- * page says so and links to its workspace.
+ * `RunReport` (`api/runReport.ts`), one read. The reader's part comes first (K-386), the
+ * complete record below it. Claude's narrative is a separate box at the end of the record with a
+ * read of its own, and the report is complete without it. A run that is still live has no report
+ * yet: the page says so and links to its workspace.
  */
 export default function RunReportPage() {
   const { runId } = useParams({ strict: false });

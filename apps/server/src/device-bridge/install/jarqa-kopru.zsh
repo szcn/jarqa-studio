@@ -3,8 +3,9 @@
 #
 # Runs the device commands of the person's own mobile tests on this computer: on a phone at the
 # end of a cable, on an Android emulator or on an iPhone simulator. It dials out to Studio (a
-# long poll), opens no port, and runs nothing but the device commands in FLAGS below. It never
-# updates itself: a new version arrives when the person pastes the install command again.
+# long poll), opens no port, and runs nothing but the device commands in FLAGS below and the
+# install of the test app that Studio keeps. It never updates itself: a new version arrives when
+# the person pastes the install command again.
 #
 #   jarqa-kopru.zsh calistir   the loop launchd keeps running
 #   jarqa-kopru.zsh durum      what is connected and which device a test would use
@@ -17,7 +18,7 @@ setopt no_monitor no_notify no_bg_nice extended_glob typeset_silent
 zmodload zsh/system zsh/datetime zsh/zselect
 umask 077
 
-typeset -gr VERSION=mac/1 PROTOCOL=1 CLI_VERSION=1.0.32
+typeset -gr VERSION=mac/2 PROTOCOL=1 CLI_VERSION=1.0.32
 typeset -gr DIR=${JARQA_DIR:-$HOME/.jarqa}
 typeset -gr LABEL=com.jarqa.device-bridge
 typeset -gr AGENT=$HOME/Library/LaunchAgents/$LABEL.plist
@@ -40,11 +41,13 @@ trim_log() {
   [[ -f $DIR/kopru.log ]] && (( $(stat -f %z $DIR/kopru.log) > 500000 )) && mv -f $DIR/kopru.log $DIR/kopru.log.eski
 }
 
-json() { # a JSON string, at most 120 characters
-  local s=${1[1,120]}; s=${s//\\/\\\\}; s=${s//\"/\\\"}; print -rn -- "\"${s//[[:cntrl:]]/ }\""
+json() { # a JSON string, at most 120 characters or as many as asked
+  local s=${1[1,${2:-120}]}; s=${s//\\/\\\\}; s=${s//\"/\\\"}; print -rn -- "\"${s//[[:cntrl:]]/ }\""
 }
 
-pause() { zselect -t $(( $1 * 100 )); }   # a sleep without a process; a signal ends it at once
+# A sleep without a process. In small steps, because zselect starts over after a signal: one long
+# step would keep a bridge that was told to stop alive until the whole pause had passed.
+pause() { repeat $(( $1 * 5 )) zselect -t 20; }
 
 limited() { # seconds, command…: timeout(1), which macOS does not have; 124 when time ran out
   local secs=$1 flag=$T/late.$sysparams[pid].$RANDOM pid guard rc; shift
@@ -306,16 +309,24 @@ choose() { # android | ios | any; real | virtual | any; one device's id → PICK
   done
 }
 
+serial_of() { # a device's id → what adb calls it; an emulator's id is its name, read as the device program does
+  local s
+  for s in ${(f)"$($ADB devices 2>/dev/null < /dev/null | awk '$2 == "device" { print $1 }')"}; do
+    [[ $s == $1 ]] ||
+      [[ $s == emulator-* && $($ADB -s $s shell getprop ro.boot.qemu.avd_name 2>/dev/null < /dev/null | tr -d '\r') == $1 ]] || continue
+    print -r -- $s; return 0
+  done
+  return 1
+}
+
 start_android() { # avd, seconds
   local serial; local -i until=$(( EPOCHSECONDS + $2 ))
   # Through a second shell, so that the emulator is nobody's child and outlives the bridge.
   ( $EMULATOR -avd $1 ${JARQA_HEADLESS:+-no-window} ${JARQA_HEADLESS:+-no-audio} > /dev/null 2>&1 < /dev/null & )
   while (( EPOCHSECONDS < until )); do
     pause 2
-    for serial in ${(f)"$($ADB devices 2>/dev/null < /dev/null | awk '$1 ~ /^emulator-/ && $2 == "device" { print $1 }')"}; do
-      [[ $($ADB -s $serial emu avd name 2>/dev/null < /dev/null | head -1 | tr -d '\r') == $1 ]] || continue
+    serial=$(serial_of $1) &&
       [[ $($ADB -s $serial shell getprop sys.boot_completed 2>/dev/null < /dev/null | tr -d '\r') == 1 ]] && return 0
-    done
   done
   return 1
 }
@@ -362,6 +373,84 @@ release() { # the test ended: the device stays as it is, the computer may sleep 
   [[ -n $AWAKE ]] && kill $AWAKE 2>/dev/null
   [[ -n $SELECTED ]] && { log 'test bitti'; trim_log }
   SELECTED= FRAMES= AWAKE=
+}
+
+# ---------------------------------------------------------------- the test app
+
+app() { # where, id, sha256, platform, package: that file on the chosen device; Studio waits 900 seconds
+  local where=$1 sum=$3 package=$5 kind=apk result=installed reason= detail= serial= at file mark
+  local -i until=$(( EPOCHSECONDS + 850 ))
+  [[ -n $SELECTED && $2 == [A-Za-z0-9_-](#c1,64) && $sum == [a-f0-9](#c64) && $4 == $PLATFORMS[${IDS[(Ie)$SELECTED]}] &&
+    $package == [A-Za-z0-9_][A-Za-z0-9._-](#c0,199) ]] || { print -rn -- 'Bu işlem köprüde izinli değil.' > $where/err; return 126 }
+  [[ $4 == ios ]] && kind=zip
+  file=$DIR/uygulama/$sum.$kind mark=$DIR/kurulu/${SELECTED//[^A-Za-z0-9._-]/_}.$package
+  mkdir -p $file:h $mark:h
+  if [[ $kind == apk ]] && ! serial=$(serial_of $SELECTED); then
+    reason=other detail='Cihaz bağlı değil.'
+  elif at=$(place); [[ -n $at && -r $mark && $(<$mark) == "$sum $at" ]]; then
+    result=present
+  else
+    fetch $2 && put_on && print -rn -- "$sum $(place)" > $mark
+  fi
+  [[ -n $reason ]] && result=failed
+  log "test uygulaması $package: $result${reason:+, $reason}${detail:+ (${detail[1,200]})}"
+  print -rn -- "{\"status\":\"$result\",\"reason\":${${reason:+\"$reason\"}:-null},\"detail\":$(json "$detail" 200)}" > $where/out
+}
+
+# The four below work on the variables of app.
+
+place() { # where the device keeps the app and since when: every install, by anybody, changes it
+  if [[ -n $serial ]]; then
+    limited 20 $ADB -s $serial shell dumpsys package $package 2>/dev/null < /dev/null | tr -d '\r' |
+      grep -m2 -E '^ *(codePath|lastUpdateTime)='
+  else limited 20 xcrun simctl get_app_container $SELECTED $package app 2>/dev/null < /dev/null; fi
+}
+
+intact() { [[ -f $1 && $(shasum -a 256 $1) == $sum\ * ]]; }
+
+fetch() { # id: the file, whole, from Studio or from an earlier test
+  local -i began=$EPOCHSECONDS
+  intact $file && { touch $file; return 0 }
+  rm -f $file $file:h/*.part(N)
+  limited $(( until - EPOCHSECONDS - 180 )) curl -fsS --connect-timeout 10 -y 30 --retry 2 --retry-delay 2 \
+    --retry-all-errors -o $file.part -H @$T/session $BASE/apps/$1 > /dev/null 2> $T/app.log < /dev/null
+  case $? in
+    0) intact $file.part || reason=checksum ;;
+    23) reason=other detail='Bilgisayarda yer kalmamış.' ;;
+    124) reason=download detail='İndirme zamanında bitmedi.' ;;
+    *) reason=download detail=$(tail -1 $T/app.log) ;;
+  esac
+  [[ -n $reason ]] && { rm -f $file.part; return 1 }
+  mv -f $file.part $file; rm -f $file:h/*(.Nom[4,-1])
+  log "test uygulaması indirildi: $(( $(stat -f %z $file) / 1000000 )) MB, $(( EPOCHSECONDS - began )) sn"
+}
+
+put_on() { # adb and simctl themselves: both name the cause of a failure, the device program loses it
+  local text; local -i rc; local -a found
+  if [[ -n $serial ]]; then
+    limited $(( until - EPOCHSECONDS )) $ADB -s $serial install -r -t $file > $T/app.log 2>&1 < /dev/null; rc=$?
+  else
+    mkdir $T/app; limited $(( until - EPOCHSECONDS )) ditto -x -k $file $T/app > /dev/null 2>&1 < /dev/null
+    found=($T/app/(^__MACOSX/)#*.app(N/)); print 'Zip dosyası açılamadı ya da içinde .app yok.' > $T/app.log; rc=1
+    [[ -n $found ]] && { limited $(( until - EPOCHSECONDS )) xcrun simctl install $SELECTED $found[1] > $T/app.log 2>&1 < /dev/null; rc=$? }
+    rm -rf $T/app
+  fi
+  text=${(j: :)${(f)"$(<$T/app.log)"}}
+  (( rc == 0 )) && [[ $text != *Failure\ \[* ]] && return 0
+  detail=${${${text##*Failure \[}%%\]*}##*failed to install $file:[ ]#}
+  detail=${${${${detail#An error *code=<->\): }%%(Underlying error|[[:space:]]##at com.android)*}//$file/uygulama}//$HOME/"~"}
+  case $text in
+    *INSTALL_FAILED_(UPDATE|SHARED_USER)_INCOMPATIBLE*) reason=signature ;;
+    *VERSION_DOWNGRADE*) reason=older ;;
+    *INSTALL_FAILED_(USER_RESTRICTED|ABORTED|VERIFICATION_)*|*'User restriction'*) reason=user_restricted ;;
+    *INSUFFICIENT_STORAGE*|*'not enough space'*|*'No space left'*) reason=space ;;
+    *INSTALL_FAILED_(OLDER_SDK|DEPRECATED_SDK|MISSING_)*|*'minimum OS version'*) reason=system
+      [[ $text =~ '#([0-9]+)[^#]*#([0-9]+)' ]] && detail="en az Android API $match[1] istiyor, cihazda API $match[2] var"
+      [[ $text =~ 'Have ([0-9.]+); need ([0-9.]+)' ]] && detail="en az iOS $match[2] istiyor, cihazda iOS $match[1] var" ;;
+    *(NO_MATCHING_ABIS|CPU_ABI_INCOMPATIBLE)*|*'CPU architecture'*) reason=abi detail='işlemci türü uymuyor' ;;
+    *) reason=other; (( rc == 124 )) && detail='Kurulum zamanında bitmedi.' ;;
+  esac
+  return 1
 }
 
 # ---------------------------------------------------------------- talking to Studio
@@ -428,7 +517,7 @@ serve() { # one lane until its session ends: 0 closed by Studio, 1 connection lo
     esac
     words=(${(s: :)answer[1]}); id=$words[1]
     [[ $id == [A-Za-z0-9_-]## ]] || { id=; continue }
-    LAST_JOB=$EPOCHSECONDS began=$EPOCHREALTIME RC=0
+    began=$EPOCHREALTIME RC=0
     : > $where/out; : > $where/err
     decode "${(@)words[3,-1]}"
     case $words[2] in
@@ -437,10 +526,12 @@ serve() { # one lane until its session ends: 0 closed by Studio, 1 connection lo
         printf -v took '%.2f' $(( EPOCHREALTIME - began ))
         [[ $lane == action ]] && log "$(label $reply[1] $reply[2]) $took sn${${RC:#0}:+, çıkış $RC}" ;;
       prepare) [[ $lane == action ]] && prepare $where/out "${(@)reply[1,3]}" ;;
+      app) [[ $lane == action ]] && { app $where "${(@)reply[1,4]}"; RC=$? } ;;
       release) release ;;
       close) CLOSE=$reply[1]; return 0 ;;
       *) RC=125; print -rn -- 'Köprü bu işi tanımıyor.' > $where/err ;;
     esac
+    LAST_JOB=$EPOCHSECONDS
   done
 }
 
@@ -457,6 +548,8 @@ idle() { # after every poll that brought nothing
 
 # ---------------------------------------------------------------- the loop and its commands
 
+retire() { rm -f $AGENT $DIR/uygulama/*(.N); }   # not started again; the kept app files go too
+
 tell() { [[ $1 == $STATUS ]] || log "$1"; STATUS=$1; print -r -- "$1" > $DIR/kopru.durum; }
 
 leave() {
@@ -470,12 +563,13 @@ leave() {
 }
 
 loop() {
-  local lock; local -i wait_for=2 opened
+  local lock; local -i wait_for=2 opened lost
   mkdir -p $DIR; : >> $DIR/kopru.kilit
   zsystem flock -t 0 -f lock $DIR/kopru.kilit 2>/dev/null || { print 'Köprü zaten çalışıyor.'; return 0 }
   [[ -r $DIR/adres && -x $CLI ]] || { print 'Kurulum eksik. Studio ekranındaki komutu yeniden yapıştır.'; return 0 }
   BASE=$(<$DIR/adres)/api/device-bridge
-  T=$(mktemp -d ${TMPDIR:-/tmp}/jarqa-kopru.XXXXXX)
+  rm -rf ${TMPDIR:-/tmp}/jarqa-kopru.*(N/U)   # left by a bridge that was cut off; only one runs at a time
+  T=$(mktemp -d ${TMPDIR:-/tmp}/jarqa-kopru.XXXXXX) || return 1
   trap leave TERM INT HUP
   trim_log
   while true; do
@@ -483,6 +577,9 @@ loop() {
     open_session
     case $? in
       1) tell 'Studio yanıt vermiyor. VPN açık mı? Yeniden deniyorum.'
+        # Studio keeps a running test for 90 seconds: the tries stay close until then, after that
+        # the test is over here too, or this computer would never sleep again.
+        [[ -n $SELECTED ]] && { (( EPOCHSECONDS - lost > 60 )) && release || wait_for=4 }
         pause $wait_for; (( wait_for = wait_for < 60 ? wait_for * 2 : 60 )); continue ;;
       2) tell 'Anahtar kabul edilmedi. Studio ekranındaki komutu yeniden yapıştırıp yeni anahtarını gir.'; leave ;;
       3) tell 'Köprünün yeni sürümü var. Studio ekranındaki komutu yeniden yapıştır.'; leave ;;
@@ -494,12 +591,13 @@ loop() {
     tell 'Bağlı.'
     serve action $T/action
     case $CLOSE in
-      key_revoked) rm -f $AGENT; tell 'Anahtar Studio ekranından kaldırıldı, köprü kapandı.'; leave ;;
-      stopped) rm -f $AGENT; tell 'Bağlantı Studio ekranından kesildi, köprü kapandı.'; leave ;;
+      key_revoked) retire; tell 'Anahtar Studio ekranından kaldırıldı, köprü kapandı.'; leave ;;
+      stopped) retire; tell 'Bağlantı Studio ekranından kesildi, köprü kapandı.'; leave ;;
       shutdown) release; tell 'Studio yeniden başlıyor.' ;;
     esac
+    lost=$EPOCHSECONDS   # some 30 seconds after the last answer: serve has tried again by itself
     # A session that ends at once must not turn into a storm of new ones.
-    (( EPOCHSECONDS - opened > 60 )) && wait_for=2
+    (( lost - opened > 60 )) && wait_for=2
     pause $wait_for; (( wait_for = wait_for < 60 ? wait_for * 2 : 60 ))
   done
 }
@@ -508,8 +606,8 @@ case ${1:-durum} in
   calistir) loop ;;
   durum) cat $DIR/kopru.durum $DIR/kopru.cihaz 2>/dev/null || print 'Köprü henüz çalışmadı.' ;;
   kapat)
-    launchctl bootout gui/$UID/$LABEL 2>/dev/null; rm -f $AGENT
-    print 'Köprü kapatıldı. Yeniden açmak için Studio ekranındaki komutu yapıştır.' ;;
+    launchctl bootout gui/$UID/$LABEL 2>/dev/null; retire; rm -f $DIR/kopru.cihaz
+    print 'Köprü kapatıldı. Yeniden açmak için Studio ekranındaki komutu yapıştır.' | tee $DIR/kopru.durum ;;
   yalniz-tanimlar) ;;   # the tests load the functions without running anything
   *) print "Kullanım: ${0:t} calistir | durum | kapat"; exit 2 ;;
 esac

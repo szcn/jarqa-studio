@@ -161,6 +161,36 @@ const ASSERTIONS = [
   },
 ];
 
+/** K-387: Studio'nun kendi raporundan `get_report`'a geçenler (yalnız run-a; ötekinde uç yok). */
+const SUMMARY_TEXT =
+  'run-a başlığı\nOrtam: deneme ortamı\n\nBAŞARISIZ TESTLER (1)\n\n1. [Web] yetkisiz kullanıcı kaydı görebiliyor';
+const REPORT = {
+  run: { appVersions: [{ platform: 'ios', version: '4.2.0 (318)', source: 'device' }] },
+  failureSummaryText: SUMMARY_TEXT,
+  cases: [
+    { id: 'c1', result: 'passed' },
+    {
+      id: 'c2',
+      platform: 'web',
+      testType: 'functional',
+      summary: 'Kayıt yetkisiz kullanıcıya açılıyor.',
+      actual: 'Kayıt sayfası açıldı.',
+      steps: ['Yetkisiz hesapla gir.', 'Kaydın adresini aç.'],
+      // Rapora ait, bu araçta zaten başka adla dönen alanlar karışmaz.
+      resultReason: 'raporun gerekçesi',
+      category: 'product_defect',
+    },
+    { id: 'c4', platform: 'ios', productQuestion: 'Boş liste ne göstermeli?' },
+  ],
+};
+const REPORT_FILE = '<!doctype html><title>run-a</title><p>tek dosya</p>';
+
+/** K-389: Studio'nun tek dosyalık raporu, sayfa olarak (indirme sorgusu olmadan) istenince. */
+const READER_FILE =
+  '<!doctype html><html><head><title>run-a</title></head>\n<body>\n<main>okur düzeni</main></body></html>';
+/** null: Studio bu raporu sayfa olarak vermiyor (eski sahte davranış). */
+let reader: { final: boolean; video: boolean } | null = null;
+
 let studio: Server;
 let mcp: Server;
 let base = '';
@@ -183,6 +213,22 @@ beforeAll(async () => {
         nextCursor: null,
       });
     }
+    if (p === '/api/test-runs/run-a/report.json') return json(REPORT);
+    if (p === '/api/test-runs/run-a/report.html' && url.search === '?download=1') {
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'content-security-policy': "default-src 'none'; img-src data:; sandbox",
+      });
+      return res.end(REPORT_FILE);
+    }
+    if (p === '/api/test-runs/run-a/report.html' && url.search === '' && reader !== null) {
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'content-security-policy':
+          "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox",
+      });
+      return res.end(READER_FILE);
+    }
     const m = /^\/api\/test-runs\/([^/]+)(\/\w+)?$/.exec(p);
     if (m) {
       const run = RUNS.find((r) => r.id === m[1]);
@@ -192,17 +238,27 @@ beforeAll(async () => {
       if (m[2] === '/summary')
         return json({
           run,
-          final: true,
+          final: reader?.final ?? true,
           counts: run.counts,
           durationMs: run.durationMs,
           environmentName: env.name,
-          cases: [],
+          cases: mine
+            ? CASES.map((c) => ({ ...c, reason: (c as Json).resultReason ?? null }))
+            : [CASES[0]],
           steps: { total: 3, failed: 1 },
           evidence: { total: 12, totalBytes: 2048, byType: { screenshot: 10, video: 1, log: 1 } },
           assertions: { total: 1, failed: 1 },
         });
       if (m[2] === '/steps') return json({ items: mine ? STEPS : [], hasMore: false });
-      if (m[2] === '/evidence') return json({ items: mine ? EVIDENCE : [], hasMore: false });
+      if (m[2] === '/evidence')
+        return json({
+          items: !mine
+            ? []
+            : reader !== null && !reader.video
+              ? EVIDENCE.filter((item) => (item as Json).type !== 'video')
+              : EVIDENCE,
+          hasMore: false,
+        });
       if (m[2] === '/assertions') return json({ items: mine ? ASSERTIONS : [], hasMore: false });
     }
     const e = /^\/api\/evidence\/([^/]+)\/content$/.exec(p);
@@ -288,6 +344,34 @@ describe('araç dönüşleri', () => {
     expect(bugs).toHaveLength(1);
     expect(bugs[0].description).toContain('/j/TSA-12?');
     expect(d.nextActions[0].draft.body).toContain('/j/TSA-12?');
+  });
+
+  it('K-387 get_report: hata özeti Studio’nun metnidir; testler rapor alanlarını taşır', async () => {
+    const d = await tool('get_report', { runId: 'run-a' });
+    expect(d.failureSummaryText).toBe(SUMMARY_TEXT);
+    expect(d.appVersions).toEqual(REPORT.run.appVersions);
+    const byId = Object.fromEntries(d.cases.map((c: Json) => [c.id, c]));
+    expect(byId.c2).toMatchObject({
+      result: 'failed',
+      reason: '200 döndü <script>alert(1)</script>',
+      platform: 'web',
+      testType: 'functional',
+      summary: 'Kayıt yetkisiz kullanıcıya açılıyor.',
+      actual: 'Kayıt sayfası açıldı.',
+      steps: ['Yetkisiz hesapla gir.', 'Kaydın adresini aç.'],
+    });
+    expect(byId.c2).not.toHaveProperty('category');
+    expect(byId.c4.productQuestion).toBe('Boş liste ne göstermeli?');
+    // Kayıtta olmayan alan boş değerle de dönmez.
+    for (const key of ['platform', 'testType', 'summary', 'actual', 'steps', 'productQuestion'])
+      expect(byId.c1).not.toHaveProperty(key);
+  });
+
+  it('K-387 get_report: Studio raporu veremezse dönüş onsuz, eskisi gibi kalır', async () => {
+    const d = await tool('get_report', { runId: 'run-b' });
+    expect(d).toMatchObject({ verdict: 'passed', failureSummaryText: null, appVersions: [] });
+    expect(d.cases).toHaveLength(1);
+    expect(d.reportUrl).toContain('/r/run-b?');
   });
 
   it('get_run_status: aynı adresler ve sorular; Jira işine bağlı olmayan koşuda soru yok', async () => {
@@ -395,6 +479,30 @@ describe('rapor sayfaları ve bağlantı kapsamı', () => {
     expect(await status(`${base}/r/conv-1?by=conversation&token=${TOKEN}`)).toBe(200);
   });
 
+  it('K-387 downloadUrl: Studio’nun tek dosyası olduğu gibi iner; bağlantı yalnız onu açar', async () => {
+    expect(links.downloadUrl).toMatch(
+      /^https:\/\/rapor\.ornek\.invalid\/d\/run-a\?e=\d+&k=[\w-]+$/,
+    );
+    const res = await fetch(local(links.downloadUrl));
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(REPORT_FILE);
+    expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
+    expect(res.headers.get('content-disposition')).toBe(
+      'attachment; filename="jarqa-rapor-run-a.html"',
+    );
+    expect(res.headers.get('content-security-policy')).toContain('sandbox');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    const status = async (u: string) => (await fetch(u)).status;
+    // İmza hedefe ve kapsama bağlı: başka koşunun dosyası, rapor sayfası, imzasız adres açılmaz.
+    expect(await status(local(links.downloadUrl).replace('/d/run-a', '/d/run-b'))).toBe(401);
+    expect(await status(local(links.downloadUrl).replace('/d/run-a', '/r/run-a'))).toBe(401);
+    expect(await status(local(links.reportUrl).replace('/r/run-a', '/d/run-a'))).toBe(401);
+    expect(await status(`${base}/d/run-a`)).toBe(401);
+    // Studio'nun vermediği dosya boş ya da yarım inmez.
+    const gone = await tool('get_report', { runId: 'run-b' });
+    expect(await status(local(gone.downloadUrl))).toBe(404);
+  });
+
   it('daha geniş rapora bağlantı yalnız ana belirteçle açılan sayfada görünür', async () => {
     expect(html).not.toContain('birleşik raporu →');
     const master = await (await fetch(`${base}/r/run-a?token=${TOKEN}`)).text();
@@ -452,5 +560,89 @@ describe('rapor sayfaları ve bağlantı kapsamı', () => {
     expect((await fetch(`${base}/j/YOK-1?token=${TOKEN}`)).status).toBe(404);
     expect((await fetch(`${base}/r/olmayan?token=${TOKEN}`)).status).toBe(404);
     expect((await fetch(`${base}/j/gecersiz anahtar?token=${TOKEN}`)).status).toBe(404);
+  });
+});
+
+describe("K-389: Claude'dan açılan rapor Studio'nun okur düzeninde", () => {
+  const open = async (state: { final: boolean; video: boolean } | null, query = '') => {
+    const links = await tool('get_report', { runId: 'run-a' });
+    reader = state;
+    try {
+      const res = await fetch(local(links.reportUrl) + query);
+      return { res, body: await res.text(), links };
+    } finally {
+      reader = null;
+    }
+  };
+
+  it('videosuz koşu: tek dosyalık rapor sayfa olarak, indirilmeden, Studio CSP ile', async () => {
+    const { res, body } = await open({ final: true, video: false });
+    expect(res.status).toBe(200);
+    expect(body).toBe(READER_FILE);
+    expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
+    expect(res.headers.get('content-disposition')).toBeNull();
+    expect(res.headers.get('content-security-policy')).toBe(
+      "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox",
+    );
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+
+  it('videolu koşu: üstte "Video" bağlantısı eski sayfayı açar; o sayfa ve imzası değişmedi', async () => {
+    const { res, body } = await open({ final: true, video: true });
+    expect(res.status).toBe(200);
+    const link = /<body>\n<p[^>]*><a href="([^"]+)">Video<\/a><\/p>/.exec(body);
+    expect(link).not.toBeNull();
+    expect(body).toContain('<main>okur düzeni</main>');
+    const href = link![1]!.replace(/&amp;/g, '&');
+    expect(href).toMatch(/\/r\/run-a\?e=\d+&k=[\w-]+&gorunum=kayit$/);
+    expect(href).not.toContain(TOKEN);
+    // The old page behind it: the video player and the media links, as before.
+    reader = { final: true, video: true };
+    try {
+      const old = await fetch(
+        local('https://rapor.ornek.invalid' + href.replace(/^.*(\/r\/)/, '$1')),
+      );
+      expect(old.status).toBe(200);
+      const page = await old.text();
+      expect(page).not.toBe(READER_FILE);
+      expect(mediaUrls(page).some((u) => u.includes('/m/vid-1'))).toBe(true);
+      expect(old.headers.get('content-security-policy')).toContain('nonce-');
+    } finally {
+      reader = null;
+    }
+  });
+
+  it('süren koşu: bugünkü sayfa (durum ve izleme orada); Studio raporu veremezse de öyle', async () => {
+    const running = await open({ final: false, video: true });
+    expect(running.res.status).toBe(200);
+    expect(running.body).not.toContain('okur düzeni');
+    expect(running.res.headers.get('content-security-policy')).toContain('nonce-');
+    // Studio gives no page (the fake's default): the old page, never an empty one.
+    const none = await open(null);
+    expect(none.res.status).toBe(200);
+    expect(none.body).not.toContain('okur düzeni');
+    expect(none.body.length).toBeGreaterThan(1000);
+  });
+
+  it('erişim kuralı aynı: imzasız, bozuk ya da süresi geçmiş bağlantı iki görünümde de açılmaz', async () => {
+    const links = await tool('get_report', { runId: 'run-a' });
+    const url = local(links.reportUrl);
+    reader = { final: true, video: true };
+    try {
+      const status = async (u: string) => (await fetch(u)).status;
+      expect(await status(url.replace(/\?.*$/, ''))).toBe(401);
+      expect(await status(url.replace(/\?.*$/, '?gorunum=kayit'))).toBe(401);
+      expect(await status(url.replace('/r/run-a', '/r/run-b'))).toBe(401);
+      // A link whose time is over: the same signature with a past time is refused.
+      const past = url.replace(/e=\d+/, 'e=1700000000');
+      expect(await status(past)).toBe(401);
+      expect(await status(past + '&gorunum=kayit')).toBe(401);
+      expect(await status(url + '&gorunum=kayit')).toBe(200);
+      // An id that is no run: the old page's own 404.
+      expect((await fetch(`${base}/r/olmayan?token=${TOKEN}`)).status).toBe(404);
+    } finally {
+      reader = null;
+    }
   });
 });

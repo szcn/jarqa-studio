@@ -387,6 +387,11 @@ export class SkillFrames {
     });
   }
 
+  /** K-385: `#serial` for the app version reader; null when the device is not connected. */
+  serialOf(device: string): Promise<string | null> {
+    return DEVICE.test(device) ? this.#serial(device) : Promise.resolve(null);
+  }
+
   /**
    * The `adb` serial of a device as the run's mobile tools name it: the serial itself, or (the
    * `mobile` connection names an emulator by its AVD) the running emulator with that AVD name.

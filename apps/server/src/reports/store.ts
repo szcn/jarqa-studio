@@ -455,12 +455,13 @@ export class ReportStore {
   /**
    * Everything a finished run's report is built from that can still change, as one text:
    * case results and verification (retraction, `test.verify`, defect record), the counts of
-   * steps, assertions, evidence and missing evidence, reruns of it and their state, and the
-   * snapshot's lock. Null: no such run, or it is not finished (its report is not cached).
+   * steps, assertions, evidence and missing evidence, reruns of it and their state, the app's
+   * version (K-385: read from the device, it can arrive late) and the snapshot's lock. Null: no
+   * such run, or it is not finished (its report is not cached).
    */
   reportFingerprint(runId: string): string | null {
     const row = this.#get(
-      `SELECT r.state, r.result, r.finished_at, r.state_reason, r.jira_key,
+      `SELECT r.state, r.result, r.finished_at, r.state_reason, r.jira_key, r.app_versions_json,
           (SELECT group_concat(c.id || ':' || c.state || ':' || coalesce(c.result, '') || ':' ||
              coalesce(c.result_reason, '') || ':' || coalesce(c.verification_json, '') || ':' ||
              coalesce(c.defect_json, ''), '|') FROM test_cases c WHERE c.run_id = r.id) AS cases,

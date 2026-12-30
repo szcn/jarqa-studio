@@ -140,6 +140,56 @@ describe('K-360: what an ordinary user may reach', () => {
     expect(store.owns(userA, 'run', randomUUID())).toBe(false);
   });
 
+  it('K-387: reads the report data of their own run, not of somebody else’s', async () => {
+    const { app, call, start } = await world();
+    const mine = await start(USER_A);
+    const theirs = await start(USER_B);
+    const run = (conversationId: string): string => {
+      const id = randomUUID();
+      app.studio.database.sqlite
+        .prepare(
+          `INSERT INTO test_runs (id, conversation_id, title, task, mode, state, result, agents_json,
+             skills_json, environment_json, browser_json, limits_json, created_at, finished_at)
+           VALUES (?, ?, 'Koşu', '', 'agent', 'completed', 'passed', '[]', '[]', ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          conversationId,
+          JSON.stringify({
+            id: 'env-1',
+            name: 'Mağaza',
+            baseUrl: 'http://shop.test',
+            extraOrigins: [],
+            kind: 'test',
+            allowWrites: false,
+          }),
+          JSON.stringify({
+            engine: 'chromium',
+            headless: true,
+            viewport: { width: 1280, height: 720 },
+            mobile: false,
+            trace: false,
+          }),
+          JSON.stringify({ maxDurationMs: 60_000, maxSteps: 10, maxEvidenceBytes: 1000 }),
+          new Date().toISOString(),
+          new Date().toISOString(),
+        );
+      return id;
+    };
+    const own = run(mine);
+    const other = run(theirs);
+    const status = async (url: string, headers = USER_A): Promise<number> =>
+      (await call('GET', url, headers)).statusCode;
+    const report = await call('GET', `/api/test-runs/${own}/report.json`, USER_A);
+    expect(report.statusCode, report.body).toBe(200);
+    expect(report.json().failureSummaryText).toContain('Koşu');
+    expect(await status(`/api/test-runs/${other}/report.json`)).toBe(404);
+    // The web app's report, the file and the model's telling of it stay with full access.
+    for (const rest of ['report', 'report.html', 'report/narrative'])
+      expect([403, 404], rest).toContain(await status(`/api/test-runs/${own}/${rest}`));
+    expect(await status(`/api/test-runs/${own}/report.json`, ADMIN)).toBe(200);
+  });
+
   it('a personal key without the role, and a request that names nobody, keep full access', async () => {
     const { call, start } = await world();
     const theirs = await start(USER_A);

@@ -30,7 +30,13 @@ export interface OutcomeCase {
 }
 
 export interface OutcomeInput {
-  run: { state: RunState; stateReason: string | null; result: TestResult | null };
+  run: {
+    state: RunState;
+    stateReason: string | null;
+    result: TestResult | null;
+    /** K-388: who gave `result`; `agent` in skill mode when the agent closed the run. */
+    verdictSource?: 'agent' | 'engine' | null | undefined;
+  };
   cases: readonly OutcomeCase[];
   /** Every evidence RECORD of the run: id → is its file gone. */
   evidence: ReadonlyMap<string, { missing: boolean }>;
@@ -119,6 +125,21 @@ export function unsoundPass(
 }
 
 /**
+ * K-388: a stored `passed` that a measurement of its own speaks against (a deterministic check
+ * that failed or could not be measured). Unlike a pass with nothing measured, this one is never
+ * only a warning.
+ */
+export function contradictedPass(item: {
+  testCase: Pick<TestCase, 'state' | 'result'>;
+  assertions: readonly Pick<Assertion, 'status' | 'source'>[];
+}): boolean {
+  if (item.testCase.state !== 'finished' || item.testCase.result !== 'passed') return false;
+  return item.assertions.some(
+    (a) => a.source === 'deterministic' && (a.status === 'failed' || a.status === 'error'),
+  );
+}
+
+/**
  * Rule 7 ("every test passed") is the only one whose answer depends on more than the run's
  * state and its case counts: only then are the cases' checks needed (`unsoundPass`).
  */
@@ -146,7 +167,17 @@ export interface VerdictDecision {
 export function decideVerdict(input: {
   state: RunState;
   counts: RunCounts;
-  unsound: { missingRequiredCheck: number; insufficientEvidence: number };
+  unsound: {
+    missingRequiredCheck: number;
+    insufficientEvidence: number;
+    /** Of those, the passes a failed or unmeasured check of their own speaks against. */
+    contradicted?: number;
+  };
+  /**
+   * K-388 (guards off): the agent closed the run and called it passed. Then a test without a
+   * measured check or without evidence does not lower the verdict; it is said below it.
+   */
+  agentPassed?: boolean;
 }): VerdictDecision {
   const { state, counts } = input;
   const total = counts.total;
@@ -181,6 +212,9 @@ export function decideVerdict(input: {
     if (missingCheck + noEvidence === 0) {
       overall = 'passed';
       because('all_passed', total);
+    } else if (input.agentPassed === true && (input.unsound.contradicted ?? 0) === 0) {
+      overall = 'passed';
+      because('agent_pass_unmeasured', missingCheck + noEvidence);
     } else {
       overall = 'inconclusive';
       if (missingCheck > 0) because('missing_required_check', missingCheck);
@@ -238,7 +272,9 @@ export function computeOutcome(input: OutcomeInput): Outcome {
     unsound: {
       missingRequiredCheck: cases.filter((c) => c.unsound === 'missing_required_check').length,
       insufficientEvidence: cases.filter((c) => c.unsound === 'insufficient_evidence').length,
+      contradicted: input.cases.filter(contradictedPass).length,
     },
+    agentPassed: run.verdictSource === 'agent' && run.result === 'passed',
   });
 
   const assertions = input.cases.flatMap((item) => item.assertions);
