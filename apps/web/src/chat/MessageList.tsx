@@ -1,4 +1,5 @@
 import type { WorkspaceDraft } from '@studio/contracts';
+import { Link } from '@tanstack/react-router';
 import { ArrowDown } from 'lucide-react';
 import {
   Fragment,
@@ -15,6 +16,7 @@ import { Button, Skeleton, Spinner } from '../ds';
 import { t, type MessageKey } from '../i18n';
 import { cx } from '../lib/cx';
 import { AgentNamesProvider } from './agentNames';
+import { chatErrorText, pointsAtMcpKey } from './errorText';
 import { JiraThreadItem, useJiraThread } from './jira/JiraThread';
 import { jiraAnchors } from './jira/store';
 import { MessageItem } from './MessageItem';
@@ -131,8 +133,20 @@ function PendingMessage({
         >
           <span>
             <span className="font-medium text-failure">{t('chat.pending.failed')}</span>
-            {pending.error ? <> · {t(pending.error.key, pending.error.params)}</> : null}
+            {pending.error ? (
+              <span data-testid="pending-reason"> · {chatErrorText(pending.error)}</span>
+            ) : null}
           </span>
+          {/* K-379: the bridge's sentence names the "MCP anahtarım" screen; this is the way there. */}
+          {pending.error && pointsAtMcpKey(pending.error) ? (
+            <Link
+              to="/settings"
+              data-testid="pending-open-settings"
+              className="shrink-0 text-fg underline decoration-line-strong underline-offset-2 hover:decoration-fg"
+            >
+              {t('chat.pending.openMcpKey')}
+            </Link>
+          ) : null}
           <span className="flex items-center gap-1">
             <Button size="sm" onClick={onRetry} data-testid="pending-retry">
               {t('common.retry')}

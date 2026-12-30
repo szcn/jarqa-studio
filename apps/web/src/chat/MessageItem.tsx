@@ -28,6 +28,7 @@ import { Button, IconButton, Spinner, Textarea } from '../ds';
 import { t, type MessageKey } from '../i18n';
 import { cx } from '../lib/cx';
 import { useAgentNames } from './agentNames';
+import { chatErrorText as errorText } from './errorText';
 import { revealPanel, useWorkspace } from '../workspace/store';
 import { ToolFailureReason } from './jira/toolErrors';
 import { MessageUsageSummary } from './MessageUsage';
@@ -36,14 +37,12 @@ import { AccountAcquireOutcome } from './parts/AccountAcquireOutcome';
 import { TestRunPart } from './parts/TestRunPart';
 import { DraftRefPart } from './parts/DraftRefPart';
 import { QuestionPart } from './parts/QuestionPart';
-import { selectContextRebuilt, selectSendBlock, useChat, type ChatError } from './store';
+import { selectContextRebuilt, selectSendBlock, useChat } from './store';
 import { useThrottledMessage } from './useThrottledMessage';
 
 // The Markdown renderer (parser, GFM, highlighter) is its own chunk. Until it has loaded, and
 // if it never does, the text is shown as it is.
 const Markdown = lazy(() => import('./Markdown').then((module) => ({ default: module.Markdown })));
-
-const errorText = (error: ChatError) => t(error.key, error.params);
 
 function PlainText({ text }: { text: string }) {
   return <p className="text-base break-words whitespace-pre-wrap text-fg-body">{text}</p>;

@@ -1245,6 +1245,25 @@ describe('chat errors', () => {
     for (const [error, reason] of cases) expect(toChatError(error).reason).toBe(reason);
   });
 
+  it('K-379: a device-bridge 409 keeps the server sentence and the notice code', () => {
+    const refused = toChatError(
+      new ApiClientError('api', 'Bilgisayarın bağlı değil.', {
+        status: 409,
+        code: 'conflict' as never,
+        serverCode: 'conflict',
+        details: [{ path: 'deviceBridge', message: 'not_connected' }],
+      }),
+    );
+    expect(refused).toMatchObject({
+      reason: 'rejected',
+      detail: 'Bilgisayarın bağlı değil.',
+      deviceBridge: 'not_connected',
+    });
+    // Any other 409 is not the bridge's.
+    expect(toChatError(apiError(409, 'conflict')).deviceBridge).toBeUndefined();
+    expect(toChatError(apiError(409, 'conversation_busy')).deviceBridge).toBeUndefined();
+  });
+
   it('has a Turkish message for every reason', () => {
     const reasons: ChatFailure[] = [
       'empty',

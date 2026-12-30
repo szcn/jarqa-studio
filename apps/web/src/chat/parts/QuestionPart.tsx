@@ -9,6 +9,7 @@ import { createAnswerKeys, questionsApi } from '../../api/questions';
 import { Button, Skeleton, StatusIndicator, Textarea, type Tone } from '../../ds';
 import { t } from '../../i18n';
 import { useAgentName } from '../agentNames';
+import { chatErrorText } from '../errorText';
 import { questionCardFor } from '../questions';
 import {
   answerGraphQuestion,
@@ -162,7 +163,7 @@ function OpenQuestion({ question }: { question: AgentQuestion }) {
     } else {
       // A send that was dispatched and failed stays in the list as a pending message with
       // its own retry; anything refused before that is explained here.
-      setError(t(result.error.key, result.error.params));
+      setError(chatErrorText(result.error));
     }
   }
 

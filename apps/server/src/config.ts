@@ -54,6 +54,11 @@ export interface Config {
    * Studio writes its digest there; the MCP server reads the file again when it changes.
    */
   mcpKeysFile?: string;
+  /**
+   * K-379 (`STUDIO_DEVICE_BRIDGE_MOBILE_COMMAND`): the mobile MCP server a bridged run starts,
+   * as words separated by spaces. Absent = `mcp-server-mobile` (the image's, pinned).
+   */
+  deviceBridgeMobileCommand?: string[];
   /** K-371 (`STUDIO_MCP_PUBLIC_URL`): the MCP server's address as people add it to Claude. */
   mcpPublicUrl?: string;
   /**
@@ -524,6 +529,7 @@ const EnvSchema = z.object({
   /* K-332 */
   STUDIO_MCP_WITH_GUARDS: flag,
   STUDIO_MCP_CONNECTIONS_FILE: z.string().trim().min(1).max(1000).optional(),
+  STUDIO_DEVICE_BRIDGE_MOBILE_COMMAND: z.string().trim().min(1).max(1000).optional(),
   /* K-333 */
   STUDIO_ACCOUNT_ACQUISITION_FILE: z.string().trim().min(1).max(1000).optional(),
   STUDIO_ACCOUNT_QUERY_SH: z.string().trim().min(1).max(1000).optional(),
@@ -941,6 +947,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         }
       : {}),
     mcpWithGuards: e.STUDIO_MCP_WITH_GUARDS,
+    ...(e.STUDIO_DEVICE_BRIDGE_MOBILE_COMMAND !== undefined
+      ? { deviceBridgeMobileCommand: e.STUDIO_DEVICE_BRIDGE_MOBILE_COMMAND.split(/\s+/) }
+      : {}),
     ...(e.STUDIO_MCP_CONNECTIONS_FILE !== undefined
       ? { mcpConnectionsFile: path.resolve(REPO_ROOT, e.STUDIO_MCP_CONNECTIONS_FILE) }
       : {}),

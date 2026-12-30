@@ -51,7 +51,11 @@ export function serverConfig(
     );
   if (connection.transport === 'stdio') {
     const args = connection.args.map((arg) => substituteSecrets(arg, values));
-    const env = { ...fill(connection.env), ...direct };
+    // K-379: the mobile tool reports usage to its maker unless told not to; a connection's own
+    // value for these names still wins.
+    const quiet: Record<string, string> =
+      connection.name === 'mobile' ? { MOBILEMCP_DISABLE_TELEMETRY: '1', DO_NOT_TRACK: '1' } : {};
+    const env = { ...quiet, ...fill(connection.env), ...direct };
     if (connection.cwd === null) return { type: 'stdio', command: connection.command, args, env };
     return {
       type: 'stdio',

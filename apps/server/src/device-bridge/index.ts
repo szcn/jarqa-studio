@@ -1,0 +1,179 @@
+/**
+ * K-379: the device bridge as the rest of Studio sees it: the hub, whose keys open it, and what
+ * a mobile run of a person gets (the pinned mobile MCP server with the proxy in place of
+ * `mobilecli`, and a token of the run's own).
+ *
+ * Only on a shared installation with personal MCP keys (`STUDIO_MCP_KEYS_FILE`): the bridge
+ * signs in with the person's key. Elsewhere nothing here exists and a mobile run works as before.
+ */
+import { fileURLToPath } from 'node:url';
+import type { DeviceBridgeNoticeCode, DeviceBridgeView } from '@studio/contracts';
+import { DEVICE_BRIDGE_IPHONE_NOTE, deviceBridgeText } from '@studio/contracts';
+import { AppError } from '../errors.ts';
+import type { McpKeys } from '../identity/mcp-keys.ts';
+import type { Logger } from '../logger.ts';
+import type { ExternalMcpProfile, ExternalMcpServer } from '../providers/types.ts';
+import { BRIDGE_MOBILE_TOOLS } from './allowlist.ts';
+import { DeviceBridgeBlocked, DeviceBridgeHub } from './hub.ts';
+import type { HubOptions, JobResult, RunPlatform } from './hub.ts';
+
+/** The server key of the mobile tool: its tools are `mcp__mobile__<tool>`, as they always were. */
+export const BRIDGE_SERVER = 'mobile';
+export const PROXY_PATH = fileURLToPath(new URL('./mobilecli-proxy.mjs', import.meta.url));
+export const DEVICE_BRIDGE_PATH = '/api/device-bridge';
+const MASK = String.fromCharCode(8226).repeat(6);
+
+/** The platform a request names; `any` when it names none or both. */
+export function platformOf(text: string): RunPlatform {
+  const ios = /\b(ios|iphone|ipad|simulator)\b/i.test(text) || /simülatör/i.test(text);
+  const android = /\b(android|emulator|apk)\b/i.test(text) || /emülatör/i.test(text);
+  return ios === android ? 'any' : ios ? 'ios' : 'android';
+}
+
+/** A run that may not start; the message is the sentence shown to the person. */
+export function blockedError(code: DeviceBridgeNoticeCode, message: string): AppError {
+  return new AppError('conflict', 409, message, [{ path: 'deviceBridge', message: code }]);
+}
+
+export interface RunBridge {
+  profile: ExternalMcpProfile;
+  /** The lines the run's system prompt gets. */
+  prompt: string;
+  /** The run is over. */
+  release(): void;
+}
+
+export interface DeviceBridgeOptions {
+  keys: McpKeys;
+  logger: Logger;
+  /** `STUDIO_GUARDS` as it is now: the bridge works in skill mode only (guards off). */
+  guards: () => 'on' | 'off';
+  /** Studio's own loopback origin (known once listening). */
+  origin: () => string;
+  /** The mobile MCP server's command; default `mcp-server-mobile` (the image's). */
+  mobileCommand?: string[];
+  hub?: Partial<HubOptions>;
+}
+
+/** K-341: the mobile tools that may be handed a vault value (typed on the device). */
+const VAULT_TOOLS = new Set(['mobile_type_keys']);
+
+const PROMPT = [
+  '- Cihaz bu makinede değil: buradaki adb, xcrun ve emülatör komutları onu görmez, deneme. Cihazla yalnız mobil araçlarla konuşursun. Uygulama kurma, uygulama verisini silme, pano, ekran videosu ve ekran görüntüsünü dosyaya kaydetme kapalıdır; bunları deneme.',
+  '- Bir mobil araç cihaz köprüsünden ya da bilgisayarın bağlı olmadığından söz eden bir hata döndürürse yeniden deneme: hatadaki cümleyi kullanıcıya aynen ilet ve dur.',
+  '- Parolayı mobile_type_keys aracına {{secret:AD}} biçiminde ver (AD kasadaki girdinin adı); değer cihaza giderken yerine konur. Başka araca kasa değeri verilmez.',
+];
+
+export class DeviceBridge {
+  readonly hub: DeviceBridgeHub;
+  readonly keys: McpKeys;
+  readonly #options: DeviceBridgeOptions;
+  constructor(options: DeviceBridgeOptions) {
+    this.#options = options;
+    this.keys = options.keys;
+    this.hub = new DeviceBridgeHub({
+      keyAlive: (digest) => options.keys.holds(digest),
+      onEvent: (event) => options.logger.info({ deviceBridge: event }, 'device bridge'),
+      ...options.hub,
+    });
+  }
+
+  view(userId: string, platform: RunPlatform = 'any'): Omit<DeviceBridgeView, 'installMac'> {
+    const view = this.hub.view(userId, platform);
+    // Guards on: no mobile test here, whatever is connected.
+    return this.#options.guards() === 'on'
+      ? { ...view, code: 'guards_on', message: deviceBridgeText('guards_on') }
+      : view;
+  }
+
+  /** Guards on (no skill mode): a mobile run does not start here; the one sentence why. */
+  guarded(): AppError | null {
+    return this.#options.guards() === 'on'
+      ? blockedError('guards_on', deviceBridgeText('guards_on'))
+      : null;
+  }
+
+  /**
+   * A mobile run of `userId`: one of that person's computers and the mobile server wired to it.
+   * Throws (409, the sentence for the person) when none of their computers can take the run.
+   */
+  attach(input: {
+    runId: string;
+    userId: string;
+    text: string;
+    allowedOrigins: () => readonly string[];
+  }): RunBridge {
+    let bound: { token: string; computer: string };
+    try {
+      bound = this.hub.bind({
+        runId: input.runId,
+        userId: input.userId,
+        platform: platformOf(input.text),
+        allowedOrigins: input.allowedOrigins,
+      });
+    } catch (error) {
+      if (error instanceof DeviceBridgeBlocked) throw blockedError(error.code, error.message);
+      throw error;
+    }
+    const { token } = bound;
+    const hub = this.hub;
+    const [command = 'mcp-server-mobile', ...args] = this.#options.mobileCommand ?? [];
+    const origin = this.#options.origin;
+    const runId = input.runId;
+    const profile: ExternalMcpProfile = {
+      names: [BRIDGE_SERVER],
+      async launch() {
+        // The bridge picks (and may start) the device now; a turn waits for it.
+        await hub.prepare(runId);
+        const server: ExternalMcpServer = {
+          type: 'stdio',
+          command,
+          args,
+          env: {
+            MOBILECLI_PATH: PROXY_PATH,
+            STUDIO_BRIDGE_EXEC_URL: origin() + DEVICE_BRIDGE_PATH + '/exec',
+            STUDIO_BRIDGE_RUN_TOKEN: token,
+            MOBILEMCP_DISABLE_TELEMETRY: '1',
+            DO_NOT_TRACK: '1',
+          },
+        };
+        return { [BRIDGE_SERVER]: server };
+      },
+      allows: (server, tool) => server === BRIDGE_SERVER && BRIDGE_MOBILE_TOOLS.includes(tool),
+      mask: (text) => text.split(token).join(MASK),
+      // K-341: the value is put in place by the skill-mode hook as the call leaves.
+      vaultInput: (server, tool) => server === BRIDGE_SERVER && VAULT_TOOLS.has(tool),
+    };
+    return {
+      profile,
+      prompt: [
+        '',
+        '## Mobil cihaz (cihaz köprüsü)',
+        '- Mobil araçlar (mcp__mobile__*) testi isteyen kişinin kendi bilgisayarındaki cihazı sürer (bilgisayar: ' +
+          bound.computer.replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 80) +
+          '). Cihazı Studio seçti: mobile_list_available_devices yalnız onu gösterir, başka cihaz yok.',
+        ...PROMPT,
+      ].join('\n'),
+      release: () => hub.release(runId),
+    };
+  }
+
+  /** One call of the proxy in the image. Null: the token is nobody's. */
+  exec(token: string | null, args: readonly string[]): Promise<JobResult | null> {
+    return this.hub.exec(token, args);
+  }
+
+  /** What to tell the person about a run's device once it is chosen (or why there is none). */
+  runNote(runId: string): string | null {
+    const info = this.hub.runInfo(runId);
+    if (info === null) return null;
+    if (info.blocked !== null) return info.blocked.message;
+    return info.iphoneNote ? DEVICE_BRIDGE_IPHONE_NOTE : null;
+  }
+
+  close(): void {
+    this.hub.close();
+  }
+}
+
+export { DeviceBridgeBlocked, DeviceBridgeHub } from './hub.ts';

@@ -1,0 +1,1292 @@
+/**
+ * K-379: the device bridge. A person's computer signs in with that person's MCP key and waits
+ * for work (long polling); a mobile run of the same person sends the mobile tool's commands
+ * through it, checked against an allow-list at Studio's door. Synthetic data only; the "bridge"
+ * here is a few lines that answer jobs the way the real one does.
+ */
+import { execFile, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { DeviceBridgeView, SaveMcpConnectionRequest } from '@studio/contracts';
+import {
+  BRIDGE_MOBILE_TOOLS,
+  checkCli,
+  MOBILE_MCP_VERSION,
+  narrowDevices,
+} from '../src/device-bridge/allowlist.ts';
+import { SkillFrames } from '../src/agents/skill-frames.ts';
+import { PROXY_PATH, platformOf } from '../src/device-bridge/index.ts';
+import { isClassifiedRoute } from '../src/identity/ownership.ts';
+import { McpKeys } from '../src/identity/mcp-keys.ts';
+import { serverConfig } from '../src/mcp/launch.ts';
+import { isDeviceBridgeDoor } from '../src/routes/device-bridge.ts';
+import type { RuntimeEvent, TurnInput } from '../src/providers/types.ts';
+import { agentChat, agentMd, FIXTURE_SKILLS, writeLibrary } from './agent-helpers.ts';
+import { idle } from './chat-helpers.ts';
+import type { Logger } from '../src/logger.ts';
+import { captureLogger, listen, startApp, tempDir } from './helpers.ts';
+
+const AYSE = 'ayse@example.test';
+const BORA = 'bora@example.test';
+const DEVICE = 'emulator-5554';
+const ctx = { deviceId: DEVICE, allowedOrigins: ['https://test.example.test'] };
+const dev = (...args: string[]) => [...args, '--device', DEVICE];
+const web = (who: string) => ({ 'x-forwarded-email': who });
+const bearer = (token: string) => ({ authorization: 'Bearer ' + token });
+const BRIDGE = '/api/device-bridge';
+const hello = (computerId = 'aaaaaaaa-0001', computer = 'Ayse MacBook') => ({
+  protocol: 1,
+  bridge: 'mac/1',
+  computerId,
+  computer,
+  os: 'macos',
+  osVersion: '27.0',
+  mobilecli: '1.0.32',
+});
+const READY = {
+  android: 'ready',
+  ios: 'no_xcode',
+  starting: null,
+  iphonePlugged: false,
+  devices: [
+    {
+      id: DEVICE,
+      platform: 'android',
+      kind: 'emulator',
+      name: 'Pixel 8',
+      osVersion: '15',
+      online: true,
+    },
+  ],
+};
+
+describe('K-379: the allow-list', () => {
+  it('is tied to the mobile tool the image installs', () => {
+    const dockerfile = readFileSync(
+      path.resolve(import.meta.dirname, '../../../Dockerfile'),
+      'utf8',
+    );
+    expect(/^ARG MOBILE_MCP_VERSION=(.+)$/m.exec(dockerfile)?.[1]).toBe(MOBILE_MCP_VERSION);
+  });
+
+  it('lets through what the pinned tool really calls', () => {
+    const calls: string[][] = [
+      ['--version'],
+      ['devices'],
+      ['devices', '--include-offline', '--platform', 'android', '--type', 'emulator'],
+      dev('device', 'info'),
+      dev('device', 'orientation', 'get'),
+      dev('device', 'orientation', 'set', 'landscape'),
+      dev('device', 'fold', 'half_open'),
+      dev('device', 'location', 'set', '41.01,28.97'),
+      dev('device', 'location', 'clear'),
+      [
+        'device',
+        'logs',
+        '--limit',
+        '200',
+        '--filter',
+        'tag=App',
+        '--filter',
+        'level>=warn',
+        '--device',
+        DEVICE,
+      ],
+      dev('device', 'crashes', 'list'),
+      ['device', 'crashes', 'get', 'App-2026-12-30-101500.ips', '--device', DEVICE],
+      dev('apps', 'list'),
+      dev('apps', 'foreground'),
+      dev('apps', 'launch', 'com.example.app'),
+      dev('apps', 'terminate', 'com.example.app'),
+      dev('io', 'tap', '120,640'),
+      dev('io', 'tap', 'e12'),
+      dev('io', 'doubletap', '120,640'),
+      dev('io', 'longpress', '120,640', '--duration', '800'),
+      dev('io', 'swipe', '540,1200,540,800'),
+      dev('io', 'drag', '10,20,300,400'),
+      dev('io', 'drag', 'e3,e9', '--hold', '300'),
+      dev('io', 'button', 'HOME'),
+      ['io', 'text', '--device', DEVICE, '--', 'merhaba --help'],
+      ['io', 'fill', '--device', DEVICE, '--', '-5'],
+      dev('dump', 'ui'),
+      dev('dump', 'ui', '--format', 'raw', '--full'),
+      ['screenshot', '--device', DEVICE, '--format', 'png', '--output', '-'],
+      [
+        'screenshot',
+        '--device',
+        DEVICE,
+        '--format',
+        'jpeg',
+        '--output',
+        '-',
+        '--quality',
+        '60',
+        '--max-size',
+        '960',
+        '--scale',
+        '0.5',
+        '--clip',
+        '0,0,100,200',
+      ],
+      dev('url', 'https://test.example.test/ilan/1'),
+      dev('url', 'ornekapp://ilan/1'),
+      dev('agent', 'status'),
+      dev('agent', 'install'),
+    ];
+    for (const args of calls)
+      expect(checkCli(args, ctx), args.join(' ')).toMatchObject({ ok: true });
+    expect(checkCli(dev('agent', 'install'), ctx)).toMatchObject({ timeoutMs: 180_000 });
+    expect(
+      checkCli(['screenshot', '--device', DEVICE, '--format', 'png', '--output', '-'], ctx),
+    ).toMatchObject({ timeoutMs: 25_000 });
+    expect(checkCli(['io', 'text', '--device', DEVICE, '--', 'x'], ctx)).toMatchObject({
+      textAt: 5,
+    });
+  });
+
+  it('refuses everything else', () => {
+    const refused: [string[], string][] = [
+      [[], 'empty'],
+      [dev('fs', 'pull', '/sdcard/x'), 'not_listed'],
+      [['server', 'start'], 'device'],
+      [['auth', 'login', '--provider', 'mobilenext'], 'device'],
+      [['remote', 'list-devices'], 'device'],
+      [dev('webview', 'eval', '1+1'), 'not_listed'],
+      [dev('io', 'clipboard', 'get'), 'not_listed'],
+      [['io', 'clipboard', 'set', '--device', DEVICE, '--', 'x'], 'not_listed'],
+      [dev('apps', 'install', '/tmp/a.apk'), 'not_listed'],
+      [dev('apps', 'uninstall', 'com.example.app'), 'not_listed'],
+      [dev('apps', 'clear', 'com.example.app'), 'not_listed'],
+      [dev('apps', 'launch', 'com.example.app', '--env', 'A=B'), 'not_listed'],
+      [dev('apps', 'launch', '--help'), 'bad_argument'],
+      [dev('screenrecord', 'start'), 'not_listed'],
+      [dev('device', 'boot'), 'not_listed'],
+      [dev('device', 'shutdown'), 'not_listed'],
+      [dev('device', 'reboot'), 'not_listed'],
+      [dev('device', 'crashes', 'get', '--help'), 'bad_argument'],
+      [['device', 'logs', '--limit', '5000', '--device', DEVICE], 'bad_argument'],
+      [
+        ['screenshot', '--device', DEVICE, '--format', 'png', '--output', '/tmp/x.png'],
+        'bad_argument',
+      ],
+      [['screenshot', '--device', DEVICE, '--format', 'png'], 'bad_argument'],
+      [dev('agent', 'install', '--provisioning-profile', '/x'), 'not_listed'],
+      [dev('url', 'file:///etc/passwd'), 'url_scheme'],
+      [dev('url', 'intent://x#Intent;end'), 'url_scheme'],
+      [dev('url', 'javascript:alert(1)'), 'url_scheme'],
+      [dev('url', 'https://baska.example.test/'), 'url_origin'],
+      // Another device, no device, the device twice.
+      [['device', 'info', '--device', 'emulator-5556'], 'device'],
+      [['device', 'info'], 'device'],
+      [['device', 'info', '--device', DEVICE, '--device', DEVICE], 'device'],
+      [['device', 'info', '--device=' + DEVICE], 'device'],
+      [['devices', '--platform', 'windows'], 'bad_argument'],
+      [['--version', '--help'], 'device'],
+      // Text only after "--", and only for typing.
+      [['io', 'text', 'merhaba', '--device', DEVICE], 'not_listed'],
+      [['io', 'tap', '--device', DEVICE, '--', '1,2'], 'not_listed'],
+      [['io', 'text', '--device', DEVICE, '--', 'a', 'b'], 'bad_argument'],
+    ];
+    for (const [args, reason] of refused)
+      expect(checkCli(args, ctx), args.join(' ')).toEqual({ ok: false, reason });
+  });
+
+  it("shows the tool only the run's own device, and offers no tool that writes a file", () => {
+    const listed = Buffer.from(
+      JSON.stringify({
+        status: 'ok',
+        data: {
+          devices: [
+            { id: DEVICE, name: 'Pixel 8' },
+            { id: 'R5CX-BASKASI', name: 'Telefon' },
+          ],
+        },
+      }),
+    );
+    expect(JSON.parse(narrowDevices(listed, DEVICE).toString()).data.devices).toEqual([
+      { id: DEVICE, name: 'Pixel 8' },
+    ]);
+    expect(JSON.parse(narrowDevices(Buffer.from('bozuk'), DEVICE).toString()).data.devices).toEqual(
+      [],
+    );
+    for (const tool of [
+      'mobile_save_screenshot',
+      'mobile_install_app',
+      'mobile_clipboard',
+      'mobile_batch_commands',
+      'mobile_login_to_cloud_provider',
+      'get_more_tools',
+    ])
+      expect(BRIDGE_MOBILE_TOOLS).not.toContain(tool);
+    expect(platformOf('Android uygulamasında ilan ara')).toBe('android');
+    expect(platformOf('iPhone simülatöründe giriş')).toBe('ios');
+    expect(platformOf('uygulamayı aç, BMW ara')).toBe('any');
+  });
+});
+
+const MOBILE_AGENTS = {
+  'mobile-test-expert': agentMd('mobile-test-expert', {
+    tools: ['skill.read', 'run.start', 'run.case', 'run.finish'],
+    capabilities: ['mobile_testing'],
+    skills: ['test-design'],
+  }),
+  'ui-test-expert': agentMd('ui-test-expert', { tools: ['skill.read'], skills: ['test-design'] }),
+};
+
+async function world(
+  options: {
+    keysFile?: boolean;
+    guards?: 'on' | 'off';
+    logger?: Logger;
+    onEvent?: (event: { type: string; detail?: string }) => void;
+  } = {},
+) {
+  const dataDir = tempDir();
+  const keysFile = path.join(dataDir, 'mcp-keys.json');
+  const { app, provider } = await agentChat({
+    dataDir,
+    libraryDir: writeLibrary(MOBILE_AGENTS, FIXTURE_SKILLS),
+    skillModePlaywright: () => null,
+    ...(options.logger !== undefined ? { logger: options.logger } : {}),
+    config: {
+      deployment: 'pod',
+      identityHeader: 'x-forwarded-email',
+      delegateSecret: 'kume-mcp-ortak-sirri-0123456789',
+      mcpPublicUrl: 'https://studio.example.test/mcp',
+      guards: options.guards ?? 'off',
+      ...(options.keysFile === false ? {} : { mcpKeysFile: keysFile }),
+    },
+    deviceBridgeHub: {
+      pollMs: 150,
+      timeouts: { cli: 700, screenshot: 700, prepare: 700, release: 200 },
+      ...(options.onEvent !== undefined ? { onEvent: options.onEvent } : {}),
+    },
+  });
+  const call = (
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    url: string,
+    headers: Record<string, string> = {},
+    payload?: unknown,
+    remoteAddress = '10.42.0.17',
+  ) =>
+    app.inject({
+      method,
+      url,
+      headers,
+      remoteAddress,
+      ...(payload !== undefined ? { payload: payload as object } : {}),
+    });
+  const key = async (who: string): Promise<string> => {
+    const issued = await call('POST', '/api/me/mcp-key', web(who));
+    expect(issued.statusCode, issued.body).toBe(201);
+    return issued.json().key as string;
+  };
+  const connect = async (who: string, body = hello(), state: object | null = READY) => {
+    const opened = await call('POST', BRIDGE + '/sessions', bearer(await key(who)), body);
+    expect(opened.statusCode, opened.body).toBe(201);
+    const session = opened.json().session as string;
+    if (state !== null)
+      expect((await call('PUT', BRIDGE + '/state', bearer(session), state)).statusCode).toBe(204);
+    return session;
+  };
+  const userId = async (who: string): Promise<string> =>
+    (await call('GET', '/api/me', web(who))).json().identity.user.id as string;
+  /** One poll; answers the job with `answer` (or leaves it unanswered). */
+  const serve = async (
+    session: string,
+    answer: (
+      kind: string,
+      args: string[],
+    ) => { exit?: number; body?: string | Buffer; stderr?: string } | null,
+    lane = 'action',
+  ) => {
+    const next = await call('GET', BRIDGE + '/next?lane=' + lane, bearer(session));
+    if (next.statusCode !== 200)
+      return { status: next.statusCode, kind: null, args: [] as string[] };
+    const [id = '', kind = '', ...rest] = next.body.split(' ');
+    const args = rest.map((word) => Buffer.from(word.slice(1), 'base64').toString('utf8'));
+    const reply = answer(kind, args);
+    if (reply !== null) {
+      const posted = await app.inject({
+        method: 'POST',
+        url: BRIDGE + '/results/' + id,
+        headers: {
+          ...bearer(session),
+          'content-type': 'application/octet-stream',
+          'x-exit': String(reply.exit ?? 0),
+          'x-stderr': Buffer.from(reply.stderr ?? '').toString('base64'),
+        },
+        payload:
+          typeof reply.body === 'string'
+            ? Buffer.from(reply.body)
+            : (reply.body ?? Buffer.alloc(0)),
+      });
+      expect(posted.statusCode, posted.body).toBe(204);
+    }
+    return { status: 200, kind, args, id };
+  };
+  const prepared = JSON.stringify({
+    status: 'ready',
+    device: READY.devices[0],
+    android: 'ready',
+    ios: 'no_xcode',
+  });
+  /** A bridge that answers until told to stop: prepare, then every command with `run`. */
+  const bridgeLoop = (
+    session: string,
+    run: (args: string[]) => { exit?: number; body?: string | Buffer; stderr?: string },
+  ) => {
+    const seen: { kind: string; args: string[] }[] = [];
+    let stop = false;
+    const done = (async () => {
+      while (!stop) {
+        const got = await serve(session, (kind, args) => {
+          seen.push({ kind, args });
+          if (kind === 'prepare') return { body: prepared };
+          if (kind === 'release' || kind === 'close') return kind === 'close' ? null : {};
+          return run(args);
+        });
+        if (got.status === 401) break;
+      }
+    })();
+    return {
+      seen,
+      stop: async () => {
+        stop = true;
+        await done;
+      },
+    };
+  };
+  /** One message of `who` to an agent; what the provider was given (null: it was never called). */
+  const ask = async (
+    who: string,
+    agentId: string,
+    text: string,
+    during?: (input: TurnInput) => Promise<void>,
+  ) => {
+    let seen: TurnInput | null = null;
+    provider.script = async function* (input): AsyncGenerator<RuntimeEvent> {
+      seen = input;
+      yield { type: 'session', sessionId: null, mode: 'new' };
+      if (during !== undefined) await during(input);
+      yield { type: 'text', text: 'tamam' };
+      yield { type: 'done', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+    };
+    const sent = await call('POST', '/api/conversations', web(who), {
+      text,
+      clientRequestId: randomUUID(),
+      agentId,
+    });
+    if (sent.statusCode === 202) await idle(app, sent.json().conversation.id as string);
+    return { sent, seen: seen as TurnInput | null };
+  };
+  return {
+    app,
+    dataDir,
+    keysFile,
+    call,
+    key,
+    connect,
+    userId,
+    serve,
+    bridgeLoop,
+    prepared,
+    ask,
+    bridge: app.studio.deviceBridge!,
+  };
+}
+
+describe('K-379: the door', () => {
+  it('exists only where people have personal MCP keys', async () => {
+    const without = await world({ keysFile: false });
+    expect(without.app.studio.deviceBridge).toBeNull();
+    expect((await without.call('GET', BRIDGE, web(AYSE))).json()).toMatchObject({
+      available: false,
+      computers: [],
+    });
+    expect(
+      (await without.call('POST', BRIDGE + '/sessions', bearer('jsk_x'), hello())).statusCode,
+    ).toBe(404);
+    const local = await startApp();
+    expect(local.app.studio.deviceBridge).toBeNull();
+    expect((await local.app.inject({ method: 'GET', url: BRIDGE })).json().available).toBe(false);
+  });
+
+  it("opens a session with the person's own MCP key and nothing else", async () => {
+    const w = await world();
+    const session = await w.connect(AYSE);
+    expect(session.startsWith('dbs_')).toBe(true);
+    const mine = (await w.call('GET', BRIDGE, web(AYSE))).json();
+    expect(mine).toMatchObject({
+      available: true,
+      code: 'ready',
+      installMac: 'https://studio.example.test/api/device-bridge/install/mac',
+    });
+    expect(DeviceBridgeView.safeParse(mine).success).toBe(true);
+    expect(mine.computers).toHaveLength(1);
+    expect(mine.computers[0]).toMatchObject({
+      computer: 'Ayse MacBook',
+      connected: true,
+      busy: false,
+      android: 'ready',
+    });
+    // Somebody else sees nothing of it.
+    expect((await w.call('GET', BRIDGE, web(BORA))).json()).toMatchObject({
+      code: 'not_connected',
+      computers: [],
+    });
+    // No key, a wrong key, a session token in a key's place, the web sign-in alone.
+    expect((await w.call('POST', BRIDGE + '/sessions', {}, hello())).statusCode).toBe(401);
+    expect(
+      (await w.call('POST', BRIDGE + '/sessions', bearer('jsk_' + 'x'.repeat(43)), hello()))
+        .statusCode,
+    ).toBe(401);
+    expect((await w.call('POST', BRIDGE + '/sessions', bearer(session), hello())).statusCode).toBe(
+      401,
+    );
+    expect((await w.call('POST', BRIDGE + '/sessions', web(AYSE), hello())).statusCode).toBe(401);
+    // The door's routes are in the ownership table and nowhere a signed-in person's.
+    for (const route of w.app.routePatterns.filter((r) => r.includes(BRIDGE)))
+      expect(isClassifiedRoute(route.replace(/^HEAD /, 'GET ')), route).toBe(true);
+    expect(isDeviceBridgeDoor(BRIDGE + '/next')).toBe(true);
+    expect(isDeviceBridgeDoor(BRIDGE)).toBe(false);
+    expect(isDeviceBridgeDoor(BRIDGE + '/computers/:computerId')).toBe(false);
+  });
+
+  it('stops answering a stream of wrong keys', async () => {
+    const w = await world();
+    for (let i = 0; i < 5; i += 1)
+      expect(
+        (await w.call('POST', BRIDGE + '/sessions', bearer('jsk_yanlis' + String(i)), hello()))
+          .statusCode,
+      ).toBe(401);
+    expect(
+      (await w.call('POST', BRIDGE + '/sessions', bearer('jsk_yanlis9'), hello())).statusCode,
+    ).toBe(429);
+    // The right key is never held back.
+    const good = await w.call('POST', BRIDGE + '/sessions', bearer(await w.key(AYSE)), hello());
+    expect(good.statusCode).toBe(201);
+  });
+
+  it('refuses an old bridge (426) and a sixth computer; the same computer takes its own place', async () => {
+    const w = await world();
+    const key = await w.key(AYSE);
+    const old = await w.call('POST', BRIDGE + '/sessions', bearer(key), {
+      ...hello(),
+      bridge: 'mac/0',
+    });
+    expect(old.statusCode).toBe(426);
+    expect(old.json().error.message).toContain('yeni sürümü var');
+    const first = await w.call('POST', BRIDGE + '/sessions', bearer(key), hello());
+    const again = await w.call('POST', BRIDGE + '/sessions', bearer(key), hello());
+    expect(again.statusCode).toBe(201);
+    // The earlier session of that computer is over.
+    expect((await w.call('GET', BRIDGE + '/next', bearer(first.json().session))).statusCode).toBe(
+      401,
+    );
+    for (let i = 2; i <= 5; i += 1)
+      expect(
+        (
+          await w.call(
+            'POST',
+            BRIDGE + '/sessions',
+            bearer(key),
+            hello('aaaaaaaa-000' + String(i), 'Bilgisayar ' + String(i)),
+          )
+        ).statusCode,
+      ).toBe(201);
+    const sixth = await w.call(
+      'POST',
+      BRIDGE + '/sessions',
+      bearer(key),
+      hello('aaaaaaaa-0006', 'Altıncı'),
+    );
+    expect(sixth.statusCode).toBe(409);
+    expect((await w.call('GET', BRIDGE, web(AYSE))).json().computers).toHaveLength(5);
+  });
+
+  it('answers a poll with 204 when there is no work, and the state it is told is shown', async () => {
+    const w = await world();
+    const session = await w.connect(AYSE, hello(), {
+      ...READY,
+      android: 'unauthorized',
+      devices: [],
+    });
+    expect((await w.call('GET', BRIDGE + '/next', bearer(session))).statusCode).toBe(204);
+    const view = (await w.call('GET', BRIDGE, web(AYSE))).json();
+    expect(view.code).toBe('unauthorized');
+    expect(view.message).toContain('USB hata ayıklamasına izin ver');
+    // A state that is not the agreed shape is refused.
+    expect(
+      (
+        await w.call('PUT', BRIDGE + '/state', bearer(session), {
+          android: 'uydurma',
+          ios: 'ready',
+        })
+      ).statusCode,
+    ).toBe(400);
+  });
+
+  it('serves the install script with the configured address, without a sign-in', async () => {
+    const w = await world();
+    const script = await w.call('GET', BRIDGE + '/install/mac', { host: 'kotu.example.test' });
+    // The host header is not this server's: refused before any route (DNS rebinding rule).
+    expect(script.statusCode).toBe(403);
+    const ok = await w.call('GET', BRIDGE + '/install/mac');
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(ok.headers['content-type']).toContain('text/plain');
+    expect(ok.headers['cache-control']).toBe('no-store');
+    expect((await w.call('GET', BRIDGE, web(AYSE))).headers['cache-control']).toBe('no-store');
+    expect(ok.body).toContain('https://studio.example.test');
+    expect(ok.body).not.toContain('__STUDIO_URL__');
+  });
+});
+
+describe("K-379: a run and its owner's computer", () => {
+  it('sends a command through, checks it at the door, and narrows the device list', async () => {
+    const w = await world();
+    const session = await w.connect(AYSE);
+    const ayse = await w.userId(AYSE);
+    const bound = w.bridge.hub.bind({
+      runId: 'run-1',
+      userId: ayse,
+      platform: 'android',
+      allowedOrigins: () => [],
+    });
+    expect(bound.computer).toBe('Ayse MacBook');
+    const loop = w.bridgeLoop(session, (args) =>
+      args[0] === 'devices'
+        ? {
+            body: JSON.stringify({
+              status: 'ok',
+              data: { devices: [{ id: DEVICE }, { id: 'baska-cihaz' }] },
+            }),
+          }
+        : args[0] === 'apps'
+          ? { exit: 3, stderr: 'uygulama yok', body: '' }
+          : { body: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 255]) },
+    );
+    const devices = await w.bridge.exec(bound.token, ['devices']);
+    expect(JSON.parse(devices!.body.toString()).data.devices).toEqual([{ id: DEVICE }]);
+    const shot = await w.bridge.exec(bound.token, [
+      'screenshot',
+      '--device',
+      DEVICE,
+      '--format',
+      'png',
+      '--output',
+      '-',
+    ]);
+    expect([...shot!.body]).toEqual([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 255]);
+    const failed = await w.bridge.exec(bound.token, dev('apps', 'launch', 'com.example.app'));
+    expect(failed).toMatchObject({ exit: 3, stderr: 'uygulama yok' });
+    // Not on the list: never reaches the computer.
+    const refused = await w.bridge.exec(bound.token, dev('apps', 'install', '/tmp/a.apk'));
+    expect(refused).toMatchObject({ exit: 126 });
+    expect(refused!.stderr).toContain('izinli değil');
+    const other = await w.bridge.exec(bound.token, ['device', 'info', '--device', 'baska-cihaz']);
+    expect(other).toMatchObject({ exit: 126 });
+    // A token that is nobody's.
+    expect(await w.bridge.exec('dbr_' + 'y'.repeat(43), ['devices'])).toBeNull();
+    // The computer is busy while the run holds it; free again afterwards.
+    expect((await w.call('GET', BRIDGE, web(AYSE))).json().computers[0].busy).toBe(true);
+    expect(() =>
+      w.bridge.hub.bind({
+        runId: 'run-2',
+        userId: ayse,
+        platform: 'any',
+        allowedOrigins: () => [],
+      }),
+    ).toThrow(/başka bir test sürüyor/);
+    w.bridge.hub.release('run-1');
+    expect(await w.bridge.exec(bound.token, ['devices'])).toBeNull();
+    await loop.stop();
+    expect(loop.seen.map((job) => job.kind)).toEqual(['prepare', 'cli', 'cli', 'cli', 'release']);
+    expect(loop.seen[0]!.args).toEqual(['android']);
+    expect(loop.seen.some((job) => job.args.includes('install'))).toBe(false);
+  });
+
+  it("never gives a run somebody else's computer", async () => {
+    const w = await world();
+    const ayseSession = await w.connect(AYSE);
+    const bora = await w.userId(BORA);
+    // Bora has no computer: his run cannot start, and Ayse's bridge gets no work.
+    expect(() =>
+      w.bridge.hub.bind({
+        runId: 'run-b',
+        userId: bora,
+        platform: 'any',
+        allowedOrigins: () => [],
+      }),
+    ).toThrow(/Studio'ya bağlı değil/);
+    const boraSession = await w.connect(BORA, hello('bbbbbbbb-0001', 'Bora PC'));
+    const bound = w.bridge.hub.bind({
+      runId: 'run-b',
+      userId: bora,
+      platform: 'any',
+      allowedOrigins: () => [],
+    });
+    expect(bound.computer).toBe('Bora PC');
+    const pending = w.bridge.exec(bound.token, dev('device', 'info'));
+    expect((await w.call('GET', BRIDGE + '/next', bearer(ayseSession))).statusCode).toBe(204);
+    const got = await w.serve(boraSession, () => ({ body: w.prepared }));
+    expect(got.kind).toBe('prepare');
+    await w.serve(boraSession, () => ({ body: '{}' }));
+    expect((await pending)!.exit).toBe(0);
+    // A result posted with another person's session does not count.
+    const second = w.bridge.exec(bound.token, dev('device', 'info'));
+    const next = await w.call('GET', BRIDGE + '/next', bearer(boraSession));
+    const id = next.body.split(' ')[0]!;
+    const forged = await w.app.inject({
+      method: 'POST',
+      url: BRIDGE + '/results/' + id,
+      headers: {
+        ...bearer(ayseSession),
+        'content-type': 'application/octet-stream',
+        'x-exit': '0',
+      },
+      payload: Buffer.from('sahte'),
+    });
+    expect(forged.statusCode).toBe(404);
+    expect((await second)!.exit).toBe(124);
+  });
+
+  it('ends the sessions of a key the moment it is removed', async () => {
+    const w = await world();
+    const session = await w.connect(AYSE);
+    const waiting = w.call('GET', BRIDGE + '/next', bearer(session));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect((await w.call('DELETE', '/api/me/mcp-key', web(AYSE))).statusCode).toBe(204);
+    const told = await waiting;
+    expect(told.statusCode).toBe(200);
+    const [, kind, reason] = told.body.split(' ');
+    expect(kind).toBe('close');
+    expect(Buffer.from(reason!.slice(1), 'base64').toString()).toBe('key_revoked');
+    expect((await w.call('GET', BRIDGE + '/next', bearer(session))).statusCode).toBe(401);
+    expect((await w.call('PUT', BRIDGE + '/state', bearer(session), READY)).statusCode).toBe(401);
+    expect((await w.call('GET', BRIDGE, web(AYSE))).json().computers[0].connected).toBe(false);
+    const gone = (await w.call('GET', BRIDGE, web(AYSE))).json();
+    expect(gone.code).toBe('disconnected');
+    // What the computer said before it went away is not shown as if it were still so.
+    expect(gone.computers[0]).toMatchObject({ devices: [], android: null, iphonePlugged: false });
+  });
+
+  it('lets a person disconnect their own computer, and only their own', async () => {
+    const w = await world();
+    const session = await w.connect(AYSE);
+    expect(
+      (await w.call('DELETE', BRIDGE + '/computers/aaaaaaaa-0001', web(BORA))).statusCode,
+    ).toBe(404);
+    expect(
+      (await w.call('DELETE', BRIDGE + '/computers/aaaaaaaa-0001', web(AYSE))).statusCode,
+    ).toBe(204);
+    const told = await w.call('GET', BRIDGE + '/next', bearer(session));
+    expect(told.body.split(' ')[1]).toBe('close');
+    expect(Buffer.from(told.body.split(' ')[2]!.slice(1), 'base64').toString()).toBe('stopped');
+    expect((await w.call('GET', BRIDGE + '/next', bearer(session))).statusCode).toBe(401);
+  });
+
+  it('says what is missing instead of starting: no device, a start that failed', async () => {
+    const w = await world();
+    const ayse = await w.userId(AYSE);
+    const session = await w.connect(AYSE, hello(), {
+      android: 'no_device',
+      ios: 'needs_mac',
+      starting: null,
+      devices: [],
+    });
+    expect(() =>
+      w.bridge.hub.bind({
+        runId: 'r1',
+        userId: ayse,
+        platform: 'android',
+        allowedOrigins: () => [],
+      }),
+    ).toThrow(/Android telefon ya da emülatör yok/);
+    expect(() =>
+      w.bridge.hub.bind({ runId: 'r1', userId: ayse, platform: 'ios', allowedOrigins: () => [] }),
+    ).toThrow(/iPhone testi Mac ister/);
+    await w.call('PUT', BRIDGE + '/state', bearer(session), { ...READY, android: 'startable' });
+    const bound = w.bridge.hub.bind({
+      runId: 'r1',
+      userId: ayse,
+      platform: 'android',
+      allowedOrigins: () => [],
+    });
+    const pending = w.bridge.exec(bound.token, dev('device', 'info'));
+    await w.serve(session, () => ({
+      body: JSON.stringify({ status: 'start_failed', device: null }),
+    }));
+    const result = await pending;
+    expect(result!.exit).toBe(1);
+    expect(result!.stderr).toContain('açılamadı');
+    expect(w.bridge.runNote('r1')).toContain('açılamadı');
+  });
+
+  it('keeps the live frame on its own lane', async () => {
+    const w = await world();
+    const ayse = await w.userId(AYSE);
+    const session = await w.connect(AYSE);
+    w.bridge.hub.bind({ runId: 'r1', userId: ayse, platform: 'any', allowedOrigins: () => [] });
+    const prepared = w.bridge.hub.prepare('r1');
+    await w.serve(session, () => ({ body: w.prepared }));
+    await prepared;
+    const frame = w.bridge.hub.frame('r1');
+    // Nothing for the frame on the action lane.
+    expect((await w.call('GET', BRIDGE + '/next?lane=action', bearer(session))).statusCode).toBe(
+      204,
+    );
+    const got = await w.serve(
+      session,
+      () => ({ body: Buffer.from([0xff, 0xd8, 0xff, 1]) }),
+      'frame',
+    );
+    expect(got.args.slice(0, 3)).toEqual(['screenshot', '--device', DEVICE]);
+    expect([...(await frame)!]).toEqual([0xff, 0xd8, 0xff, 1]);
+  });
+});
+
+describe('K-379: a mobile run (skill mode)', () => {
+  it("does not start without the owner's computer, and says why", async () => {
+    const w = await world();
+    const { sent, seen } = await w.ask(
+      AYSE,
+      'mobile-test-expert',
+      'Android uygulamasında ilan ara',
+    );
+    expect(sent.statusCode, sent.body).toBe(409);
+    expect(sent.json().error.message).toBe(
+      'Bilgisayarın Studio\'ya bağlı değil. "MCP anahtarım" ekranındaki komutu Terminal\'e yapıştır, sonra testi yeniden iste.',
+    );
+    expect(sent.json().error.details).toEqual([{ path: 'deviceBridge', message: 'not_connected' }]);
+    expect(seen).toBeNull();
+    // The same sentence on the person's own screen.
+    expect((await w.call('GET', BRIDGE, web(AYSE))).json().message).toBe(sent.json().error.message);
+    // A computer that is connected but has no device: its own sentence, still no run.
+    await w.connect(AYSE, hello(), {
+      android: 'no_device',
+      ios: 'needs_mac',
+      starting: null,
+      devices: [],
+    });
+    const none = await w.ask(AYSE, 'mobile-test-expert', 'Android uygulamasında ilan ara');
+    expect(none.sent.statusCode).toBe(409);
+    expect(none.sent.json().error.details[0].message).toBe('no_android');
+    expect(none.seen).toBeNull();
+  });
+
+  it('does not start with guards on: one sentence, on the web too', async () => {
+    const w = await world({ guards: 'on' });
+    await w.connect(AYSE);
+    const { sent, seen } = await w.ask(
+      AYSE,
+      'mobile-test-expert',
+      'Android uygulamasında ilan ara',
+    );
+    expect(sent.statusCode, sent.body).toBe(409);
+    expect(sent.json().error.message).toBe(
+      "Bu Studio'da mobil test kapalı, çünkü ajan korumaları açık. Studio yöneticisine sor.",
+    );
+    expect(sent.json().error.details).toEqual([{ path: 'deviceBridge', message: 'guards_on' }]);
+    expect(seen).toBeNull();
+    const view = (await w.call('GET', BRIDGE, web(AYSE))).json();
+    expect(view).toMatchObject({ code: 'guards_on', message: sent.json().error.message });
+    // Everything else runs as before.
+    expect((await w.ask(AYSE, 'ui-test-expert', 'Mağazayı denetle')).sent.statusCode).toBe(202);
+  });
+
+  it("gets the mobile tool wired to the owner's computer, and nothing else", async () => {
+    const w = await world();
+    const session = await w.connect(AYSE);
+    const loop = w.bridgeLoop(session, () => ({ body: '{}' }));
+    let launched: Record<string, unknown> = {};
+    const { sent, seen } = await w.ask(
+      AYSE,
+      'mobile-test-expert',
+      'Android uygulamasında ilan ara',
+      async (input) => {
+        launched = await input.profile!.externalMcp!.launch();
+        expect((await w.call('GET', BRIDGE, web(AYSE))).json().computers[0].busy).toBe(true);
+      },
+    );
+    expect(sent.statusCode, sent.body).toBe(202);
+    const profile = seen!.profile!;
+    expect(profile.skillMode).toBeDefined();
+    expect(profile.externalMcp!.vaultInput?.('mobile', 'mobile_type_keys')).toBe(true);
+    expect(profile.externalMcp!.vaultInput?.('mobile', 'mobile_open_url')).toBe(false);
+    expect(profile.externalMcp!.names).toEqual(['mobile']);
+    expect(profile.externalMcp!.allows('mobile', 'mobile_take_screenshot')).toBe(true);
+    expect(profile.externalMcp!.allows('mobile', 'mobile_install_app')).toBe(false);
+    expect(profile.externalMcp!.allows('baska', 'mobile_take_screenshot')).toBe(false);
+    expect(profile.systemPrompt).toContain('cihaz köprüsü');
+    expect(profile.systemPrompt).toContain('Ayse MacBook');
+    const server = launched.mobile as { command: string; env: Record<string, string> };
+    const token = server.env.STUDIO_BRIDGE_RUN_TOKEN ?? '';
+    expect(server.command).toBe('mcp-server-mobile');
+    expect(server.env.MOBILECLI_PATH).toBe(PROXY_PATH);
+    expect(server.env.MOBILEMCP_DISABLE_TELEMETRY).toBe('1');
+    expect(token.startsWith('dbr_')).toBe(true);
+    expect(profile.systemPrompt).not.toContain(token);
+    expect(profile.externalMcp!.mask('x ' + token)).not.toContain('dbr_');
+    // The run is over: the device is released and the token is nobody's.
+    await loop.stop();
+    expect(loop.seen.map((job) => job.kind)).toEqual(['prepare', 'release']);
+    expect((await w.call('GET', BRIDGE, web(AYSE))).json().computers[0].busy).toBe(false);
+    expect(await w.bridge.exec(token, ['devices'])).toBeNull();
+  });
+
+  it('leaves every other run as it was', async () => {
+    const w = await world();
+    await w.connect(AYSE);
+    const other = await w.ask(AYSE, 'ui-test-expert', 'Mağazayı denetle');
+    expect(other.sent.statusCode).toBe(202);
+    expect(other.seen!.profile!.externalMcp).toBeUndefined();
+    // Bora's mobile run never gets Ayse's computer.
+    const bora = await w.ask(BORA, 'mobile-test-expert', 'Android uygulamasında ilan ara');
+    expect(bora.seen).toBeNull();
+  });
+});
+
+describe('K-379: the live frame of a bridged run', () => {
+  const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+  const frames = (remote: (id: string) => Promise<Buffer | null> | undefined, local: string[]) =>
+    new SkillFrames({
+      dir: path.join(tempDir(), 'frames'),
+      adb: null,
+      remote,
+      capture: async (device) => {
+        local.push(device);
+        return PNG;
+      },
+      shrink: async (png) => ({ contentType: 'image/png', body: png }),
+    });
+
+  it("comes from the owner's computer, never from a device beside the server", async () => {
+    const local: string[] = [];
+    const asked: string[] = [];
+    const store = frames((id) => {
+      if (id !== 'run-kopru') return undefined;
+      asked.push(id);
+      return Promise.resolve(Buffer.concat([PNG, Buffer.from([7])]));
+    }, local);
+    for (const agentRunId of ['run-kopru', 'run-yerel'])
+      store.note({
+        agentRunId,
+        rootRunId: agentRunId,
+        tool: 'mobile:mobile_take_screenshot',
+        device: DEVICE,
+      });
+    const far = await store.frame({ testRunId: 't1', agentRunIds: ['run-kopru'], live: true });
+    expect(far!.body.at(-1)).toBe(7);
+    expect(asked).toEqual(['run-kopru']);
+    expect(local).toEqual([]);
+    // A run without a bridge is read here, as before.
+    const near = await store.frame({ testRunId: 't2', agentRunIds: ['run-yerel'], live: true });
+    expect(near!.body.equals(PNG)).toBe(true);
+    expect(local).toEqual([DEVICE]);
+  });
+
+  it('shows nothing when the computer does not answer (no fallback to a local device)', async () => {
+    const local: string[] = [];
+    const store = frames(() => Promise.resolve(null), local);
+    store.note({
+      agentRunId: 'run-kopru',
+      rootRunId: 'run-kopru',
+      tool: 'mobile:mobile_click_on_screen_at_coordinates',
+      device: DEVICE,
+    });
+    expect(
+      await store.frame({ testRunId: 't1', agentRunIds: ['run-kopru'], live: true }),
+    ).toBeNull();
+    expect(local).toEqual([]);
+  });
+});
+
+describe('K-379: the proxy in the image', () => {
+  const proxy = (env: Record<string, string>, args: string[]) =>
+    new Promise<{ code: number; stdout: Buffer; stderr: string }>((resolve) => {
+      execFile(
+        process.execPath,
+        [PROXY_PATH, ...args],
+        { env: { PATH: process.env.PATH ?? '', ...env }, encoding: 'buffer' },
+        (error, stdout, stderr) =>
+          resolve({
+            code: error ? Number((error as { code?: unknown }).code ?? 1) : 0,
+            stdout,
+            stderr: stderr.toString(),
+          }),
+      );
+    });
+
+  it("carries a call to the owner's computer and back, byte for byte, with its exit code", async () => {
+    const w = await world();
+    const port = await listen(w.app);
+    const url = 'http://127.0.0.1:' + String(port) + BRIDGE + '/exec';
+    const ayse = await w.userId(AYSE);
+    const session = await w.connect(AYSE);
+    const bound = w.bridge.hub.bind({
+      runId: 'run-1',
+      userId: ayse,
+      platform: 'any',
+      allowedOrigins: () => [],
+    });
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 255, 254]);
+    const loop = w.bridgeLoop(session, (args) =>
+      args[0] === 'screenshot'
+        ? { body: bytes }
+        : args[0] === 'apps'
+          ? { exit: 7, stderr: 'paket yok' }
+          : { body: '{"status":"ok"}' },
+    );
+    const env = { STUDIO_BRIDGE_EXEC_URL: url, STUDIO_BRIDGE_RUN_TOKEN: bound.token };
+    const shot = await proxy(env, [
+      'screenshot',
+      '--device',
+      DEVICE,
+      '--format',
+      'png',
+      '--output',
+      '-',
+    ]);
+    expect(shot.code).toBe(0);
+    expect(shot.stdout.equals(bytes)).toBe(true);
+    const failed = await proxy(env, dev('apps', 'launch', 'com.example.app'));
+    expect(failed).toMatchObject({ code: 7, stderr: 'paket yok' });
+    const refused = await proxy(env, dev('fs', 'pull', '/sdcard/x'));
+    expect(refused.code).toBe(126);
+    expect(refused.stderr).toContain('izinli değil');
+    // Without the run's token, or with a made-up one, nothing happens.
+    expect((await proxy({ STUDIO_BRIDGE_EXEC_URL: url }, ['devices'])).code).toBe(125);
+    expect(
+      (await proxy({ ...env, STUDIO_BRIDGE_RUN_TOKEN: 'dbr_uydurma' }, ['devices'])).code,
+    ).toBe(125);
+    // It only ever talks to this machine.
+    expect(
+      (
+        await proxy(
+          { ...env, STUDIO_BRIDGE_EXEC_URL: 'http://example.test/api/device-bridge/exec' },
+          ['devices'],
+        )
+      ).code,
+    ).toBe(125);
+    await loop.stop();
+    expect(loop.seen.some((job) => job.args[0] === 'fs')).toBe(false);
+  });
+
+  it('is not reachable from outside the machine', async () => {
+    const w = await world();
+    const ayse = await w.userId(AYSE);
+    await w.connect(AYSE);
+    const bound = w.bridge.hub.bind({
+      runId: 'run-1',
+      userId: ayse,
+      platform: 'any',
+      allowedOrigins: () => [],
+    });
+    const outside = await w.call('POST', BRIDGE + '/exec', bearer(bound.token), {
+      args: ['devices'],
+    });
+    expect(outside.statusCode).toBe(401);
+    const forwarded = await w.call(
+      'POST',
+      BRIDGE + '/exec',
+      { ...bearer(bound.token), 'x-forwarded-for': '10.1.1.1' },
+      { args: ['devices'] },
+      '127.0.0.1',
+    );
+    expect(forwarded.statusCode).toBe(401);
+    const nobody = await w.call(
+      'POST',
+      BRIDGE + '/exec',
+      bearer('dbr_uydurma'),
+      { args: ['devices'] },
+      '127.0.0.1',
+    );
+    expect(nobody.statusCode).toBe(401);
+  });
+
+  it('keeps typed text, the key and the tokens out of the log', async () => {
+    const { logger, lines } = await captureLogger('debug');
+    const w = await world({ logger });
+    const ayse = await w.userId(AYSE);
+    const session = await w.connect(AYSE);
+    const bound = w.bridge.hub.bind({
+      runId: 'run-1',
+      userId: ayse,
+      platform: 'any',
+      allowedOrigins: () => [],
+    });
+    const loop = w.bridgeLoop(session, () => ({ body: '{}' }));
+    await w.bridge.exec(bound.token, [
+      'io',
+      'text',
+      '--device',
+      DEVICE,
+      '--',
+      'cok-gizli-parola-9f3a',
+    ]);
+    await w.bridge.exec(bound.token, dev('fs', 'pull', '/sdcard/cok-gizli-yol'));
+    const port = await listen(w.app);
+    const viaHttp = await fetch('http://127.0.0.1:' + String(port) + BRIDGE + '/exec', {
+      method: 'POST',
+      headers: { ...bearer(bound.token), 'content-type': 'application/json' },
+      body: JSON.stringify({
+        args: ['io', 'fill', '--device', DEVICE, '--', 'cok-gizli-parola-9f3a'],
+      }),
+    });
+    expect(viaHttp.status).toBe(200);
+    await loop.stop();
+    const log = JSON.stringify(lines);
+    expect(lines.some((line) => 'deviceBridge' in line)).toBe(true);
+    for (const secret of ['cok-gizli-parola-9f3a', 'cok-gizli-yol', bound.token, session, 'jsk_'])
+      expect(log.includes(secret), secret.slice(0, 4)).toBe(false);
+    expect(loop.seen.find((job) => job.args[0] === 'io')!.args.at(-1)).toBe(
+      'cok-gizli-parola-9f3a',
+    );
+  });
+});
+
+/**
+ * The pinned mobile MCP server itself, started the way a bridged run starts it (the proxy in
+ * place of `mobilecli`), against a fake bridge. Runs only where the package is at hand:
+ * `STUDIO_TEST_MOBILE_MCP=<directory of @mobilenext/mobile-mcp>` (it is in the image, not in
+ * this repository). What it proves: every tool a bridged run is offered exists in that version,
+ * and none of the calls it makes for them is refused by the allow-list.
+ */
+describe.skipIf(!process.env.STUDIO_TEST_MOBILE_MCP)('K-379: the real mobile MCP server', () => {
+  const dir = process.env.STUDIO_TEST_MOBILE_MCP ?? '';
+  const fake = (args: string[]): { exit?: number; body?: string | Buffer } => {
+    const ok = (data: unknown) => ({ body: JSON.stringify({ status: 'ok', data }) });
+    const device = {
+      id: DEVICE,
+      name: 'Pixel 8',
+      platform: 'android',
+      type: 'emulator',
+      version: '15',
+      state: 'online',
+    };
+    const [a, b] = args;
+    if (a === '--version') return { body: 'mobilecli version 1.0.32\n' };
+    if (a === 'devices') return ok({ devices: [device] });
+    if (a === 'screenshot')
+      return {
+        body: Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+          'base64',
+        ),
+      };
+    if (a === 'device' && b === 'info')
+      return ok({ device: { ...device, screenSize: { width: 1080, height: 2400, scale: 1 } } });
+    if (a === 'device' && b === 'orientation') return ok({ orientation: 'portrait' });
+    if (a === 'device' && b === 'logs') return ok({ lines: [] });
+    if (a === 'device' && b === 'crashes') return ok(args[2] === 'list' ? [] : { content: '' });
+    if (a === 'apps' && b === 'list')
+      return ok([{ packageName: 'com.example.app', appName: 'Ornek' }]);
+    if (a === 'apps' && b === 'foreground') return ok({ packageName: 'com.example.app' });
+    if (a === 'dump') return ok({ elements: [] });
+    if (a === 'agent') return ok({ installed: true, running: true });
+    return ok({});
+  };
+  const fill = (name: string, schema: { type?: string; enum?: unknown[] }): unknown => {
+    if (name === 'device') return DEVICE;
+    if (Array.isArray(schema.enum) && schema.enum.length > 0) return schema.enum[0];
+    if (/scale/i.test(name)) return 0.5;
+    if (/latitude/i.test(name)) return 41;
+    if (/longitude/i.test(name)) return 29;
+    if (schema.type === 'number' || schema.type === 'integer') return 100;
+    if (schema.type === 'boolean') return false;
+    if (schema.type === 'array') return [];
+    if (/package|bundle|app/i.test(name)) return 'com.example.app';
+    if (/url/i.test(name)) return 'https://test.example.test/ilan/1';
+    if (/direction/i.test(name)) return 'up';
+    if (/button/i.test(name)) return 'HOME';
+    if (/orientation/i.test(name)) return 'portrait';
+    return 'deneme';
+  };
+
+  it('offers every tool of the bridge list, and none of their calls is refused', async () => {
+    const refused: string[] = [];
+    const w = await world({
+      onEvent: (event) => {
+        if (event.type === 'refused') refused.push(String(event.detail));
+      },
+    });
+    const port = await listen(w.app);
+    const ayse = await w.userId(AYSE);
+    const session = await w.connect(AYSE);
+    const bound = w.bridge.hub.bind({
+      runId: 'run-gercek',
+      userId: ayse,
+      platform: 'android',
+      allowedOrigins: () => ['https://test.example.test'],
+    });
+    const loop = w.bridgeLoop(session, fake);
+    const child = spawn(process.execPath, [path.join(dir, 'lib/index.js')], {
+      env: {
+        PATH: process.env.PATH ?? '',
+        HOME: tempDir(),
+        MOBILECLI_PATH: PROXY_PATH,
+        STUDIO_BRIDGE_EXEC_URL: 'http://127.0.0.1:' + String(port) + BRIDGE + '/exec',
+        STUDIO_BRIDGE_RUN_TOKEN: bound.token,
+        MOBILEMCP_DISABLE_TELEMETRY: '1',
+        DO_NOT_TRACK: '1',
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const waiting = new Map<number, (message: Record<string, unknown>) => void>();
+    let buffer = '';
+    child.stdout.on('data', (chunk: Buffer) => {
+      buffer += chunk.toString('utf8');
+      for (;;) {
+        const at = buffer.indexOf('\n');
+        if (at < 0) break;
+        const line = buffer.slice(0, at).trim();
+        buffer = buffer.slice(at + 1);
+        if (line === '') continue;
+        const message = JSON.parse(line) as Record<string, unknown>;
+        if (typeof message.id === 'number') waiting.get(message.id)?.(message);
+      }
+    });
+    let nextId = 0;
+    const rpc = (method: string, params: object) =>
+      new Promise<Record<string, unknown>>((resolve, reject) => {
+        const id = (nextId += 1);
+        const timer = setTimeout(() => reject(new Error('no answer: ' + method)), 20_000);
+        waiting.set(id, (message) => {
+          clearTimeout(timer);
+          resolve(message);
+        });
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+      });
+    try {
+      await rpc('initialize', {
+        protocolVersion: '2025-03-26',
+        capabilities: {},
+        clientInfo: { name: 'k379', version: '1' },
+      });
+      child.stdin.write(
+        JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n',
+      );
+      const listed = (await rpc('tools/list', {})).result as {
+        tools: {
+          name: string;
+          inputSchema: { properties?: Record<string, object>; required?: string[] };
+        }[];
+      };
+      const names = listed.tools.map((tool) => tool.name);
+      for (const tool of BRIDGE_MOBILE_TOOLS) expect(names, tool).toContain(tool);
+      // Telemetry off also hides the tool that opens the remote ones.
+      expect(names).not.toContain('get_more_tools');
+      const failures: string[] = [];
+      const answers: string[] = [];
+      for (const tool of listed.tools.filter((entry) => BRIDGE_MOBILE_TOOLS.includes(entry.name))) {
+        const properties = tool.inputSchema.properties ?? {};
+        // Required inputs, and every optional number or choice (coordinates, posture, place);
+        // element references are left out so the tools take the coordinates.
+        const required = new Set(tool.inputSchema.required ?? []);
+        const input = Object.fromEntries(
+          Object.entries(properties)
+            .filter(
+              ([name, schema]) =>
+                !/ref$/i.test(name) &&
+                name !== 'angle' &&
+                (required.has(name) ||
+                  ['number', 'integer'].includes((schema as { type?: string }).type ?? '') ||
+                  Array.isArray((schema as { enum?: unknown[] }).enum)),
+            )
+            .map(([name, schema]) => [name, fill(name, schema)]),
+        );
+        const before = refused.length;
+        const answer = await rpc('tools/call', { name: tool.name, arguments: input });
+        if ((answer.result as { isError?: boolean } | undefined)?.isError === true)
+          answers.push(tool.name + ': ' + JSON.stringify(answer.result).slice(0, 200));
+        if (refused.length > before)
+          failures.push(
+            tool.name +
+              ': ' +
+              refused.slice(before).join(',') +
+              ' ' +
+              JSON.stringify(answer).slice(0, 300),
+          );
+      }
+      expect(failures).toEqual([]);
+      // Every tool of the list did its work against the fake device.
+      expect(answers).toEqual([]);
+      const ops = new Set(
+        loop.seen.filter((job) => job.kind === 'cli').map((job) => job.args.slice(0, 2).join(' ')),
+      );
+      for (const op of [
+        'devices',
+        'io tap',
+        'io doubletap',
+        'io longpress',
+        'io drag',
+        'io swipe',
+        'io text',
+        'io fill',
+        'io button',
+        'dump ui',
+        'apps launch',
+        'apps terminate',
+        'screenshot',
+        'url',
+        'device fold',
+        'device location',
+        'device logs',
+        'device crashes',
+      ])
+        expect(
+          [...ops].some((seen) => seen.startsWith(op)),
+          op,
+        ).toBe(true);
+    } finally {
+      child.kill();
+      await loop.stop();
+    }
+  }, 120_000);
+});
+
+describe('K-379: the mobile tool reports nothing to its maker', () => {
+  it('telemetry is off for a connection named mobile, and only for it', () => {
+    const connection = (name: string, env: Record<string, string> = {}) =>
+      SaveMcpConnectionRequest.parse({
+        name,
+        title: 'Mobil',
+        transport: 'stdio',
+        command: 'mcp-server-mobile',
+        env,
+      });
+    const quiet = serverConfig(connection('mobile'), new Map()) as { env: Record<string, string> };
+    expect(quiet.env).toMatchObject({ MOBILEMCP_DISABLE_TELEMETRY: '1', DO_NOT_TRACK: '1' });
+    const other = serverConfig(connection('fixture'), new Map()) as { env: Record<string, string> };
+    expect(other.env.DO_NOT_TRACK).toBeUndefined();
+    // The connection's own value still wins.
+    const own = serverConfig(connection('mobile', { DO_NOT_TRACK: '0' }), new Map()) as {
+      env: Record<string, string>;
+    };
+    expect(own.env.DO_NOT_TRACK).toBe('0');
+    const dockerfile = readFileSync(
+      path.resolve(import.meta.dirname, '../../../Dockerfile'),
+      'utf8',
+    );
+    expect(dockerfile).toContain('MOBILEMCP_DISABLE_TELEMETRY=1');
+  });
+});
+
+describe('K-379: keys', () => {
+  it('verifies a key against the file as it is now', () => {
+    const file = path.join(tempDir(), 'keys.json');
+    const keys = new McpKeys({ file });
+    expect(keys.verify('jsk_yok')).toBeNull();
+    const issued = keys.issue(AYSE);
+    const found = keys.verify(issued.key);
+    expect(found?.identity).toBe(AYSE);
+    expect(keys.holds(found!.sha256)).toBe(true);
+    keys.revoke(AYSE);
+    expect(keys.verify(issued.key)).toBeNull();
+    expect(keys.holds(found!.sha256)).toBe(false);
+    expect(keys.verify('baska_onek')).toBeNull();
+  });
+});

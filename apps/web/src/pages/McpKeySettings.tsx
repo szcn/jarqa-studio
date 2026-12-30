@@ -1,11 +1,12 @@
 import type { McpKeyStatus } from '@studio/contracts';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiClientError } from '../api/client';
 import { deploymentApi } from '../api/deployment';
-import { Badge, Button, CodeBlock, Input, Panel, toast } from '../ds';
+import { deviceBridgeApi } from '../api/deviceBridge';
+import { Badge, Button, CodeBlock, Input, Panel, Tab, TabList, TabPanel, Tabs, toast } from '../ds';
 import { t } from '../i18n';
 import { formatDateTime } from '../lib/format';
-import { MCP_REMOVE_COMMAND, mcpInstallCommand } from '../lib/mcp-install';
+import { bridgeInstallCommand, MCP_REMOVE_COMMAND, mcpInstallCommand } from '../lib/mcp-install';
 
 /** The server's own words when it gave some, else nothing (the title already says what failed). */
 const reasonOf = (error: unknown): string | undefined =>
@@ -19,6 +20,10 @@ const reasonOf = (error: unknown): string | undefined =>
  *
  * K-377: with the key, the ready command that adds the server to Claude Code. It is built here
  * from the key in state and goes when the key goes; a renewed key gets the two-line form.
+ *
+ * K-379: "Bilgisayarını bağla", the one line that installs the device bridge on the person's
+ * computer. It carries no key (the script asks for it), so it stays on screen whenever the
+ * server gives the script's address; the Claude Code command moved under "Elle kurulum".
  */
 export function McpKeySettings() {
   const [status, setStatus] = useState<McpKeyStatus | null>(null);
@@ -27,6 +32,31 @@ export function McpKeySettings() {
   const [renewed, setRenewed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  /** Address of the bridge's install script; null until known, or where there is none. */
+  const [installMac, setInstallMac] = useState<string | null>(null);
+  const [keyCopy, setKeyCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const keyField = useRef<HTMLDivElement>(null);
+  const available = status?.available === true;
+
+  useEffect(() => {
+    if (!available) return;
+    let alive = true;
+    deviceBridgeApi.deviceBridge().then(
+      (view) => {
+        if (alive) setInstallMac(view.available ? view.installMac : null);
+      },
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [available]);
+
+  useEffect(() => {
+    if (keyCopy !== 'copied') return;
+    const timer = setTimeout(() => setKeyCopy('idle'), 1600);
+    return () => clearTimeout(timer);
+  }, [keyCopy]);
 
   useEffect(() => {
     let alive = true;
@@ -51,6 +81,7 @@ export function McpKeySettings() {
       const { key: fresh, ...next } = await deploymentApi.issueMcpKey();
       setStatus(next);
       setRenewed(had);
+      setKeyCopy('idle');
       setKey(fresh);
       toast({ tone: 'success', title: t('settings.mcpKey.issued') });
     } catch (failure) {
@@ -81,7 +112,53 @@ export function McpKeySettings() {
     }
   };
 
+  const copyKey = async () => {
+    if (key === null) return;
+    try {
+      await navigator.clipboard.writeText(key);
+      setKeyCopy('copied');
+    } catch {
+      // Refused by the browser: the key is left selected so the person's own shortcut works.
+      keyField.current?.querySelector('input')?.select();
+      setKeyCopy('failed');
+    }
+  };
+
   const command = key === null ? null : mcpInstallCommand({ url: status.url, key, renewed });
+  const bridgeCommand = bridgeInstallCommand(installMac);
+  const bridge =
+    bridgeCommand === null ? null : (
+      <section className="flex flex-col gap-2" data-testid="mcp-key-bridge">
+        <h3 className="text-sm font-medium text-fg">{t('settings.mcpKey.bridge.title')}</h3>
+        <Tabs defaultValue="mac" className="flex min-w-0 flex-col gap-2">
+          <div className="flex h-8 items-stretch border-b border-line-subtle">
+            <TabList aria-label={t('settings.mcpKey.bridge.tabsLabel')}>
+              <Tab value="mac">{t('settings.mcpKey.bridge.mac')}</Tab>
+              <Tab value="windows">{t('settings.mcpKey.bridge.windows')}</Tab>
+            </TabList>
+          </div>
+          <TabPanel value="mac" className="flex flex-col gap-2">
+            <div data-testid="mcp-key-bridge-command">
+              <CodeBlock
+                code={bridgeCommand}
+                label={t('settings.mcpKey.bridge.commandLabel')}
+                copyLabel={t('common.copy')}
+                copiedLabel={t('common.copied')}
+                copyFailedLabel={t('settings.mcpKey.bridge.copyFailed')}
+              />
+            </div>
+            <p className="text-xs text-pretty text-fg-secondary" data-testid="mcp-key-bridge-asks">
+              {t('settings.mcpKey.bridge.asksKey')}
+            </p>
+          </TabPanel>
+          <TabPanel value="windows">
+            <p className="text-sm text-fg-muted" data-testid="mcp-key-bridge-windows">
+              {t('settings.mcpKey.bridge.windowsSoon')}
+            </p>
+          </TabPanel>
+        </Tabs>
+      </section>
+    );
 
   return (
     <Panel flush title={t('settings.mcpKey.title')}>
@@ -114,17 +191,42 @@ export function McpKeySettings() {
 
         {key !== null ? (
           <div className="flex flex-col gap-2">
-            <Input
-              label={t('settings.mcpKey.keyLabel')}
-              value={key}
-              readOnly
-              autoComplete="off"
-              spellCheck={false}
-              onFocus={(event) => event.target.select()}
-              data-testid="mcp-key-value"
-            />
+            <div className="flex items-end gap-2" ref={keyField}>
+              <div className="min-w-0 flex-1">
+                <Input
+                  label={t('settings.mcpKey.keyLabel')}
+                  value={key}
+                  readOnly
+                  autoComplete="off"
+                  spellCheck={false}
+                  onFocus={(event) => event.target.select()}
+                  data-testid="mcp-key-value"
+                />
+              </div>
+              <Button
+                type="button"
+                aria-label={t('settings.mcpKey.copyKey')}
+                onClick={() => void copyKey()}
+                data-testid="mcp-key-copy"
+              >
+                <span aria-live="polite">
+                  {t(keyCopy === 'copied' ? 'common.copied' : 'common.copy')}
+                </span>
+              </Button>
+            </div>
+            {keyCopy === 'failed' ? (
+              <p
+                className="text-xs text-pretty text-warning"
+                role="status"
+                data-testid="mcp-key-copy-failed"
+              >
+                {t('settings.mcpKey.copyKeyFailed')}
+              </p>
+            ) : null}
+            {bridge}
             {command !== null ? (
-              <>
+              <section className="flex flex-col gap-2" data-testid="mcp-key-manual">
+                <h3 className="text-sm font-medium text-fg">{t('settings.mcpKey.manualTitle')}</h3>
                 <div
                   className="flex flex-col gap-1 text-sm text-pretty text-fg-body"
                   data-testid="mcp-key-steps"
@@ -165,7 +267,7 @@ export function McpKeySettings() {
                 <p className="text-xs text-pretty text-fg-muted" data-testid="mcp-key-plain-note">
                   {t('settings.mcpKey.install.plainNote')}
                 </p>
-              </>
+              </section>
             ) : null}
             <p className="text-xs text-pretty text-fg-body" data-testid="mcp-key-once">
               {t(command !== null ? 'settings.mcpKey.install.once' : 'settings.mcpKey.once')}
@@ -183,6 +285,7 @@ export function McpKeySettings() {
           </div>
         ) : (
           <>
+            {bridge}
             {status.present ? (
               <p className="text-xs text-pretty text-fg-muted" data-testid="mcp-key-renew-note">
                 {t('settings.mcpKey.renewNote')}

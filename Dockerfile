@@ -47,6 +47,7 @@ ENV NODE_ENV=production \
     STUDIO_SECRET_STORE=file \
     STUDIO_DATA_DIR=/data \
     STUDIO_KNOWLEDGE_PROFILE_PROBE=off \
+    MOBILEMCP_DISABLE_TELEMETRY=1 \
     HOME=/home/studio
 
 # Ajanların skill kipinde kullandığı araçlar (git, curl, jq, python3, ripgrep) ve Claude Code.

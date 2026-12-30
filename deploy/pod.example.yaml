@@ -65,6 +65,17 @@ spec:
             # yalnız kendi işini değiştirir. Verilmezse yönetici yoktur.
             # - name: STUDIO_ADMINS
             #   value: ad.soyad@sirket.example
+            # K-379: cihaz köprüsü (mobil test kişinin kendi bilgisayarındaki cihazda). Ayrı ayarı yok:
+            # STUDIO_MCP_KEYS_FILE verilmişse açıktır ve yalnız skill kipinde (STUDIO_GUARDS=off)
+            # çalışır; korumalar açıkken mobil test başlamaz. Giriş vekili varsa /api/device-bridge/
+            # altındaki sessions, next, results/*, state, sessions/current ve install/* uçları girişin
+            # DIŞINDA kalmalı (her biri anahtarla ya da oturum belirteciyle kendini kanıtlar);
+            # /api/device-bridge/exec dışarı hiç açılmamalı. Yoklama 25 sn açık kalır: vekilin boşta
+            # kalma süresi en az 60 sn olmalı.
+            # UYARI: skill kipinde ajanlar aynı kapta ve aynı kullanıcıyla çalışır. Bir ajan, süren
+            # başka bir koşunun köprü belirtecini okuyabilir ve o koşu bitene dek o kişinin seçilen
+            # cihazına izinli komutları (dokunma, yazma, ekran görüntüsü) gönderebilir. Köprüyü yalnız
+            # bu riski kabul ettiğin, test verisiyle çalışan kurulumlarda kullan.
             # K-372: ağ üzerinden Android test cihazı bağlanabilecek ağ aralıkları (CIDR, virgülle).
             # Verilmezse Ayarlar'da "Android cihaz" bölümü görünmez. Pod'dan bu aralığa çıkış gerekir.
             # - name: STUDIO_ADB_ALLOWED_NETS

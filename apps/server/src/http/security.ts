@@ -12,6 +12,7 @@ import { runAs } from '../identity/actor.ts';
 import type { Actor } from '../identity/actor.ts';
 import type { IdentityStore } from '../identity/store.ts';
 import { ADMIN_KEY_PREFIX, AdminKeys } from '../identity/admin-keys.ts';
+import { isDeviceBridgeDoor } from '../routes/device-bridge.ts';
 import { isAdminKeyRoute, routeRefusal, SERVICE_ACTOR_ID } from '../identity/ownership.ts';
 import type { Ownership } from '../identity/ownership.ts';
 
@@ -286,6 +287,9 @@ export function registerSecurity(
         route.startsWith(`${API_PREFIX}/skill-mode/`)
       )
         return done();
+      // K-379: the device bridge's door: a person's computer, or the proxy of a run. Each of its
+      // routes proves itself (personal MCP key, bridge session, run token); nobody is named.
+      if (isDeviceBridgeDoor(route)) return done();
       if (route.startsWith(`${ADMIN_VAULT_PREFIX}/`)) {
         const actor = adminKeyActor(request);
         if (actor instanceof Error) return done(actor);

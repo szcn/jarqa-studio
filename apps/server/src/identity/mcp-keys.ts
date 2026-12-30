@@ -75,6 +75,33 @@ export class McpKeys {
     return this.#read().some((candidate) => this.#mine(candidate, identity));
   }
 
+  /**
+   * K-379: whose key this is (any entry of the file that names a person), with its digest; null
+   * for a key that is not on file. The file is read as it is now: a removed key stops at once.
+   */
+  verify(key: string): { identity: string; sha256: string } | null {
+    if (!key.startsWith(KEY_PREFIX) || key.length > 200) return null;
+    const digest = createHash('sha256').update(key).digest('hex');
+    const entry = this.#entries().find(
+      (candidate) => candidate.sha256 === digest && typeof candidate.user === 'string',
+    );
+    return entry === undefined ? null : { identity: entry.user as string, sha256: digest };
+  }
+
+  /** Is a key with this digest still on file? */
+  holds(sha256: string): boolean {
+    return this.#entries().some((candidate) => candidate.sha256 === sha256);
+  }
+
+  /** The file for reading only: unreadable or not a list = no keys (never an error). */
+  #entries(): Entry[] {
+    try {
+      return this.#read();
+    } catch {
+      return [];
+    }
+  }
+
   /** A new key for this person; their earlier one from here stops working. */
   issue(identity: string): { key: string; createdAt: string } {
     const entries = this.#read();

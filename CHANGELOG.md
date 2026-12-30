@@ -8,6 +8,23 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Device bridge (shared installations with personal MCP keys): a mobile test runs on a phone,
+  emulator or simulator at the requesting person's own computer. A small bridge on that computer
+  signs in with the person's MCP key at `/api/device-bridge` and long-polls for work; Studio
+  never connects to anybody's computer. A mobile run of that person gets the pinned mobile MCP
+  server with a proxy in place of `mobilecli`; every command is checked against an allow-list
+  at Studio's door (tied by a test to the mobile tool version in the `Dockerfile`) and goes
+  only to the device chosen for the run. Installing or removing apps, clearing app data, the
+  clipboard, screen recording, files and device power stay closed. The live frame of such a run
+  comes from the person's computer. Settings shows "Bilgisayarımdaki cihaz" (computers,
+  devices, "Bağlantıyı kes") and a one-line install command that carries no key. When no device
+  is ready the run does not start and one sentence says why (the same in the web and in the MCP
+  tools, which return `deviceBridge`). Works in skill mode only (`STUDIO_GUARDS=off`): with
+  guards on a mobile run does not start. **Read the warning in `deploy/pod.example.yaml` before
+  enabling it**: in skill mode agents share a container, and one agent can read another run's
+  bridge token while that run lasts. New setting: `STUDIO_DEVICE_BRIDGE_MOBILE_COMMAND`.
+- The mobile MCP tool no longer reports usage to its maker: `MOBILEMCP_DISABLE_TELEMETRY=1` in
+  the image, and `DO_NOT_TRACK=1` for a connection named `mobile`.
 - Settings, "MCP anahtarım": the moment a personal MCP key is shown, the page also shows the
   ready `claude mcp add` command with a copy button and three plain steps. A renewed key gets a
   two-line form (remove the old entry, then add). If the browser refuses the clipboard, the text

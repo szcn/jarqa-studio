@@ -15,6 +15,16 @@ const SAFE_URL = /^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~/-]*)?$/;
 const SAFE_KEY = /^[A-Za-z0-9_-]{20,200}$/;
 
 /**
+ * K-379: the one line that installs the device bridge on a Mac. `installMac` is the full address
+ * of the install script as the server gives it. The key is never part of this line: the script
+ * asks for it. Null when there is no address or it is not plain enough to paste.
+ */
+export function bridgeInstallCommand(installMac: string | null): string | null {
+  if (installMac === null || !SAFE_URL.test(installMac)) return null;
+  return `/bin/zsh -c "$(curl -fsSL ${installMac})"`;
+}
+
+/**
  * One line for a first key. Two lines for a renewed one: the name is already taken in the
  * person's Claude configuration and `claude mcp add` stops on it, so the old entry is removed
  * first. The lines are never joined with `;` or `&&` (cmd and older PowerShell differ).

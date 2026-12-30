@@ -1,11 +1,17 @@
-import type { McpKeyIssued, McpKeyStatus } from '@studio/contracts';
+import {
+  deviceBridgeText,
+  type DeviceBridgeView,
+  type McpKeyIssued,
+  type McpKeyStatus,
+} from '@studio/contracts';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deploymentApi } from '../api/deployment';
+import { deviceBridgeApi } from '../api/deviceBridge';
 import { ToastProvider } from '../ds';
 import { t } from '../i18n';
-import { MCP_SERVER_NAME, mcpInstallCommand } from '../lib/mcp-install';
+import { bridgeInstallCommand, MCP_SERVER_NAME, mcpInstallCommand } from '../lib/mcp-install';
 import { McpKeySettings } from './McpKeySettings';
 
 const URL = 'https://studio.example.test/mcp/mcp';
@@ -31,6 +37,23 @@ function mount() {
   return userEvent.setup();
 }
 
+const INSTALL_MAC = 'https://studio.example.test/api/device-bridge/install/mac';
+const BRIDGE = '/bin/zsh -c "$(curl -fsSL ' + INSTALL_MAC + ')"';
+const bridgeView = (over: Partial<DeviceBridgeView> = {}): DeviceBridgeView => ({
+  available: true,
+  code: 'not_connected',
+  message: deviceBridgeText('not_connected'),
+  computers: [],
+  installMac: INSTALL_MAC,
+  ...over,
+});
+
+// Unless a test says otherwise this installation offers no device bridge (K-379).
+beforeEach(() => {
+  vi.spyOn(deviceBridgeApi, 'deviceBridge').mockResolvedValue(
+    bridgeView({ available: false, installMac: null }),
+  );
+});
 afterEach(() => vi.restoreAllMocks());
 
 const ADD =
@@ -228,5 +251,135 @@ describe('McpKeySettings (K-371)', () => {
       t('settings.mcpKey.issueFailed'),
     );
     expect(screen.queryByTestId('mcp-key-value')).toBeNull();
+  });
+});
+
+describe('McpKeySettings: "Bilgisayarını bağla" (K-379)', () => {
+  const bridgeCode = () =>
+    screen.getByTestId('mcp-key-bridge-command').querySelector('code')?.textContent;
+  const withBridge = (over: Partial<DeviceBridgeView> = {}, present = false) => {
+    vi.spyOn(deploymentApi, 'mcpKey').mockResolvedValue(
+      status({ present, createdAt: present ? '2026-12-28T10:00:00.000Z' : null }),
+    );
+    vi.spyOn(deploymentApi, 'issueMcpKey').mockResolvedValue(issued());
+    vi.spyOn(deviceBridgeApi, 'deviceBridge').mockResolvedValue(bridgeView(over));
+    return mount();
+  };
+
+  it('the command is one line built from the address; anything unsafe gives none', () => {
+    expect(bridgeInstallCommand(INSTALL_MAC)).toBe(BRIDGE);
+    expect(BRIDGE).not.toContain('\n');
+    expect(bridgeInstallCommand(null)).toBeNull();
+    for (const bad of [
+      INSTALL_MAC + '?key=1',
+      INSTALL_MAC + '; id',
+      INSTALL_MAC + ')" && id "$(',
+      'https://studio.example.test/$(id)',
+      'javascript:alert(1)',
+      '',
+    ])
+      expect(bridgeInstallCommand(bad), bad).toBeNull();
+  });
+
+  it('shown without a key on screen: the Mac command, its copy, and that it asks for the key', async () => {
+    const user = withBridge({}, true);
+    expect(await screen.findByTestId('mcp-key-bridge')).toBeTruthy();
+    expect(screen.queryByTestId('mcp-key-value')).toBeNull();
+    expect(screen.getByRole('heading', { name: t('settings.mcpKey.bridge.title') })).toBeTruthy();
+    expect(bridgeCode()).toBe(BRIDGE);
+    expect(screen.getByTestId('mcp-key-bridge-asks').textContent).toBe(
+      t('settings.mcpKey.bridge.asksKey'),
+    );
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    await user.click(
+      screen.getByTestId('mcp-key-bridge-command').querySelector('button') as HTMLButtonElement,
+    );
+    expect(writeText).toHaveBeenCalledWith(BRIDGE);
+  });
+
+  it('with the key on screen the bridge command still carries no key', async () => {
+    const user = withBridge();
+    await user.click(await screen.findByTestId('mcp-key-issue'));
+    await screen.findByTestId('mcp-key-value');
+    expect(bridgeCode()).toBe(BRIDGE);
+    expect(screen.getByTestId('mcp-key-bridge').innerHTML).not.toContain(KEY);
+    expect(screen.getByTestId('mcp-key-bridge').textContent).not.toContain('jsk_');
+    // K-377's command is still there, as it was, under its own heading.
+    const manual = screen.getByTestId('mcp-key-manual');
+    expect(manual.textContent).toContain(t('settings.mcpKey.manualTitle'));
+    expect(screen.getByTestId('mcp-key-command').querySelector('code')?.textContent).toBe(ADD);
+    expect(manual.contains(screen.getByTestId('mcp-key-command'))).toBe(true);
+    expect(manual.contains(screen.getByTestId('mcp-key-bridge'))).toBe(false);
+    // "Tamam" takes the key away and leaves the bridge command.
+    await user.click(screen.getByTestId('mcp-key-done'));
+    expect(document.body.innerHTML).not.toContain(KEY);
+    expect(bridgeCode()).toBe(BRIDGE);
+  });
+
+  it('no install address (or no bridge here): the block is not drawn at all', async () => {
+    const user = withBridge({ installMac: null });
+    await user.click(await screen.findByTestId('mcp-key-issue'));
+    await screen.findByTestId('mcp-key-value');
+    expect(screen.queryByTestId('mcp-key-bridge')).toBeNull();
+    expect(screen.queryByText(t('settings.mcpKey.bridge.title'))).toBeNull();
+    expect(document.body.innerHTML).not.toContain('curl');
+  });
+
+  it('a bridge that is not offered here gives no block even with an address', async () => {
+    const get = vi
+      .spyOn(deviceBridgeApi, 'deviceBridge')
+      .mockResolvedValue(bridgeView({ available: false }));
+    vi.spyOn(deploymentApi, 'mcpKey').mockResolvedValue(status());
+    mount();
+    await screen.findByTestId('mcp-key-issue');
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    expect(screen.queryByTestId('mcp-key-bridge')).toBeNull();
+  });
+
+  it('Mac and Windows are tabs; Windows says only that it is coming', async () => {
+    const user = withBridge();
+    await screen.findByTestId('mcp-key-bridge');
+    expect(
+      screen.getByRole('tablist', { name: t('settings.mcpKey.bridge.tabsLabel') }),
+    ).toBeTruthy();
+    const mac = screen.getByRole('tab', { name: t('settings.mcpKey.bridge.mac') });
+    const windows = screen.getByRole('tab', { name: t('settings.mcpKey.bridge.windows') });
+    expect(mac.getAttribute('aria-selected')).toBe('true');
+    expect(screen.queryByTestId('mcp-key-bridge-windows')).toBeNull();
+    await user.click(windows);
+    expect(windows.getAttribute('aria-selected')).toBe('true');
+    const panel = screen.getByRole('tabpanel');
+    expect(panel.textContent).toBe(t('settings.mcpKey.bridge.windowsSoon'));
+    expect(panel.textContent).toContain('yakında');
+    expect(screen.queryByTestId('mcp-key-bridge-command')).toBeNull();
+  });
+
+  it('the key has its own copy button: the key alone goes to the clipboard', async () => {
+    const user = withBridge();
+    await user.click(await screen.findByTestId('mcp-key-issue'));
+    await screen.findByTestId('mcp-key-value');
+    const copy = screen.getByRole('button', { name: t('settings.mcpKey.copyKey') });
+    expect(copy).toBe(screen.getByTestId('mcp-key-copy'));
+    expect(copy.textContent).toBe(t('common.copy'));
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    await user.click(copy);
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith(KEY);
+    await waitFor(() => expect(copy.textContent).toBe(t('common.copied')));
+    expect(screen.queryByTestId('mcp-key-copy-failed')).toBeNull();
+  });
+
+  it('key copy refused by the browser: the key is left selected and the page says so', async () => {
+    const user = withBridge();
+    await user.click(await screen.findByTestId('mcp-key-issue'));
+    const field = (await screen.findByTestId('mcp-key-value')) as HTMLInputElement;
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'));
+    await user.click(screen.getByTestId('mcp-key-copy'));
+    expect((await screen.findByTestId('mcp-key-copy-failed')).textContent).toBe(
+      t('settings.mcpKey.copyKeyFailed'),
+    );
+    expect(field.selectionStart).toBe(0);
+    expect(field.selectionEnd).toBe(KEY.length);
+    expect(screen.getByTestId('mcp-key-copy').textContent).toBe(t('common.copy'));
   });
 });

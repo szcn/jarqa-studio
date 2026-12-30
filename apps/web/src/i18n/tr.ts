@@ -888,6 +888,22 @@ export const tr = {
       removed: 'MCP anahtarın kaldırıldı',
       issueFailed: 'Anahtar üretilemedi',
       removeFailed: 'Anahtar kaldırılamadı',
+      copyKey: 'Anahtarı kopyala',
+      copyKeyFailed:
+        'Tarayıcı kopyalamaya izin vermedi. Anahtar seçili duruyor: Mac’te ⌘ + C, Windows’ta Ctrl + C ile kopyala.',
+      /* K-379: bilgisayardaki cihaz köprüsünü kuran komut. İçinde anahtar olmaz. */
+      bridge: {
+        title: 'Bilgisayarını bağla',
+        tabsLabel: 'İşletim sistemi',
+        mac: 'Mac',
+        windows: 'Windows',
+        commandLabel: 'Terminal komutu',
+        asksKey:
+          'Komutta anahtar yoktur; çalışınca MCP anahtarını sorar. Anahtarını bu ekranda üretip kopyala, sorulunca yapıştır.',
+        copyFailed: 'Tarayıcı kopyalamaya izin vermedi. Komut seçili duruyor: ⌘ + C ile kopyala.',
+        windowsSoon: 'Windows için kurulum yakında.',
+      },
+      manualTitle: 'Elle kurulum (Claude Code)',
       install: {
         commandLabel: 'Kurulum komutu',
         prerequisite: 'Önce: bilgisayarında Claude Code kurulu olmalı.',
@@ -904,8 +920,26 @@ export const tr = {
           'Tarayıcı kopyalamaya izin vermedi. Komut seçili duruyor: Mac’te ⌘ + C, Windows’ta Ctrl + C ile kopyala.',
         plainNote:
           "Bu komut anahtarını Claude Code'un ayar dosyasına düz yazı olarak kaydeder; o dosyayı kimseyle paylaşma.",
-        once: 'Anahtar ve komut yalnız şimdi gösterilir; saklanmaz ve bir daha okunamaz. “Tamam” deyince ikisi de ekrandan kalkar.',
+        once: 'Anahtar ve içinde anahtar olan Claude Code komutu yalnız şimdi gösterilir; saklanmaz ve bir daha okunamaz. “Tamam” deyince ikisi de ekrandan kalkar.',
       },
+    },
+    /* K-379: kişinin kendi bilgisayarındaki cihaz köprüsü. Durum cümlesi sunucudan gelir. */
+    deviceBridge: {
+      title: 'Bilgisayarımdaki cihaz',
+      empty: 'Bilgisayarını bağlamak için yukarıdaki “MCP anahtarım” bölümündeki komutu kullan.',
+      computersLabel: 'Bilgisayarlarım',
+      connected: 'Bağlı',
+      notConnected: 'Bağlı değil',
+      busy: 'Test sürüyor',
+      os: { macos: 'Mac', windows: 'Windows', linux: 'Linux' },
+      devicesLabel: '{computer} üzerindeki cihazlar',
+      noDevices: 'Bu bilgisayarda görünen cihaz yok.',
+      platform: { android: 'Android', ios: 'iOS' },
+      kind: { phone: 'Telefon', emulator: 'Emülatör', simulator: 'Simülatör' },
+      disconnect: 'Bağlantıyı kes',
+      disconnectNamed: '{computer}: bağlantıyı kes',
+      disconnected: 'Bilgisayarın bağlantısı kesildi',
+      disconnectFailed: 'Bağlantı kesilemedi',
     },
     claude: {
       title: 'Claude hesabım',
@@ -1173,6 +1207,7 @@ export const tr = {
       sending: 'Gönderiliyor…',
       failed: 'Gönderilemedi',
       discard: 'Vazgeç',
+      openMcpKey: '“MCP anahtarım” ekranına git',
     },
     tool: {
       running: 'çalışıyor',

@@ -435,6 +435,15 @@ export const ROUTE_SCOPES: Record<string, string> = {
   'POST /api/conversations/:id/messages/:messageId/retry': 'conversation',
   'GET /api/conversations/:id/workspace': 'user conversation',
   'GET /api/conversations/:id/workspace-view': 'conversation',
+  'GET /api/device-bridge': 'user shared',
+  'DELETE /api/device-bridge/computers/:computerId': 'shared',
+  'POST /api/device-bridge/exec': 'door',
+  'GET /api/device-bridge/install/mac': 'door',
+  'GET /api/device-bridge/next': 'door',
+  'POST /api/device-bridge/results/:id': 'door',
+  'POST /api/device-bridge/sessions': 'door',
+  'DELETE /api/device-bridge/sessions/current': 'door',
+  'PUT /api/device-bridge/state': 'door',
   'GET /api/devices/android': 'shared',
   'POST /api/devices/android/connect': 'shared',
   'POST /api/devices/android/disconnect': 'shared',
@@ -626,17 +635,20 @@ interface Rule {
   user: boolean;
   eventLog: boolean;
   adminKey: boolean;
+  /** K-379: a route outside the sign-in that proves itself (the device bridge's door). */
+  door: boolean;
   checks: Check[];
 }
 
 const FROM = { p: 'params', q: 'query', b: 'body' } as const;
 
 function parseRule(spec: string): Rule {
-  const rule: Rule = { user: false, eventLog: false, adminKey: false, checks: [] };
+  const rule: Rule = { user: false, eventLog: false, adminKey: false, door: false, checks: [] };
   for (const word of spec.split(' ')) {
     if (word === 'user') rule.user = true;
     else if (word === 'eventLog') rule.eventLog = true;
     else if (word === 'adminKey') rule.adminKey = true;
+    else if (word === 'door') rule.door = true;
     else if (word !== 'shared' && word !== 'list') {
       const optional = word.endsWith('?');
       const [scope, where = 'p.id'] = (optional ? word.slice(0, -1) : word).split('@');
@@ -677,6 +689,8 @@ export function routeRefusal(
   // K-375: the key's door is no person's, whoever they are.
   if (rule?.adminKey === true)
     return new ForbiddenError('Bu yol yalnız yönetici anahtarıyla açılır.');
+  // K-379: the bridge's door is a computer's, never a signed-in person's.
+  if (rule?.door === true) return new ForbiddenError('Bu yol yalnız cihaz köprüsüne açıktır.');
   if (rule === undefined || (restricted && !rule.user))
     return new ForbiddenError(
       restricted

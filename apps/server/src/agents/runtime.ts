@@ -92,6 +92,59 @@ import { DEFAULT_SKILL_DENY_PATHS } from '../providers/credential-guard.ts';
 import type { SkillSessionControl } from '../providers/types.ts';
 import type { SecretsPipe, SkillModeSettings, SkillWorkspace } from './skill-workspace.ts';
 import type { ExternalMcpPort, McpRunRole, RunExternalMcp } from '../mcp/service.ts';
+import { BRIDGE_SERVER } from '../device-bridge/index.ts';
+import type { RunBridge } from '../device-bridge/index.ts';
+
+/** K-379: the device bridge, as the runtime uses it (wired in `app.ts`). */
+export interface DeviceBridgeRunPort {
+  /**
+   * The bridge of a run's owner; null when the run is not a mobile one, nobody owns it, or it
+   * keeps today's path (a registered `mobile` connection and no computer of the owner's on
+   * record). Throws when the run needs a device and none of the owner's computers can give one.
+   */
+  forRun(input: {
+    runId: string;
+    conversationId: string;
+    mobile: boolean;
+    text: string;
+    /** The run already has a `mobile` connection of the installation's own (K-372). */
+    ownMobile: boolean;
+    allowedOrigins: () => readonly string[];
+  }): RunBridge | null;
+}
+
+const originOf = (address: string): string => {
+  try {
+    return new URL(address).origin;
+  } catch {
+    return '';
+  }
+};
+
+/** A run's external servers with the bridge's `mobile` in place of any other of that name. */
+function withBridge(own: RunExternalMcp | null, bridge: RunBridge | null): RunExternalMcp | null {
+  if (bridge === null) return own;
+  if (own === null) return { profile: bridge.profile, prompt: bridge.prompt };
+  const mine = (server: string): boolean => server === BRIDGE_SERVER;
+  const vaultInput = own.profile.vaultInput;
+  return {
+    prompt: own.prompt + '\n' + bridge.prompt,
+    profile: {
+      names: [...own.profile.names.filter((name) => !mine(name)), BRIDGE_SERVER],
+      async launch() {
+        const { [BRIDGE_SERVER]: _replaced, ...rest } = await own.profile.launch();
+        return { ...rest, ...(await bridge.profile.launch()) };
+      },
+      allows: (server, tool) =>
+        mine(server) ? bridge.profile.allows(server, tool) : own.profile.allows(server, tool),
+      mask: (text) => bridge.profile.mask(own.profile.mask(text)),
+      vaultInput: (server, tool) =>
+        mine(server)
+          ? bridge.profile.vaultInput?.(server, tool) === true
+          : vaultInput?.(server, tool) === true,
+    },
+  };
+}
 
 export const DEFAULT_AGENT_ID = 'qa-orchestrator';
 
@@ -435,6 +488,8 @@ export class AgentRuntime implements AgentTurns {
   readonly #skillTokens = new Map<string, { runId: string; conversationId: string | null }>();
   /** K-332: the user's external MCP connections; null = none wired. */
   #externalMcp: ExternalMcpPort | null = null;
+  /** K-379: the device bridge of a mobile run's owner; null = none on this installation. */
+  #deviceBridge: DeviceBridgeRunPort | null = null;
 
   constructor(options: AgentRuntimeOptions) {
     this.#agents = options.agents;
@@ -468,6 +523,11 @@ export class AgentRuntime implements AgentTurns {
   /** FAZ 7.4: the knowledge refs of `plan.submit` (K-226); `null` leaves refs unresolved. */
   useKnowledge(knowledge: KnowledgePlanPort | null): void {
     this.#knowledgePlan = knowledge;
+  }
+
+  /** K-379: the device bridge (`device-bridge/index.ts`); `null` detaches it. */
+  useDeviceBridge(port: DeviceBridgeRunPort | null): void {
+    this.#deviceBridge = port;
   }
 
   /** K-332 (FAZ 9 B): external MCP connections (`mcp/service.ts`); `null` detaches them. */
@@ -1274,7 +1334,31 @@ export class AgentRuntime implements AgentTurns {
     const built = buildSystemPrompt(promptInput(null));
     usedSkills = built.usedSkills;
     // K-332: the external MCP servers in this run's scope, named in its prompt.
-    const externalMcp = this.#externalMcpFor(definition, prepared.providerKind, withoutTools);
+    const ownExternalMcp = this.#externalMcpFor(definition, prepared.providerKind, withoutTools);
+    // K-379: a mobile run of somebody whose computer is connected drives the device there. The
+    // call throws (409, the sentence for the person) when the run cannot have a device now.
+    const bridge =
+      this.#deviceBridge !== null &&
+      !withoutTools &&
+      prepared.providerKind === 'claude-local' &&
+      conversationId !== null
+        ? this.#deviceBridge.forRun({
+            runId,
+            conversationId,
+            mobile: definition.capabilities.includes('mobile_testing'),
+            text: input.input,
+            ownMobile: ownExternalMcp?.profile.names.includes(BRIDGE_SERVER) === true,
+            allowedOrigins: () => {
+              try {
+                const live = this.#execution?.activeFor({ conversationId, graph: null }) ?? null;
+                return live === null ? [] : [originOf(live.environment.baseUrl)];
+              } catch {
+                return [];
+              }
+            },
+          })
+        : null;
+    const externalMcp = withBridge(ownExternalMcp, bridge);
     const maskExternal = (text: string): string => externalMcp?.profile.mask(text) ?? text;
     for (const name of built.droppedSkills) skipped.push({ name, reason: 'too_large' });
     if (skipped.length > 0)
@@ -1529,6 +1613,7 @@ export class AgentRuntime implements AgentTurns {
       finished = this.#runs.get(runId) ?? run;
       const endRef = { ...runRef, testRunId: liveTestRun() ?? seenTestRun };
       for (const pipe of pipes) pipe.close();
+      bridge?.release();
       if (jiraToken !== null) this.#skillTokens.delete(jiraToken);
       if (workspace !== null) this.#harvest(workspace, endRef.testRunId, definition.id, input);
       if (outcome.status === 'completed')

@@ -18,16 +18,9 @@ import { formatDateTime } from '../lib/format';
 import { useSynced } from '../sync/resources';
 import type { SyncedValue } from '../sync/syncedValue';
 import { revealPanel, useWorkspace } from '../workspace/store';
+import { chatErrorText as errorText } from './errorText';
 import { JiraMentionBar } from './jira/JiraMentionBar';
-import {
-  selectActiveMessageId,
-  selectConversation,
-  selectSendBlock,
-  useChat,
-  type ChatError,
-} from './store';
-
-const errorText = (error: ChatError) => t(error.key, error.params);
+import { selectActiveMessageId, selectConversation, selectSendBlock, useChat } from './store';
 
 /** The task a selection is made for: what is being typed, else the last thing the user said. */
 function selectionTask(typed: string): string {

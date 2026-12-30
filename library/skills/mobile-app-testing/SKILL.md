@@ -3,7 +3,7 @@ name: mobile-app-testing
 description: Bir iOS/Android yerel uygulamayı (test APK/IPA) simülatörde, emülatörde ya da gerçek cihazda, bir mobil otomasyon MCP'siyle uçtan uca test eder ve "TEST RAPORU" biçiminde rapor + sonuc.json yazar. Ekranın erişilebilirlik ağacını okur, dokunur/yazar/kaydırır, platforma özgü davranışları (izin, geri, dönme, çevrimdışı, derin bağlantı) sınar ve doğrulamayı erişilebilirlik ağacından ÖLÇEREK yapar. "mobil test", "uygulamayı test et", "iOS/Android test" isteklerinde ve bir mobil MCP bağlıyken kullanılır; skill kipinde çalışır.
 metadata:
   studio-title: Mobile App Testing
-  studio-version: 1.4.1
+  studio-version: 1.5.0
   studio-author: JARQA Studio
   studio-domain: mobile
   studio-tags: "ios, android, native, mobil, erişilebilirlik, skill kipi, mobile-mcp"
@@ -20,6 +20,8 @@ metadata:
 Bir iOS/Android **yerel uygulamanın** (test imzalı APK/IPA) bir akışının kabul edilip edilemeyeceğine kanıtla karar vermek. Deneyimli bir insan QA mühendisi gibi çalışılır: hedef cihaz (simülatör, emülatör ya da gerçek cihaz) seçilir, test uygulaması kurulup açılır, ekranın **erişilebilirlik ağacı** okunur, dokunma/yazma/kaydırma ile gezinilir, platforma özgü davranışlar sınanır. Doğrulama **gözle değil, erişilebilirlik ağacından ya da ölçümden** yapılır. Sonuç `out/<KEY>/rapor.md` ve `out/<KEY>/sonuc.json`.
 
 Bu skill yalnız skill kipinde (`STUDIO_GUARDS=off`) ve bir **mobil otomasyon MCP'si** bağlıyken çalışır: Studio'nun yerel mobil `browser.*` karşılığı yoktur; cihazı mobil MCP sürer (araçlar `mcp__<ad>__*`). Claude'un yerleşik araçları (Bash, Read, Write), `bin/` yardımcıları ve `bin/jira-oku` da açıktır.
+
+**Cihaz köprüsüyle koşu (K-379).** İstemde "Mobil cihaz (cihaz köprüsü)" bölümü varsa cihaz bu makinede değil, testi isteyen kişinin kendi bilgisayarındadır ve Studio onu senin yerine seçmiştir. O zaman bu skill'deki `adb` / `xcrun` adımları **uygulanmaz** (buradaki `adb` o cihazı görmez): cihaz seçimi, uygulama kurma, uygulama verisini temizleme ve `adb` ile ekran videosu atlanır; raporda "Video: cihaz köprüsünde yok" ve kurulu sürüm "kişinin cihazında kurulu olan" diye yazılır. Kanıt, mobil MCP'nin ekran görüntüsü ve erişilebilirlik ağacıdır. Bir mobil araç köprüden ya da bilgisayarın bağlı olmadığından söz eden bir hata verirse yeniden deneme: cümleyi kullanıcıya aynen ilet, sonucu KOŞULAMADI yaz.
 
 ## Ne zaman kullanılır
 

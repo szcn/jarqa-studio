@@ -83,6 +83,12 @@ export interface ChatError {
   params?: Record<string, number>;
   /** The server's own explanation, when it sent one. */
   detail: string | null;
+  /**
+   * K-379: the device bridge's notice code, when a mobile test could not start (409 with
+   * `details: [{ path: 'deviceBridge', message: <code> }]`). `detail` is then the sentence the
+   * person is shown as it is (`chatErrorText`).
+   */
+  deviceBridge?: string;
 }
 
 const ERROR_KEYS = {
@@ -110,6 +116,11 @@ export function toChatError(error: unknown): ChatError {
   if (error.isConversationBusy) return chatError('busy', detail);
   if (error.isProviderUnavailable) return chatError('provider_unavailable', detail);
   if (error.isUnreachable) return chatError('unreachable');
+  const bridge =
+    error.kind === 'api' && error.status === 409
+      ? error.details?.find((entry) => entry.path === 'deviceBridge')?.message
+      : undefined;
+  if (bridge !== undefined) return { ...chatError('rejected', detail), deviceBridge: bridge };
   if (error.status === 404 || error.code === 'not_found') return chatError('not_found', detail);
   if (error.kind === 'api' && (error.status ?? 500) < 500) return chatError('rejected', detail);
   return chatError('failed', detail);

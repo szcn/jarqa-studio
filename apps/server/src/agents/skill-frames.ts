@@ -97,6 +97,12 @@ export interface SkillFramesOptions {
   adb?: string | null;
   /** One capture of a device's screen (tests); default `adb -s <device> exec-out screencap -p`. */
   capture?: (device: string) => Promise<Buffer | null>;
+  /**
+   * K-379: a run whose device is not beside the server (the device bridge). Undefined = this run
+   * has none and the device is read here; a promise = the capture comes from there and the
+   * device beside the server is never read for it (the same serial may be somebody else's).
+   */
+  remote?: (agentRunId: string) => Promise<Buffer | null> | undefined;
   /** Makes a capture smaller (tests); default `sips` where it exists, else the PNG as it is. */
   shrink?: (png: Buffer) => Promise<{ contentType: 'image/jpeg' | 'image/png'; body: Buffer }>;
   /** How long one Android capture serves every viewer. */
@@ -150,6 +156,7 @@ export class SkillFrames {
   readonly #dir: string;
   readonly #adb: string | null;
   readonly #capture: (device: string) => Promise<Buffer | null>;
+  readonly #remote: SkillFramesOptions['remote'];
   readonly #shrink: NonNullable<SkillFramesOptions['shrink']>;
   readonly #ttl: number;
   readonly #now: () => number;
@@ -165,6 +172,7 @@ export class SkillFrames {
     this.#capture =
       options.capture ??
       ((device) => (SIMULATOR.test(device) ? this.#simctl(device) : this.#screencap(device)));
+    this.#remote = options.remote;
     this.#shrink = options.shrink ?? ((png) => this.#sips(png));
     this.#ttl = options.androidTtlMs ?? 1000;
     this.#now = options.now ?? Date.now;
@@ -269,7 +277,7 @@ export class SkillFrames {
       // One capture serves everyone who asks while it is being taken.
       let pending = this.#pending.get(input.testRunId);
       if (pending === undefined) {
-        pending = this.#android(input.testRunId, android[1].device!).finally(() =>
+        pending = this.#android(input.testRunId, android[1].device!, android[0]).finally(() =>
           this.#pending.delete(input.testRunId),
         );
         this.#pending.set(input.testRunId, pending);
@@ -336,10 +344,15 @@ export class SkillFrames {
     return next;
   }
 
-  async #android(testRunId: string, device: string): Promise<SkillFrame | null> {
+  async #android(
+    testRunId: string,
+    device: string,
+    agentRunId: string,
+  ): Promise<SkillFrame | null> {
     let png: Buffer | null;
     try {
-      png = await this.#capture(device);
+      const far = this.#remote?.(agentRunId);
+      png = far !== undefined ? await far : await this.#capture(device);
     } catch {
       png = null;
     }

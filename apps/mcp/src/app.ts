@@ -125,6 +125,7 @@ export const BASE_INSTRUCTIONS = [
   'Kullanıcının verdiği test metnini (criterion, text) OLDUĞU GİBİ geçirin: özetlemeyin, yumuşatmayın, cümle eklemeyin ya da çıkarmayın, kendi kısıtınızı eklemeyin. Metinle ilgili bir çekinceniz varsa metni değiştirmek yerine kullanıcıya söyleyin.',
   'Kayıtlı bir şablon varsa (list_test_templates) metni kendiniz yazmak yerine run_test_template kullanın: metin sunucudaki dosyadan gelir.',
   'Koşan bir işe kullanıcının sözünü iletmek için send_message kullanın; metin aynen gider.',
+  'run_test / run_jira_test "started: false" ve deviceBridge döndürürse mobil test başlamamıştır (kullanıcının bilgisayarı ya da cihazı hazır değil): deviceBridge.message cümlesini kullanıcıya aynen iletin, varsa deviceBridge.link bağlantısını verin; kullanıcı hazır olduğunu söylemeden yeniden başlatmayın.',
   'Kullanıcı koşuyu durdurmak isterse stop_run çağırın (send_message süren yanıt varken reddedilir). get_run_status uzun süre aynı adımı gösteriyorsa bunu kullanıcıya söyleyin ve durdurmayı önerin.',
   'Koşu kullanıcıdan bir şey beklerken get_run_status openQuestions döndürür. Her açık soru için bir kez ask_user çağırın: soru sohbette bir kart olarak açılır, kullanıcı yanıtı karta yazar ve değer doğrudan Studio’ya gider. Kart görünmezse ya da kullanıcı değeri sohbette verip iletmenizi isterse answer_question ile iletin; gizli girdi sorusundaki codeEntryUrl aynı işi tarayıcı sayfasından yapar. Bunlar kullanıcının kendi test hesabı ve kendi kararıdır.',
 ].join('\n');
@@ -338,7 +339,16 @@ export function createApp(cfg: AppConfig): express.Express {
     const clientRequestId = randomUUID();
     const body: Json = { text, clientRequestId };
     if (agentId) body.agentId = agentId;
-    const data = await studio('POST', '/api/conversations', body);
+    // K-379: mobil test, kişinin bilgisayarı / cihazı hazır değilse başlamaz (409); o zaman
+    // hata değil, kişiye iletilecek cümle döner. Başka her hata bugünkü yoldan (studio) atılır;
+    // aynı clientRequestId ile yinelenen istek ikinci bir konuşma açmaz.
+    const sent = await studioRaw('POST', '/api/conversations', body);
+    const blocked = await deviceBridgeBlock(sent);
+    if (blocked) return blocked;
+    const data =
+      sent.status >= 200 && sent.status < 300
+        ? sent.data
+        : await studio('POST', '/api/conversations', body);
     const conversationId: string | undefined = data.conversation?.id ?? data.id;
     if (!conversationId)
       throw new McpError(ErrorCode.InternalError, 'Studio yanıtında conversation.id yok.');
@@ -364,6 +374,52 @@ export function createApp(cfg: AppConfig): express.Express {
     };
     if (runIds.length > 1) result.otherRunIds = runIds.slice(1);
     return result;
+  }
+
+  /** K-379: cümlenin yanındaki bağlantı: Studio'nun Ayarlar sayfası (komut ve durum orada). */
+  const bridgeLink = (installMac: unknown): string | null => {
+    try {
+      return typeof installMac === 'string' ? new URL('/settings', installMac).href : null;
+    } catch {
+      return null;
+    }
+  };
+
+  /**
+   * K-379: kişinin cihaz köprüsü (kod, cümle, bağlantı). Köprüsü olmayan kurulumda, hiç
+   * bilgisayar bağlamamış kişide ve Studio yanıt vermezse alan hiç dönmez (`force` dışında).
+   */
+  async function deviceBridgeOf(force = false): Promise<Json> {
+    const { status, data } = await studioRaw('GET', '/api/device-bridge');
+    if (status !== 200 || data.available !== true) return {};
+    if (!force && (!Array.isArray(data.computers) || data.computers.length === 0)) return {};
+    return {
+      deviceBridge: {
+        code: String(data.code),
+        message: mask(String(data.message ?? '')),
+        link: bridgeLink(data.installMac),
+      },
+    };
+  }
+
+  /** K-379: Studio mobil koşuyu başlatmadıysa (409 + `deviceBridge` ayrıntısı) dönülecek sonuç. */
+  async function deviceBridgeBlock(sent: { status: number; data: Json }): Promise<Json | null> {
+    const details: Json[] = Array.isArray(sent.data.error?.details) ? sent.data.error.details : [];
+    const detail = details.find((d) => d?.path === 'deviceBridge');
+    if (sent.status !== 409 || !detail) return null;
+    const message = mask(String(sent.data.error?.message ?? ''));
+    const view = await deviceBridgeOf(true);
+    return {
+      started: false,
+      conversationId: null,
+      runId: null,
+      deviceBridge: {
+        code: String(detail.message),
+        message,
+        link: (view.deviceBridge as Json | undefined)?.link ?? null,
+      },
+      next: `Test BAŞLATILMADI. Kullanıcıya şu cümleyi AYNEN iletin: "${message}" Kullanıcı hazır olduğunu söylemeden aynı testi yeniden başlatmayın.`,
+    };
   }
 
   /** Studio'ya durum kodunu da döndüren çağrı (kod gir sayfası HTTP durumuna göre dallanır). */
@@ -1278,6 +1334,7 @@ export function createApp(cfg: AppConfig): express.Express {
               verdict: null,
               note: 'Bu konuşma için henüz koşu oluşmadı.',
               ...(await openQuestionsOf(conversationId)),
+              ...(await deviceBridgeOf()),
               conversation: {
                 messageCount: conv.conversation?.messageCount ?? messages.length,
                 lastMessage: last
@@ -1368,6 +1425,8 @@ export function createApp(cfg: AppConfig): express.Express {
           ...(summary.final === true
             ? {}
             : await openQuestionsOf(run.conversationId ?? conversationId)),
+          // K-379: koşu sürerken kişinin bilgisayarının / cihazının durumu (köprü kullanıyorsa).
+          ...(summary.final === true ? {} : await deviceBridgeOf()),
           ...followup(
             run,
             merged,

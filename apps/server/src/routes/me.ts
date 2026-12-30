@@ -26,7 +26,13 @@ const BASE = `${API_PREFIX}/me`;
  */
 export function registerMeRoutes(
   app: FastifyInstance,
-  options: { config: Config; accounts: ClaudeAccounts; identity?: IdentityStore },
+  options: {
+    config: Config;
+    accounts: ClaudeAccounts;
+    identity?: IdentityStore;
+    /** K-379: a person's MCP key was replaced or removed (the bridges it opened end). */
+    onMcpKeyChange?: (userId: string) => void;
+  },
 ): void {
   const { config, accounts, identity } = options;
   const pod = config.deployment === 'pod';
@@ -97,6 +103,7 @@ export function registerMeRoutes(
   app.post(`${BASE}/mcp-key`, async (request, reply): Promise<McpKeyIssued> => {
     const owner = keyOwner(request);
     const issued = owner.keys.issue(owner.identity);
+    if (request.actor !== null) options.onMcpKeyChange?.(request.actor.id);
     reply.code(201);
     return {
       available: true,
@@ -110,6 +117,7 @@ export function registerMeRoutes(
   app.delete(`${BASE}/mcp-key`, async (request, reply) => {
     const owner = keyOwner(request);
     owner.keys.revoke(owner.identity);
+    if (request.actor !== null) options.onMcpKeyChange?.(request.actor.id);
     return reply.code(204).send();
   });
 

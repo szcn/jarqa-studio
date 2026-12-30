@@ -78,6 +78,10 @@ import { ClaudeAccounts } from './identity/claude-accounts.ts';
 import { IdentityStore } from './identity/store.ts';
 import { Ownership } from './identity/ownership.ts';
 import { registerDeviceRoutes } from './routes/devices.ts';
+import { registerDeviceBridgeRoutes } from './routes/device-bridge.ts';
+import { DeviceBridge } from './device-bridge/index.ts';
+import type { HubOptions } from './device-bridge/hub.ts';
+import { McpKeys } from './identity/mcp-keys.ts';
 import { registerMeRoutes } from './routes/me.ts';
 import { registerSkillKnowledgeRoutes } from './routes/skill-knowledge.ts';
 import { ProviderRegistry } from './providers/registry.ts';
@@ -138,6 +142,8 @@ export interface BuildAppOptions {
   engineTimeouts?: Partial<EngineTimeouts>;
   /** K-330: the Playwright MCP launcher of skill mode (tests: none or a stub). */
   skillModePlaywright?: SkillModeSettings['playwright'];
+  /** Tests: the device bridge hub's waits. */
+  deviceBridgeHub?: Partial<HubOptions>;
   /** K-372: the Android devices beside the server (tests: one with a stand-in adb). */
   androidDevices?: AndroidDevices;
   /** A-02: shutdown budget (default `SHUTDOWN_GRACE_MS`); tests make it short. */
@@ -190,6 +196,20 @@ class StudioLogController extends LogController {
  * `config.dataDir`; throws if the schema cannot be brought to a known state.
  * `app.close()` releases everything: heartbeat, WebSocket clients and the database.
  */
+/**
+ * K-379: Studio's address as people reach it, for the device bridge's install script: the
+ * origin of the MCP server's public address (it is served from the same host).
+ */
+function publicOrigin(config: Config): string | null {
+  const address = config.mcpPublicUrl;
+  if (address === undefined) return null;
+  try {
+    return new URL(address).origin;
+  } catch {
+    return null;
+  }
+}
+
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
   const { config } = options;
   const logger =
@@ -346,10 +366,15 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     // can be listed and deleted; runs use it only while the switch is on).
     const skillSessions = new SkillSessions(path.join(config.dataDir, 'skill-sessions'));
     // K-355: the live view of skill-mode runs (`STUDIO_SKILL_FRAMES=0` turns it off).
+    let bridgeFrame: ((agentRunId: string) => Promise<Buffer | null> | undefined) | null = null;
     const skillFrames =
       config.skillFrames === false
         ? undefined
-        : new SkillFrames({ dir: path.join(config.dataDir, 'skill-frames') });
+        : new SkillFrames({
+            dir: path.join(config.dataDir, 'skill-frames'),
+            // K-379: a bridged run's screen comes from its owner's computer.
+            remote: (agentRunId) => bridgeFrame?.(agentRunId),
+          });
     removeStaleSkillWorkspaces(skillWorkspaces);
     const agents = createAgentSystem({
       libraryDir: config.libraryDir,
@@ -565,6 +590,40 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     }
     agents.runtime.useExternalMcp(mcp);
 
+    // K-379: the device bridge: a mobile run drives a device on its owner's own computer. Only
+    // where people have personal MCP keys (shared installation): the bridge signs in with one.
+    const deviceBridge =
+      config.deployment === 'pod' && config.mcpKeysFile !== undefined
+        ? new DeviceBridge({
+            keys: new McpKeys({ file: config.mcpKeysFile }),
+            logger,
+            guards: () => guards,
+            origin: () => listeningOrigin ?? `http://127.0.0.1:${config.port}`,
+            ...(config.deviceBridgeMobileCommand !== undefined
+              ? { mobileCommand: config.deviceBridgeMobileCommand }
+              : {}),
+            ...(options.deviceBridgeHub !== undefined ? { hub: options.deviceBridgeHub } : {}),
+          })
+        : null;
+    if (deviceBridge !== null) {
+      bridgeFrame = (agentRunId) =>
+        deviceBridge.hub.bound(agentRunId) ? deviceBridge.hub.frame(agentRunId) : undefined;
+      agents.runtime.useDeviceBridge({
+        forRun: ({ runId, conversationId, mobile, text, ownMobile, allowedOrigins }) => {
+          if (!mobile) return null;
+          const found = ownership.ownerOf('conversation', conversationId);
+          const owner = typeof found === 'object' ? found.owner : null;
+          if (owner === null) return null;
+          // K-372's shared phone stays as it is for somebody who never connected a computer.
+          if (ownMobile && !deviceBridge.hub.known(owner)) return null;
+          // The bridge works in skill mode; with guards on a mobile run does not start.
+          const guarded = deviceBridge.guarded();
+          if (guarded !== null) throw guarded;
+          return deviceBridge.attach({ runId, userId: owner, text, allowedOrigins });
+        },
+      });
+    }
+
     // K-333: test-site account acquisition (`account.acquire`); off without a definition file.
     const accounts = createAccountAcquisition({
       sqlite: database.sqlite,
@@ -650,6 +709,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       identity,
       ownership,
       skillFrames,
+      deviceBridge,
       config,
       bootId: randomUUID(),
       startedAtMs: Date.now(),
@@ -707,7 +767,19 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     });
 
     registerSystemRoutes(app, ctx);
-    registerMeRoutes(app, { config, accounts: claudeAccounts, identity });
+    registerMeRoutes(app, {
+      config,
+      accounts: claudeAccounts,
+      identity,
+      ...(deviceBridge !== null
+        ? { onMcpKeyChange: (userId: string) => deviceBridge.hub.keyChanged(userId) }
+        : {}),
+    });
+    registerDeviceBridgeRoutes(app, {
+      bridge: deviceBridge,
+      identity,
+      publicUrl: publicOrigin(config),
+    });
     registerDeviceRoutes(
       app,
       options.androidDevices ??
@@ -855,6 +927,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     });
     app.addHook('onClose', async () => {
       clearInterval(heartbeat);
+      deviceBridge?.close();
       jira.dispose();
       composition.dispose();
       graphs.dispose();
