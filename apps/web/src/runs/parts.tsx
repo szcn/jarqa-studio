@@ -42,10 +42,22 @@ export function RunStateLabel({
 }
 
 /** What was measured. Without a result it says so; it never falls back to "passed". */
-export function ResultLabel({ result }: { result: TestResult | null }) {
-  const info = resultInfo(result);
+export function ResultLabel({
+  result,
+  partialPass = false,
+}: {
+  result: TestResult | null;
+  /** K-390: the run is named "Kısmen geçti" (`runPartialPass`); `data-result` stays the record's. */
+  partialPass?: boolean;
+}) {
+  const info = resultInfo(result, partialPass);
   return (
-    <span data-testid="run-result" data-result={result ?? 'none'} className="inline-flex">
+    <span
+      data-testid="run-result"
+      data-result={result ?? 'none'}
+      data-partial-pass={partialPass ? 'true' : undefined}
+      className="inline-flex"
+    >
       <Badge tone={info.tone}>{t(info.labelKey)}</Badge>
     </span>
   );
@@ -88,8 +100,11 @@ export function VerdictSourceLabel({ run }: { run: Pick<TestRun, 'result' | 'ver
  */
 export function AgentVerdictNote({
   run,
+  partialPass = false,
 }: {
   run: Pick<TestRun, 'verdictSource' | 'agentVerdict'>;
+  /** K-390: the run is named "Kısmen geçti"; the agent's verdict is worded with the same name. */
+  partialPass?: boolean;
 }) {
   const verdict = run.agentVerdict;
   if (run.verdictSource !== 'agent' || !verdict) return null;
@@ -101,7 +116,7 @@ export function AgentVerdictNote({
     >
       <p className="text-sm text-fg">
         <span className="font-medium">{t('run.verdictSource.agentVerdict')}: </span>
-        {t(`run.verdictSource.value.${verdict.verdict}`)}
+        {t(partialPass ? 'run.result.partialPass' : `run.verdictSource.value.${verdict.verdict}`)}
       </p>
       {verdict.notes ? (
         <div className="flex flex-col gap-0.5">

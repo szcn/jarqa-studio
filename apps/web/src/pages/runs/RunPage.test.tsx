@@ -205,6 +205,42 @@ describe('/runs/$runId — status bar', () => {
     );
     expect(screen.queryByTestId('agent-verdict')).toBeNull();
   });
+
+  it('K-390 (item 12): a partial run with nothing failed is "Kısmen geçti" in the bar and the summary', async () => {
+    const partial = (counts: Parameters<typeof runCounts>[0]) =>
+      testRunDetail({
+        run: finishedRun('run-1', 'inconclusive', {
+          counts: runCounts(counts),
+          verdictSource: 'agent',
+          agentVerdict: { verdict: 'partial', notes: null, evidenceRefs: [] },
+        }),
+        cases: [finishedCase('case-1', 'passed'), finishedCase('case-2', 'blocked')],
+      });
+    mockRunReads({ details: [partial({ total: 2, passed: 1, blocked: 1 })] });
+    await mount();
+    await screen.findByTestId('run-status-bar');
+    expect(barResult().textContent).toBe('Kısmen geçti');
+    // The record's result is what it was.
+    expect(barResult().getAttribute('data-result')).toBe('inconclusive');
+    const summary = within(screen.getByTestId('run-summary-result')).getByTestId('run-result');
+    expect(summary.textContent).toBe('Kısmen geçti');
+    expect(screen.getByTestId('agent-verdict').textContent).toContain('Kısmen geçti');
+    expect(screen.getByTestId('run-summary-result').textContent).not.toContain(
+      t('run.result.inconclusive'),
+    );
+    cleanup();
+    resetRunTests();
+    online();
+
+    // A failed test: the recorded result's own name, as before.
+    mockRunReads({ details: [partial({ total: 2, passed: 1, failed: 1 })] });
+    await mount();
+    await screen.findByTestId('run-status-bar');
+    expect(barResult().textContent).toBe(t('run.result.inconclusive'));
+    expect(screen.getByTestId('agent-verdict').textContent).toContain(
+      t('run.verdictSource.value.partial'),
+    );
+  });
 });
 
 describe('/runs/$runId — controls', () => {

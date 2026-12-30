@@ -1,4 +1,4 @@
-import type { TestRun, TestRunListItem } from '@studio/contracts';
+import { runPartialPass, type TestRun, type TestRunListItem } from '@studio/contracts';
 import { Link } from '@tanstack/react-router';
 import { CornerDownRight } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -101,10 +101,12 @@ function Skills({ run }: { run: TestRun }) {
  * verdict yet leaves the recorded result as the only badge.
  */
 function Decision({ run }: { run: TestRunListItem }) {
+  // K-390 (item 12): the run's one name; the recorded result is not written below it.
+  const partialPass = runPartialPass(run);
   if (run.verdict === undefined)
     return (
       <span className="flex flex-col items-start gap-0.5">
-        <ResultLabel result={run.result} />
+        <ResultLabel result={run.result} partialPass={partialPass} />
         <VerdictSourceLabel run={run} />
       </span>
     );
@@ -117,15 +119,17 @@ function Decision({ run }: { run: TestRunListItem }) {
         data-reason-code={run.verdictReasonCode ?? ''}
         title={run.verdictReason ?? undefined}
       >
-        <VerdictBadge verdict={run.verdict} />
+        <VerdictBadge verdict={run.verdict} partialPass={partialPass} />
       </span>
-      <span
-        className="text-xs text-fg-secondary"
-        data-testid="run-result"
-        data-result={run.result ?? 'none'}
-      >
-        {t('runs.list.recordedResult', { result: t(resultInfo(run.result).labelKey) })}
-      </span>
+      {partialPass ? null : (
+        <span
+          className="text-xs text-fg-secondary"
+          data-testid="run-result"
+          data-result={run.result ?? 'none'}
+        >
+          {t('runs.list.recordedResult', { result: t(resultInfo(run.result).labelKey) })}
+        </span>
+      )}
       <VerdictSourceLabel run={run} />
     </span>
   );

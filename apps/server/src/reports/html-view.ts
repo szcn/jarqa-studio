@@ -17,6 +17,7 @@ import {
   reportCaseBoxes,
   reportCaseLine,
   reportCaseStatus,
+  reportPartialPass,
   reportPlatformFacts,
   reportScreenshots,
   reportTestTypes,
@@ -487,7 +488,8 @@ export function renderReportView(report: RunReport, images: EmbeddedImages): Rep
   const openAll = `<label class="btn hepsi" for="ac"><span class="ac">${esc(T.openAll)}</span><span class="kapat">${esc(T.closeAll)}</span></label>`;
   const looseShots = reportScreenshots(report.evidence, null);
   const { verdict } = report;
-  const byAgent = agentResultBeside(verdict);
+  // K-390 (item 12): "Kısmen geçti" is the run's one name; the stored result is not put beside it.
+  const byAgent = reportPartialPass(report) ? null : agentResultBeside(verdict);
 
   const main = `<div class="ust"><strong>${esc(T.reportShort)}</strong>${
     run.jiraKey ? `<span class="chip">${esc(run.jiraKey)}</span>` : ''

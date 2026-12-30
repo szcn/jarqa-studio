@@ -38,6 +38,15 @@ const RUNS = [
   mkRun('run-b', 'conv-2', 'TSA-12', 'passed', '2026-12-24T11:00:00.000Z'),
   mkRun('run-c', 'conv-3', 'ACR-7', 'passed', '2026-12-24T12:00:00.000Z'),
 ];
+/** K-390 (madde 12): Studio'nun "Kısmen geçti" dediği koşu (kayıtta `partialPass`); listelerde yok. */
+const PARTIAL = {
+  ...mkRun('run-p', 'conv-p', null, 'inconclusive', '2026-12-24T13:00:00.000Z'),
+  agentVerdict: { verdict: 'partial', notes: 'iPhone yoktu', evidenceRefs: [] },
+  counts: { total: 2, passed: 1, failed: 0, blocked: 1, inconclusive: 0, error: 0 },
+  partialPass: true,
+};
+/** Aynı koşu, Studio adı vermeden (başarısız testi olan kısmi koşu böyle gelir). */
+const PLAIN = { ...PARTIAL, id: 'run-q', conversationId: 'conv-q', partialPass: undefined };
 const CASES = [
   { id: 'c1', index: 0, title: 'geçen kriter', kind: 'ui', result: 'passed', state: 'completed' },
   {
@@ -165,7 +174,10 @@ const ASSERTIONS = [
 const SUMMARY_TEXT =
   'run-a başlığı\nOrtam: deneme ortamı\n\nBAŞARISIZ TESTLER (1)\n\n1. [Web] yetkisiz kullanıcı kaydı görebiliyor';
 const REPORT = {
-  run: { appVersions: [{ platform: 'ios', version: '4.2.0 (318)', source: 'device' }] },
+  run: {
+    appVersions: [{ platform: 'ios', version: '4.2.0 (318)', source: 'device' }],
+    devices: [{ platform: 'ios', name: 'iPhone 17', osVersion: '26.1', kind: 'simulator' }],
+  },
   failureSummaryText: SUMMARY_TEXT,
   cases: [
     { id: 'c1', result: 'passed' },
@@ -214,6 +226,8 @@ beforeAll(async () => {
       });
     }
     if (p === '/api/test-runs/run-a/report.json') return json(REPORT);
+    if (p === '/api/test-runs/run-p/report.json')
+      return json({ verdict: { overall: 'inconclusive', label: 'Kısmen geçti' }, cases: [] });
     if (p === '/api/test-runs/run-a/report.html' && url.search === '?download=1') {
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
@@ -231,7 +245,7 @@ beforeAll(async () => {
     }
     const m = /^\/api\/test-runs\/([^/]+)(\/\w+)?$/.exec(p);
     if (m) {
-      const run = RUNS.find((r) => r.id === m[1]);
+      const run = [...RUNS, PARTIAL, PLAIN].find((r) => r.id === m[1]);
       if (!run) return json({ error: { message: 'yok' } }, 404);
       const mine = run.id === 'run-a';
       if (!m[2]) return json({ run, cases: mine ? CASES : [CASES[0]] });
@@ -350,6 +364,7 @@ describe('araç dönüşleri', () => {
     const d = await tool('get_report', { runId: 'run-a' });
     expect(d.failureSummaryText).toBe(SUMMARY_TEXT);
     expect(d.appVersions).toEqual(REPORT.run.appVersions);
+    expect(d.devices).toEqual(REPORT.run.devices);
     const byId = Object.fromEntries(d.cases.map((c: Json) => [c.id, c]));
     expect(byId.c2).toMatchObject({
       result: 'failed',
@@ -369,9 +384,38 @@ describe('araç dönüşleri', () => {
 
   it('K-387 get_report: Studio raporu veremezse dönüş onsuz, eskisi gibi kalır', async () => {
     const d = await tool('get_report', { runId: 'run-b' });
-    expect(d).toMatchObject({ verdict: 'passed', failureSummaryText: null, appVersions: [] });
+    expect(d).toMatchObject({
+      verdict: 'passed',
+      failureSummaryText: null,
+      appVersions: [],
+      devices: [],
+    });
     expect(d.cases).toHaveLength(1);
     expect(d.reportUrl).toContain('/r/run-b?');
+  });
+
+  it('K-390 get_report / get_run_status: Studio "Kısmen geçti" diyorsa sonucun adı odur; rapor sayfası da öyle yazar', async () => {
+    const d = await tool('get_report', { runId: 'run-p' });
+    // Kayıt değişmez; yalnız insana söylenecek ad gelir.
+    expect(d).toMatchObject({ verdict: 'inconclusive', verdictLabel: 'Kısmen geçti' });
+    expect(JSON.stringify(d)).not.toMatch(/sonuçsuz|belirsiz/i);
+    const status = await tool('get_run_status', { runId: 'run-p' });
+    expect(status).toMatchObject({ verdict: 'inconclusive', verdictLabel: 'Kısmen geçti' });
+    const html = await (await fetch(local(d.reportUrl))).text();
+    expect(html).toContain('KISMEN GEÇTİ');
+    expect(html).not.toContain('SONUÇSUZ');
+    expect(html).not.toContain('KOŞULLU');
+    expect(html).not.toContain('Kanıt koşu hükmü için yeterli bulunmadı');
+
+    // Studio ad vermediyse (ör. başarısız testi olan kısmi koşu) bugünkü gibi.
+    const plain = await tool('get_report', { runId: 'run-q' });
+    expect(plain).toMatchObject({ verdict: 'inconclusive', verdictLabel: null });
+    expect((await tool('get_run_status', { runId: 'run-q' })).verdictLabel).toBeNull();
+    const plainHtml = await (await fetch(local(plain.reportUrl))).text();
+    expect(plainHtml).toContain('SONUÇSUZ');
+    expect(plainHtml).not.toContain('KISMEN GEÇTİ');
+    // Raporunda ad olmayan (eski Studio) ve Studio'nun ad vermediği koşuda ad yoktur.
+    expect((await tool('get_report', { runId: 'run-a' })).verdictLabel).toBeNull();
   });
 
   it('get_run_status: aynı adresler ve sorular; Jira işine bağlı olmayan koşuda soru yok', async () => {

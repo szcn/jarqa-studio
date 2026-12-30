@@ -1,4 +1,4 @@
-import type { TestRunListItem } from '@studio/contracts';
+import { runPartialPass, type TestRunListItem } from '@studio/contracts';
 import { Link } from '@tanstack/react-router';
 import { Download, FileText } from 'lucide-react';
 import { useMemo } from 'react';
@@ -27,7 +27,9 @@ import { PageFrame } from '../PageFrame';
 export const REPORTS_FILTER: RunListFilter = { ...EMPTY_FILTER, phase: 'ended' };
 
 function Decision({ run }: { run: TestRunListItem }) {
-  if (run.verdict === undefined) return <ResultLabel result={run.result} />;
+  const partialPass = runPartialPass(run);
+  if (run.verdict === undefined)
+    return <ResultLabel result={run.result} partialPass={partialPass} />;
   return (
     <span
       className="inline-flex"
@@ -35,7 +37,7 @@ function Decision({ run }: { run: TestRunListItem }) {
       data-verdict={run.verdict}
       title={run.verdictReason ?? undefined}
     >
-      <VerdictBadge verdict={run.verdict} />
+      <VerdictBadge verdict={run.verdict} partialPass={partialPass} />
     </span>
   );
 }

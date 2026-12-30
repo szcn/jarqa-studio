@@ -4,7 +4,15 @@
  * karar üretmez, kayıtlı alanları sıralar. Metinler çağıranındır (web `tr.ts`, sunucu `strings.ts`).
  */
 import { KNOWN_TEST_TYPES, TestPlatform } from './execution.ts';
-import type { RunDevice, TestCase, TestResult } from './execution.ts';
+import type {
+  AgentRunVerdictValue,
+  RunCounts,
+  RunDevice,
+  TestCase,
+  TestResult,
+  TestRun,
+  VerdictSource,
+} from './execution.ts';
 import type { ReportCase, ReportEvidence, RunReport } from './report.ts';
 
 /** Testin rapordaki durumu: sonucu, `question` (ürüne sorulacak) ya da `open` (kapanmadı). */
@@ -66,6 +74,52 @@ export const agentResultBeside = ({
   overall,
 }: Pick<RunReport['verdict'], 'source' | 'result' | 'overall'>): TestResult | null =>
   source === 'agent' && result !== overall ? result : null;
+
+/** K-390 (madde 12): `isPartialPass` kuralının baktığı alanlar. */
+export interface PartialPassInput {
+  /** Sonucun kaynağı (`TestRun.verdictSource`, `RunReport.verdict.source`). */
+  source: VerdictSource | null | undefined;
+  /** Ajanın kararı (`agentVerdict.verdict`). */
+  agentVerdict: AgentRunVerdictValue | null | undefined;
+  counts: Pick<RunCounts, 'passed' | 'failed' | 'error'>;
+}
+
+/**
+ * K-390 (madde 12): "Kısmen geçti". Koşuyu ajan kapattı (skill kipi), kararı `partial`, hiçbir test
+ * başarısız ya da teknik hatalı değil ve en az bir test geçti. Yalnız ADIDIR: koşunun sonucu
+ * (`inconclusive`), raporun kararı (`overall`), sayılar ve süzgeçler değişmez. Koşunun sonucunu
+ * insana yazan her yer (rapor, koşu listesi, koşu ekranı, sohbet kartı, MCP) bu tek kurala sorar.
+ */
+export function isPartialPass({ source, agentVerdict, counts }: PartialPassInput): boolean {
+  return (
+    source === 'agent' &&
+    agentVerdict === 'partial' &&
+    counts.failed === 0 &&
+    counts.error === 0 &&
+    counts.passed > 0
+  );
+}
+
+/** `isPartialPass`, koşu kaydından. */
+export const runPartialPass = (
+  run: Pick<TestRun, 'verdictSource' | 'agentVerdict'> & { counts: PartialPassInput['counts'] },
+): boolean =>
+  isPartialPass({
+    source: run.verdictSource,
+    agentVerdict: run.agentVerdict?.verdict,
+    counts: run.counts,
+  });
+
+/** `isPartialPass`, rapordan. */
+export const reportPartialPass = (report: {
+  verdict: Pick<RunReport['verdict'], 'source' | 'agent'>;
+  counts: PartialPassInput['counts'];
+}): boolean =>
+  isPartialPass({
+    source: report.verdict.source,
+    agentVerdict: report.verdict.agent?.verdict,
+    counts: report.counts,
+  });
 
 export interface ReportPlatformGroup<T> {
   /** null: platformu bilinmeyen testler (eski koşu, platformu olmayan test); her zaman sonda. */
@@ -221,12 +275,28 @@ export function reportCaseLine(
   return text.length > max ? `${text.slice(0, max - 1).replace(/\s+\S*$/, '')}…` : text;
 }
 
-/** Testin ekran görüntüleri, alınış sırasıyla (gösterilemeyenler dahil: nedeni yazılır). */
+/**
+ * Testin ekran görüntüleri, alınış sırasıyla (gösterilemeyenler dahil: nedeni yazılır).
+ * `caseId` null: hiçbir teste bağlı olmayanlar ("Öteki ekran görüntüleri"). Bunlardan bir testin
+ * görüntüsüyle ya da listedeki öncekiyle aynı dosya olan (aynı `sha256`) yazılmaz: ajanın
+ * `out/` altına kaydettiği kopya aynı görüntüyü ikinci kez göstermesin. Dökümde kayıt durur.
+ */
 export function reportScreenshots(
   evidence: readonly ReportEvidence[],
   caseId: string | null,
 ): ReportEvidence[] {
-  return evidence.filter((item) => item.type === 'screenshot' && item.caseId === caseId);
+  const shots = evidence.filter((item) => item.type === 'screenshot');
+  if (caseId !== null) return shots.filter((item) => item.caseId === caseId);
+  const seen = new Set(
+    shots.flatMap((item) => (item.caseId !== null && item.sha256 ? [item.sha256] : [])),
+  );
+  return shots.filter((item) => {
+    if (item.caseId !== null) return false;
+    if (!item.sha256) return true;
+    if (seen.has(item.sha256)) return false;
+    seen.add(item.sha256);
+    return true;
+  });
 }
 
 /**

@@ -1,5 +1,5 @@
 import type BetterSqlite3 from 'better-sqlite3';
-import { EnvironmentProxy, RUN_TERMINAL_STATES } from '@studio/contracts';
+import { EnvironmentProxy, isPartialPass, RUN_TERMINAL_STATES } from '@studio/contracts';
 import { z } from 'zod';
 import type {
   AppVersion,
@@ -378,6 +378,11 @@ export class RunStore {
     }[];
     const startedAt = text(row.started_at);
     const finishedAt = text(row.finished_at);
+    const counts = countCases(cases);
+    const agentVerdict =
+      text(row.agent_verdict_json) !== null
+        ? jsonOrNull<NonNullable<TestRun['agentVerdict']>>(row.agent_verdict_json)
+        : undefined;
     return {
       id,
       conversationId: text(row.conversation_id),
@@ -394,15 +399,21 @@ export class RunStore {
       ...(text(row.verdict_source) !== null
         ? { verdictSource: text(row.verdict_source) as TestRun['verdictSource'] }
         : {}),
-      ...(text(row.agent_verdict_json) !== null
-        ? { agentVerdict: jsonOrNull<NonNullable<TestRun['agentVerdict']>>(row.agent_verdict_json) }
+      ...(agentVerdict !== undefined ? { agentVerdict } : {}),
+      // K-390 (item 12): the name "Kısmen geçti", derived; written only when it holds.
+      ...(isPartialPass({
+        source: text(row.verdict_source) as TestRun['verdictSource'],
+        agentVerdict: agentVerdict?.verdict,
+        counts,
+      })
+        ? { partialPass: true }
         : {}),
       agents: json(row.agents_json),
       skills: json(row.skills_json),
       environment: json(row.environment_json),
       browser: json(row.browser_json),
       limits: json(row.limits_json),
-      counts: countCases(cases),
+      counts,
       currentAgentId: text(row.current_agent_id),
       currentCaseId: text(row.current_case_id),
       currentStep: text(row.current_step),

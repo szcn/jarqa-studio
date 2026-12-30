@@ -7,6 +7,7 @@
  * K-386: the reader's part comes first (`html-view.ts`); what follows here is the complete
  * technical record, closed until it is asked for.
  */
+import { reportPartialPass } from '@studio/contracts';
 import type { ReportCase, ReportEvidence, ReportExchange, RunReport } from '@studio/contracts';
 import { esc } from './html-escape.ts';
 import { omittedText, renderReportView } from './html-view.ts';
@@ -156,7 +157,12 @@ export function renderReportHtml(report: RunReport, images: EmbeddedImages = new
   /* ---- verdict ---- */
   push(`<div class="card verdict">
 <div><div class="muted">${esc(T.verdict)}</div><div class="big">${esc(report.verdict.label)}</div>
-<div class="muted">${esc(T.storedResult)}: ${esc(report.verdict.result === null ? T.none : RESULT_LABEL[report.verdict.result])}</div>
+${
+  // K-390 (item 12): a run named "Kısmen geçti" does not also say its stored result.
+  reportPartialPass(report)
+    ? ''
+    : `<div class="muted">${esc(T.storedResult)}: ${esc(report.verdict.result === null ? T.none : RESULT_LABEL[report.verdict.result])}</div>`
+}
 ${verdictSourceHtml(report)}
 <h4>${esc(T.reasons)}</h4>${list(report.verdict.reasons.map((reason) => reason.message))}</div>
 <div><div class="muted">${esc(T.technicalState)}</div><div class="big" id="technical" data-state="${esc(report.technical.state)}">${esc(STATE_LABEL[report.technical.state])}</div>

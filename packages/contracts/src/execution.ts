@@ -729,6 +729,12 @@ export const TestRun = z.object({
   verdictSource: VerdictSource.nullable().optional(),
   /** K-330 (eklemeli): ajanın `run.finish`'te verdiği karar, notlar ve kanıt başvuruları. */
   agentVerdict: AgentRunVerdict.nullable().optional(),
+  /**
+   * K-390 (madde 12, eklemeli, türetilmiş): koşu "Kısmen geçti" adıyla gösterilir (`isPartialPass`,
+   * `report-view.ts`). Yalnız doğruyken yazılır. Sözleşmeyi içe aktaramayan okurlar (MCP) içindir;
+   * `result` değişmez.
+   */
+  partialPass: z.boolean().optional(),
   agents: z.array(
     z.object({ id: DefinitionName, name: z.string(), version: z.string().nullable() }),
   ),

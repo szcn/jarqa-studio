@@ -247,6 +247,8 @@ describe('canlı izleme', () => {
     const html = await res.text();
     expect(html).toContain('Sepet &lt;testi&gt;');
     expect(html).not.toContain(TOKEN);
+    // K-390 (madde 12): sayfa, Studio'nun "Kısmen geçti" dediği koşuyu bu adla yazar.
+    expect(html).toContain("s.partialPass === true ? 'Kısmen geçti'");
     const cfg = JSON.parse(/id="cfg">(.*?)<\/script>/.exec(html)![1]!);
     expect(cfg.frameUrl).toMatch(/^\/f\/run-1\?e=\d+&k=[\w-]+$/);
     expect(cfg.statusUrl).toMatch(/^\/w\/run-1\?e=\d+&k=[\w-]+&s=1$/);
@@ -266,6 +268,8 @@ describe('canlı izleme', () => {
     expect(status).toMatchObject({
       state: 'running',
       final: false,
+      // K-390 (madde 12): Studio'nun "Kısmen geçti" adı; bu koşuda yok.
+      partialPass: false,
       counts: { total: 2, passed: 1, failed: 0, blocked: 0, open: 1 },
       environment: 'Mağaza test',
       // Adres çubuğu: ajanın gittiği son adres.

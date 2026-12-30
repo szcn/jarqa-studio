@@ -84,6 +84,36 @@ describe('/reports (B71-01)', () => {
     expect(document.body.textContent).not.toMatch(/FAZ \d|Henüz hazır değil|henüz üretilmiş/);
   });
 
+  it('K-390 (item 12): a partial run with nothing failed is listed as "Kısmen geçti"', async () => {
+    const partial = (id: string, counts: Parameters<typeof runCounts>[0]): TestRunListItem => ({
+      ...finishedRun(id, 'inconclusive', {
+        counts: runCounts(counts),
+        verdictSource: 'agent',
+        agentVerdict: { verdict: 'partial', notes: null, evidenceRefs: [] },
+      }),
+      verdict: 'inconclusive',
+      verdictLabel: 'Kısmen geçti',
+      verdictReasonCode: 'agent_partial_pass',
+      verdictReason: '2 testten 1 tanesi geçti, 1 tanesi engellendi.',
+    });
+    serve([
+      partial('run-partial', { total: 2, passed: 1, blocked: 1 }),
+      partial('run-failed', { total: 2, passed: 1, failed: 1 }),
+    ]);
+    await mountRuns('/reports');
+
+    const verdict = within(await screen.findByTestId('report-row-run-partial')).getByTestId(
+      'report-row-verdict',
+    );
+    expect(verdict.textContent).toBe('Kısmen geçti');
+    // The verdict itself is what it was.
+    expect(verdict.getAttribute('data-verdict')).toBe('inconclusive');
+    expect(
+      within(screen.getByTestId('report-row-run-failed')).getByTestId('report-row-verdict')
+        .textContent,
+    ).toBe(t('report.verdict.overall.inconclusive'));
+  });
+
   it('says there is no report only when the server has no ended run', async () => {
     serve([]);
     await mountRuns('/reports');

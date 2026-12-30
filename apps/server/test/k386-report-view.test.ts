@@ -76,7 +76,7 @@ async function runOf(
   w: World,
   items: readonly Item[],
   title = 'Sepet testleri',
-  verdict: 'passed' | 'failed' = 'failed',
+  verdict: 'passed' | 'failed' | 'partial' = 'failed',
 ): Promise<string> {
   const caller = w.caller();
   const run = await start(w, caller, { title });
@@ -253,6 +253,82 @@ describe('K-386: the exported file reads from the result to the detail', () => {
     expect(foot).not.toContain('sonucu model yazmaz');
     // Read by people: the time of the report too.
     expect(foot).not.toMatch(/Rapor üretildi: \d{4}-\d\d-\d\dT/);
+  });
+
+  it('K-390 (item 12): a partial run with nothing failed is "Kısmen geçti" everywhere, with its real numbers', async () => {
+    const w = await skillWorld();
+    const both: Item[] = [
+      { title: 'Android girişi', outcome: 'passed', report: { platform: 'android' } },
+      {
+        title: 'iPhone girişi',
+        outcome: 'blocked',
+        reason: 'Cihaz yok.',
+        report: { platform: 'ios' },
+      },
+    ];
+    const runId = await runOf(w, both, 'İki platform', 'partial');
+    const report = await reportOf(w, runId);
+    // A name only: the record and the verdict are what they were.
+    expect(report.verdict).toMatchObject({
+      overall: 'inconclusive',
+      result: 'inconclusive',
+      label: 'Kısmen geçti',
+      source: 'agent',
+      reasons: [
+        { code: 'agent_partial_pass', message: '2 testten 1 tanesi geçti, 1 tanesi engellendi.' },
+      ],
+    });
+    expect(report.counts).toMatchObject({ total: 2, passed: 1, blocked: 1, inconclusive: 0 });
+    const html = await htmlOf(w, runId);
+    const hero = html.indexOf('<div class="kart hero">');
+    const head = html.slice(hero, html.indexOf('</p>', hero));
+    expect(html).toContain(
+      '<strong id="verdict" data-verdict="inconclusive">Kısmen geçti</strong>',
+    );
+    expect(text(head)).toBe(
+      'İki platform Kısmen geçti · 2 testten 1 tanesi geçti, 1 tanesi engellendi.',
+    );
+    // No other name of the run's result in the file: neither beside the verdict nor in the record.
+    expect(text(html)).not.toContain('Koşu kaydındaki sonuç');
+    expect(text(html)).not.toContain('Ajan kararı: ');
+    expect(text(html)).not.toContain('kalanı engelli');
+    expect(text(html)).not.toContain('Sonuçsuz');
+    expect(text(html.slice(html.indexOf('class="card verdict"')))).toMatch(
+      /^[^<]*Test kararı Kısmen geçti/,
+    );
+    // The run list and the run itself say the same.
+    const listed = (await get(w, '/api/test-runs'))
+      .json()
+      .items.find((item: { id: string }) => item.id === runId);
+    expect(listed).toMatchObject({
+      result: 'inconclusive',
+      verdict: 'inconclusive',
+      verdictLabel: 'Kısmen geçti',
+      verdictReasonCode: 'agent_partial_pass',
+      verdictReason: '2 testten 1 tanesi geçti, 1 tanesi engellendi.',
+      partialPass: true,
+    });
+    expect((await get(w, `/api/test-runs/${runId}`)).json().run).toMatchObject({
+      result: 'inconclusive',
+      partialPass: true,
+    });
+
+    // A failed test: shown as before, with its recorded result line.
+    const failing = await runOf(
+      w,
+      [...both, { title: 'Sepet', outcome: 'failed', reason: 'Boş kaldı.' }],
+      'Biri kaldı',
+      'partial',
+    );
+    const failed = await reportOf(w, failing);
+    expect(failed.verdict).toMatchObject({ overall: 'failed', label: 'Başarısız' });
+    expect(text(await htmlOf(w, failing))).toContain('Koşu kaydındaki sonuç: Belirsiz');
+    expect((await get(w, `/api/test-runs/${failing}`)).json().run).not.toHaveProperty(
+      'partialPass',
+    );
+    // No passed test: as before.
+    const none = await reportOf(w, await runOf(w, [both[1]!], 'Hiçbiri geçmedi', 'partial'));
+    expect(none.verdict).toMatchObject({ overall: 'blocked', label: 'Engelli' });
   });
 
   it('what an agent writes is text, never markup, a selector or an address', async () => {

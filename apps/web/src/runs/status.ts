@@ -138,8 +138,15 @@ export const TEST_RESULT: Record<TestResult, StatusInfo> = {
 /** Shown where a result would be, while there is none yet (never "passed" by default). */
 export const NO_RESULT: StatusInfo = { tone: 'neutral', labelKey: 'run.result.none' };
 
-export const resultInfo = (result: TestResult | null): StatusInfo =>
-  result === null ? NO_RESULT : TEST_RESULT[result];
+/**
+ * K-390 (item 12): the one name of a run the agent closed as `partial` with no failed test and at
+ * least one passed (`isPartialPass` in the contracts decides; this only words it). The tone is the
+ * one `inconclusive` has: not failed, not clean.
+ */
+export const PARTIAL_PASS: StatusInfo = { tone: 'warning', labelKey: 'run.result.partialPass' };
+
+export const resultInfo = (result: TestResult | null, partialPass = false): StatusInfo =>
+  partialPass ? PARTIAL_PASS : result === null ? NO_RESULT : TEST_RESULT[result];
 
 /** The result badge of a test: its result once finished, otherwise its lifecycle. */
 export function caseInfo(testCase: Pick<TestCase, 'state' | 'result'>): StatusInfo {

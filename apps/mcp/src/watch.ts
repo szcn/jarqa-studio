@@ -247,13 +247,14 @@ const SCRIPT = `
       const asking = !s.final && Array.isArray(s.questions) && s.questions.length > 0;
       const pill = $('state');
       pill.className = 'pill ' + (s.final ? ({passed:'ok',failed:'bad',error:'bad'}[s.result] || (s.state === 'completed' ? 'wait' : '')) : asking ? 'wait' : 'run');
-      $('statetext').textContent = s.final ? (s.result ? (RESULT[s.result] || s.result) : (LABEL[s.state] || s.state || '—')) : asking ? 'Yanıt bekliyor' : (LABEL[s.state] || s.state || '—');
+      const resultText = s.partialPass === true ? 'Kısmen geçti' : (RESULT[s.result] || s.result);
+      $('statetext').textContent = s.final ? (s.result ? resultText : (LABEL[s.state] || s.state || '—')) : asking ? 'Yanıt bekliyor' : (LABEL[s.state] || s.state || '—');
       startedAt = s.startedAt || startedAt; finishedAt = s.finishedAt || null;
       $('env').textContent = s.environment ? 'Ortam: ' + s.environment : ''; $('env').hidden = !s.environment;
       $('agent').textContent = s.agent ? 'Ajan: ' + s.agent : ''; $('agent').hidden = !s.agent;
       $('target').textContent = s.target || '';
       const steps = (s.steps && s.steps.items) || [];
-      $('what').textContent = s.final ? (s.result ? 'Koşu bitti: ' + (RESULT[s.result] || s.result).toLowerCase() : 'Koşu ' + (LABEL[s.state] || 'bitti').toLowerCase()) : asking ? 'Yanıt bekliyor' : (s.now || (steps[0] && steps[0].text) || 'Hazırlanıyor…');
+      $('what').textContent = s.final ? (s.result ? 'Koşu bitti: ' + String(resultText).toLocaleLowerCase('tr') : 'Koşu ' + (LABEL[s.state] || 'bitti').toLowerCase()) : asking ? 'Yanıt bekliyor' : (s.now || (steps[0] && steps[0].text) || 'Hazırlanıyor…');
       $('case').textContent = s.caseNow ? 'Senaryo ' + s.caseNow.index + ' / ' + s.caseNow.total + ' · ' + s.caseNow.title : '';
       const c = s.counts || {};
       $('np').textContent = c.passed ?? 0; $('nf').textContent = c.failed ?? 0; $('nb').textContent = c.blocked ?? 0; $('no').textContent = c.open ?? 0;

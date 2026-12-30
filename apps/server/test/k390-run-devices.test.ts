@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { RUN_DEVICE_NAME_MAX, RUN_DEVICE_OS_MAX, RunReport, TestRun } from '@studio/contracts';
 import type { RunDevice } from '@studio/contracts';
+import { failureSummaryText } from '../src/reports/failure-summary.ts';
 import { imageSize } from '../src/reports/image-size.ts';
 import { CASE } from './execution-fakes.ts';
 import { get, start, world } from './faz6-helpers.ts';
@@ -110,6 +111,21 @@ describe('K-390: the devices of a run', () => {
     expect(html).toContain('<div><dt>iOS</dt><dd>iPhone 16 Pro</dd></div>');
     expect(html).toContain('<div><dt>Android</dt><dd>4.2.1 (902) · Pixel 8, Android 15</dd></div>');
     expect(heroOf(html)).toContain('iOS iPhone 16 Pro Android 4.2.1 (902) · Pixel 8, Android 15');
+  });
+
+  it('is in the failure summary, one line per platform: the developer sees where it ran', async () => {
+    const w = await skillWorld();
+    const runId = await runOf(
+      w,
+      (id) => {
+        w.tools.noteRunDevice!(id, PIXEL);
+        w.tools.noteRunDevice!(id, IPHONE);
+      },
+      '4.2.1 (902)',
+    );
+    const text = failureSummaryText(await jsonOf(w, runId), null);
+    expect(text).toContain('\niOS: iPhone 16 Pro\nAndroid: 4.2.1 (902) · Pixel 8, Android 15\n');
+    expect(text).not.toContain('Uygulama sürümü');
   });
 
   it('a device without a version of the app: the device alone', async () => {

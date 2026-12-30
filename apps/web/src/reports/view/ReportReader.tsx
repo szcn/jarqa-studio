@@ -3,6 +3,7 @@ import {
   countReportStatuses,
   groupByPlatform,
   inFailureSummary,
+  reportPartialPass,
   reportPlatformFacts,
   reportScreenshots,
   type ReportCase,
@@ -71,7 +72,9 @@ export function ReportReader({
 }) {
   const [filter, setFilter] = useState<CaseFilter>(EVERY_CASE);
   const { run, snapshot, verdict, cases } = report;
-  const byAgent = agentResultBeside(verdict);
+  // K-390 (item 12): "Kısmen geçti" is the run's one name; no other result is put beside it.
+  const partialPass = reportPartialPass(report);
+  const byAgent = partialPass ? null : agentResultBeside(verdict);
   const groups = groupByPlatform(cases);
   const nameless = groups.length === 1 && groups[0]!.platform === null;
   const looseShots = reportScreenshots(report.evidence, null);
@@ -96,9 +99,17 @@ export function ReportReader({
             >
               {run.title}
             </h1>
-            <p className="text-base break-words text-fg-secondary" data-testid="report-outcome">
+            <p
+              className="text-base break-words text-fg-secondary"
+              data-testid="report-outcome"
+              data-partial-pass={partialPass ? 'true' : undefined}
+            >
               <span className="font-semibold text-fg">
-                {t(`report.verdict.overall.${verdict.overall}`)}
+                {t(
+                  partialPass
+                    ? 'run.result.partialPass'
+                    : `report.verdict.overall.${verdict.overall}`,
+                )}
               </span>
               {verdict.reasons.map((reason) => ` · ${reason.message}`).join('')}
               {byAgent === null

@@ -11,6 +11,7 @@ import type {
   ReportReasonCode,
   ReportVerdict,
   RequirementStatus,
+  RunCounts,
   RunState,
   TestPlatform,
   TestResult,
@@ -26,6 +27,26 @@ export const VERDICT_LABEL: Record<ReportVerdict, string> = {
   cancelled: 'İptal edildi',
   no_tests: 'Test yok',
 };
+
+/**
+ * K-390 (item 12): the one name of a run the agent closed as `partial` with no failed test and
+ * at least one passed (`isPartialPass` in the contracts). A name only: `overall` stays.
+ */
+export const PARTIAL_PASS_LABEL = 'Kısmen geçti';
+
+/** K-390 (item 12): "2 testten 1 tanesi geçti, 1 tanesi engellendi." from the run's own counts. */
+export function partialPassReason(counts: RunCounts): string {
+  const others = (
+    [
+      [counts.blocked, 'engellendi'],
+      [counts.skipped, 'atlandı'],
+      [counts.inconclusive, 'belirsiz'],
+    ] as const
+  )
+    .filter(([n]) => n > 0)
+    .map(([n, word]) => `${n} tanesi ${word}`);
+  return `${[`${counts.total} testten ${counts.passed} tanesi geçti`, ...others].join(', ')}.`;
+}
 
 export const RESULT_LABEL: Record<TestResult, string> = {
   passed: 'Geçti',
@@ -75,7 +96,10 @@ export const STATE_LABEL: Record<RunState, string> = {
   error: 'Altyapı arızası',
 };
 
-export const REASON_TEXT: Record<ReportReasonCode, (n: number, total: number) => string> = {
+export const REASON_TEXT: Record<
+  ReportReasonCode,
+  (n: number, total: number, counts: RunCounts) => string
+> = {
   run_in_progress: () => 'Koşu henüz bitmedi; karar verilmedi.',
   failed_tests: (n, total) => `${total} testten ${n} tanesi başarısız oldu.`,
   run_cancelled: () => 'Koşu durduruldu; bitmemiş testler sonuç üretmedi.',
@@ -93,6 +117,7 @@ export const REASON_TEXT: Record<ReportReasonCode, (n: number, total: number) =>
   blocked_majority: (n, total) => `${total} testin ${n} tanesi engellendi.`,
   not_all_passed: (n, total) =>
     `${total} testten ${n} tanesi geçti; kalanı engelli, atlanmış ya da belirsiz.`,
+  agent_partial_pass: (_n, _total, counts) => partialPassReason(counts),
   open_tests: (n) => `${n} test kapanmadı.`,
 };
 

@@ -5,13 +5,13 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ApiClientError } from '../../api/client';
 import { queryClient } from '../../api/queries';
 import { runKeys } from '../../api/runQueries';
 import { t } from '../../i18n';
-import { finishedRun, testRun, testRunDetail } from '../../test/runs';
+import { finishedRun, runCounts, testRun, testRunDetail } from '../../test/runs';
 import { TestRunPart } from './TestRunPart';
 
 /*
@@ -72,6 +72,28 @@ describe('test run part', () => {
     expect(card.getAttribute('data-result')).toBe('failed');
     expect(within(card).getByTestId('run-state').textContent).toBe(t('run.state.completed'));
     expect(within(card).getByTestId('run-result').textContent).toBe(t('run.result.failed'));
+  });
+
+  it('K-390 (item 12): a partial run with nothing failed is "Kısmen geçti"; with a failed test, as before', async () => {
+    const partial = (counts: Parameters<typeof runCounts>[0]) =>
+      testRunDetail({
+        run: finishedRun('run-1', 'inconclusive', {
+          counts: runCounts(counts),
+          verdictSource: 'agent',
+          agentVerdict: { verdict: 'partial', notes: null, evidenceRefs: [] },
+        }),
+      });
+    queryClient.setQueryData(runKeys.detail('run-1'), partial({ total: 2, passed: 1, blocked: 1 }));
+    const card = await mount();
+    // The record's result is what it was; only its name differs.
+    expect(card.getAttribute('data-result')).toBe('inconclusive');
+    expect(within(card).getByTestId('run-result').textContent).toBe('Kısmen geçti');
+    expect(within(card).getByTestId('run-result').getAttribute('data-result')).toBe('inconclusive');
+    cleanup();
+
+    queryClient.setQueryData(runKeys.detail('run-1'), partial({ total: 2, passed: 1, failed: 1 }));
+    const other = await mount();
+    expect(within(other).getByTestId('run-result').textContent).toBe(t('run.result.inconclusive'));
   });
 
   it('says so when the run no longer exists, and offers no link to it', async () => {

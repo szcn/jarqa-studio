@@ -420,6 +420,7 @@ export async function buildReport(deps: ReportDeps, runId: string): Promise<RunR
       stateReason: run.stateReason,
       result: run.result,
       verdictSource: run.verdictSource ?? null,
+      agentVerdict: run.agentVerdict ?? null,
     },
     cases: cases.map((testCase) => ({
       testCase,

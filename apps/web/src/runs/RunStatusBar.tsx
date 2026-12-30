@@ -1,4 +1,4 @@
-import type { TestCase, TestRun } from '@studio/contracts';
+import { runPartialPass, type TestCase, type TestRun } from '@studio/contracts';
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import { Badge } from '../ds';
@@ -81,7 +81,7 @@ export function RunStatusBar({
             </span>
             <span className="flex items-center gap-1.5">
               <span className="kicker">{t('run.result.label')}</span>
-              <ResultLabel result={run.result} />
+              <ResultLabel result={run.result} partialPass={runPartialPass(run)} />
               <VerdictSourceLabel run={run} />
             </span>
             <span className="flex items-center gap-1.5">

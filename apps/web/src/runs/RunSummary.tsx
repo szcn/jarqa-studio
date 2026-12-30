@@ -1,5 +1,6 @@
 import {
   isRunTerminal,
+  runPartialPass,
   type TestRun,
   type WorkspacePanel,
   type WorkspacePanelKind,
@@ -47,6 +48,7 @@ export function RunSummary({ run, openPanel }: { run: TestRun; openPanel: OpenPa
   const assertions = useRunAssertions(run.id);
   const evidence = useRunSummary(run.id);
   const live = isLiveState(run.state);
+  const partialPass = runPartialPass(run);
   const counts = resultCounts(run.counts);
   const summary = assertions.data ? summarizeAssertions(assertions.data) : null;
   const server = evidence.data ?? null;
@@ -72,7 +74,7 @@ export function RunSummary({ run, openPanel }: { run: TestRun; openPanel: OpenPa
         <div className="flex flex-col gap-1" data-testid="run-summary-result">
           <dt className="kicker">{t('run.result.label')}</dt>
           <dd className="flex flex-wrap items-center gap-2">
-            <ResultLabel result={run.result} />
+            <ResultLabel result={run.result} partialPass={partialPass} />
             <VerdictSourceLabel run={run} />
             {run.result === null ? (
               <span className="text-xs text-fg-secondary">
@@ -83,7 +85,7 @@ export function RunSummary({ run, openPanel }: { run: TestRun; openPanel: OpenPa
         </div>
       </dl>
       <p className="text-xs text-pretty text-fg-muted">{t('run.summary.lifecycleNote')}</p>
-      <AgentVerdictNote run={run} />
+      <AgentVerdictNote run={run} partialPass={partialPass} />
 
       {server === null ? null : (
         <dl

@@ -100,6 +100,47 @@ describe('K-386: the head of the report', () => {
     expect(screen.getByTestId('report-overview').textContent).toContain('ORN-1');
   });
 
+  it('K-390 (item 12): a partial run with nothing failed is headed "Kısmen geçti", with no other result beside it', () => {
+    const partial = (counts: { passed: number; failed?: number; blocked: number }) =>
+      runReport('run-1', {
+        verdict: {
+          overall: 'inconclusive',
+          label: 'Kısmen geçti',
+          result: 'inconclusive',
+          source: 'agent',
+          agent: { verdict: 'partial', notes: null, evidenceRefs: [] },
+          reasons: [
+            {
+              code: 'agent_partial_pass',
+              message: '2 testten 1 tanesi geçti, 1 tanesi engellendi.',
+            },
+          ],
+        },
+        cases: [
+          item('a1', 0, { platform: 'android' }),
+          item('i1', 1, { platform: 'ios', result: 'blocked', category: 'blocked' }),
+        ],
+        counts: { total: 2, failed: 0, ...counts },
+      });
+    const { unmount } = show(partial({ passed: 1, blocked: 1 }));
+    const outcome = screen.getByTestId('report-outcome');
+    expect(outcome.textContent).toBe(
+      'Kısmen geçti · 2 testten 1 tanesi geçti, 1 tanesi engellendi.',
+    );
+    expect(outcome.getAttribute('data-partial-pass')).toBe('true');
+    unmount();
+    // A failed test, or no passed test: the verdict's own name, as before.
+    for (const counts of [
+      { passed: 1, failed: 1, blocked: 0 },
+      { passed: 0, blocked: 2 },
+    ]) {
+      const view = show(partial(counts));
+      expect(screen.getByTestId('report-outcome').textContent).toMatch(/^Belirsiz · /);
+      expect(screen.getByTestId('report-outcome').hasAttribute('data-partial-pass')).toBe(false);
+      view.unmount();
+    }
+  });
+
   it('K-390: names the device with the app’s version, per platform; no device, the line as before', () => {
     const { unmount } = show(
       runReport('run-1', {
@@ -352,7 +393,9 @@ describe('K-386: screenshots', () => {
         reportEvidence('gizli', { caseId: 'c1', sensitive: true, export: 'omitted_sensitive' }),
         reportEvidence('yok', { caseId: 'c1', missing: true, export: 'omitted_missing' }),
         reportEvidence('kayit', { caseId: 'c1', type: 'log', title: 'Günlük' }),
-        reportEvidence('serbest', { caseId: null, title: 'Açılış' }),
+        reportEvidence('serbest', { caseId: null, title: 'Açılış', sha256: 'b'.repeat(64) }),
+        // The agent's saved copy of a test's picture (the same file): not shown a second time.
+        reportEvidence('kopya', { caseId: null, title: 'Ajan ekran görüntüsü: out/giris.png' }),
       ],
     });
   const sources = (element: HTMLElement) =>

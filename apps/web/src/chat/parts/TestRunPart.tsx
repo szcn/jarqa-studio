@@ -1,4 +1,4 @@
-import type { MessagePart } from '@studio/contracts';
+import { runPartialPass, type MessagePart } from '@studio/contracts';
 import { Link } from '@tanstack/react-router';
 import { ArrowRight, CirclePlay } from 'lucide-react';
 import { ApiClientError } from '../../api/client';
@@ -43,7 +43,7 @@ export function TestRunPart({ part }: { part: Extract<MessagePart, { type: 'test
               <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 {/* A state that could not be read again may be old: it does not pulse. */}
                 <RunStateLabel run={run} still={isError} />
-                <ResultLabel result={run.result} />
+                <ResultLabel result={run.result} partialPass={runPartialPass(run)} />
                 <VerdictSourceLabel run={run} />
               </span>
             </>

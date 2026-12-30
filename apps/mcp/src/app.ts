@@ -10,7 +10,9 @@ import {
   buildReport,
   renderErrorPage,
   reportHeaders,
-  resultInfo,
+  isPartialPassRun,
+  PARTIAL_PASS_LABEL,
+  runResultInfo,
   ID_RE,
   IMAGE_TYPES,
   JIRA_RE,
@@ -731,7 +733,7 @@ export function createApp(cfg: AppConfig): express.Express {
       jiraKey: jiraOf(run),
       final,
       runTitle: typeof run.title === 'string' ? run.title : null,
-      verdictLabel: resultInfo(run.result, run.state).label,
+      verdictLabel: runResultInfo(run).label,
       counts: { total, passed, failed, other: Math.max(0, total - passed - failed) },
       findings,
       reportUrl: String(links.jiraReportUrl ?? links.reportUrl ?? ''),
@@ -1315,7 +1317,7 @@ export function createApp(cfg: AppConfig): express.Express {
       'get_run_status',
       {
         description:
-          "Bir koşunun durumunu döndürür: status, verdict, verdictSource, criteria (her biri source ile), steps, durationMs. conversationId verilirse o konuşmanın en yeni koşusu bulunur. Her dönüşte HTML rapor adresi vardır (reportUrl; varsa conversationReportUrl ve jiraReportUrl birleşik rapordur): bunları kullanıcıya bağlantı olarak gösterin. Koşu bittiyse ve bir Jira işine bağlıysa nextActions döner: içindeki soruları kullanıcıya sorun, taslağı gösterin, kullanıcı açıkça onaylamadan Jira'ya hiçbir şey yazmayın.",
+          'Bir koşunun durumunu döndürür: status, verdict, verdictSource, criteria (her biri source ile), steps, durationMs. verdictLabel doluysa (ör. "Kısmen geçti") kullanıcıya sonucu bu adla söyleyin. conversationId verilirse o konuşmanın en yeni koşusu bulunur. Her dönüşte HTML rapor adresi vardır (reportUrl; varsa conversationReportUrl ve jiraReportUrl birleşik rapordur): bunları kullanıcıya bağlantı olarak gösterin. Koşu bittiyse ve bir Jira işine bağlıysa nextActions döner: içindeki soruları kullanıcıya sorun, taslağı gösterin, kullanıcı açıkça onaylamadan Jira\'ya hiçbir şey yazmayın.',
         inputSchema: {
           conversationId: z
             .string()
@@ -1424,6 +1426,8 @@ export function createApp(cfg: AppConfig): express.Express {
           statusReason: run.stateReason ?? null,
           final: summary.final ?? null,
           verdict: run.result ?? null,
+          // K-390 (madde 12): Studio koşuya "Kısmen geçti" diyorsa sonucun insana söylenecek adı.
+          verdictLabel: isPartialPassRun(run) ? PARTIAL_PASS_LABEL : null,
           verdictSource:
             run.verdictSource ??
             (sources.length === 0 ? null : sources.length === 1 ? sources[0] : 'mixed'),
@@ -1457,7 +1461,7 @@ export function createApp(cfg: AppConfig): express.Express {
       'get_report',
       {
         description:
-          "Bir koşunun raporu: özet (summary), doğrulamalar (assertions) ve kanıt (evidence) listesinin özeti, yapılandırılmış JSON olarak. Dönüşteki reportUrl ekran görüntüleri ve videoyla birlikte tam HTML rapordur; kullanıcıya mutlaka gösterin (jiraReportUrl / conversationReportUrl: birleşik rapor). failureSummaryText kalan testlerin ve ürüne sorulacakların hazır metnidir (ne beklendi, ne oldu, nasıl yinelenir): kullanıcı hata özeti isterse değiştirmeden verin. downloadUrl aynı raporu görselleri içinde tek HTML dosyası olarak indirir. productQuestion dolu olan belirsiz (inconclusive) test hata değildir, ürün sahibine sorulacak sorudur. Koşu bittiyse ve bir Jira işine bağlıysa nextActions döner: soruları kullanıcıya sorun, taslağı gösterin, kullanıcı açıkça onaylamadan Jira'ya hiçbir şey yazmayın.",
+          'Bir koşunun raporu: özet (summary), doğrulamalar (assertions) ve kanıt (evidence) listesinin özeti, yapılandırılmış JSON olarak. Dönüşteki reportUrl ekran görüntüleri ve videoyla birlikte tam HTML rapordur; kullanıcıya mutlaka gösterin (jiraReportUrl / conversationReportUrl: birleşik rapor). verdictLabel doluysa (ör. "Kısmen geçti") kullanıcıya sonucu bu adla söyleyin. failureSummaryText kalan testlerin ve ürüne sorulacakların hazır metnidir (ne beklendi, ne oldu, nasıl yinelenir): kullanıcı hata özeti isterse değiştirmeden verin. downloadUrl aynı raporu görselleri içinde tek HTML dosyası olarak indirir. productQuestion dolu olan belirsiz (inconclusive) test hata değildir, ürün sahibine sorulacak sorudur. Koşu bittiyse ve bir Jira işine bağlıysa nextActions döner: soruları kullanıcıya sorun, taslağı gösterin, kullanıcı açıkça onaylamadan Jira\'ya hiçbir şey yazmayın.',
         inputSchema: { runId: z.string().min(1).describe('Koşu kimliği') },
       },
       safe(async ({ runId }) => {
@@ -1505,8 +1509,18 @@ export function createApp(cfg: AppConfig): express.Express {
           downloadUrl: absLinks.download(String(run.id ?? runId)),
           environment: summary.environmentName ?? run.environment?.name ?? null,
           appVersions: report.run?.appVersions ?? [],
+          // K-390: koşunun cihazları (köprülü mobil koşu); yoksa boş.
+          devices: report.run?.devices ?? [],
           status: run.state ?? null,
           verdict: run.result ?? null,
+          // K-390 (madde 12): sonucun insana söylenecek adı, Studio'nun raporundaki haliyle
+          // ("Kısmen geçti" dahil); rapor okunamazsa yalnız "Kısmen geçti" bilinir.
+          verdictLabel:
+            typeof report.verdict?.label === 'string'
+              ? report.verdict.label
+              : isPartialPassRun(run) || isPartialPassRun(detail.run)
+                ? PARTIAL_PASS_LABEL
+                : null,
           final: summary.final ?? null,
           durationMs: summary.durationMs ?? run.durationMs ?? null,
           summaryText: run.summary ?? null,
@@ -2154,6 +2168,8 @@ export function createApp(cfg: AppConfig): express.Express {
       return void res.json({
         state: run.state ?? null,
         result: run.result ?? null,
+        // K-390 (madde 12): Studio koşuya "Kısmen geçti" diyor; sayfa sonucu bu adla yazar.
+        partialPass: isPartialPassRun(run),
         final,
         counts: {
           total: cases.length,

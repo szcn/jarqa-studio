@@ -5,14 +5,17 @@ import {
   countReportStatuses,
   groupByPlatform,
   inFailureSummary,
+  isPartialPass,
   REPORT_CASE_STATUSES,
   RUN_DEVICE_NAME_MAX,
   RUN_DEVICE_OS_MAX,
   RunDevice,
+  runPartialPass,
   reportCaseBoxes,
   reportCaseLine,
   reportCaseStatus,
   reportDeviceText,
+  reportPartialPass,
   reportPlatformFacts,
   reportScreenshots,
   reportTestTypes,
@@ -245,6 +248,22 @@ describe('K-386: raporun ortak görünüm kuralları', () => {
     const all = [shot('a', 'c1'), shot('b', null), shot('c', 'c1', 'log'), shot('d', 'c1')];
     expect(reportScreenshots(all, 'c1').map((e) => e.id)).toEqual(['a', 'd']);
     expect(reportScreenshots(all, null).map((e) => e.id)).toEqual(['b']);
+    // Ajanın `out/` altına kaydettiği kopya: bir testin görüntüsüyle ya da öncekiyle aynı dosya
+    // (aynı sha256) "öteki görüntüler"de yinelenmez; özeti olmayan her zaman yazılır.
+    const sum = (id: string, caseId: string | null, sha256: string | null) =>
+      ({ id, caseId, type: 'screenshot', sha256 }) as ReportEvidence;
+    const copies = [
+      sum('t1', 'c1', 'aa'),
+      sum('k1', null, 'aa'),
+      sum('k2', null, 'bb'),
+      sum('k3', null, 'bb'),
+      sum('k4', null, null),
+      sum('k5', null, null),
+      sum('t2', 'c2', 'cc'),
+      sum('k6', null, 'cc'),
+    ];
+    expect(reportScreenshots(copies, null).map((e) => e.id)).toEqual(['k2', 'k4', 'k5']);
+    expect(reportScreenshots(copies, 'c1').map((e) => e.id)).toEqual(['t1']);
     expect(screenshotCaption('playwright:browser_take_screenshot ekran görüntüsü')).toBeNull();
     expect(screenshotCaption('mobile:mobile_take_screenshot ekran görüntüsü 2')).toBeNull();
     expect(screenshotCaption('Ajan ekran görüntüsü: out/sepet-bos.png')).toBe('sepet-bos.png');
@@ -307,5 +326,57 @@ describe('K-386: raporun ortak görünüm kuralları', () => {
     ).toBe(false);
     expect(TestRun.shape.devices.safeParse(undefined).success).toBe(true);
     expect(TestRun.shape.devices.safeParse(Array(5).fill(device)).success).toBe(false);
+  });
+});
+
+describe('K-390 (madde 12): "Kısmen geçti" kuralı', () => {
+  const counts = { passed: 1, failed: 0, error: 0 };
+  const partial = { source: 'agent', agentVerdict: 'partial', counts } as const;
+
+  it('ajan kısmen dedi, başarısız yok, en az bir test geçti', () => {
+    expect(isPartialPass(partial)).toBe(true);
+    expect(isPartialPass({ ...partial, counts: { passed: 5, failed: 0, error: 0 } })).toBe(true);
+  });
+
+  it('korumalar açıkken (sonucu sunucu türetti) ya da kaynağı olmayan eski koşuda değil', () => {
+    expect(isPartialPass({ ...partial, source: 'engine' })).toBe(false);
+    expect(isPartialPass({ ...partial, source: null })).toBe(false);
+    expect(isPartialPass({ ...partial, source: undefined })).toBe(false);
+  });
+
+  it('başarısız ya da teknik hatalı test varsa değil', () => {
+    expect(isPartialPass({ ...partial, counts: { passed: 1, failed: 1, error: 0 } })).toBe(false);
+    expect(isPartialPass({ ...partial, counts: { passed: 1, failed: 0, error: 1 } })).toBe(false);
+  });
+
+  it('geçen test yoksa değil', () => {
+    expect(isPartialPass({ ...partial, counts: { passed: 0, failed: 0, error: 0 } })).toBe(false);
+  });
+
+  it('ajanın başka bir kararında değil', () => {
+    for (const agentVerdict of ['passed', 'failed', 'inconclusive', 'blocked'] as const)
+      expect(isPartialPass({ ...partial, agentVerdict }), agentVerdict).toBe(false);
+    expect(isPartialPass({ ...partial, agentVerdict: null })).toBe(false);
+    expect(isPartialPass({ ...partial, agentVerdict: undefined })).toBe(false);
+  });
+
+  it('koşu kaydından ve rapordan aynı kuralla okunur', () => {
+    const agent = { verdict: 'partial', notes: null, evidenceRefs: [] } as const;
+    expect(runPartialPass({ verdictSource: 'agent', agentVerdict: agent, counts })).toBe(true);
+    expect(runPartialPass({ verdictSource: 'engine', agentVerdict: agent, counts })).toBe(false);
+    expect(runPartialPass({ counts })).toBe(false);
+    expect(reportPartialPass({ verdict: { source: 'agent', agent }, counts })).toBe(true);
+    expect(reportPartialPass({ verdict: { source: 'agent', agent: null }, counts })).toBe(false);
+    expect(
+      reportPartialPass({
+        verdict: { source: 'agent', agent },
+        counts: { passed: 1, failed: 1, error: 0 },
+      }),
+    ).toBe(false);
+  });
+
+  it('koşu kaydı türetilmiş adı taşıyabilir; yokluğu da geçerlidir', () => {
+    expect(TestRun.shape.partialPass.safeParse(true).success).toBe(true);
+    expect(TestRun.shape.partialPass.safeParse(undefined).success).toBe(true);
   });
 });

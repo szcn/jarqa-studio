@@ -198,6 +198,21 @@ const SOURCE_LABEL: Record<string, string> = {
   mixed: 'karışık',
 };
 
+/**
+ * K-390 (madde 12): Studio'nun "Kısmen geçti" adını verdiği koşu. Kural Studio'dadır
+ * (`isPartialPass`, sözleşmeler); koşu kaydı `partialPass: true` ile gelir, burada yeniden kurulmaz.
+ */
+export const PARTIAL_PASS_LABEL = 'Kısmen geçti';
+export const isPartialPassRun = (run: unknown): boolean =>
+  typeof run === 'object' && run !== null && (run as Json).partialPass === true;
+
+/** Koşunun sonucu, insana yazıldığı adla: "Kısmen geçti" ise o, değilse `resultInfo`. */
+export function runResultInfo(run: Json): { label: string; tone: Tone } {
+  return isPartialPassRun(run)
+    ? { label: PARTIAL_PASS_LABEL.toLocaleUpperCase('tr'), tone: 'warn' }
+    : resultInfo(run.result, run.state);
+}
+
 export function resultInfo(result: unknown, state: unknown): { label: string; tone: Tone } {
   if (typeof result === 'string' && result)
     return RESULT_LABEL[result] ?? { label: result.toLocaleUpperCase('tr'), tone: 'warn' };
@@ -730,6 +745,12 @@ function resultTag(result: unknown, state: unknown, ctx: Ctx): string {
   return `<span class="tag ${info.tone}">${ctx.t(info.label)}</span>`;
 }
 
+/** Koşunun kendi sonucu (test satırı değil): "Kısmen geçti" adını da bilir. */
+function runTag(run: Json, ctx: Ctx): string {
+  const info = runResultInfo(run);
+  return `<span class="tag ${info.tone}">${ctx.t(info.label)}</span>`;
+}
+
 function findingCards(
   findings: Finding[],
   ctx: Ctx,
@@ -1014,7 +1035,8 @@ function renderRun(d: RunData, opts: ReportOptions): ReportResult {
   else
     critText = `${passed} geçti · ${failedCount} başarısız${other > 0 ? ` · ${other} diğer (sonuçsuz / engellendi / açık)` : ''}.`;
 
-  const verdict = resultInfo(run.result, run.state);
+  const partialPass = isPartialPassRun(run);
+  const verdict = runResultInfo(run);
   const verdictBits: string[] = [];
   if (!run.result)
     verdictBits.push(`Koşu hükmü henüz yok (durum: ${t(run.state ?? 'bilinmiyor')}).`);
@@ -1027,7 +1049,7 @@ function renderRun(d: RunData, opts: ReportOptions): ReportResult {
       `Hüküm kaynağı: <b>${t(srcLabel(verdictSource))}</b> (verdictSource=${t(verdictSource)}).`,
     );
   }
-  if (run.result === 'inconclusive') {
+  if (run.result === 'inconclusive' && !partialPass) {
     verdictBits.push(
       assertionTotal === 0
         ? 'Sayılan (deterministik) doğrulama yok; kriter sonucu koşu hükmüne dönüşmedi.'
@@ -1045,7 +1067,7 @@ function renderRun(d: RunData, opts: ReportOptions): ReportResult {
   if (agentNotes.trim()) {
     const av =
       typeof run.agentVerdict?.verdict === 'string'
-        ? ` (${t(RESULT_LABEL[run.agentVerdict.verdict]?.label ?? run.agentVerdict.verdict)})`
+        ? ` (${t(partialPass ? verdict.label : (RESULT_LABEL[run.agentVerdict.verdict]?.label ?? run.agentVerdict.verdict))})`
         : '';
     reviewParts.push(`<div class="obs"><b>Ajan notu${av}:</b> ${rich(agentNotes.trim())}</div>`);
   }
@@ -1553,7 +1575,7 @@ function renderCombined(
         .map((k) => KIND_BADGE[k]?.label ?? k)
         .join(' + ');
       return `      <div class="rcard"><div class="rn">Koşu ${i + 1}${kinds ? ` · ${t(kinds)}` : ''}</div>
-        <div style="margin-top:8px">${resultTag(d.run.result, d.run.state, ctx)}</div>
+        <div style="margin-top:8px">${runTag(d.run, ctx)}</div>
         <div class="rt">${t(clip(String(d.run.title ?? 'Koşu'), 140))}</div>
         <div class="rs">${c.passed}/${c.total} kriter geçti · ${c.failed} başarısız${c.other > 0 ? ` · ${c.other} diğer` : ''}<br>${t(fmtTsi(d.run.startedAt ?? d.run.createdAt))}${dur.u ? ` · ${dur.n} ${dur.u}` : ''}</div>
         <div class="rs" style="margin-top:8px"><a href="#run-${i + 1}">Özet ↓</a> &nbsp;·&nbsp; <a href="${escapeHtml(ctx.links.run(d.runId))}">Koşu raporu →</a></div>
@@ -1600,7 +1622,7 @@ ${rows || '        <tr><td colspan="5"><span class="emptynote">Senaryo kaydı yo
         typeof d.run.agentVerdict?.notes === 'string' ? d.run.agentVerdict.notes.trim() : '';
       const strip = d.images.map((e) => thumbLink(e, ctx)).join('');
       return `  <details id="run-${i + 1}"${runs.length <= 3 ? ' open' : ''}>
-    <summary>${CHEV}<span class="st">Koşu ${i + 1} · ${t(clip(String(d.run.title ?? 'Koşu'), 110))}</span><span class="ct">${c.passed}/${c.total} · ${t(resultInfo(d.run.result, d.run.state).label)}</span></summary>
+    <summary>${CHEV}<span class="st">Koşu ${i + 1} · ${t(clip(String(d.run.title ?? 'Koşu'), 110))}</span><span class="ct">${c.passed}/${c.total} · ${t(runResultInfo(d.run).label)}</span></summary>
     <div class="body">
       ${summaryText ? `<p>${rich(clip(summaryText, 1600))}</p>` : '<p class="emptynote">Ajan özeti yazılmamış.</p>'}
       ${notes ? `<p class="fine"><b>Ajan notu:</b> ${rich(clip(notes, 1200))}</p>` : ''}

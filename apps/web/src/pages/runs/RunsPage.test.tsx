@@ -171,6 +171,54 @@ describe('/runs', () => {
     expect(within(plain).getByTestId('run-result').getAttribute('data-result')).toBe('failed');
   });
 
+  it('K-390 (item 12): a partial run with nothing failed is "Kısmen geçti", without the recorded result line', async () => {
+    const partial = (id: string, counts: Parameters<typeof runCounts>[0]): TestRunListItem => ({
+      ...finishedRun(id, 'inconclusive', {
+        counts: runCounts(counts),
+        verdictSource: 'agent',
+        agentVerdict: { verdict: 'partial', notes: null, evidenceRefs: [] },
+      }),
+      verdict: 'inconclusive',
+      verdictLabel: 'Kısmen geçti',
+      verdictReasonCode: 'agent_partial_pass',
+      verdictReason: '2 testten 1 tanesi geçti, 1 tanesi engellendi.',
+    });
+    serve(() => [
+      partial('run-partial', { total: 2, passed: 1, blocked: 1 }),
+      partial('run-failed', { total: 2, passed: 1, failed: 1 }),
+      // An older server (no verdict): the only badge carries the name too.
+      finishedRun('run-old', 'inconclusive', {
+        counts: runCounts({ total: 2, passed: 1, skipped: 1 }),
+        verdictSource: 'agent',
+        agentVerdict: { verdict: 'partial', notes: null, evidenceRefs: [] },
+      }),
+    ]);
+    await mountRuns();
+
+    const shown = await row('run-partial');
+    // The record and the verdict are what they were (the filters match them).
+    expect(shown.getAttribute('data-verdict')).toBe('inconclusive');
+    expect(shown.getAttribute('data-result')).toBe('inconclusive');
+    const verdict = within(shown).getByTestId('run-verdict');
+    expect(verdict.textContent).toBe('Kısmen geçti');
+    expect(verdict.getAttribute('title')).toBe('2 testten 1 tanesi geçti, 1 tanesi engellendi.');
+    expect(within(shown).queryByTestId('run-result')).toBeNull();
+    expect(shown.textContent).not.toContain(t('run.result.inconclusive'));
+    expect(within(shown).getByTestId('verdict-source').getAttribute('data-source')).toBe('agent');
+
+    const failed = await row('run-failed');
+    expect(within(failed).getByTestId('run-verdict').textContent).toBe(
+      t('report.verdict.overall.inconclusive'),
+    );
+    expect(within(failed).getByTestId('run-result').textContent).toBe(
+      t('runs.list.recordedResult', { result: t('run.result.inconclusive') }),
+    );
+
+    const old = await row('run-old');
+    expect(within(old).getByTestId('run-result').textContent).toBe('Kısmen geçti');
+    expect(within(old).getByTestId('run-result').getAttribute('data-result')).toBe('inconclusive');
+  });
+
   it('opens a run that is going on the live run screen and an ended run on its report', async () => {
     serve(() => [testRun('run-live'), apiRun, testRun('run-stopped', { state: 'cancelled' })]);
     await mountRuns();

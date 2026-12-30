@@ -6,8 +6,9 @@
  * report's own view: the technical end state kept apart from the verdict, the categories, and
  * metrics that each say what their numerator and denominator count.
  */
-import { isRunTerminal } from '@studio/contracts';
+import { isPartialPass, isRunTerminal } from '@studio/contracts';
 import type {
+  AgentRunVerdictValue,
   Assertion,
   ReportCase,
   ReportCaseCategory,
@@ -21,7 +22,7 @@ import type {
   TestResult,
 } from '@studio/contracts';
 import { countCases, deriveCaseResult, deriveRunResult } from '../execution/verdict.ts';
-import { REASON_TEXT, STATE_LABEL, VERDICT_LABEL } from './strings.ts';
+import { PARTIAL_PASS_LABEL, REASON_TEXT, STATE_LABEL, VERDICT_LABEL } from './strings.ts';
 
 export interface OutcomeCase {
   testCase: Pick<TestCase, 'id' | 'state' | 'result' | 'verification'>;
@@ -36,6 +37,8 @@ export interface OutcomeInput {
     result: TestResult | null;
     /** K-388: who gave `result`; `agent` in skill mode when the agent closed the run. */
     verdictSource?: 'agent' | 'engine' | null | undefined;
+    /** K-390 (item 12): the agent's own verdict (`partial` has no stored result of its own). */
+    agentVerdict?: { verdict: AgentRunVerdictValue } | null | undefined;
   };
   cases: readonly OutcomeCase[];
   /** Every evidence RECORD of the run: id → is its file gone. */
@@ -178,12 +181,17 @@ export function decideVerdict(input: {
    * measured check or without evidence does not lower the verdict; it is said below it.
    */
   agentPassed?: boolean;
+  /**
+   * K-390 (item 12): `isPartialPass` of the run (the contracts' one rule). The NAME becomes
+   * "Kısmen geçti" and the reason says the real numbers; `overall` is decided as before.
+   */
+  partialPass?: boolean;
 }): VerdictDecision {
   const { state, counts } = input;
   const total = counts.total;
   const reasons: VerdictDecision['reasons'] = [];
   const because = (code: ReportReasonCode, n = 0): void => {
-    reasons.push({ code, message: REASON_TEXT[code](n, total) });
+    reasons.push({ code, message: REASON_TEXT[code](n, total, counts) });
   };
   const missingCheck = input.unsound.missingRequiredCheck;
   const noEvidence = input.unsound.insufficientEvidence;
@@ -222,13 +230,16 @@ export function decideVerdict(input: {
     }
   } else if (counts.blocked * 2 > total) {
     overall = 'blocked';
-    because('blocked_majority', counts.blocked);
+    if (input.partialPass === true) because('agent_partial_pass', counts.passed);
+    else because('blocked_majority', counts.blocked);
   } else {
     overall = 'inconclusive';
-    because('not_all_passed', counts.passed);
+    if (input.partialPass === true) because('agent_partial_pass', counts.passed);
+    else because('not_all_passed', counts.passed);
     if (counts.open > 0) because('open_tests', counts.open);
   }
-  return { overall, label: VERDICT_LABEL[overall], reasons };
+  const label = input.partialPass === true ? PARTIAL_PASS_LABEL : VERDICT_LABEL[overall];
+  return { overall, label, reasons };
 }
 
 function checkCase(item: OutcomeCase, evidence: OutcomeInput['evidence']): CaseOutcome {
@@ -275,6 +286,11 @@ export function computeOutcome(input: OutcomeInput): Outcome {
       contradicted: input.cases.filter(contradictedPass).length,
     },
     agentPassed: run.verdictSource === 'agent' && run.result === 'passed',
+    partialPass: isPartialPass({
+      source: run.verdictSource,
+      agentVerdict: run.agentVerdict?.verdict,
+      counts,
+    }),
   });
 
   const assertions = input.cases.flatMap((item) => item.assertions);

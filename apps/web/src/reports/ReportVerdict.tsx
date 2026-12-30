@@ -1,4 +1,9 @@
-import type { ReportMetric, ReportWarning, RunReport } from '@studio/contracts';
+import {
+  reportPartialPass,
+  type ReportMetric,
+  type ReportWarning,
+  type RunReport,
+} from '@studio/contracts';
 import { Notice } from '../agents/parts';
 import { Badge } from '../ds';
 import { t } from '../i18n';
@@ -72,6 +77,8 @@ export function ReportVerdict({ report }: { report: RunReport }) {
     agentVerdict: verdict.agent ?? null,
   };
   const byAgent = source.verdictSource === 'agent';
+  // K-390 (item 12): the run's one name; the recorded result is not written beside it.
+  const partialPass = reportPartialPass(report);
   const cut = (['steps', 'assertions', 'evidence'] as const).filter(
     (part) => report.truncated[part],
   );
@@ -104,7 +111,7 @@ export function ReportVerdict({ report }: { report: RunReport }) {
         <div className={box} data-testid="report-decision" data-verdict={verdict.overall}>
           <h3 className="kicker">{t('report.verdict.decision')}</h3>
           <span className="self-start" data-testid="report-verdict-overall">
-            <VerdictBadge verdict={verdict.overall} />
+            <VerdictBadge verdict={verdict.overall} partialPass={partialPass} />
           </span>
           <ul className="flex flex-col gap-1" data-testid="report-verdict-reasons">
             {verdict.reasons.map((reason, index) => (
@@ -117,14 +124,18 @@ export function ReportVerdict({ report }: { report: RunReport }) {
             ))}
           </ul>
           <p className="flex flex-wrap items-center gap-1.5 text-xs text-fg-secondary">
-            {t('report.verdict.recorded')}
-            <ResultLabel result={verdict.result} />
+            {partialPass ? null : (
+              <>
+                {t('report.verdict.recorded')}
+                <ResultLabel result={verdict.result} />
+              </>
+            )}
             <VerdictSourceLabel run={source} />
           </p>
           <p className="text-xs text-pretty text-fg-muted">
             {t(byAgent ? 'run.resultHint.agent' : 'report.verdict.derived')}
           </p>
-          <AgentVerdictNote run={source} />
+          <AgentVerdictNote run={source} partialPass={partialPass} />
         </div>
       </div>
       <p className="text-xs text-pretty text-fg-muted">{t('report.verdict.apartNote')}</p>

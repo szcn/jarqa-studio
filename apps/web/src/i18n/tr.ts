@@ -2621,6 +2621,8 @@ export const tr = {
       inconclusive: 'Sonuçsuz',
       error: 'Teknik hata',
       cancelled: 'İptal edildi',
+      /* K-390 (madde 12): ajanın "kısmen" dediği, başarısızı olmayan koşunun tek adı. */
+      partialPass: 'Kısmen geçti',
     },
     verdictSource: {
       agent: 'Ajan kararı (skill)',
@@ -3876,6 +3878,7 @@ export const tr = {
         agent_pass_unmeasured: 'Ölçülmüş doğrulama yok; sonucu ajan verdi',
         blocked_majority: 'Testlerin çoğu engelli',
         not_all_passed: 'Bütün testler geçmedi',
+        agent_partial_pass: 'Testlerin bir kısmı geçti',
         open_tests: 'Kapanmamış test var',
       },
       truncated:

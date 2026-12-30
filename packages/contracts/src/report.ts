@@ -174,6 +174,8 @@ export const ReportReasonCode = z.enum([
   'agent_pass_unmeasured',
   'blocked_majority',
   'not_all_passed',
+  // K-390 (madde 12): ajanın `partial` dediği, başarısızı olmayan koşu ("Kısmen geçti"); gerçek sayılarla.
+  'agent_partial_pass',
   'open_tests',
 ]);
 export type ReportReasonCode = z.infer<typeof ReportReasonCode>;

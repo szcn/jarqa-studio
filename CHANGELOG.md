@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A run the agent closed as partial, with no failed test and at least one that passed, has one
+  name everywhere: "Kısmen geçti" (report headline, single-file report, run and report lists,
+  run screen, chat card, MCP `get_report` / `get_run_status` as `verdictLabel`). The reason is
+  written with the real numbers. The label only: `overall`, `result` and the verdict rules are
+  unchanged, and nothing changes with guards on.
+- The failure summary names the device of each platform with the app version; MCP `get_report`
+  returns `devices`. A screenshot that is already shown with its test is not repeated among the
+  loose ones (same `sha256`). The orchestrator's final answer no longer mentions a report file.
+
 - Test report, reader layout: a case can carry optional reader fields (platform, test type,
   one-line summary, steps, actual result, product question) and a run its app versions; the
   report screen and the single-file HTML share one layout (top box with a result bar per

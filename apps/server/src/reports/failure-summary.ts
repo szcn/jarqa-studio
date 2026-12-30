@@ -9,6 +9,7 @@ import {
   inFailureSummary,
   reportCaseStatus,
   TEST_STEPS_MAX,
+  reportPlatformFacts,
 } from '@studio/contracts';
 import type { ReportCase, RunReport } from '@studio/contracts';
 import { sanitizeDeep } from './sanitize.ts';
@@ -73,7 +74,11 @@ export function failureSummaryText(
 ): string {
   // Cleaned like every export, before the texts are joined: a mask never spans two of them.
   const { run, environment, cases } = sanitizeDeep({
-    run: { title: report.run.title, appVersions: report.run.appVersions ?? [] },
+    run: {
+      title: report.run.title,
+      appVersions: report.run.appVersions ?? [],
+      devices: report.run.devices ?? [],
+    },
     environment: report.snapshot.environment,
     cases: report.cases.filter(inFailureSummary),
   });
@@ -83,13 +88,10 @@ export function failureSummaryText(
   const head = [
     line(run.title, 300),
     `${T.environmentShort}: ${line(environment.name, 200)} (${line(environment.baseUrl, 300)})`,
-    ...(run.appVersions.length > 0
-      ? [
-          `${T.appVersions}: ${run.appVersions
-            .map((item) => `${PLATFORM_LABEL[item.platform]} ${item.version}`)
-            .join(', ')}`,
-        ]
-      : []),
+    // One line per platform, as in the report's top box: the version and the device it ran on.
+    ...reportPlatformFacts(run, (platform) => PLATFORM_LABEL[platform]).map(
+      (fact) => `${fact.label}: ${line(fact.text, 300)}`,
+    ),
     `${T.date}: ${formatWhen(when)}`,
     `${T.result}: ${[
       `${report.cases.length} test`,

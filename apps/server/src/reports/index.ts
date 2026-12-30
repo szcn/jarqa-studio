@@ -4,7 +4,7 @@
  * the search text and the optional narrative.
  */
 import type BetterSqlite3 from 'better-sqlite3';
-import { isRunTerminal } from '@studio/contracts';
+import { isRunTerminal, runPartialPass } from '@studio/contracts';
 import type {
   Environment,
   RerunMissingVersionMode,
@@ -193,6 +193,7 @@ export function listVerdicts(
         counts: run.counts,
         unsound,
         agentPassed: run.verdictSource === 'agent' && run.result === 'passed',
+        partialPass: runPartialPass(run),
       }),
     };
   });

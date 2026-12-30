@@ -13,6 +13,7 @@ import { openRunPanel, seedRunPanels } from '../runs/workspace';
 import { formatMs, prettyJson } from '../workspace/panels/evidence/shared';
 import { runWorkspace } from '../workspace/store';
 import { ReportEvidenceLink } from './evidence/ReportEvidenceLink';
+import { PARTIAL_PASS } from '../runs/status';
 import { CASE_CATEGORY, VERDICT } from './labels';
 import { useReportLookup } from './lookup';
 
@@ -147,8 +148,15 @@ export function CategoryBadge({ category }: { category: ReportCase['category'] }
  * The overall verdict (`ReportVerdict`) worded and toned by the app's one table. The report
  * and the run list both show it through this badge, so the two never word it differently.
  */
-export function VerdictBadge({ verdict }: { verdict: ReportVerdictValue }) {
-  const label = VERDICT[verdict];
+export function VerdictBadge({
+  verdict,
+  partialPass = false,
+}: {
+  verdict: ReportVerdictValue;
+  /** K-390: the run is named "Kısmen geçti" (`isPartialPass`); the verdict itself stays. */
+  partialPass?: boolean;
+}) {
+  const label = partialPass ? PARTIAL_PASS : VERDICT[verdict];
   return <Badge tone={label.tone}>{t(label.labelKey)}</Badge>;
 }
 
