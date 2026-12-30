@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Shared installation: administrator keys for writing an environment's vault from outside the
+  sign-in. An administrator issues a key on the Settings page (7, 30 or 90 days; shown once;
+  kept as a digest; revocable). The key opens four routes under `/api/admin/vault` (list
+  environments and entry names, write, delete) and nothing else: no value is ever returned, a
+  `production` environment's vault is not written, and the sign-in itself does not open that
+  door. `scripts/vault-push.ts` is the client: a dry run by default, from a `0600` file or from
+  the vault of the Studio on this machine.
 - Shared installation: administrators (`STUDIO_ADMINS`, a comma-separated list of sign-in
   identities). An administrator sees everybody's conversations, runs, reports and evidence and
   changes only their own: a write to somebody else's work is refused (403). What nobody owns

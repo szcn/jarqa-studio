@@ -1,5 +1,8 @@
 import {
+  AdminKeyIssued,
+  AdminKeyListResponse,
   ClaudeAccountStatus,
+  type CreateAdminKeyRequest,
   DeploymentFacts,
   McpKeyIssued,
   McpKeyStatus,
@@ -19,6 +22,7 @@ export type DeploymentApi = ReturnType<typeof createDeploymentApi>;
 
 const ACCOUNT_PATH = '/api/me/claude-account';
 const MCP_KEY_PATH = '/api/me/mcp-key';
+const ADMIN_KEYS_PATH = '/api/me/admin-keys';
 
 export function createDeploymentApi(options: ApiClientOptions = {}) {
   const request = createApiClient(options).request;
@@ -53,6 +57,17 @@ export function createDeploymentApi(options: ApiClientOptions = {}) {
 
     /** K-371: removes the viewer's key. 204. */
     removeMcpKey: () => requestEmpty(MCP_KEY_PATH, { method: 'DELETE' }),
+
+    /** K-375: an administrator's own keys (never the key itself). */
+    adminKeys: () => request(AdminKeyListResponse, ADMIN_KEYS_PATH),
+
+    /** K-375: a new key; it is in this answer only. */
+    issueAdminKey: (body: CreateAdminKeyRequest) =>
+      request(AdminKeyIssued, ADMIN_KEYS_PATH, { method: 'POST', body: JSON.stringify(body) }),
+
+    /** K-375: the key stops working at once. 204. */
+    revokeAdminKey: (id: string) =>
+      requestEmpty(`${ADMIN_KEYS_PATH}/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   };
 }
 

@@ -19,6 +19,11 @@ export interface Actor {
    * changes only their own. Only through the web sign-in, never through the MCP server.
    */
   admin?: boolean;
+  /**
+   * K-375: not a signed-in person but an administrator's KEY, on the narrow door outside the
+   * sign-in. It reaches the routes of its scope and nothing else; it is never `admin`.
+   */
+  adminKey?: { id: string; scope: 'vault:write' };
 }
 
 const storage = new AsyncLocalStorage<Actor>();

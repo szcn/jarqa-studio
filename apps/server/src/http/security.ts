@@ -7,11 +7,12 @@ import { API_PREFIX } from '@studio/contracts';
 import { isLoopbackHost, isWildcardHost } from '../config.ts';
 import type { Config } from '../config.ts';
 import type { StudioContext } from '../context.ts';
-import { ForbiddenError, IdentityRequiredError } from '../errors.ts';
+import { ForbiddenError, IdentityRequiredError, TooManyRequestsError } from '../errors.ts';
 import { runAs } from '../identity/actor.ts';
 import type { Actor } from '../identity/actor.ts';
 import type { IdentityStore } from '../identity/store.ts';
-import { routeRefusal, SERVICE_ACTOR_ID } from '../identity/ownership.ts';
+import { ADMIN_KEY_PREFIX, AdminKeys } from '../identity/admin-keys.ts';
+import { isAdminKeyRoute, routeRefusal, SERVICE_ACTOR_ID } from '../identity/ownership.ts';
 import type { Ownership } from '../identity/ownership.ts';
 
 const SAFE_REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -127,6 +128,12 @@ function builtIndexHtml(webDist: string): string {
  * event up to that sequence, so a client that loaded state over REST applies stream events
  * with a higher sequence (same boot id) and can ignore the rest.
  */
+/** K-375: the narrow door of an administrator's key. */
+export const ADMIN_VAULT_PREFIX = `${API_PREFIX}/admin/vault`;
+export const adminKeysFile = (dataDir: string): string => path.join(dataDir, 'admin-keys.json');
+const WRONG_KEYS_MAX = 5;
+const WRONG_KEY_WINDOW_MS = 15 * 60_000;
+
 export function registerSecurity(
   app: FastifyInstance,
   ctx: StudioContext,
@@ -221,6 +228,44 @@ export function registerSecurity(
       ? { ...actor, admin: true }
       : actor;
 
+  // K-375: an administrator's key opens one prefix and is read nowhere else. The door takes the
+  // key and nothing in its place: a signed-in browser is not let in (no cookie, no header), so
+  // nothing a page does can reach it. Whose key it is must still be an administrator, now.
+  const adminKeys = pod ? new AdminKeys({ file: adminKeysFile(config.dataDir) }) : null;
+  const wrongKeys = new Map<string, number[]>();
+  const adminKeyActor = (request: FastifyRequest): Actor | Error => {
+    const header = request.headers.authorization;
+    const key =
+      typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7).trim() : null;
+    const found = key !== null && adminKeys !== null ? adminKeys.verify(key) : null;
+    const person =
+      found !== null && admins.has(found.identity)
+        ? (identity?.resolve(found.identity) ?? null)
+        : null;
+    if (found !== null && person !== null) {
+      // Never an administrator's sight of other people's work: only the key's own routes.
+      const { admin: _admin, restricted: _restricted, ...who } = person;
+      return { ...who, adminKey: { id: found.id, scope: found.scope } };
+    }
+    // Not a defence against guessing (a key is 256 random bits, and the right key is never held
+    // back: behind an ingress every caller has the ingress's address). It only stops a stream of
+    // wrong keys from being answered one by one.
+    if (key !== null && key.startsWith(ADMIN_KEY_PREFIX)) {
+      const address = request.raw.socket.remoteAddress ?? '';
+      const now = Date.now();
+      const recent = (wrongKeys.get(address) ?? []).filter((at) => now - at < WRONG_KEY_WINDOW_MS);
+      if (recent.length >= WRONG_KEYS_MAX) {
+        wrongKeys.set(address, recent);
+        return new TooManyRequestsError(
+          'Çok fazla yanlış anahtar denendi; 15 dakika sonra yeniden dene',
+        );
+      }
+      wrongKeys.set(address, [...recent, now]);
+      if (wrongKeys.size > 1000) wrongKeys.delete(wrongKeys.keys().next().value as string);
+    }
+    return new IdentityRequiredError('Geçerli bir yönetici anahtarı gerekiyor');
+  };
+
   // K-342 (pod): every API request and event stream is somebody's. The person comes from the
   // sign-in proxy's header; without it (or without the proxy's shared secret, when one is set)
   // nothing but the probes and the static page is served. The rest of the request, and the work
@@ -241,6 +286,12 @@ export function registerSecurity(
         route.startsWith(`${API_PREFIX}/skill-mode/`)
       )
         return done();
+      if (route.startsWith(`${ADMIN_VAULT_PREFIX}/`)) {
+        const actor = adminKeyActor(request);
+        if (actor instanceof Error) return done(actor);
+        request.actor = actor;
+        return runAs(actor, done);
+      }
       // K-371: Studio's own MCP server showing a page behind a link it signed: nobody is named.
       // The shared secret, from the loopback socket only; it reaches only what those pages read
       // (and a question's answer).
@@ -297,6 +348,13 @@ export function registerSecurity(
     app.addHook('preHandler', (request, _reply, done) => {
       const actor = request.actor;
       if (actor === null || actor.id === SERVICE_ACTOR_ID) return done();
+      // K-375: a key reaches the routes of its door and nothing else, whatever let it in.
+      if (actor.adminKey !== undefined)
+        return done(
+          isAdminKeyRoute(`${request.method} ${request.routeOptions.url ?? ''}`)
+            ? undefined
+            : new ForbiddenError('Bu işlem yönetici anahtarına kapalı.'),
+        );
       const refusal = routeRefusal(
         ctx.ownership,
         request,

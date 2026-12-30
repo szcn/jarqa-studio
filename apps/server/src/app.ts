@@ -96,6 +96,7 @@ import { registerAgentRoutes } from './routes/agents.ts';
 import { registerConversationRoutes } from './routes/conversations.ts';
 import { registerDraftRoutes } from './routes/drafts.ts';
 import { registerEnvironmentRoutes } from './routes/environments.ts';
+import { registerAdminVaultRoutes } from './routes/admin-vault.ts';
 import { registerEventLogRoutes } from './routes/events.ts';
 import { registerPreferenceRoutes } from './routes/preferences.ts';
 import { registerProviderRoutes } from './routes/providers.ts';
@@ -730,6 +731,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     registerAgentRunRoutes(app, ctx);
     registerWorkspaceRoutes(app, ctx);
     registerEnvironmentRoutes(app, ctx);
+    registerAdminVaultRoutes(app, ctx);
     registerReportRoutes(app, ctx);
     registerJiraRoutes(app, ctx);
     registerKnowledgeRoutes(app, ctx);

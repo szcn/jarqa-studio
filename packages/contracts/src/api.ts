@@ -51,6 +51,8 @@ export const ErrorCode = z.enum([
   'provider_unavailable',
   /** K-342 (pod): istek şirket girişinden geçmeden geldi (kimlik başlığı yok). 401. */
   'identity_required',
+  /** K-375: yönetici anahtarının hız sınırı ya da çok sayıda yanlış anahtar. 429. */
+  'too_many_requests',
   /** Adres test ortamı olamaz (Studio'nun kendi adresi, yasak şema); `message` nedeni taşır. */
   'environment_forbidden',
   /* FAZ 7: Jira (`JiraErrorCode`, `docs/JIRA.md`) */

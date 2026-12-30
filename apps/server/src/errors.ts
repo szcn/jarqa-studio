@@ -54,6 +54,13 @@ export class IdentityRequiredError extends AppError {
   }
 }
 
+export class TooManyRequestsError extends AppError {
+  override name = 'TooManyRequestsError';
+  constructor(message = 'Çok fazla istek; biraz sonra yeniden dene') {
+    super('too_many_requests', 429, message);
+  }
+}
+
 export class NotFoundError extends AppError {
   override name = 'NotFoundError';
   constructor(message = 'Not found') {

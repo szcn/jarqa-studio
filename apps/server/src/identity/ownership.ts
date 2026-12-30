@@ -441,6 +441,14 @@ export const ROUTE_SCOPES: Record<string, string> = {
   'DELETE /api/drafts/:id': 'draft',
   'GET /api/drafts/:id': 'draft',
   'PUT /api/drafts/:id': 'draft',
+  // K-375: the door of an administrator's key; no signed-in person passes it.
+  'GET /api/admin/vault/environments': 'adminKey',
+  'GET /api/admin/vault/environments/:id/names': 'adminKey',
+  'DELETE /api/admin/vault/environments/:id/secrets/:name': 'adminKey',
+  'PUT /api/admin/vault/environments/:id/secrets/:name': 'adminKey',
+  'GET /api/me/admin-keys': 'shared',
+  'POST /api/me/admin-keys': 'shared',
+  'DELETE /api/me/admin-keys/:id': 'shared',
   'GET /api/environments': 'user shared',
   'POST /api/environments': 'shared',
   'DELETE /api/environments/:id': 'shared',
@@ -617,16 +625,18 @@ interface Check {
 interface Rule {
   user: boolean;
   eventLog: boolean;
+  adminKey: boolean;
   checks: Check[];
 }
 
 const FROM = { p: 'params', q: 'query', b: 'body' } as const;
 
 function parseRule(spec: string): Rule {
-  const rule: Rule = { user: false, eventLog: false, checks: [] };
+  const rule: Rule = { user: false, eventLog: false, adminKey: false, checks: [] };
   for (const word of spec.split(' ')) {
     if (word === 'user') rule.user = true;
     else if (word === 'eventLog') rule.eventLog = true;
+    else if (word === 'adminKey') rule.adminKey = true;
     else if (word !== 'shared' && word !== 'list') {
       const optional = word.endsWith('?');
       const [scope, where = 'p.id'] = (optional ? word.slice(0, -1) : word).split('@');
@@ -643,6 +653,9 @@ const RULES = new Map(
 
 /** Is this route (`METHOD pattern`) in the table? For the test that walks every route. */
 export const isClassifiedRoute = (route: string): boolean => RULES.has(route);
+
+/** K-375: is this route (`METHOD pattern`) one an administrator's key opens? */
+export const isAdminKeyRoute = (route: string): boolean => RULES.get(route)?.adminKey === true;
 
 const field = (request: FastifyRequest, from: Check['from'], name: string): unknown =>
   (request[from] as Record<string, unknown> | null | undefined)?.[name];
@@ -661,6 +674,9 @@ export function routeRefusal(
   const reading = request.method === 'GET' || request.method === 'HEAD';
   const rule =
     pattern === undefined ? undefined : RULES.get(`${reading ? 'GET' : request.method} ${pattern}`);
+  // K-375: the key's door is no person's, whoever they are.
+  if (rule?.adminKey === true)
+    return new ForbiddenError('Bu yol yalnız yönetici anahtarıyla açılır.');
   if (rule === undefined || (restricted && !rule.user))
     return new ForbiddenError(
       restricted

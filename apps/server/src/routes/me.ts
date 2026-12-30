@@ -1,15 +1,20 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { API_PREFIX, SaveClaudeAccountRequest } from '@studio/contracts';
+import { z } from 'zod';
+import { API_PREFIX, CreateAdminKeyRequest, SaveClaudeAccountRequest } from '@studio/contracts';
 import type {
+  AdminKeyIssued,
+  AdminKeyListResponse,
   ClaudeAccountStatus,
   DeploymentFacts,
   McpKeyIssued,
   McpKeyStatus,
 } from '@studio/contracts';
 import type { Config } from '../config.ts';
-import { NotFoundError, parseOrThrow } from '../errors.ts';
+import { ForbiddenError, NotFoundError, parseOrThrow } from '../errors.ts';
 import type { Actor } from '../identity/actor.ts';
 import type { ClaudeAccounts } from '../identity/claude-accounts.ts';
+import { adminKeysFile } from '../http/security.ts';
+import { AdminKeys } from '../identity/admin-keys.ts';
 import { McpKeys } from '../identity/mcp-keys.ts';
 import type { IdentityStore } from '../identity/store.ts';
 
@@ -105,6 +110,46 @@ export function registerMeRoutes(
   app.delete(`${BASE}/mcp-key`, async (request, reply) => {
     const owner = keyOwner(request);
     owner.keys.revoke(owner.identity);
+    return reply.code(204).send();
+  });
+
+  /*
+   * K-375: an administrator's own keys for the door outside the sign-in. Issued, listed and
+   * revoked here, by a signed-in administrator only (never through the MCP server, never with
+   * such a key itself). The key is in the answer of the POST and nowhere else.
+   */
+  const adminKeys = pod ? new AdminKeys({ file: adminKeysFile(config.dataDir) }) : null;
+  /** The signed-in administrator's identity; null for anybody else. */
+  const adminOf = (request: FastifyRequest): string | null =>
+    request.actor?.admin === true ? (identity?.identityOf(request.actor.id) ?? null) : null;
+  const adminKeyOwner = (request: FastifyRequest): { keys: AdminKeys; identity: string } => {
+    if (adminKeys === null) throw new NotFoundError('Yönetici anahtarı yalnız ortak kurulumda var');
+    const who = adminOf(request);
+    if (who === null) throw new ForbiddenError('Yönetici anahtarını yalnız yönetici üretir.');
+    return { keys: adminKeys, identity: who.toLowerCase() };
+  };
+
+  app.get(`${BASE}/admin-keys`, async (request): Promise<AdminKeyListResponse> => {
+    const who = adminOf(request);
+    if (adminKeys === null || who === null) return { available: false, items: [] };
+    return { available: true, items: adminKeys.list(who.toLowerCase()) };
+  });
+
+  app.post(`${BASE}/admin-keys`, async (request, reply): Promise<AdminKeyIssued> => {
+    const owner = adminKeyOwner(request);
+    const body = parseOrThrow(CreateAdminKeyRequest, request.body, 'body');
+    reply.code(201);
+    return owner.keys.issue(owner.identity, body.scope, body.days);
+  });
+
+  app.delete(`${BASE}/admin-keys/:id`, async (request, reply) => {
+    const owner = adminKeyOwner(request);
+    const { id } = parseOrThrow(
+      z.object({ id: z.string().min(1).max(40) }),
+      request.params,
+      'params',
+    );
+    if (!owner.keys.revoke(owner.identity, id)) throw new NotFoundError('Anahtar bulunamadı');
     return reply.code(204).send();
   });
 }

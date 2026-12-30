@@ -8,6 +8,7 @@ import { Button, Dialog, Panel, Select, toast } from '../ds';
 import { useConnection } from '../connection/monitor';
 import { AndroidDeviceSettings } from './AndroidDeviceSettings';
 import { ClaudeAccountSettings } from './ClaudeAccountSettings';
+import { AdminKeySettings } from './AdminKeySettings';
 import { McpKeySettings } from './McpKeySettings';
 import { GuardsSetting } from './GuardsSetting';
 import { t, type MessageKey } from '../i18n';
@@ -122,6 +123,8 @@ function SettingsPageContent() {
       {/* K-371: only where a person is signed in (a shared installation); it hides itself when
           the server says no key can be issued here. */}
       {facts?.identity.present ? <McpKeySettings /> : null}
+      {/* K-375: an administrator's keys; hides itself for anybody else. */}
+      {facts?.identity.user?.admin === true ? <AdminKeySettings /> : null}
       {/* K-372: hides itself unless the server can connect a device over the network. */}
       <AndroidDeviceSettings />
 

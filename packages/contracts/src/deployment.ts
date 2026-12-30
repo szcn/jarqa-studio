@@ -72,6 +72,73 @@ export type McpKeyStatus = z.infer<typeof McpKeyStatus>;
 export const McpKeyIssued = McpKeyStatus.extend({ key: z.string().min(20).max(200) });
 export type McpKeyIssued = z.infer<typeof McpKeyIssued>;
 
+/**
+ * K-375: yönetici anahtarı. `STUDIO_ADMINS`'teki kişi web girişiyle üretir; anahtar yalnız
+ * üretildiği anda bir kez döner. Tek kapsam taşır, bitiş tarihi vardır (süresiz anahtar yok).
+ * `vault:write`: `/api/admin/vault` altında ortam kasasına ad listeleme, değer yazma ve silme;
+ * değer hiçbir yanıtta dönmez; sohbet / koşu verisine ve ortam ayarına erişmez.
+ */
+export const AdminKeyScope = z.enum(['vault:write']);
+export type AdminKeyScope = z.infer<typeof AdminKeyScope>;
+
+/** Anahtarla yapılan bir kasa işlemi: yalnız ad; değer ya da türevi yer almaz. */
+export const AdminKeyAction = z.object({
+  at: Timestamp,
+  action: z.enum(['created', 'updated', 'deleted']),
+  environmentId: Id,
+  environmentName: z.string().max(80),
+  name: z.string().max(64),
+});
+export type AdminKeyAction = z.infer<typeof AdminKeyAction>;
+
+export const AdminKey = z.object({
+  id: z.string().min(4).max(40),
+  scope: AdminKeyScope,
+  createdAt: Timestamp,
+  expiresAt: Timestamp,
+  lastUsedAt: Timestamp.nullable(),
+  /** Sahibi iptal ettiyse zamanı. İptal edilen ya da süresi dolan anahtar izleriyle 90 gün listede kalır. */
+  revokedAt: Timestamp.nullable(),
+  /** Hâlâ çalışıyor (iptal edilmedi, süresi dolmadı). */
+  active: z.boolean(),
+  /** Son işlemler, en yenisi başta. */
+  recent: z.array(AdminKeyAction).max(20),
+});
+export type AdminKey = z.infer<typeof AdminKey>;
+
+/** `GET /api/me/admin-keys`. `available`: ortak kurulum ve isteyen kişi yönetici. */
+export const AdminKeyListResponse = z.object({
+  available: z.boolean(),
+  items: z.array(AdminKey).max(10),
+});
+export type AdminKeyListResponse = z.infer<typeof AdminKeyListResponse>;
+
+/** `POST /api/me/admin-keys` (201: `AdminKeyIssued`). */
+export const CreateAdminKeyRequest = z.strictObject({
+  scope: AdminKeyScope,
+  days: z.union([z.literal(7), z.literal(30), z.literal(90)]),
+});
+export type CreateAdminKeyRequest = z.infer<typeof CreateAdminKeyRequest>;
+
+export const AdminKeyIssued = AdminKey.extend({ key: z.string().min(20).max(200) });
+export type AdminKeyIssued = z.infer<typeof AdminKeyIssued>;
+
+/** `GET /api/admin/vault/environments`: adres ve vekil DÖNMEZ. */
+export const AdminVaultEnvironmentsResponse = z.object({
+  items: z.array(
+    z.object({
+      id: Id,
+      name: z.string().min(1).max(80),
+      kind: z.enum(['local', 'test', 'staging', 'production']),
+    }),
+  ),
+});
+export type AdminVaultEnvironmentsResponse = z.infer<typeof AdminVaultEnvironmentsResponse>;
+
+/** `PUT /api/admin/vault/environments/:id/secrets/:name`. */
+export const AdminVaultWriteResponse = z.object({ result: z.enum(['created', 'updated']) });
+export type AdminVaultWriteResponse = z.infer<typeof AdminVaultWriteResponse>;
+
 /** `PUT /api/me/claude-account`. Yanıt: `ClaudeAccountStatus`. */
 export const SaveClaudeAccountRequest = z.object({
   /** `claude setup-token` çıktısı. Boşluklar kırpılır. */
