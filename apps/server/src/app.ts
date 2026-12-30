@@ -91,7 +91,7 @@ import { registerAgentRunRoutes } from './routes/agent-runs.ts';
 import { registerMcpConnectionRoutes } from './routes/mcp-connections.ts';
 import { registerAccountAcquisitionRoutes } from './routes/account-acquisitions.ts';
 import { registerSkillSessionRoutes } from './routes/skill-sessions.ts';
-import { findAdb, SkillFrames } from './agents/skill-frames.ts';
+import { findAdb, SkillFrames, type SkillFramesOptions } from './agents/skill-frames.ts';
 import { AndroidDevices, parseNets } from './devices/android.ts';
 import { createAppVersionReader } from './devices/app-version.ts';
 import { SkillSessions } from './agents/skill-session.ts';
@@ -370,7 +370,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     // can be listed and deleted; runs use it only while the switch is on).
     const skillSessions = new SkillSessions(path.join(config.dataDir, 'skill-sessions'));
     // K-355: the live view of skill-mode runs (`STUDIO_SKILL_FRAMES=0` turns it off).
-    let bridgeFrame: ((agentRunId: string) => Promise<Buffer | null> | undefined) | null = null;
+    let bridgeFrame: SkillFramesOptions['remote'];
     const skillFrames =
       config.skillFrames === false
         ? undefined

@@ -187,6 +187,7 @@ export function registerTestRunRoutes(app: FastifyInstance, ctx: StudioContext):
             contentType: 'image/jpeg',
             body: own.jpeg,
             sensitive: runs.frameSensitive(id),
+            platform: null,
           }
         : skill !== null
           ? { ...skill, sensitive: false }
@@ -198,6 +199,8 @@ export function registerTestRunRoutes(app: FastifyInstance, ctx: StudioContext):
       .header('x-frame-sequence', String(frame.sequence))
       .header('x-frame-sensitive', frame.sensitive ? '1' : '0')
       .header('x-frame-captured-at', frame.capturedAt);
+    // K-390: a device's picture names its platform; the run's `devices` has the device.
+    if (frame.platform !== null) reply.header('x-frame-platform', frame.platform);
     if (after !== undefined && after === frame.sequence) return reply.code(304).send();
     return reply.header('content-type', frame.contentType).send(frame.body);
   });

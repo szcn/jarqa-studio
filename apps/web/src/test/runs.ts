@@ -410,7 +410,7 @@ export function liveFrame(sequence = 1, over: Partial<LiveFrame> = {}): LiveFram
  */
 export function frameResponse(
   sequence = 1,
-  options: { capturedAt?: string; sensitive?: boolean } = {},
+  options: { capturedAt?: string; sensitive?: boolean; platform?: 'android' | 'ios' } = {},
 ): Response {
   return new Response(new Blob(['kare'], { type: 'image/jpeg' }), {
     status: 200,
@@ -419,6 +419,7 @@ export function frameResponse(
       'x-frame-sequence': String(sequence),
       'x-frame-captured-at': options.capturedAt ?? runAt(sequence),
       'x-frame-sensitive': options.sensitive === true ? '1' : '0',
+      ...(options.platform === undefined ? {} : { 'x-frame-platform': options.platform }),
     },
   });
 }

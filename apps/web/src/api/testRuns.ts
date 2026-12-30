@@ -13,6 +13,7 @@ import {
   type EvidenceType,
   type RerunRequest,
   type RetractCaseRequest,
+  type RunDevice,
   type RunInstructionRequest,
 } from '@studio/contracts';
 import type { z } from 'zod';
@@ -32,6 +33,7 @@ export const RUN_FRAME_TIMEOUT_MS = 4000;
 export const FRAME_SEQUENCE_HEADER = 'x-frame-sequence';
 export const FRAME_CAPTURED_AT_HEADER = 'x-frame-captured-at';
 export const FRAME_SENSITIVE_HEADER = 'x-frame-sensitive';
+export const FRAME_PLATFORM_HEADER = 'x-frame-platform';
 
 export interface TestRunsApiOptions extends ApiClientOptions {
   controlTimeoutMs?: number;
@@ -51,6 +53,8 @@ export interface LiveFrameImage {
   capturedAt: string;
   /** A secret was typed in this browser session: the frame may show it. */
   sensitive: boolean;
+  /** Which kind of device this is a picture of; null for a browser's. */
+  platform: RunDevice['platform'] | null;
 }
 
 export type TestRunsApi = ReturnType<typeof createTestRunsApi>;
@@ -220,11 +224,13 @@ export function createTestRunsApi(options: TestRunsApiOptions = {}) {
           { status: response.status },
         );
       }
+      const platform = response.headers.get(FRAME_PLATFORM_HEADER);
       return {
         blob: await response.blob(),
         sequence: Number(sequence),
         capturedAt,
         sensitive: response.headers.get(FRAME_SENSITIVE_HEADER) === '1',
+        platform: platform === 'android' || platform === 'ios' ? platform : null,
       };
     },
   };

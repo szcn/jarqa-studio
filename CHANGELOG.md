@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- README (English and Turkish): "Mobile tests on Android and iPhone", with a live run, the report
+  and the one-line setup from a real run on a Pixel 8 emulator and an iPhone 17 simulator.
 - A run the agent closed as partial, with no failed test and at least one that passed, has one
   name everywhere: "Kısmen geçti" (report headline, single-file report, run and report lists,
   run screen, chat card, MCP `get_report` / `get_run_status` as `verdictLabel`). The reason is
@@ -175,6 +177,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The live panel is named "Canlı ekran" and knows a phone: the picture of a device is shown
+  whole, with "Cihaz: Pixel 8, Android 14" in place of the address and the page title, and the
+  current step reads as a sentence ("Uygulamayı açıyor"). `GET /api/test-runs/:id/frame`
+  answers a device's picture with `x-frame-platform` (`android` / `ios`).
 - `apps/mcp/README.md` is now in English.
 - Knowledge settings schema moved to `packages/contracts/src/knowledge-settings.ts` (same names
   re-exported from `knowledge-gateway.ts`).

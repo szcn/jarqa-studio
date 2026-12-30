@@ -1,4 +1,4 @@
-import { isRunTerminal } from '@studio/contracts';
+import { isRunTerminal, reportDeviceText } from '@studio/contracts';
 import { EyeOff, Globe } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRunSteps, useTestRun } from '../../../api/runQueries';
@@ -184,6 +184,9 @@ function LiveBrowser({ runId, stepId }: { runId: string; stepId?: string }) {
     return withStep(<PanelLoading />);
   }
 
+  // K-390: the picture names the platform, the run's own record names the device.
+  const { platform } = frame;
+  const device = detail.data?.run.devices?.find((item) => item.platform === platform);
   const liveness = frameLiveness({
     capturedAt: frame.capturedAt,
     now,
@@ -255,16 +258,32 @@ function LiveBrowser({ runId, stepId }: { runId: string; stepId?: string }) {
             {t('live.loadError')} {errorText(state.error)}
           </p>
         )}
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-sm border border-line bg-panel px-3 py-2 text-xs">
-          <dt className="text-fg-muted">{t('live.address')}</dt>
-          <dd className="font-mono break-all text-fg" data-testid="live-url">
-            {frame.url ?? t('live.unknown')}
-          </dd>
-          <dt className="text-fg-muted">{t('live.pageTitle')}</dt>
-          <dd className="break-words text-fg" data-testid="live-title">
-            {frame.title ?? t('live.unknown')}
-          </dd>
-        </dl>
+        {/* An agent's own browser tells no address (K-355): an empty box would only say "unknown". */}
+        {platform === null && frame.url === null && frame.title === null ? null : (
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-sm border border-line bg-panel px-3 py-2 text-xs">
+            {platform === null ? (
+              <>
+                <dt className="text-fg-muted">{t('live.address')}</dt>
+                <dd className="font-mono break-all text-fg" data-testid="live-url">
+                  {frame.url ?? t('live.unknown')}
+                </dd>
+                <dt className="text-fg-muted">{t('live.pageTitle')}</dt>
+                <dd className="break-words text-fg" data-testid="live-title">
+                  {frame.title ?? t('live.unknown')}
+                </dd>
+              </>
+            ) : (
+              <>
+                <dt className="text-fg-muted">{t('live.device')}</dt>
+                <dd className="break-words text-fg" data-testid="live-device">
+                  {device === undefined
+                    ? t(`live.platform.${platform}`)
+                    : reportDeviceText(device, t(`live.platform.${platform}`))}
+                </dd>
+              </>
+            )}
+          </dl>
+        )}
       </header>
 
       {frame.src === null ? (
@@ -286,12 +305,18 @@ function LiveBrowser({ runId, stepId }: { runId: string; stepId?: string }) {
           <div className="relative overflow-hidden rounded-sm border border-line bg-canvas">
             <img
               src={frame.src}
-              alt={t('live.frameAlt', { title: frame.title ?? '' })}
+              alt={
+                platform === null
+                  ? t('live.frameAlt', { title: frame.title ?? '' })
+                  : t('live.deviceAlt', { device: device?.name ?? t(`live.platform.${platform}`) })
+              }
               data-testid="live-frame"
               draggable={false}
               decoding="async"
               className={cx(
-                'mx-auto block h-auto max-w-full',
+                'mx-auto block max-w-full',
+                // A phone's screen is taller than the panel: all of it is seen without scrolling.
+                platform === null ? 'h-auto' : 'max-h-[62dvh] w-auto object-contain',
                 !liveness.live && 'opacity-50 grayscale',
               )}
             />

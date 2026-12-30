@@ -59,6 +59,11 @@ const VERBS: Record<string, string> = {
   mobile_get_orientation: 'Ekran yönünü okuyor',
   mobile_start_screen_recording: 'Ekran kaydını başlatıyor',
   mobile_stop_screen_recording: 'Ekran kaydını durduruyor',
+  mobile_batch_commands: 'Birkaç adımı peş peşe yapıyor',
+  mobile_clear_app_data: 'Uygulamanın verisini siliyor',
+  mobile_uninstall_app: 'Uygulamayı kaldırıyor',
+  mobile_set_location: 'Konumu değiştiriyor',
+  mobile_clipboard: 'Panoyu kullanıyor',
 };
 
 /** Girdisi komut ya da dosya yolu olan araçlar: yalnız ne yaptığı yazılır. */

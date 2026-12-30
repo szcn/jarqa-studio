@@ -1,4 +1,4 @@
-import type { WorkspacePanel } from '@studio/contracts';
+import type { RunDevice, RunStep, WorkspacePanel } from '@studio/contracts';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,8 +27,10 @@ let frameAnswer: () => Promise<Response>;
 let posts: string[];
 let pausePending: boolean;
 let listeners: Set<(frame: RunFrame) => void>;
+let steps: RunStep[];
+let devices: RunDevice[];
 
-const steps = [
+const browserSteps = [
   runStep('s1', { index: 0, title: 'Giriş sayfasını aç', tool: 'browser.open' }),
   runStep('s2', {
     index: 1,
@@ -44,6 +46,8 @@ beforeEach(() => {
   posts = [];
   pausePending = false;
   listeners = new Set();
+  steps = browserSteps;
+  devices = [];
   frameAnswer = () => Promise.resolve(frameResponse(1));
   vi.stubGlobal(
     'fetch',
@@ -60,7 +64,12 @@ beforeEach(() => {
       }
       if (path === '/api/test-runs/run-1') {
         return Promise.resolve(
-          json(testRunDetail({ run: testRun('run-1', { pausePending }), frame: liveFrame(1) })),
+          json(
+            testRunDetail({
+              run: testRun('run-1', { pausePending, devices }),
+              frame: liveFrame(1),
+            }),
+          ),
         );
       }
       return Promise.resolve(apiError(404, 'not_found'));
@@ -105,6 +114,33 @@ describe('UI step view', () => {
     expect(view.contains(screen.getByTestId('live-frame'))).toBe(true);
     expect(view.contains(screen.getByTestId('live-frame-time'))).toBe(true);
     expect(screen.getByTestId('live-frame').getAttribute('decoding')).toBe('async');
+  });
+
+  it('names the phone and says the step in words when the run drives a device', async () => {
+    steps = [
+      runStep('m1', {
+        tool: 'mobile:mobile_launch_app',
+        title: 'mobile_launch_app: {"device":"Pixel_8","packageName":"com.android.settings"}',
+      }),
+    ];
+    devices = [{ platform: 'android', name: 'Pixel 8', osVersion: '14', kind: 'emulator' }];
+    frameAnswer = () => Promise.resolve(frameResponse(1, { platform: 'android' }));
+    mount();
+    await waitFor(() =>
+      expect(screen.getByTestId('live-device').textContent).toBe('Pixel 8, Android 14'),
+    );
+    expect(screen.getByTestId('active-step-title').textContent).toBe('Uygulamayı açıyor');
+    expect(screen.getByTestId('active-step-title').getAttribute('title')).toContain('Pixel_8');
+    expect(screen.queryByTestId('live-url')).toBeNull();
+    expect(screen.getByTestId('live-frame').getAttribute('alt')).toContain('Pixel 8');
+  });
+
+  it('goes by the picture, not by the last step, while the run changes devices', async () => {
+    // The run has moved on to the iPhone; its record still knows only the Android device.
+    devices = [{ platform: 'android', name: 'Pixel 8', osVersion: '14', kind: 'emulator' }];
+    frameAnswer = () => Promise.resolve(frameResponse(1, { platform: 'ios' }));
+    mount();
+    await waitFor(() => expect(screen.getByTestId('live-device').textContent).toBe('iOS'));
   });
 
   it('shows the step the panel is pointed at instead of the running one', async () => {
