@@ -1,8 +1,8 @@
 /**
  * K-391: a reader for Android's binary XML, enough to take the identity of an app out of the
  * "AndroidManifest.xml" of an APK: the string pool (UTF-8 and UTF-16), the resource map and the
- * start-element chunks. "resources.arsc" is deliberately not read, so a value given as a resource
- * reference (a label such as "@string/app_name") comes back as null.
+ * start-element chunks. A label or version name given as a resource reference ("@string/app_name")
+ * comes back as null, with the resource's id beside it for `arsc.ts`.
  *
  * The input is hostile: every offset is bounds-checked and every chunk must move the cursor forward.
  */
@@ -27,6 +27,9 @@ export interface AndroidManifestInfo {
   versionCode: string | null;
   /** Only a literal label; null when the manifest points at a resource. */
   label: string | null;
+  /** The string resource the label, or the version name, points at; null when it is a literal. */
+  labelResource: number | null;
+  versionNameResource: number | null;
 }
 
 const CHUNK_XML = 0x0003;
@@ -36,6 +39,7 @@ const CHUNK_START_ELEMENT = 0x0102;
 const CHUNK_END_ELEMENT = 0x0103;
 const POOL_UTF8 = 0x100;
 const NO_INDEX = 0xffffffff;
+const TYPE_REFERENCE = 0x01;
 const TYPE_STRING = 0x03;
 const TYPE_INT_DEC = 0x10;
 const TYPE_INT_HEX = 0x11;
@@ -64,27 +68,27 @@ function need(buffer: Buffer, offset: number, length: number, end: number): void
   }
 }
 
-function u8(buffer: Buffer, offset: number, end: number): number {
+export function u8(buffer: Buffer, offset: number, end: number): number {
   need(buffer, offset, 1, end);
   return buffer.readUInt8(offset);
 }
 
-function u16(buffer: Buffer, offset: number, end: number): number {
+export function u16(buffer: Buffer, offset: number, end: number): number {
   need(buffer, offset, 2, end);
   return buffer.readUInt16LE(offset);
 }
 
-function u32(buffer: Buffer, offset: number, end: number): number {
+export function u32(buffer: Buffer, offset: number, end: number): number {
   need(buffer, offset, 4, end);
   return buffer.readUInt32LE(offset);
 }
 
-interface StringPool {
+export interface StringPool {
   count: number;
   get(index: number): string;
 }
 
-function readStringPool(
+export function readStringPool(
   buffer: Buffer,
   start: number,
   headerSize: number,
@@ -146,6 +150,8 @@ export function readAndroidManifest(buffer: Buffer): AndroidManifestInfo {
     versionName: null,
     versionCode: null,
     label: null,
+    labelResource: null,
+    versionNameResource: null,
   };
   let pool: StringPool | null = null;
   let resourceIds: number[] = [];
@@ -212,6 +218,10 @@ export function readAndroidManifest(buffer: Buffer): AndroidManifestInfo {
             else if (literal !== null) literal = literal.trim();
           }
           info[wanted] = literal;
+          if (dataType === TYPE_REFERENCE && data !== 0) {
+            if (wanted === 'label') info.labelResource = data;
+            else if (wanted === 'versionName') info.versionNameResource = data;
+          }
         }
       }
       if (isManifest) sawManifest = true;

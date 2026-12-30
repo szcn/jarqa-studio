@@ -452,6 +452,26 @@ test.describe('B71-04 Jira proposal before a read', () => {
     await expect(page.locator('main')).not.toContainText('Jira bağlantısı yok');
     await settle(page);
     await page.screenshot({ path: shot('jira-not-read', '1440x900') });
+    // Düzeltme 8: the reason has its own line under the tool's name; nothing leaves the card,
+    // wide or narrow, and the name stays in sight.
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      const card = page.getByTestId('tool-activity').filter({ has: reason });
+      await expect(card.locator('summary .font-mono')).toBeVisible();
+      const out = await card.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const inner = el.querySelector('[data-testid="tool-error"]')!.getBoundingClientRect();
+        return {
+          scroll: el.scrollWidth - el.clientWidth,
+          right: Math.round(inner.right - box.right),
+          page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      });
+      expect(out.scroll).toBeLessThanOrEqual(0);
+      expect(out.right).toBeLessThanOrEqual(0);
+      expect(out.page).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: shot('tool-error-line', width + 'x900') });
+    }
   });
 });
 

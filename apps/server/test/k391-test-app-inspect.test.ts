@@ -7,6 +7,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { readStringResource } from '../src/test-apps/arsc.ts';
 import { AxmlError, readAndroidManifest } from '../src/test-apps/axml.ts';
 import { TEST_APP_REFUSALS, inspectTestApp } from '../src/test-apps/inspect.ts';
 import { PlistError, readInfoPlist } from '../src/test-apps/plist.ts';
@@ -20,10 +21,11 @@ import {
   le32,
   manifest,
   rawBplist,
+  resourceTable,
   simulatorZip,
   zip,
 } from './test-app-fixtures.ts';
-import type { ZipInput } from './test-app-fixtures.ts';
+import type { TableTypeInput, ZipInput } from './test-app-fixtures.ts';
 import { deflateRawSync } from 'node:zlib';
 
 // ---------------------------------------------------------------------------------------------
@@ -45,6 +47,7 @@ async function put(bytes: Buffer): Promise<string> {
 const inspect = async (bytes: Buffer, fileName: string) =>
   inspectTestApp(await put(bytes), fileName);
 const INVALID = { ok: false, code: 'invalid', message: TEST_APP_REFUSALS.invalid };
+const UNSUPPORTED = { ok: false, code: 'unsupported', message: TEST_APP_REFUSALS.unsupported };
 
 describe('K-391 sentences', () => {
   it('keeps the four refusals word for word', () => {
@@ -105,7 +108,7 @@ describe('K-391 apk', () => {
     });
   });
 
-  it('uses the file name when the label is a resource reference or missing', async () => {
+  it('uses the file name when the label is missing or its resource cannot be read', async () => {
     const referenced = await inspect(apk({ label: 0x7f100020 }), 'C:\\indirilen\\ornek-test.apk');
     expect(referenced).toMatchObject({ ok: true, app: { name: 'ornek-test', build: '42' } });
     const missing = await inspect(apk(), 'nightly.build.apk');
@@ -130,10 +133,19 @@ describe('K-391 apk', () => {
       versionName: '1.2.3',
       versionCode: '42',
       label: 'L',
+      labelResource: null,
+      versionNameResource: null,
     };
     expect(readAndroidManifest(manifest({ label: 'L', emptyNames: true }))).toEqual(expected);
     expect(readAndroidManifest(manifest({ label: 'L', noResourceMap: true }))).toEqual(expected);
-    expect(readAndroidManifest(manifest({ label: 0x7f010000 })).label).toBeNull();
+    expect(
+      readAndroidManifest(manifest({ label: 0x7f010000, versionName: 0x7f010001 })),
+    ).toMatchObject({
+      label: null,
+      labelResource: 0x7f010000,
+      versionName: null,
+      versionNameResource: 0x7f010001,
+    });
     // Without names and without ids nothing can be told apart but "package".
     expect(
       readAndroidManifest(manifest({ label: 'L', emptyNames: true, noResourceMap: true })),
@@ -142,6 +154,8 @@ describe('K-391 apk', () => {
       versionName: null,
       versionCode: null,
       label: null,
+      labelResource: null,
+      versionNameResource: null,
     });
   });
 
@@ -395,6 +409,105 @@ describe('K-391 malformed binary XML', () => {
   });
 });
 
+describe('K-391 the name behind "@string/app_name"', () => {
+  const NAME = 0x7f010001;
+  const nameOf = async (types: TableTypeInput[], label = NAME, options = {}): Promise<string> => {
+    const result = await inspect(
+      apk({ label }, 8, resourceTable(types, options)),
+      'app-release.apk',
+    );
+    if (!result.ok) throw new Error('expected a readable apk');
+    return result.app.name;
+  };
+
+  it('reads the text for every device, whatever the order, the encoding and the layout', async () => {
+    for (const utf8 of [true, false])
+      for (const list of ['plain', 'sparse', 'short'] as const)
+        for (const compact of [true, false]) {
+          const types: TableTypeInput[] = [
+            { language: 'tr', entries: [null, 'Örnek İlanlar'], list, compact },
+            { sdk: 33, entries: [null, 'Ornek 13'], list, compact },
+            { entries: ['x', 'Ornek Şube 😀'], list, compact },
+            { language: 'de', entries: [null, 'Beispiel'], list, compact },
+          ];
+          expect(await nameOf(types, NAME, { utf8 })).toBe('Ornek Şube 😀');
+        }
+  });
+
+  it('takes the same language under another condition, then a translation, when there is no other', async () => {
+    const tr = { language: 'tr', entries: [null, 'Örnek'] };
+    expect(await nameOf([tr, { sdk: 33, entries: [null, 'Ornek 13'] }])).toBe('Ornek 13');
+    expect(await nameOf([{ entries: ['x', null] }, tr])).toBe('Örnek');
+  });
+
+  it('follows a reference to the text and stops at a circle', async () => {
+    expect(await nameOf([{ entries: [null, 0x7f010002, 0x7f010003, 'Uzak ad'] }])).toBe('Uzak ad');
+    expect(await nameOf([{ entries: [null, 0x7f010002, 0x7f010001] }])).toBe('app-release');
+  });
+
+  it('keeps the file name for an id the table has no text for', async () => {
+    const types: TableTypeInput[] = [{ entries: ['x', 'map', 'Ad'] }];
+    expect(await nameOf(types)).toBe('app-release');
+    expect(await nameOf(types, 0x7f010009)).toBe('app-release');
+    expect(await nameOf(types, 0x7f020002)).toBe('app-release');
+    expect(await nameOf(types, 0x01010002)).toBe('app-release');
+    expect(await nameOf(types, 0x7f010002, { packageId: 0x80 })).toBe('app-release');
+    expect(await nameOf(types, 0x7f010002)).toBe('Ad');
+  });
+
+  it('reads a version name given as a resource', async () => {
+    const table = resourceTable([{ entries: ['Ornek', '7.3.0-test'] }]);
+    const bytes = apk({ label: 0x7f010000, versionName: NAME }, 8, table);
+    expect(await inspect(bytes, 'a.apk')).toMatchObject({
+      ok: true,
+      app: { name: 'Ornek', version: '7.3.0-test' },
+    });
+  });
+
+  it('never refuses the app for its resource table', async () => {
+    const parts = (table: Partial<ZipInput>): Buffer =>
+      zip([
+        { name: 'AndroidManifest.xml', data: manifest({ label: NAME }) },
+        { name: 'resources.arsc', ...table },
+      ]);
+    const table = resourceTable([{ entries: ['x', 'Ad'] }]);
+    const fallback = { ok: true, app: { name: 'app-release', package: 'com.example.app' } };
+    expect(await inspect(parts({ data: table }), 'app-release.apk')).toMatchObject({
+      app: { name: 'Ad' },
+    });
+    for (const broken of [
+      parts({ data: Buffer.alloc(0) }),
+      parts({ data: table.subarray(0, table.length - 20) }),
+      parts({ data: table, crc: 1 }),
+      parts({ data: table, declaredSize: 65 * 1024 * 1024 }),
+      zip([{ name: 'AndroidManifest.xml', data: manifest({ label: NAME }) }]),
+    ])
+      expect(await inspect(broken, 'app-release.apk')).toMatchObject(fallback);
+  });
+
+  it('survives every truncation and every single-byte corruption', () => {
+    const bytes = resourceTable([
+      { language: 'tr', entries: [null, 'Ad'], list: 'sparse' },
+      { entries: ['x', 0x7f010002, 'Ad'], list: 'short', compact: true },
+    ]);
+    expect(readStringResource(bytes, NAME)).toBe('Ad');
+    const attempt = (damaged: Buffer): void => {
+      try {
+        readStringResource(damaged, NAME);
+      } catch (error) {
+        expect(error).toBeInstanceOf(AxmlError);
+      }
+    };
+    for (let length = 0; length < bytes.length; length++) attempt(bytes.subarray(0, length));
+    for (let at = 0; at < bytes.length; at++)
+      for (const value of [0x00, 0x01, 0x7f, 0xff]) {
+        const broken = Buffer.from(bytes);
+        broken.writeUInt8(value, at);
+        attempt(broken);
+      }
+  });
+});
+
 describe('K-391 simulator zip', () => {
   const expected = {
     ok: true,
@@ -466,25 +579,42 @@ describe('K-391 simulator zip', () => {
     });
   });
 
-  it('refuses two .app folders, none, another wrapping folder and a missing Info.plist', async () => {
+  it('answers an app built for a real iPhone with the ipa sentence', async () => {
+    const device = {
+      ...INFO,
+      DTPlatformName: 'iphoneos',
+      CFBundleSupportedPlatforms: ['iPhoneOS'],
+    };
+    expect(await inspect(simulatorZip(bplist(device)), 'Ornek.zip')).toEqual({
+      ok: false,
+      code: 'ipa',
+      message: TEST_APP_REFUSALS.ipa,
+    });
+    const { DTPlatformName: _platform, ...unknown } = INFO;
+    expect(await inspect(simulatorZip(bplist(unknown)), 'Ornek.zip')).toMatchObject({ ok: true });
+  });
+
+  it('says what a zip must hold: two .app folders, none, or one inside a folder', async () => {
     const plist = bplist(INFO);
     const two = zip([
       { name: 'Bir.app/Info.plist', data: plist },
       { name: 'Iki.app/Info.plist', data: plist },
     ]);
-    expect(await inspect(two, 'a.zip')).toEqual(INVALID);
-    expect(await inspect(zip([{ name: 'readme.txt', data: Buffer.from('x') }]), 'a.zip')).toEqual(
-      INVALID,
-    );
-    expect(await inspect(zip([]), 'a.zip')).toEqual(INVALID);
-    expect(
-      await inspect(zip([{ name: 'build/Ornek.app/Info.plist', data: plist }]), 'a.zip'),
-    ).toEqual(INVALID);
+    for (const bytes of [
+      two,
+      zip([{ name: 'readme.txt', data: Buffer.from('x') }]),
+      zip([]),
+      zip([{ name: 'build/Ornek.app/Info.plist', data: plist }]),
+      zip([{ name: 'Ornek.app', data: plist }]),
+      apk(),
+    ])
+      expect(await inspect(bytes, 'a.zip')).toEqual(UNSUPPORTED);
+  });
+
+  it('refuses an .app folder without its Info.plist', async () => {
     expect(
       await inspect(zip([{ name: 'Ornek.app/Ornek', data: Buffer.from('x') }]), 'a.zip'),
     ).toEqual(INVALID);
-    expect(await inspect(zip([{ name: 'Ornek.app', data: plist }]), 'a.zip')).toEqual(INVALID);
-    expect(await inspect(apk(), 'a.zip')).toEqual(INVALID);
   });
 
   it('refuses a plist without a usable bundle id or that is not a dictionary', async () => {

@@ -243,7 +243,20 @@ All notable changes to this project are documented here. The format follows
     waits under the reply, then asks for the test again once. Under the answer to its own
     "try again" the switch starts off.
   - MCP: `app: "Notes"` that matches several records of one app is not ambiguous (the newest
-    per platform); "Notes 1.0" picks that version; only different apps return the list.
+    per platform); "Notes 1.0" picks that version; only different apps return the list. With
+    no connected computer the answer is the bridge's own sentence (`deviceBridge`), not "no
+    such device"; `GET /api/device-bridge` takes `computerId` to ask about one computer.
+  - A queued command is dropped when its own lane has not asked for 90 seconds, even while
+    the live view goes on asking. A run that ends or is stopped takes its untaken jobs out of
+    the queue, so a tap of a stopped test cannot land in the next one.
+  - Test apps: the name and the version name of an `.apk` are read from its resource table
+    when the manifest only refers to them (`@string/app_name`); before, the file name was shown
+    and "the app the request names" could not match a real build. A table that is missing,
+    broken or over 64 MB does not refuse the app: the file name stays. An `.app` built for a
+    real iPhone is refused at upload.
+  - In a tool row the reason of a failure wraps on a line of its own under the tool's name.
+    The preview of delegated work is plain text; text before and after a tool call is two
+    paragraphs of a run's output.
 - Device bridge for macOS (`mac/2`): `io drag` is allowed with `--hold` (the mobile tool sends it
   for press, hold and drag; Studio let it through and the bridge refused it), and a `/next`
   answer of 200 without a job line (a sign-in page on the way) counts as no answer. The

@@ -28,7 +28,7 @@ import { useWorkspace } from '../../workspace/store';
 import { MessageItem } from '../MessageItem';
 import { draftAnchor, MessageList, standaloneDrafts } from '../MessageList';
 import { chatError, selectHandoffReason, selectReferencedDraftIds, useChat } from '../store';
-import { excerpt, runStatusLabel } from './AgentRunPart';
+import { excerpt, plainText, runStatusLabel } from './AgentRunPart';
 import { answerText, isComplete } from './QuestionPart';
 
 /*
@@ -399,6 +399,13 @@ describe('agent run', () => {
     );
     expect(excerpt('a\n\n  b   c')).toBe('a b c');
     expect(excerpt('x'.repeat(400)).length).toBe(281);
+    // Düzeltme 8: the preview is plain words, not Markdown signs.
+    expect(excerpt(plainText('## Sonuç\n\n**Geçti:** 5 / 5 adım\n- _Not_ ekle: `tamam`'))).toBe(
+      'Sonuç Geçti: 5 / 5 adım Not ekle: tamam',
+    );
+    expect(plainText('[rapor](https://x.example/r/1) hazır; 2 * 3 = 6, a_b_c')).toBe(
+      'rapor hazır; 2 * 3 = 6, a_b_c',
+    );
   });
 
   it('shows the agent, the state, an excerpt of the result and the denied tool calls', async () => {

@@ -236,8 +236,10 @@ export class DeviceBridge {
   view(
     userId: string,
     platform: RunPlatform = 'any',
+    /** Düzeltme 8: the sentence is about this computer alone. */
+    computerId?: string,
   ): Omit<DeviceBridgeView, 'installMac' | 'installWindows'> {
-    const view = this.hub.view(userId, platform);
+    const view = this.hub.view(userId, platform, computerId);
     // Guards on: no mobile test here, whatever is connected.
     return this.#options.guards() === 'on'
       ? { ...view, code: 'guards_on', message: deviceBridgeText('guards_on') }

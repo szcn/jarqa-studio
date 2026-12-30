@@ -668,6 +668,24 @@ describe('standalone agent runs', () => {
     );
   });
 
+  it('Düzeltme 8: what the agent said before and after a tool call is two paragraphs of the output', async () => {
+    const { app, provider } = await agentChat();
+    provider.script = agentScript(provider, [
+      { text: 'Listeye ' },
+      { text: 'bakıyorum.' },
+      { tool: 'skill.list' },
+      { text: '**Geçti:** ' },
+      { text: '3 skill var.' },
+    ]);
+    const res = await post(app, '/api/agents/skill-architect/runs', {
+      input: 'skill kütüphanesini özetle',
+      taskType: 'skill_review',
+    });
+    const run = await runEnded(app, AgentRun.parse(res.json()).id);
+    // Pieces of one text stay as they came; a tool call between two texts is a break.
+    expect(run.output).toBe('Listeye bakıyorum.\n\n**Geçti:** 3 skill var.');
+  });
+
   it('refuses runs that cannot start', async () => {
     const { app } = await agentChat({
       agents: { ...fixtureAgents(), off: agentMd('off', { status: 'disabled' }) },

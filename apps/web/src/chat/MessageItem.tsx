@@ -123,12 +123,12 @@ function ToolActivity({
       data-testid="tool-activity"
       data-status={part.status}
     >
-      <summary className="flex h-8 cursor-pointer list-none items-center gap-2 rounded-md px-2.5 text-fg-secondary hover:text-fg [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-8 cursor-pointer list-none flex-wrap items-center gap-x-2 rounded-md px-2.5 text-fg-secondary hover:text-fg [&::-webkit-details-marker]:hidden">
         <ChevronRight
           className="size-3 shrink-0 transition-transform motion-fast group-open/tool:rotate-90"
           aria-hidden="true"
         />
-        <span className="truncate font-mono text-fg">{part.tool}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-fg">{part.tool}</span>
         <span
           className={cx(
             'ml-auto flex shrink-0 items-center gap-1.5',
@@ -138,10 +138,11 @@ function ToolActivity({
           {part.status === 'running' ? <Spinner className="size-3" /> : null}
           {denied ? <ShieldOff className="size-3.5" aria-hidden="true" /> : null}
           {t(TOOL_STATUS[part.status])}
-          {part.status === 'failed' ? (
-            <ToolFailureReason runId={runId} toolUseId={part.toolUseId} />
-          ) : null}
         </span>
+        {/* The reason has a line of its own under the name: a long sentence wraps, the name stays. */}
+        {part.status === 'failed' ? (
+          <ToolFailureReason runId={runId} toolUseId={part.toolUseId} />
+        ) : null}
       </summary>
       {part.summary ? (
         <p className="border-t border-line-subtle px-2.5 py-2 break-words whitespace-pre-wrap text-fg-body">

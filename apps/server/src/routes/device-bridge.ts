@@ -86,7 +86,7 @@ export function registerDeviceBridgeRoutes(
   // screens can ask; `available: false` where the installation has no bridge.
   app.get(DEVICE_BRIDGE_PREFIX, async (request): Promise<DeviceBridgeView> => {
     // K-391 (bekleyen test): the platform a waiting test asked for; absent: any.
-    const { platform } = parseOrThrow(DeviceBridgeViewQuery, request.query, 'query');
+    const { platform, computerId } = parseOrThrow(DeviceBridgeViewQuery, request.query, 'query');
     const actor = request.actor;
     if (bridge === null || actor === null)
       return {
@@ -98,7 +98,7 @@ export function registerDeviceBridgeRoutes(
         installWindows: null,
       };
     return {
-      ...bridge.view(actor.id, platform ?? 'any'),
+      ...bridge.view(actor.id, platform ?? 'any', computerId),
       installMac: publicUrl === null ? null : publicUrl + DEVICE_BRIDGE_PREFIX + '/install/mac',
       installWindows:
         publicUrl === null ? null : publicUrl + DEVICE_BRIDGE_PREFIX + '/install/windows',

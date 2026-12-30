@@ -52,8 +52,11 @@ export function ToolFailureReason({
   const code = run?.toolCalls.find((call) => call.id === toolUseId)?.code;
   if (code === undefined) return null;
   return (
-    <span data-testid="tool-error" data-code={code}>
-      {' · '}
+    <span
+      className="basis-full pb-2 pl-5 break-words whitespace-normal text-failure"
+      data-testid="tool-error"
+      data-code={code}
+    >
       {toolErrorText(code)}
     </span>
   );

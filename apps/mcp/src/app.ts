@@ -553,6 +553,41 @@ export function createApp(cfg: AppConfig): express.Express {
           computers: shown,
         });
     }
+    // Düzeltme 8: what is missing is said first, and with the bridge's own sentence (the same
+    // one the web shows). A device or an app cannot be found on a computer that is not
+    // connected; "no such device" would name the wrong thing.
+    if (!computers.some((c) => c.connected === true)) {
+      const chosen =
+        given.computer !== undefined && computers.length === 1
+          ? String(computers[0]!.computerId)
+          : null;
+      const asked =
+        chosen === null
+          ? bridge
+          : (await studioRaw('GET', '/api/device-bridge?computerId=' + encodeURIComponent(chosen)))
+              .data;
+      const message = mask(String(asked.message ?? ''));
+      const connected = shown.filter((c) => c.connected);
+      return {
+        choice: null,
+        refused: {
+          started: false,
+          conversationId: null,
+          runId: null,
+          deviceBridge: {
+            code: String(asked.code),
+            message,
+            link: bridgeLink(bridge.installMac),
+          },
+          ...(connected.length > 0 ? { computers: connected } : {}),
+          next:
+            `Test BAŞLATILMADI. Kullanıcıya şu cümleyi AYNEN iletin: "${message}" Kullanıcı hazır olduğunu söylemeden aynı testi yeniden başlatmayın.` +
+            (connected.length > 0
+              ? ' Kişinin bağlı başka bilgisayarı var (computers); isterse onunla yeniden isteyin.'
+              : ''),
+        } as Json,
+      };
+    }
     let deviceId: string | undefined;
     if (given.device !== undefined) {
       const name = given.device;

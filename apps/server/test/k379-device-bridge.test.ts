@@ -1951,6 +1951,64 @@ describe('K-391: a run whose computer goes away', () => {
     expect(w.bridge.hub.runInfo('run-1')!.blocked).toMatchObject({ code: 'connection_lost' });
   });
 
+  it('Düzeltme 8: a command nobody takes is lost after 90 seconds, though the live view goes on asking', async () => {
+    let clock = 1_000_000;
+    const w = await world({ now: () => clock, timeouts: { returnTick: 20, cli: 150 } });
+    const session = await w.connect(AYSE);
+    const bound = await started(w, session);
+    // The bridge's command loop is stuck; its frame loop asks every half minute.
+    let done = false;
+    const waiting = w.bridge.exec(bound.token, dev('device', 'info')).then((result) => {
+      done = true;
+      return result;
+    });
+    for (let step = 0; step < 2; step++) {
+      clock += 40_000;
+      expect((await w.serve(session, () => null, 'frame')).status).toBe(204);
+      expect(done).toBe(false);
+    }
+    clock += 11_000;
+    expect((await w.serve(session, () => null, 'frame')).status).toBe(204);
+    expect(await waiting).toMatchObject({ exit: 1, stderr: LOST });
+    expect(w.bridge.hub.runInfo('run-1')!.blocked).toMatchObject({ code: 'connection_lost' });
+  });
+
+  it('Düzeltme 8: a run that is over sends nothing more: its queued command never reaches the device', async () => {
+    let clock = 1_000_000;
+    const w = await world({ now: () => clock, timeouts: { returnTick: 20 } });
+    const session = await w.connect(AYSE);
+    const bound = await started(w, session);
+    // The network is cut; a command is queued; the person stops the test; the network is back.
+    clock += 10_000;
+    const typed = w.bridge.exec(bound.token, dev('io', 'tap', '10,20'));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    w.bridge.hub.release('run-1');
+    expect(await typed).toMatchObject({ exit: 125 });
+    expect((await typed)!.stderr).not.toBe('');
+    // A late command of the same run is not queued either.
+    expect(await w.bridge.exec(bound.token, dev('io', 'tap', '1,1'))).toBeNull();
+    clock += 3_000;
+    const got: string[] = [];
+    for (let poll = 0; poll < 3; poll++) {
+      const next = await w.serve(session, () => ({}));
+      if (next.kind !== null) got.push(next.kind);
+    }
+    expect(got).toEqual(['release']);
+
+    // The person's next run starts with a clean queue: its own preparation, its own command.
+    const again = w.bridge.hub.bind({
+      runId: 'run-2',
+      userId: await w.userId(AYSE),
+      platform: 'android',
+      allowedOrigins: () => [],
+    });
+    const first = w.bridge.exec(again.token, dev('device', 'info'));
+    expect((await w.serve(session, () => ({ body: w.prepared }))).kind).toBe('prepare');
+    const sent = await w.serve(session, () => ({ body: '{}' }));
+    expect(sent.args.slice(0, 2)).toEqual(['device', 'info']);
+    expect((await first)!.exit).toBe(0);
+  });
+
   it('Düzeltme 8: Studio answers the version question itself; the computer is not asked', async () => {
     const w = await world();
     const session = await w.connect(AYSE);
@@ -2364,6 +2422,9 @@ describe('K-391: the test app on the run’s device', () => {
     // Nothing of the inside reaches the model: no code, no field name.
     expect(got!.text).not.toMatch(/deviceBridge|not_connected|virtual/);
     expect(got!.text).toContain('Bu cümleyi kişiye aynen ilet');
+    // No way to go on is made up: the screen (or the MCP client) has its own.
+    expect(got!.text).toContain('Başka yönerge ekleme ("tekrar dene yaz", "devam yaz" gibi).');
+    expect(got!.text).not.toContain('kendisi dener');
     expect(got!.text.split('\n')[0]).toBe(deviceBridgeText('not_connected'));
   });
 
@@ -2603,6 +2664,22 @@ describe('K-391: the test app on the run’s device', () => {
     });
     expect(none.statusCode).toBe(409);
     expect(none.json().error.code).toBe('device_bridge_unavailable');
+  });
+
+  it('Düzeltme 8: asked about one computer, the view says where that one stands', async () => {
+    const w = await world();
+    await w.connect(AYSE);
+    const view = async (query: string) =>
+      DeviceBridgeView.parse((await w.call('GET', BRIDGE + query, web(AYSE))).json());
+    expect((await view('')).code).toBe('ready');
+    expect((await view('?computerId=aaaaaaaa-0001')).code).toBe('ready');
+    // Not one of this person's: the sentence of "not connected", and the list is still theirs.
+    const other = await view('?computerId=baskasinin-bilgisayari');
+    expect(other).toMatchObject({
+      code: 'not_connected',
+      message: deviceBridgeText('not_connected'),
+    });
+    expect(other.computers.map((computer) => computer.computerId)).toEqual(['aaaaaaaa-0001']);
   });
 
   it('K-391 (bekleyen test): the view answers for the platform a waiting test asked for', async () => {

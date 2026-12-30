@@ -417,8 +417,11 @@ describe('the control in the conversation (Düzeltme 8)', () => {
     const { ask, send } = mount(() => code);
     expect(toggle().checked).toBe(true);
     // The tool row says the bridge's sentence; the code is nowhere in the text.
-    expect(screen.getByTestId('tool-error').textContent).toBe(
-      ' · ' + deviceBridgeText('no_android'),
+    expect(screen.getByTestId('tool-error').textContent).toBe(deviceBridgeText('no_android'));
+    // On a line of its own under the name (a long sentence wraps; the name stays in sight).
+    expect(screen.getByTestId('tool-error').className).toContain('basis-full');
+    expect(screen.getByTestId('tool-activity').querySelector('summary')!.textContent).toContain(
+      'agent.run',
     );
     expect(document.body.textContent).not.toContain('device_wait');
     await pass(3_000);

@@ -35,6 +35,8 @@ export interface InfoPlistFields {
   CFBundleVersion: string | null;
   CFBundleDisplayName: string | null;
   CFBundleName: string | null;
+  /** "iphonesimulator" or "iphoneos": what Xcode built the app for. */
+  DTPlatformName: string | null;
 }
 
 /** A binary plist may not hold more objects than this. */
@@ -389,5 +391,6 @@ export function readInfoPlist(bytes: Buffer): InfoPlistFields {
     CFBundleVersion: field('CFBundleVersion'),
     CFBundleDisplayName: field('CFBundleDisplayName'),
     CFBundleName: field('CFBundleName'),
+    DTPlatformName: field('DTPlatformName'),
   };
 }

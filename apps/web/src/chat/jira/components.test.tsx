@@ -976,14 +976,12 @@ describe('tool error codes', () => {
       </TooltipProvider>,
     );
     const cards = screen.getAllByTestId('tool-activity');
-    expect(cards[0]!.querySelector('summary')!.textContent).toContain(
-      'başarısız · Jira yetkisi yok',
-    );
+    expect(cards[0]!.querySelector('summary')!.textContent).toContain('başarısızJira yetkisi yok');
     expect(within(cards[0]!).getByTestId('tool-error').getAttribute('data-code')).toBe(
       'jira_forbidden',
     );
     expect(cards[1]!.querySelector('summary')!.textContent).toContain(
-      'başarısız · araç hata bildirdi (kod: some_new_code)',
+      'başarısızaraç hata bildirdi (kod: some_new_code)',
     );
     // No code, no reason; a call that did not fail shows none even if the record carried one.
     expect(within(cards[2]!).queryByTestId('tool-error')).toBeNull();

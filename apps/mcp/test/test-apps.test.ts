@@ -66,15 +66,24 @@ beforeAll(async () => {
       });
       return;
     }
-    if (url.pathname === '/api/device-bridge')
+    if (url.pathname === '/api/device-bridge') {
+      // As Studio answers: the sentence is about the asked computer, or about all of them.
+      const asked = url.searchParams.get('computerId');
+      const mine = world.computers.filter((c) => asked === null || c.computerId === asked);
+      const up = mine.some((c) => c.connected === true);
       return json({
         available: world.bridge,
-        code: 'ready',
-        message: '',
+        code: up ? 'ready' : mine.length === 0 ? 'not_connected' : 'disconnected',
+        message: up
+          ? ''
+          : mine.length === 0
+            ? "Bilgisayarın Studio'ya bağlı değil."
+            : String(mine[0]!.computer) + " şu an Studio'ya bağlı değil.",
         computers: world.computers,
         installMac: null,
         installWindows: null,
       });
+    }
     if (url.pathname === '/api/test-apps') return json({ items: world.apps });
     if (url.pathname === '/api/agents') return json({ items: [], defaultAgentId: null });
     if (url.pathname === '/api/test-runs')
@@ -267,6 +276,49 @@ describe('K-391: elle seçim', () => {
     );
     world.bridge = false;
     expect(data(await run({ app: 'app-3' })).next).toContain('cihaz köprüsü yok');
+    expect(posted).toHaveLength(0);
+  });
+
+  it('Düzeltme 8: bilgisayar bağlı değilse eksik olan odur; köprünün kendi cümlesi döner', async () => {
+    const lost = (d: Json, code: string, sentence: string) => {
+      expect(d).toMatchObject({
+        started: false,
+        conversationId: null,
+        runId: null,
+        deviceBridge: { code, message: sentence },
+      });
+      expect(d).not.toHaveProperty('reason');
+      expect(d.next).toContain(`Kullanıcıya şu cümleyi AYNEN iletin: "${sentence}"`);
+    };
+    // Kopuk + cihaz adı: "cihaz bulunamadı" değil.
+    world.computers = [computer('c-1', 'Ayse MacBook', [], false)];
+    lost(
+      data(await run({ device: 'Pixel 8' })),
+      'disconnected',
+      "Ayse MacBook şu an Studio'ya bağlı değil.",
+    );
+    // Kopuk + yalnız uygulama adı.
+    lost(
+      data(await run({ app: 'Ornek' })),
+      'disconnected',
+      "Ayse MacBook şu an Studio'ya bağlı değil.",
+    );
+    // Hiç bilgisayar yok.
+    world.computers = [];
+    lost(
+      data(await run({ device: 'Pixel 8' })),
+      'not_connected',
+      "Bilgisayarın Studio'ya bağlı değil.",
+    );
+    // Seçilen kopuk, başka biri bağlı: seçilenin adıyla cümle + bağlı olanlar.
+    world.computers = [
+      computer('c-1', 'Ayse MacBook', [], false),
+      computer('c-2', 'Ayse Mini', [IPHONE]),
+    ];
+    const other = data(await run({ computer: 'Ayse MacBook', device: 'Pixel 8' }));
+    lost(other, 'disconnected', "Ayse MacBook şu an Studio'ya bağlı değil.");
+    expect((other.computers as Json[]).map((c) => c.computerId)).toEqual(['c-2']);
+    expect(other.next).toContain('bağlı başka bilgisayarı var');
     expect(posted).toHaveLength(0);
   });
 

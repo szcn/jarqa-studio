@@ -118,7 +118,9 @@ function guarded(run: (args: Record<string, unknown>) => Promise<ToolResult> | T
         );
         if (notice.success)
           return {
-            text: `${err.message}\nMobil test başlamadı. Bu cümleyi kişiye aynen ilet; kod, platform ya da iç ayrıntı yazma.`,
+            // Nothing about how to go on: the web waits under the reply by itself, and a chat that
+            // came through MCP has its own next step. An instruction made up here contradicts both.
+            text: `${err.message}\nMobil test başlamadı. Bu cümleyi kişiye aynen ilet; kod, platform ya da iç ayrıntı yazma. Başka yönerge ekleme ("tekrar dene yaz", "devam yaz" gibi).`,
             isError: true,
             code: deviceWaitCode({
               code: notice.data,

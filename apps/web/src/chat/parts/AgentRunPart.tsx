@@ -19,6 +19,21 @@ const STATUS_TONE: Record<AgentRun['status'], Tone> = {
 /** Longest excerpt of a run's result shown in the conversation; the panel has all of it. */
 export const RUN_SUMMARY_MAX = 280;
 
+/**
+ * Markdown read as plain words, for a one-paragraph preview: emphasis marks, heading and list
+ * signs, code fences and link targets go; the words stay. Not a parser: what it does not know
+ * it leaves as it is.
+ */
+export function plainText(markdown: string): string {
+  return markdown
+    .replace(/^```[^\n]*$/gm, '')
+    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/^\s{0,3}(?:#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
+    .replace(/(\*\*|__|~~)(?=\S)([^\n]*?\S)\1/g, '$2')
+    .replace(/(^|[^\p{L}\p{N}*_])[*_](?=\S)([^*_\n]*?\S)[*_](?![\p{L}\p{N}])/gu, '$1$2')
+    .replace(/`([^`\n]+)`/g, '$1');
+}
+
 export function excerpt(text: string, max = RUN_SUMMARY_MAX): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   return flat.length <= max ? flat : `${flat.slice(0, max).trimEnd()}…`;
@@ -106,7 +121,7 @@ export function AgentRunPart({ part }: { part: Extract<MessagePart, { type: 'age
                 ) : run.status === 'interrupted' ? (
                   t('chat.parts.run.interruptedNote')
                 ) : run.output?.trim() ? (
-                  excerpt(run.output)
+                  excerpt(plainText(run.output))
                 ) : (
                   t('chat.parts.run.noOutput')
                 )}

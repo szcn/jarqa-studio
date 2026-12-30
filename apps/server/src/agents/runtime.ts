@@ -1549,6 +1549,8 @@ export class AgentRuntime implements AgentTurns {
     });
 
     let output = '';
+    /** A tool ran since the last text: the next text is a new paragraph, not the same sentence. */
+    let textBroken = false;
     let model = run.model;
     let structured: unknown = null;
     const calls: ToolCallRecord[] = [];
@@ -1590,10 +1592,15 @@ export class AgentRuntime implements AgentTurns {
 
     const record = (event: RuntimeEvent): void => {
       if (finished) return;
-      if (event.type === 'text') output += event.text;
-      else if (event.type === 'model') model = event.model;
+      if (event.type === 'text') {
+        if (textBroken && output !== '' && event.text !== '' && !/\s$/.test(output))
+          output += /^\s/.test(event.text) ? '' : '\n\n';
+        if (event.text !== '') textBroken = false;
+        output += event.text;
+      } else if (event.type === 'model') model = event.model;
       else if (event.type === 'structured') structured = event.value;
       else if (event.type === 'tool') {
+        textBroken = true;
         // K-355: which screen (its browser, a device) the run drove last, for the live view.
         if (event.external === true && event.phase === 'started')
           skillSettings?.frames?.note({

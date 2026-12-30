@@ -145,7 +145,8 @@ export function stringPool(strings: string[], utf8: boolean): Buffer {
 export interface ManifestInput {
   utf8?: boolean;
   pkg?: string | null;
-  versionName?: string;
+  /** A literal string, or a resource id for "@string/...". */
+  versionName?: string | number;
   versionCode?: number;
   /** A literal string, or a resource id for "@string/..."; undefined: no label attribute. */
   label?: string | number;
@@ -167,7 +168,7 @@ export function manifest(input: ManifestInput = {}): Buffer {
     'http://schemas.android.com/apk/res/android',
     'android',
     input.pkg ?? 'com.example.app',
-    input.versionName ?? '1.2.3',
+    typeof input.versionName === 'number' ? '' : (input.versionName ?? '1.2.3'),
     typeof input.label === 'string' ? input.label : '',
   ];
   const [CODE, NAME, LABEL, PACKAGE, MANIFEST, APPLICATION, URI, PREFIX, PKG_V, NAME_V, LABEL_V] = [
@@ -194,7 +195,9 @@ export function manifest(input: ManifestInput = {}): Buffer {
 
   const manifestAttributes = [
     attribute(URI, CODE, 0x10, input.versionCode ?? 42),
-    attribute(URI, NAME, 0x03, NAME_V),
+    typeof input.versionName === 'number'
+      ? attribute(URI, NAME, 0x01, input.versionName)
+      : attribute(URI, NAME, 0x03, NAME_V),
   ];
   if (input.pkg !== null) manifestAttributes.push(attribute(NONE, PACKAGE, 0x03, PKG_V));
   const applicationAttributes: Buffer[] = [];
@@ -218,11 +221,92 @@ export function manifest(input: ManifestInput = {}): Buffer {
   return Buffer.concat([le16(0x0003, 8), le32(8 + body.length), body]);
 }
 
-export const apk = (input: ManifestInput = {}, method: 0 | 8 = 8): Buffer =>
+/** The strings of one configuration: entry index → text, a number for a reference, or a map entry. */
+export interface TableTypeInput {
+  entries: (string | number | 'map' | null)[];
+  language?: string;
+  /** Another condition than the language, such as the Android version. */
+  sdk?: number;
+  /** How the entries are listed; all three exist in real files. */
+  list?: 'plain' | 'sparse' | 'short';
+  /** The 8-byte form of an entry. */
+  compact?: boolean;
+}
+
+/** A "resources.arsc" with one package whose type 1 is "string": ids are 0x7f01EEEE. */
+export function resourceTable(
+  types: TableTypeInput[],
+  options: { utf8?: boolean; packageId?: number } = {},
+): Buffer {
+  const utf8 = options.utf8 ?? true;
+  const texts = types.flatMap((type) =>
+    type.entries.filter((e): e is string => typeof e === 'string' && e !== 'map'),
+  );
+  const typeChunk = (type: TableTypeInput): Buffer => {
+    const offsets: (number | null)[] = [];
+    const bodies: Buffer[] = [];
+    let at = 0;
+    for (const entry of type.entries) {
+      if (entry === null) {
+        offsets.push(null);
+        continue;
+      }
+      const [kind, data] =
+        typeof entry === 'number' ? [0x01, entry] : [0x03, Math.max(0, texts.indexOf(entry))];
+      const body =
+        entry === 'map'
+          ? Buffer.concat([le16(16, 1), le32(0, 0, 0)])
+          : type.compact
+            ? Buffer.concat([le16(0, 0x0008 | (kind << 8)), le32(data)])
+            : Buffer.concat([le16(8, 0), le32(0), le16(8), Buffer.from([0, kind]), le32(data)]);
+      offsets.push(at);
+      bodies.push(body);
+      at += body.length;
+    }
+    const listed = offsets.flatMap((offset, index) => (offset === null ? [] : [[index, offset]]));
+    const list =
+      type.list === 'sparse'
+        ? Buffer.concat(listed.map(([index, offset]) => le16(index!, offset! / 4)))
+        : type.list === 'short'
+          ? le16(
+              ...offsets.map((o) => (o === null ? 0xffff : o / 4)),
+              ...(offsets.length % 2 ? [0] : []),
+            )
+          : le32(...offsets.map((o) => o ?? NONE));
+    const config = Buffer.alloc(64);
+    config.writeUInt32LE(64, 0);
+    config.write(type.language ?? '', 8, 'latin1');
+    config.writeUInt16LE(type.sdk ?? 0, 24);
+    const flags = type.list === 'sparse' ? 1 : type.list === 'short' ? 2 : 0;
+    const count = type.list === 'sparse' ? listed.length : offsets.length;
+    return chunk(
+      0x0201,
+      Buffer.concat([Buffer.from([1, flags, 0, 0]), le32(count, 84 + list.length), config]),
+      Buffer.concat([list, ...bodies]),
+    );
+  };
+  const pkg = chunk(
+    0x0200,
+    Buffer.concat([le32(options.packageId ?? 0x7f), Buffer.alloc(256), le32(288, 0, 0, 0, 0)]),
+    Buffer.concat([
+      stringPool(['string'], true),
+      stringPool(['app_name'], true),
+      chunk(0x0202, Buffer.concat([Buffer.from([1, 0, 0, 0]), le32(0)]), Buffer.alloc(0)),
+      ...types.map(typeChunk),
+    ]),
+  );
+  return chunk(0x0002, le32(1), Buffer.concat([stringPool(texts, utf8), pkg]));
+}
+
+export const apk = (
+  input: ManifestInput = {},
+  method: 0 | 8 = 8,
+  table: Buffer = Buffer.alloc(64, 7),
+): Buffer =>
   zip([
     { name: 'classes.dex', data: Buffer.from('dex\n035') },
     { name: 'AndroidManifest.xml', data: manifest(input), method },
-    { name: 'resources.arsc', data: Buffer.alloc(64, 7) },
+    { name: 'resources.arsc', data: table },
   ]);
 
 // ---------------------------------------------------------------------------------------------

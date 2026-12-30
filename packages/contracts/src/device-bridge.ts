@@ -276,6 +276,11 @@ export type DeviceBridgeComputer = z.infer<typeof DeviceBridgeComputer>;
 export const DeviceBridgeViewQuery = z.object({
   platform: z.enum(['android', 'ios', 'any']).optional(),
   kind: z.enum(['virtual', 'real', 'any']).optional(),
+  /**
+   * Düzeltme 8: sorulan bilgisayar (elle seçim). Verilirse `code` ve `message` yalnız o
+   * bilgisayar için söylenir (bağlı değilse onun adıyla); `computers` yine kişinin hepsidir.
+   */
+  computerId: z.string().min(1).max(80).optional(),
 });
 export type DeviceBridgeViewQuery = z.infer<typeof DeviceBridgeViewQuery>;
 

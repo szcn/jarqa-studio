@@ -3,11 +3,13 @@
  * from the file on disk, without extracting anything and without a library. The file name's
  * extension decides the kind; the content is then verified.
  *
- * - ".apk": a ZIP with a binary "AndroidManifest.xml" at its root.
+ * - ".apk": a ZIP with a binary "AndroidManifest.xml" at its root; a name the manifest only
+ *   points at is read from "resources.arsc".
  * - ".zip": an iPhone simulator build, exactly one top-level "<Name>.app" directory with its
  *   "Info.plist".
  * - ".aab" and ".ipa" are refused with their own sentence, everything else as unsupported.
  */
+import { readStringResource } from './arsc.ts';
 import { AxmlError, readAndroidManifest } from './axml.ts';
 import { PlistError, readInfoPlist } from './plist.ts';
 import { ZIP_MAX_ENTRY_BYTES, ZipError, openZip } from './zip.ts';
@@ -38,13 +40,15 @@ const NAME_MAX = 120;
 const PACKAGE_MAX = 200;
 const VERSION_MAX = 60;
 const BUILD_MAX = 40;
+/** The largest "resources.arsc" that is read for a name (it is held in memory meanwhile). */
+const RESOURCES_MAX_BYTES = 64 * 1024 * 1024;
 const PACKAGE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 
 /** Thrown inside this module for content that is not what its extension promises. */
 class Refused extends Error {
-  readonly code: 'ipa' | 'invalid';
+  readonly code: 'ipa' | 'unsupported' | 'invalid';
 
-  constructor(code: 'ipa' | 'invalid') {
+  constructor(code: 'ipa' | 'unsupported' | 'invalid') {
     super(code);
     this.code = code;
   }
@@ -106,13 +110,42 @@ function only(archive: ZipArchive, name: string): ZipEntry {
   return entry;
 }
 
+/** Damaged content, as opposed to a file that cannot be read from the disk. */
+const isBadContent = (error: unknown): boolean =>
+  error instanceof ZipError ||
+  error instanceof AxmlError ||
+  error instanceof PlistError ||
+  error instanceof RangeError;
+
+/**
+ * The texts of string resources; null for one that is absent. A table that is missing, damaged or
+ * too large costs only these texts: the app itself can still be installed, so it is not refused.
+ */
+async function resourceTexts(
+  archive: ZipArchive,
+  ids: readonly (number | null)[],
+): Promise<(string | null)[]> {
+  if (ids.every((id) => id === null)) return ids.map(() => null);
+  try {
+    const table = await archive.readEntry(only(archive, 'resources.arsc'), RESOURCES_MAX_BYTES);
+    return ids.map((id) => (id === null ? null : readStringResource(table, id)));
+  } catch (error) {
+    if (error instanceof Refused || isBadContent(error)) return ids.map(() => null);
+    throw error;
+  }
+}
+
 async function inspectApk(archive: ZipArchive, fileName: string): Promise<InspectedTestApp> {
   const bytes = await archive.readEntry(only(archive, 'AndroidManifest.xml'), ZIP_MAX_ENTRY_BYTES);
   const manifest = readAndroidManifest(bytes);
+  const [label, versionName] = await resourceTexts(archive, [
+    manifest.labelResource,
+    manifest.versionNameResource,
+  ]);
   return describe('android', {
-    names: [manifest.label, withoutExtension(fileName)],
+    names: [manifest.label, label ?? null, withoutExtension(fileName)],
     package: manifest.package,
-    version: manifest.versionName,
+    version: manifest.versionName ?? versionName ?? null,
     build: manifest.versionCode,
   });
 }
@@ -132,10 +165,14 @@ async function inspectSimulatorZip(archive: ZipArchive): Promise<InspectedTestAp
   const bundle = [...bundles][0];
   if (bundle === undefined || bundles.size !== 1) {
     // "Payload/<Name>.app" is how an .ipa is laid out: a device build, whatever the file is called.
-    throw new Refused(bundles.size === 0 && payload ? 'ipa' : 'invalid');
+    // Anything else (no .app, two of them, one inside a folder) gets the sentence that says what
+    // the zip must hold.
+    throw new Refused(bundles.size === 0 && payload ? 'ipa' : 'unsupported');
   }
   const bytes = await archive.readEntry(only(archive, bundle + '/Info.plist'), ZIP_MAX_ENTRY_BYTES);
   const plist = readInfoPlist(bytes);
+  // Built for a real iPhone: a simulator would refuse it, but only when the test starts.
+  if (plist.DTPlatformName?.toLowerCase() === 'iphoneos') throw new Refused('ipa');
   return describe('ios', {
     names: [plist.CFBundleDisplayName, plist.CFBundleName, bundle.slice(0, -4)],
     package: plist.CFBundleIdentifier,
@@ -165,14 +202,7 @@ export async function inspectTestApp(filePath: string, fileName: string): Promis
     return { ok: true, app };
   } catch (error) {
     if (error instanceof Refused) return refusal(error.code);
-    if (
-      error instanceof ZipError ||
-      error instanceof AxmlError ||
-      error instanceof PlistError ||
-      error instanceof RangeError
-    ) {
-      return refusal('invalid');
-    }
+    if (isBadContent(error)) return refusal('invalid');
     throw error;
   } finally {
     await archive?.close();

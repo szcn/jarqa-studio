@@ -113,6 +113,8 @@ interface Job {
    */
   timeoutMs: number;
   patience: NodeJS.Timeout | null;
+  /** The run the job was sent for; null: nobody's (`release`, `close`). */
+  runId: string | null;
 }
 
 interface LaneState {
@@ -120,6 +122,8 @@ interface LaneState {
   /** The open poll, if any. */
   waiter: ((job: Job | null) => void) | null;
   inFlight: Job | null;
+  /** When the bridge last asked this lane for work in the session it has; null: not yet. */
+  asked: number | null;
 }
 
 interface Computer {
@@ -210,7 +214,9 @@ export interface HubOptions {
   }) => void;
 }
 
-const emptyLane = (): LaneState => ({ queue: [], waiter: null, inFlight: null });
+/** A command of a run that is over: it is not sent. Nobody reads this but a log. */
+const RUN_OVER_TEXT = 'Koşu bitti; komut cihaza gönderilmedi.';
+const emptyLane = (): LaneState => ({ queue: [], waiter: null, inFlight: null, asked: null });
 
 export class DeviceBridgeHub {
   readonly #options: HubOptions;
@@ -389,6 +395,7 @@ export class DeviceBridgeHub {
   next(session: BridgeSession, lane: Lane, signal: AbortSignal): Promise<string | null> {
     const computer = session.computer as Computer;
     const state = computer.lanes[lane];
+    state.asked = this.#now();
     // A second poll on a lane replaces the first (a retry after a lost answer).
     state.waiter?.(null);
     state.waiter = null;
@@ -468,6 +475,7 @@ export class DeviceBridgeHub {
       args: [reason],
       lane: 'action',
       settle: null,
+      runId: null,
       timer: null,
       timeoutMs: 0,
       patience: null,
@@ -526,7 +534,11 @@ export class DeviceBridgeHub {
     args: string[],
     lane: Lane,
     timeoutMs: number,
+    /** The run this is for: a run that is over sends nothing more to the device. */
+    runId: string | null = null,
   ): Promise<JobResult> {
+    if (runId !== null && !this.#runs.has(runId))
+      return Promise.resolve({ exit: EXIT_BRIDGE, stderr: RUN_OVER_TEXT, body: Buffer.alloc(0) });
     if (computer.session === null || computer.closing !== null)
       return Promise.resolve({
         exit: EXIT_BRIDGE,
@@ -543,6 +555,7 @@ export class DeviceBridgeHub {
         timer: null,
         timeoutMs,
         patience: null,
+        runId,
       };
       const state = computer.lanes[lane];
       state.queue.push(job);
@@ -582,9 +595,11 @@ export class DeviceBridgeHub {
   }
 
   /**
-   * Düzeltme 8: a queued job that the bridge has not taken yet. It waits as long as the computer
-   * may still come back: 90 seconds from the computer's last request. Then the run is told that
-   * the connection is lost.
+   * Düzeltme 8: a queued job that the bridge has not taken yet. It waits as long as its lane
+   * may still take it: while a job of the lane is with the bridge, and for 90 seconds after the
+   * lane last asked for work (or the session began). Then the run is told that the connection
+   * is lost. The lane's own asking counts, not the computer's: a bridge whose command loop is
+   * stuck while its live view goes on asking would otherwise keep the job for ever.
    */
   #watch(computer: Computer, job: Job): void {
     if (job.patience !== null) return;
@@ -596,11 +611,9 @@ export class DeviceBridgeHub {
           job.patience = null;
           return;
         }
-        if (
-          this.#connected(computer) ||
-          this.#now() < computer.lastSeen + this.#wait('return', DEVICE_BRIDGE_RETURN_MS)
-        )
-          return;
+        if (state.inFlight !== null || state.waiter !== null) return;
+        const since = Math.max(state.asked ?? 0, computer.connectedAt);
+        if (this.#now() < since + this.#wait('return', DEVICE_BRIDGE_RETURN_MS)) return;
         clearInterval(job.patience!);
         job.patience = null;
         state.queue = state.queue.filter((other) => other !== job);
@@ -650,9 +663,11 @@ export class DeviceBridgeHub {
   view(
     userId: string,
     platform: RunPlatform = 'any',
+    /** Düzeltme 8: the sentence is about this computer alone (a choice by hand). */
+    computerId?: string,
   ): Omit<DeviceBridgeView, 'installMac' | 'installWindows'> {
     const computers = this.#of(userId).sort((x, y) => y.connectedAt - x.connectedAt);
-    const picked = this.#pick(userId, platform);
+    const picked = this.#pick(userId, platform, computerId);
     return {
       available: true,
       code: picked.ok ? 'ready' : picked.code,
@@ -815,6 +830,7 @@ export class DeviceBridgeHub {
       args,
       'action',
       this.#wait('prepare', 240_000),
+      binding.runId,
     );
     const block = (code: DeviceBridgeNoticeCode, device?: string | null) => ({
       ok: false as const,
@@ -997,7 +1013,7 @@ export class DeviceBridgeHub {
         : verdict.operation === 'agent install'
           ? this.#wait('install', verdict.timeoutMs)
           : this.#wait('cli', verdict.timeoutMs);
-    const result = await this.#send(binding.computer, 'cli', sent, 'action', wait);
+    const result = await this.#send(binding.computer, 'cli', sent, 'action', wait, binding.runId);
     if (result.lost === true) {
       binding.blocked ??= {
         code: 'connection_lost',
@@ -1096,6 +1112,7 @@ export class DeviceBridgeHub {
         [app.id, app.sha256, app.platform, app.package],
         'action',
         this.#wait('app', DEVICE_BRIDGE_APP_WAIT_MS),
+        binding.runId,
       );
       if (result.exit === EXIT_BRIDGE || (result.exit !== 0 && !this.#connected(binding.computer)))
         return {
@@ -1138,6 +1155,7 @@ export class DeviceBridgeHub {
       ['screenshot', '--device', id, ...FRAME_ARGS],
       'frame',
       this.#wait('screenshot', 25_000),
+      binding.runId,
     );
     return result.exit === 0 && result.body.length > 0 ? { body: result.body, platform } : null;
   }
@@ -1158,6 +1176,23 @@ export class DeviceBridgeHub {
       userId: binding.userId,
       computerId: computer.computerId,
     });
+    // Düzeltme 8: what the run still had in the queue does not reach the device after it (a
+    // tap of a stopped test would land in the next one). What the bridge already took ends
+    // by its own time; `close` and other runs' jobs stay.
+    for (const state of Object.values(computer.lanes)) {
+      const mine = state.queue.filter((job) => job.runId === runId);
+      if (mine.length === 0) continue;
+      state.queue = state.queue.filter((job) => job.runId !== runId);
+      for (const job of mine) {
+        if (job.timer !== null) clearTimeout(job.timer);
+        if (job.patience !== null) clearInterval(job.patience);
+        job.timer = null;
+        job.patience = null;
+        const settle = job.settle;
+        job.settle = null;
+        settle?.({ exit: EXIT_BRIDGE, stderr: RUN_OVER_TEXT, body: Buffer.alloc(0) });
+      }
+    }
     void this.#send(computer, 'release', [], 'action', this.#wait('release', 10_000));
   }
 
