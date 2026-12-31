@@ -7,10 +7,11 @@ import {
   RouterProvider,
 } from '@tanstack/react-router';
 import { SNAPSHOT_CAPTURE_FAILED_NOTE } from '@studio/contracts';
-import type { RunNarrative, RunReport } from '@studio/contracts';
+import type { BrandOrganisation, RunNarrative, RunReport } from '@studio/contracts';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { brandApi } from '../../api/brand';
 import { evidenceApi } from '../../api/evidence';
 import { reportExportApi } from '../../api/reportExport';
 import { rerunApi } from '../../api/rerun';
@@ -43,8 +44,13 @@ import RunReportPage from './RunReportPage';
 beforeEach(online);
 afterEach(resetRunTests);
 
-function serve(report: RunReport | null, narrative: RunNarrative = runNarrative()) {
+function serve(
+  report: RunReport | null,
+  narrative: RunNarrative = runNarrative(),
+  organisation: BrandOrganisation | null = null,
+) {
   return {
+    brand: vi.spyOn(brandApi, 'brand').mockResolvedValue({ organisation }),
     report: vi.spyOn(runReportApi, 'report').mockImplementation(async () => {
       if (report === null) throw notFound();
       return report;
@@ -122,6 +128,30 @@ describe('/runs/$runId/report — one read, nothing derived', () => {
     expect(reads.report).toHaveBeenCalledWith('run-1', { signal: expect.any(AbortSignal) });
     for (const spy of raw) expect(spy).not.toHaveBeenCalled();
     expect(screen.getByTestId('report-page').getAttribute('data-verdict')).toBe('failed');
+  });
+});
+
+describe('/runs/$runId/report — the header above everything', () => {
+  it('shows JARQA and, on the right, the organisation logo the server sends', async () => {
+    const logo = `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg"/>')}`;
+    const reads = serve(defectReportExample(), runNarrative(), { name: 'Örnek A.Ş.', logo });
+    await mount('run-1', { record: false });
+    const header = await screen.findByTestId('report-brand');
+    const page = screen.getByTestId('report-page');
+    expect(page.firstElementChild).toBe(header);
+    expect(within(header).getByTestId('report-brand-jarqa').textContent).toBe('JARQA Studio');
+    const picture = await within(header).findByRole('img', { name: 'Örnek A.Ş.' });
+    expect(picture.getAttribute('src')).toBe(logo);
+    expect(reads.brand).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the right side empty when the server has no organisation logo', async () => {
+    const reads = serve(defectReportExample());
+    await mount('run-1', { record: false });
+    const header = await screen.findByTestId('report-brand');
+    await waitFor(() => expect(reads.brand).toHaveBeenCalledTimes(1));
+    expect(within(header).getByTestId('report-brand-jarqa')).toBeTruthy();
+    expect(within(header).queryByRole('img')).toBeNull();
   });
 });
 
@@ -1163,6 +1193,33 @@ describe('/runs/$runId/report — narrative and page states', () => {
     expect(screen.queryByTestId('report-verdict')).toBeNull();
     expect(screen.queryByTestId('report-narrative')).toBeNull();
     expect(reads.narrative).not.toHaveBeenCalled();
+  });
+
+  it('K-395: with the event channel down the page asks again and turns into the report when the run ends', async () => {
+    const reads = serve(
+      runReport('run-1', {
+        technical: { state: 'running', final: false, endedNormally: false, label: 'Çalışıyor' },
+        verdict: {
+          overall: 'in_progress',
+          label: 'Sürüyor',
+          result: null,
+          reasons: [{ code: 'run_in_progress', message: 'Koşu henüz bitmedi.' }],
+        },
+      }),
+    );
+    await mount('run-1', { record: false });
+    expect(await screen.findByTestId('report-live')).toBeTruthy();
+    // No event arrives (no channel in this test): the read is repeated on its own.
+    await waitFor(() => expect(reads.report.mock.calls.length).toBeGreaterThan(2));
+    reads.report.mockResolvedValue(runReport('run-1'));
+    await waitFor(() =>
+      expect(screen.getByTestId('report-page').getAttribute('data-final')).toBe('true'),
+    );
+    expect(screen.queryByTestId('report-live')).toBeNull();
+    // A finished report is not read on a timer.
+    const calls = reads.report.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(reads.report.mock.calls.length).toBe(calls);
   });
 
   it('says so when the run does not exist', async () => {

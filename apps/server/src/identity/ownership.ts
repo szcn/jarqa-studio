@@ -471,6 +471,7 @@ export const ROUTE_SCOPES: Record<string, string> = {
   'GET /api/events': 'list',
   'GET /api/evidence/:id': 'evidence',
   'GET /api/evidence/:id/content': 'evidence',
+  'GET /api/brand': 'shared',
   'GET /api/execution/policy': 'shared',
   'GET /api/graph-policy': 'shared',
   'GET /api/graphs/:id': 'graph',

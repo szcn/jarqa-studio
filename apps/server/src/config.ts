@@ -73,6 +73,18 @@ export interface Config {
    */
   publicUrl?: string;
   /**
+   * `STUDIO_BRAND_LOGO` (the path of a PNG or SVG file, at most 256 KB; a relative path is from
+   * the repository root): the organisation's logo, on the right of the report's header (the screen
+   * and the exported file). Read and checked once at startup (`brand.ts`); a file that is refused
+   * is logged and left out. Unset or empty = no organisation logo.
+   */
+  brandLogo?: string;
+  /**
+   * `STUDIO_BRAND_NAME` (at most 120 characters): the organisation's name, read out by screen
+   * readers in place of the logo. Unset or empty = a general text ("Kurum logosu").
+   */
+  brandName?: string;
+  /**
    * K-372 (`STUDIO_ADB_ALLOWED_NETS`, comma-separated CIDRs): the networks an Android device may
    * be connected from over the network (Settings → Android cihaz). Unset = that operation is off.
    */
@@ -475,6 +487,9 @@ const flag = z
   .default('0')
   .transform((v) => v === '1' || v === 'true' || v === 'yes');
 
+/** = `BRAND_NAME_MAX` in the contracts. */
+export const BRAND_NAME_MAX_CHARS = 120;
+
 const EnvSchema = z.object({
   STUDIO_HOST: z.string().trim().min(1).max(255).default('127.0.0.1'),
   /** 0 = ephemeral port (used by tests). */
@@ -495,6 +510,12 @@ const EnvSchema = z.object({
   STUDIO_PROXY_SECRET: z.string().trim().min(16).max(500).optional(),
   STUDIO_MCP_IDENTITY_SECRET: z.string().trim().min(16).max(500).optional(),
   STUDIO_MCP_KEYS_FILE: z.string().trim().min(1).max(1000).optional(),
+  /** Empty = not given, so an image that sets a default can be told to show none. */
+  STUDIO_BRAND_LOGO: z.string().trim().max(1000).optional(),
+  // The contract's `BRAND_NAME_MAX`, written out: this file is read before the preflight check
+  // has had its say, so it imports nothing from a workspace package (`config.test.ts` holds
+  // the two together).
+  STUDIO_BRAND_NAME: z.string().trim().max(BRAND_NAME_MAX_CHARS).optional(),
   STUDIO_ADB_ALLOWED_NETS: z.string().trim().max(2000).optional(),
   STUDIO_ADMINS: z.string().trim().max(8000).optional(),
   STUDIO_PUBLIC_URL: z.string().trim().max(500).optional(),
@@ -944,6 +965,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       'STUDIO_SKILL_STORAGE_STATE=1 is not available with STUDIO_DEPLOYMENT=pod (K-351): the ' +
         "pod's data is shared, so a stored browser session would log everybody in as one person.",
     );
+  // Shown as an attribute's text: control characters have no place in it.
+  const brandName = e.STUDIO_BRAND_NAME?.replace(/\p{Cc}+/gu, ' ').trim();
   const codeExternal = e.STUDIO_KNOWLEDGE_CODE_EXTERNAL === 'allow';
   const codeBackend = e.STUDIO_KNOWLEDGE_CODE_GENERATOR ?? (codeExternal ? 'claude' : 'ollama');
   if (codeBackend === 'claude' && !codeExternal)
@@ -974,6 +997,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       ? { mcpPublicUrl: e.STUDIO_MCP_PUBLIC_URL.replace(/\/+$/, '') }
       : {}),
     ...(publicUrl !== undefined ? { publicUrl } : {}),
+    ...(e.STUDIO_BRAND_LOGO ? { brandLogo: path.resolve(REPO_ROOT, e.STUDIO_BRAND_LOGO) } : {}),
+    ...(brandName ? { brandName } : {}),
     ...(adbAllowedNets !== undefined ? { adbAllowedNets } : {}),
     ...(admins !== undefined && admins.length > 0 ? { admins } : {}),
     ...(e.STUDIO_DEPLOYMENT === 'pod'

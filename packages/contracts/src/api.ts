@@ -180,6 +180,35 @@ export const MetaResponse = z.object({
 });
 export type MetaResponse = z.infer<typeof MetaResponse>;
 
+/* ---- Marka (rapor başlığı) ---- */
+/** Kurum logosu dosyasının üst sınırı (bayt). Sunucu daha büyüğünü okumaz. */
+export const BRAND_LOGO_MAX_BYTES = 256 * 1024;
+/** Kurumun adı (logonun ekran okuyucu metni) en çok bu kadar karakterdir. */
+export const BRAND_NAME_MAX = 120;
+/**
+ * Logonun kendisi: sunucunun açılışta doğruladığı PNG ya da SVG, `data:` adresi olarak. Dosyanın
+ * yolu hiçbir yanıtta yer almaz.
+ */
+export const BrandLogoDataUri = z
+  .string()
+  .max(64 + Math.ceil(BRAND_LOGO_MAX_BYTES / 3) * 4)
+  .regex(/^data:image\/(?:png|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/);
+export type BrandLogoDataUri = z.infer<typeof BrandLogoDataUri>;
+
+export const BrandOrganisation = z.object({
+  /** `STUDIO_BRAND_NAME`; null: verilmedi (arayüz genel bir metin okur). */
+  name: z.string().min(1).max(BRAND_NAME_MAX).nullable(),
+  logo: BrandLogoDataUri,
+});
+export type BrandOrganisation = z.infer<typeof BrandOrganisation>;
+
+/**
+ * `GET /api/brand`: test raporunun başlığında sağda duran kurum logosu. `organisation: null`:
+ * `STUDIO_BRAND_LOGO` verilmedi ya da dosya kabul edilmedi; başlığın sağı boş kalır.
+ */
+export const BrandResponse = z.object({ organisation: BrandOrganisation.nullable() });
+export type BrandResponse = z.infer<typeof BrandResponse>;
+
 /* ---- Tercihler ---- */
 /** `app`, `workspace` (genel) ve FAZ 5'ten beri konuşmaya özel `workspace:<konuşma kimliği>`. */
 export const GlobalPreferenceScope = z.enum(['app', 'workspace']);

@@ -31,6 +31,7 @@ import { browserArtifactsRoot, createExecution } from './execution/index.ts';
 import type { SecretStore } from './execution/index.ts';
 import { environmentVaultContributor } from './execution/environment-vault-context.ts';
 import { KeychainJiraSecrets } from './jira/credentials.ts';
+import { loadBrand } from './brand.ts';
 import { createReports, listVerdicts } from './reports/index.ts';
 import { createJira } from './jira/index.ts';
 import type { JiraOptions } from './jira/index.ts';
@@ -498,10 +499,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     agents.useExecution(execution.tools);
     proxiedEnvironments = () => execution.environments.list();
     // Subscribes to the event path here, before any run can start.
+    // Read and checked once; a refused file is a warning, never a failed start.
+    const brand = loadBrand(config, logger);
     const reports = createReports({
       sqlite: database.sqlite,
       bus,
       logger,
+      brand: brand.organisation,
       execution,
       skills,
       agents,
@@ -807,6 +811,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       agents,
       execution,
       reports,
+      brand,
       jira,
       knowledge,
       review,

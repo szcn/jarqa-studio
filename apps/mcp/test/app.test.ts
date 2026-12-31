@@ -203,6 +203,14 @@ const READER_FILE =
 /** null: Studio bu raporu sayfa olarak vermiyor (eski sahte davranış). */
 let reader: { final: boolean; video: boolean } | null = null;
 
+/**
+ * K-395: doluysa sahte Studio ortak kurulumdaki gibi davranır: kişisiz hizmet başlığı (ya da
+ * kişi adına ortak sır) taşımayan her okumayı reddeder.
+ */
+let demand: string | null = null;
+const SHARED_SECRET = 'ortak-kurulum-sirri-0123456789abcdef';
+let studioUrl = '';
+
 let studio: Server;
 let mcp: Server;
 let base = '';
@@ -217,6 +225,15 @@ beforeAll(async () => {
       res.end(JSON.stringify(body));
     };
     const p = url.pathname;
+    if (
+      demand !== null &&
+      req.headers['x-studio-delegate-service'] !== demand &&
+      req.headers['x-studio-delegate-secret'] !== demand
+    )
+      return json(
+        { error: { message: 'Şirket girişinden geçmeden gelen istek kabul edilmez' } },
+        401,
+      );
     if (p === '/api/test-runs') {
       const conv = url.searchParams.get('conversationId');
       return json({
@@ -251,7 +268,8 @@ beforeAll(async () => {
       if (!m[2]) return json({ run, cases: mine ? CASES : [CASES[0]] });
       if (m[2] === '/summary')
         return json({
-          run,
+          // K-395: a run on its way says so in its state too (what the live page looks at).
+          run: reader?.final === false ? { ...run, state: 'running' } : run,
           final: reader?.final ?? true,
           counts: run.counts,
           durationMs: run.durationMs,
@@ -287,6 +305,7 @@ beforeAll(async () => {
   });
   await new Promise<void>((r) => studio.listen(0, '127.0.0.1', r));
   const studioBase = `http://127.0.0.1:${(studio.address() as AddressInfo).port}`;
+  studioUrl = studioBase;
   mcp = createServer(
     createApp({
       studioBase,
@@ -340,7 +359,10 @@ describe('araç dönüşleri', () => {
     expect(d.reportUrl).toMatch(/^https:\/\/rapor\.ornek\.invalid\/r\/run-a\?e=\d+&k=[\w-]+$/);
     expect(d.conversationReportUrl).toContain('/c/conv-1?');
     expect(d.jiraReportUrl).toContain('/j/TSA-12?');
-    expect(d.reportNote).toContain('Kullanıcıya bağlantı olarak göster');
+    // K-395: tek bağlantı önerilir (sürerken watchUrl, bitince reportUrl).
+    expect(d.reportNote).toContain('Kullanıcıya TEK bağlantı öner');
+    expect(d.reportNote).toContain('koşu sürerken watchUrl');
+    expect(d.reportNote).not.toContain('birleşik');
     expect(d.findings.map((f: Json) => f.severity)).toEqual([
       'KRİTİK',
       'YÜKSEK',
@@ -356,8 +378,11 @@ describe('araç dönüşleri', () => {
     expect(d.nextActionsNote).toContain('Jira’ya yazmaz');
     const bugs = d.nextActions[1].draft.issues;
     expect(bugs).toHaveLength(1);
-    expect(bugs[0].description).toContain('/j/TSA-12?');
-    expect(d.nextActions[0].draft.body).toContain('/j/TSA-12?');
+    // K-395: iş sonu metinlerindeki "Rapor" bu koşunun kendi raporudur (yeni düzen).
+    expect(bugs[0].description).toContain('/r/run-a?');
+    expect(bugs[0].description).not.toContain('/j/TSA-12?');
+    expect(d.nextActions[0].draft.body).toContain('/r/run-a?');
+    expect(d.nextActions[0].draft.body).not.toContain('/j/TSA-12?');
   });
 
   it('K-387 get_report: hata özeti Studio’nun metnidir; testler rapor alanlarını taşır', async () => {
@@ -580,8 +605,37 @@ describe('rapor sayfaları ve bağlantı kapsamı', () => {
     expect((await fetch(img.replace('/m/shot-1', '/m/log-1'))).status).toBe(401);
   });
 
-  it('birleşik rapor (Jira işi): anahtarın bütün koşuları, harf büyüklüğünden bağımsız; başka işin koşusu girmez', async () => {
-    const page = await (await fetch(local(links.jiraReportUrl))).text();
+  it('K-395: Jira işinin bağlantısı koşuların kısa listesini açar (ad, sonuç, "Raporu aç"); eski birleşik sayfa değil', async () => {
+    const res = await fetch(local(links.jiraReportUrl), { redirect: 'manual' });
+    expect(res.status).toBe(200);
+    const page = await res.text();
+    expect(page).toContain('TSA-12 · test raporları');
+    expect(page).not.toContain('birleşik test raporu');
+    expect(page).not.toContain('class="rcard"');
+    expect(page).toContain('run-a başlığı');
+    expect(page).toContain('run-b başlığı');
+    expect(page).not.toContain('run-c başlığı');
+    expect(page).toContain('<span class="pill fail"><span class="dot"></span>BAŞARISIZ</span>');
+    const opens = [...page.matchAll(/<a class="rl-o" href="([^"]+)">Raporu aç<\/a>/g)].map((m) =>
+      m[1]!.replace(/&amp;/g, '&'),
+    );
+    expect(opens).toHaveLength(2);
+    expect(opens.every((href) => /^\/r\/run-[ab]\?e=\d+&k=[\w-]+$/.test(href))).toBe(true);
+    // En yeni koşu üstte.
+    expect(page.indexOf('run-b başlığı')).toBeLessThan(page.indexOf('run-a başlığı'));
+    expect(page).not.toContain(TOKEN);
+    expect(page).not.toContain('sizdirilmamasigerekendeger1');
+    expect(page).not.toContain('gorunum=kayit');
+    // Listedeki bağlantı gerçekten o koşuyu açar.
+    expect((await fetch(`${base}${opens[0]}`)).status).toBe(200);
+    // İmza kuralı aynı: imzasız ya da başka işin imzasıyla açılmaz.
+    const code = async (u: string) => (await fetch(u, { redirect: 'manual' })).status;
+    expect(await code(local(links.jiraReportUrl).replace(/\?.*$/, ''))).toBe(401);
+    expect(await code(local(links.jiraReportUrl).replace('/j/TSA-12', '/j/TSA-13'))).toBe(401);
+  });
+
+  it('birleşik rapor (Jira işi) yalnız ?gorunum=kayit ile: anahtarın bütün koşuları, harf büyüklüğünden bağımsız; başka işin koşusu girmez', async () => {
+    const page = await (await fetch(local(links.jiraReportUrl) + '&gorunum=kayit')).text();
     expect(page).toContain('TSA-12 · birleşik test raporu');
     expect(page.match(/class="rcard"/g)).toHaveLength(2);
     expect(page).toContain('run-a başlığı');
@@ -597,13 +651,202 @@ describe('rapor sayfaları ve bağlantı kapsamı', () => {
     expect((await fetch(`${base}${runB}`)).status).toBe(200);
   });
 
-  it('birleşik rapor (konuşma) ve olmayan hedefler', async () => {
-    const conv = await fetch(local(links.conversationReportUrl));
+  it('K-395: tek koşulu konuşmanın bağlantısı doğrudan o koşunun raporuna gider; olmayan hedefler', async () => {
+    const hop = await fetch(local(links.conversationReportUrl), { redirect: 'manual' });
+    expect(hop.status).toBe(302);
+    const to = hop.headers.get('location')!;
+    expect(to).toMatch(/^\/r\/run-a\?e=\d+&k=[\w-]+$/);
+    expect(to).not.toContain(TOKEN);
+    expect(hop.headers.get('cache-control')).toBe('no-store');
+    expect((await fetch(`${base}${to}`)).status).toBe(200);
+    // Eski birleşik sayfa yalnız açıkça istenince.
+    const conv = await fetch(local(links.conversationReportUrl) + '&gorunum=kayit');
     expect(conv.status).toBe(200);
     expect((await conv.text()).match(/class="rcard"/g)).toHaveLength(1);
     expect((await fetch(`${base}/j/YOK-1?token=${TOKEN}`)).status).toBe(404);
     expect((await fetch(`${base}/r/olmayan?token=${TOKEN}`)).status).toBe(404);
     expect((await fetch(`${base}/j/gecersiz anahtar?token=${TOKEN}`)).status).toBe(404);
+  });
+});
+
+describe('K-395: koşusu henüz olmayan konuşmanın bağlantısı bekleme sayfasını açar', () => {
+  const refreshOf = (html: string) =>
+    /<meta http-equiv="refresh" content="3;url=([^"]+)">/.exec(html)?.[1]?.replace(/&amp;/g, '&');
+  const get = (pathAndQuery: string) => fetch(`${base}${pathAndQuery}`, { redirect: 'manual' });
+
+  it('koşu yokken "Test hazırlanıyor" (200), kendini 3 sn\'de bir yeniler; ilk açılış anı adreste taşınır', async () => {
+    const before = Math.floor(Date.now() / 1000);
+    const first = await get(`/c/conv-w?token=${TOKEN}`);
+    expect(first.status).toBe(200);
+    const page = await first.text();
+    expect(page).toContain('Test hazırlanıyor');
+    expect(page).not.toContain('Koşu bulunamadı');
+    expect(page).not.toContain(TOKEN);
+    expect(page).not.toContain('<script');
+    const next = refreshOf(page)!;
+    expect(next).toMatch(/^\/c\/conv-w\?e=\d+&k=[\w-]+&b=\d+$/);
+    const since = Number(/&b=(\d+)$/.exec(next)![1]);
+    expect(since).toBeGreaterThanOrEqual(before);
+    // Yenilenen sayfa aynı başlangıcı taşır: süre baştan başlamaz.
+    const again = await get(next);
+    expect(again.status).toBe(200);
+    expect(refreshOf(await again.text())).toMatch(new RegExp(`&b=${since}$`));
+  });
+
+  it('5 dakikada koşu oluşmazsa durur: "Test başlamadı", yenileme yok; sınır adresle uzatılamaz', async () => {
+    const link = refreshOf(await (await get(`/c/conv-w?token=${TOKEN}`)).text())!;
+    const at = (sec: number) => link.replace(/&b=\d+$/, `&b=${sec}`);
+    const now = Math.floor(Date.now() / 1000);
+    const late = await get(at(now - 300));
+    expect(late.status).toBe(200);
+    const stopped = await late.text();
+    expect(stopped).toContain('Test başlamadı');
+    expect(stopped).toContain('Sohbetteki yanıta bak');
+    expect(refreshOf(stopped)).toBeUndefined();
+    // Sınırın hemen öncesi hâlâ bekler.
+    expect(refreshOf(await (await get(at(now - 290))).text())).toBeDefined();
+    // Gelecekteki ya da okunmayan değer "şimdi" sayılır.
+    for (const odd of [String(now + 9999), 'abc', '-5']) {
+      const res = await get(link.replace(/&b=\d+$/, `&b=${odd}`));
+      const b = Number(/&b=(\d+)$/.exec(refreshOf(await res.text())!)![1]);
+      expect(b).toBeGreaterThanOrEqual(now);
+      expect(b).toBeLessThanOrEqual(now + 5);
+    }
+  });
+
+  it('koşu oluşunca aynı adres koşuya, koşu sürüyorsa canlı sayfaya götürür; imza kuralı aynı', async () => {
+    const link = refreshOf(await (await get(`/c/conv-w?token=${TOKEN}`)).text())!;
+    expect((await get(link.replace(/k=[\w-]+/, 'k=bozuk'))).status).toBe(401);
+    expect((await get(link.replace('/c/conv-w', '/c/conv-1'))).status).toBe(401);
+    // Jira işinde bekleme yok: koşusu olmayan iş bugünkü gibi 404.
+    expect((await get(`/j/YOK-1?token=${TOKEN}`)).status).toBe(404);
+    const waiting = { ...RUNS[0], id: 'run-w', conversationId: 'conv-w', jiraKey: null };
+    (RUNS as Json[]).push(waiting);
+    reader = { final: false, video: false };
+    try {
+      const hop = await get(link);
+      expect(hop.status).toBe(302);
+      const toRun = hop.headers.get('location')!;
+      expect(toRun).toMatch(/^\/r\/run-w\?e=\d+&k=[\w-]+$/);
+      const live = await get(toRun);
+      expect(live.status).toBe(302);
+      expect(live.headers.get('location')).toMatch(/^\/w\/run-w\?e=\d+&k=[\w-]+$/);
+    } finally {
+      reader = null;
+      (RUNS as Json[]).splice((RUNS as Json[]).indexOf(waiting), 1);
+    }
+  });
+});
+
+describe('K-395: ortak kurulumda (Studio kimlik ister) kişiye verilen bağlantılar', () => {
+  let shared: Server;
+  let sharedBase = '';
+  let links: Json = {};
+  const at = (url: string) => url.replace('https://rapor.ornek.invalid', sharedBase);
+  const open = (url: string) => fetch(at(url), { redirect: 'manual' });
+
+  beforeAll(async () => {
+    shared = createServer(
+      createApp({
+        studioBase: studioUrl,
+        token: TOKEN,
+        timeoutMs: 5000,
+        publicBase: 'https://rapor.ornek.invalid',
+        linkTtlSec: 3600,
+        mediaTtlSec: 3600,
+        identitySecret: SHARED_SECRET,
+      }),
+    );
+    await new Promise<void>((r) => shared.listen(0, '127.0.0.1', r));
+    sharedBase = `http://127.0.0.1:${(shared.address() as AddressInfo).port}`;
+    // Bağlantılar araç dönüşünden alınır; sayfalar ondan sonra, Studio kimlik isterken açılır.
+    const res = await fetch(`${sharedBase}/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${TOKEN}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'get_report', arguments: { runId: 'run-a' } },
+      }),
+    });
+    const raw = await res.text();
+    const line = /^data: (.*)$/m.exec(raw);
+    links = JSON.parse(JSON.parse(line ? line[1]! : raw).result.content[0].text);
+  });
+  afterAll(async () => {
+    demand = null;
+    await new Promise((r) => shared.close(r));
+  });
+
+  it('başlıksız okuma reddedilir (sahte Studio gerçekten kimlik istiyor)', async () => {
+    // Sırrı bilmeyen kurulumun bağlantısı: sayfa Studio'dan okuyamaz, 502 (eski davranış buydu).
+    const plain = await tool('get_report', { runId: 'run-a' });
+    demand = SHARED_SECRET;
+    try {
+      expect((await fetch(`${studioUrl}/api/test-runs`)).status).toBe(401);
+      const refused = await fetch(local(plain.jiraReportUrl), { redirect: 'manual' });
+      expect(refused.status).toBe(502);
+    } finally {
+      demand = null;
+    }
+  });
+
+  it('konuşma (tek koşu) rapora yönlenir; Jira işi (iki koşu) listeyi açar; ikisi de 502 vermez', async () => {
+    demand = SHARED_SECRET;
+    try {
+      const conv = await open(links.conversationReportUrl);
+      expect(conv.status).toBe(302);
+      expect(conv.headers.get('location')).toMatch(/^\/r\/run-a\?e=\d+&k=[\w-]+$/);
+      const jira = await open(links.jiraReportUrl);
+      expect(jira.status).toBe(200);
+      const page = await jira.text();
+      expect(page).toContain('TSA-12 · test raporları');
+      expect(page.match(/Raporu aç/g)).toHaveLength(2);
+      expect(page).not.toContain(SHARED_SECRET);
+      expect(page).not.toContain('Şirket girişinden');
+    } finally {
+      demand = null;
+    }
+  });
+
+  it('eski sayfalar (?gorunum=kayit) da okur: birleşik sayfa ve koşu sayfası', async () => {
+    demand = SHARED_SECRET;
+    try {
+      const combined = await open(links.jiraReportUrl + '&gorunum=kayit');
+      expect(combined.status).toBe(200);
+      const page = await combined.text();
+      expect(page).toContain('TSA-12 · birleşik test raporu');
+      expect(page).not.toContain(SHARED_SECRET);
+      const old = await open(links.reportUrl + '&gorunum=kayit');
+      expect(old.status).toBe(200);
+      expect(await old.text()).not.toContain(SHARED_SECRET);
+    } finally {
+      demand = null;
+    }
+  });
+
+  it('süren koşunun rapor adresi canlı sayfaya yönlenir; biten koşununki raporu gösterir', async () => {
+    demand = SHARED_SECRET;
+    reader = { final: false, video: false };
+    try {
+      const running = await open(links.reportUrl);
+      expect(running.status).toBe(302);
+      expect(running.headers.get('location')).toMatch(/^\/w\/run-a\?e=\d+&k=[\w-]+$/);
+      const live = await fetch(`${sharedBase}${running.headers.get('location')}`);
+      expect(live.status).toBe(200);
+      reader = { final: true, video: false };
+      const done = await open(links.reportUrl);
+      expect(done.status).toBe(200);
+      expect(await done.text()).toBe(READER_FILE);
+    } finally {
+      reader = null;
+      demand = null;
+    }
   });
 });
 
@@ -657,11 +900,29 @@ describe("K-389: Claude'dan açılan rapor Studio'nun okur düzeninde", () => {
     }
   });
 
-  it('süren koşu: bugünkü sayfa (durum ve izleme orada); Studio raporu veremezse de öyle', async () => {
-    const running = await open({ final: false, video: true });
+  it('K-395: süren koşuda rapor bağlantısı canlı izleme sayfasına yönlenir; Studio raporu veremezse eski sayfa', async () => {
+    const report = (await tool('get_report', { runId: 'run-a' })).reportUrl as string;
+    reader = { final: false, video: true };
+    try {
+      const hop = await fetch(local(report), { redirect: 'manual' });
+      expect(hop.status).toBe(302);
+      const to = hop.headers.get('location')!;
+      expect(to).toMatch(/^\/w\/run-a\?e=\d+&k=[\w-]+$/);
+      expect(to).not.toContain(TOKEN);
+      expect(hop.headers.get('cache-control')).toBe('no-store');
+      // The live page itself, with the signature it was given.
+      const live = await fetch(`${base}${to}`);
+      expect(live.status).toBe(200);
+      expect(await live.text()).toContain('Canlı izleme');
+      // The old page stays reachable on purpose, also while the run is on its way.
+      const old = await fetch(local(report) + '&gorunum=kayit', { redirect: 'manual' });
+      expect(old.status).toBe(200);
+    } finally {
+      reader = null;
+    }
+    const running = await open({ final: false, video: true }, '&gorunum=kayit');
     expect(running.res.status).toBe(200);
     expect(running.body).not.toContain('okur düzeni');
-    expect(running.res.headers.get('content-security-policy')).toContain('nonce-');
     // Studio gives no page (the fake's default): the old page, never an empty one.
     const none = await open(null);
     expect(none.res.status).toBe(200);

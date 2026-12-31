@@ -176,6 +176,8 @@ export const T = {
   reportTitle: 'Test koşusu raporu',
   // K-386: the reader's part of the exported file.
   reportShort: 'Test raporu',
+  /** The organisation logo's text for screen readers when no name is configured. */
+  organisationLogo: 'Kurum logosu',
   rerunChip: 'Yeniden koşu',
   failureSummary: 'Hata özeti',
   failureSummaryHint:

@@ -168,7 +168,8 @@ beforeAll(async () => {
       });
       return res.end(JPEG);
     }
-    if (p === '/api/test-runs/run-1/summary') return json({ final: false, cases: [] });
+    if (p === '/api/test-runs/run-1/summary')
+      return json({ run: { id: 'run-1', state }, final: state === 'completed', cases: [] });
     if (p === '/api/test-runs/run-1/assertions') return json({ items: [] });
     json({ error: { message: 'yok' } }, 404);
   });
@@ -288,6 +289,14 @@ describe('canlı izleme', () => {
       'Sayfaya gidiyor: https://magaza.ornek.test/sepet',
     ]);
     expect(cfg.answerUrl).toMatch(/^\/w\/run-1\/answer\?e=\d+&k=[\w-]+$/);
+    // K-395: the page knows the run's report and goes there by itself when the run it was
+    // watching ends; a page opened after the end stays (the "Raporu aç" button is there).
+    expect(cfg.reportUrl).toMatch(/^\/r\/run-1\?e=\d+&k=[\w-]+$/);
+    expect(cfg.leaveMs).toBeGreaterThan(0);
+    expect(html).toContain('if (!s.final) live = true;');
+    expect(html).toContain(
+      'if (live && cfg.reportUrl) setTimeout(() => { location.replace(cfg.reportUrl); }, cfg.leaveMs);',
+    );
   });
 
   it('izleme sayfasından yanıt: açık soru durumda görünür, imzalı adresle yanıtlanır, değer geri yazılmaz', async () => {
@@ -610,6 +619,35 @@ describe('canlı izleme', () => {
     expect(
       (await fetch(`${base}/f/run-1`, { headers: { authorization: `Bearer ${TOKEN}` } })).status,
     ).toBe(401);
+  });
+
+  it('K-395 (gerçek tarayıcı): izlenen koşu bitince sayfa kendiliğinden rapora geçer; bittikten sonra açılan sayfa yerinde kalır', async (ctx) => {
+    let browser;
+    try {
+      browser = await chromium.launch();
+    } catch {
+      return ctx.skip();
+    }
+    const before = state;
+    try {
+      const url = local(await watchUrl());
+      const page = await browser.newPage();
+      await page.goto(url);
+      await expect.poll(() => page.locator('#state').textContent()).toBe('Canlı');
+      state = 'completed';
+      await expect.poll(() => new URL(page.url()).pathname, { timeout: 15_000 }).toBe('/r/run-1');
+      expect(page.url()).toMatch(/\/r\/run-1\?e=\d+&k=[\w-]+$/);
+      // Koşu bitmişken açılan canlı sayfa kimseyi bir yere götürmez: düğmesi oradadır.
+      const late = await browser.newPage();
+      await late.goto(url);
+      await expect.poll(() => late.locator('#state').textContent()).toBe('Kaldı');
+      await late.waitForTimeout(3500);
+      expect(new URL(late.url()).pathname).toBe('/w/run-1');
+      expect(await late.locator('a.btn', { hasText: 'Raporu aç' }).count()).toBe(1);
+    } finally {
+      state = before;
+      await browser.close();
+    }
   });
 
   it('kare yokken 404; koşu bitince durum final ve sonuç döner', async () => {

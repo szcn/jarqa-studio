@@ -117,6 +117,7 @@ Asıl okur testi isteyen kişi ve geliştiricidir. Testin kaydına onun için bi
 
 Rapor ekranı (`apps/web/src/reports/view/`) ve indirilen HTML (`reports/html-view.ts`) aynı düzendedir. Hangi testin hangi durumda, grupta ve kutuda olduğu tek yerdedir: `packages/contracts/src/report-view.ts`.
 
+0. **Başlık (K-395).** En üstte ince bir satır: solda JARQA işareti ve adı, sağda kurumun logosu (`STUDIO_BRAND_LOGO`, `STUDIO_BRAND_NAME`; verilmemişse sağ taraf boş). İki logo da sayfaya `data:` olarak gömülür, dışarıdan bir şey istenmez. Dosya açılışta bir kez okunur ve denetlenir (`apps/server/src/brand.ts`): en çok 256 KB, PNG ya da SVG; betik, olay özniteliği, dış kaynak ya da DOCTYPE taşıyan SVG reddedilir.
 1. **Üst kutu.** Koşunun adı, karar ve gerekçesi; platform başına sonuç çubuğu; durum sayıları; ortam, uygulama sürümleri ve cihaz (platform başına tek satır: "4.2.1 (902) · Pixel 8, Android 15"; sürüm bilinmiyorsa yalnız cihaz), tarih, süre. Ajanın verdiği sonuç (skill kipi) bu karardan farklıysa yanında "Ajan kararı: …" yazar.
 2. **Süzgeçler.** Sonuç, platform, tür; tek değeri olan süzgeç gösterilmez. "Hepsini aç" grupları (tek grup varsa testleri) açar. Ekranda 41 ve üstü testte arama da vardır.
 3. **Testler**, platforma göre gruplu. Kapalı satır: ad, durum, kısa özet. Açılınca: ne yapıldı, ne oldu, ne beklendi, ekran görüntüleri (basınca büyür). Geçmeyen testte önce olan, geçende önce beklenen; yürütülmeyen testte nedeni. Boş alan başlık üretmez.

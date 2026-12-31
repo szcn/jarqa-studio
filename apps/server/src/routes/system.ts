@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { API_PREFIX } from '@studio/contracts';
 import type {
+  BrandResponse,
   ExecutionPolicy,
   HealthResponse,
   MetaResponse,
@@ -49,6 +50,14 @@ export function registerSystemRoutes(app: FastifyInstance, ctx: StudioContext): 
     void reply.code(body.status === 'ready' ? 200 : 503);
     return body;
   });
+
+  /**
+   * The organisation's logo for the report header, as a `data:` picture. Fixed for the life of the
+   * process; the file's path is never part of the answer.
+   */
+  app.get(`${API_PREFIX}/brand`, async (): Promise<BrandResponse> => ({
+    organisation: ctx.brand.organisation,
+  }));
 
   app.get(`${API_PREFIX}/meta`, async (): Promise<MetaResponse> => {
     const install = await ctx.repos.metadata.getInstall();

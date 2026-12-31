@@ -3,6 +3,7 @@ import { ArrowLeft, ChevronDown, FileText } from 'lucide-react';
 import type { RunReport } from '@studio/contracts';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Notice } from '../../agents/parts';
+import { useOrganisationBrand } from '../../api/brand';
 import { useGenerateNarrative, useRunNarrative, useRunReport } from '../../api/runReport';
 import { isOnline } from '../../connection/machine';
 import { useConnection } from '../../connection/monitor';
@@ -23,6 +24,7 @@ import { ReportNarrative } from '../../reports/ReportNarrative';
 import { ReportSections } from '../../reports/ReportSections';
 import { ReportTraceability } from '../../reports/ReportTraceability';
 import { ReportVerdict } from '../../reports/ReportVerdict';
+import { ReportBrandHeader } from '../../reports/view/ReportBrandHeader';
 import { ReportReader } from '../../reports/view/ReportReader';
 import { RerunButton } from '../../runs/rerun';
 import { useDocumentItem } from '../../shell/itemTitle';
@@ -170,6 +172,7 @@ function Report({ report, online }: { report: RunReport; online: boolean }) {
   const lookup = useMemo(() => reportLookup(report), [report]);
   const [recordOpen, setRecordOpen] = useRecordOpen(run.id);
   const [recordAt, setRecordAt] = useState<{ caseId: string } | null>(null);
+  const organisation = useOrganisationBrand();
   // From a piece of evidence straight to a rerun of the test it belongs to (kabul 6). Evidence
   // that is not tied to a test offers no rerun here.
   const evidenceActions = useCallback(
@@ -189,6 +192,7 @@ function Report({ report, online }: { report: RunReport; online: boolean }) {
       data-kind={run.kind}
       data-verdict={report.verdict.overall}
     >
+      <ReportBrandHeader organisation={organisation} />
       <BackLinks runId={run.id} />
       {report.technical.final ? null : (
         <header className="flex min-w-0 flex-col gap-1">

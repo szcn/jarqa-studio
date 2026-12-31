@@ -27,7 +27,7 @@ import { compareReports } from './compare.ts';
 import type { RerunLineage } from './compare.ts';
 import { failureSummaryText } from './failure-summary.ts';
 import { renderReportHtml } from './html.ts';
-import type { EmbeddedImages } from './html.ts';
+import type { EmbeddedImages, ReportBrand } from './html.ts';
 import { NarrativeService } from './narrative.ts';
 import { contradictedPass, decideVerdict, needsCaseChecks, unsoundPass } from './outcome.ts';
 import type { VerdictDecision } from './outcome.ts';
@@ -56,6 +56,8 @@ export interface ReportsOptions {
   cache?: { maxEntries?: number; maxBytes?: number };
   /** K-387: a report's address for the people who get the failure summary; null: not known. */
   reportUrl?(runId: string): string | null;
+  /** The organisation's logo for the exported file's header; null or absent: none. */
+  brand?: ReportBrand | null;
 }
 
 export interface Reports {
@@ -364,7 +366,7 @@ export function createReports(options: ReportsOptions): Reports {
           });
         }
         if (!changed || attempt >= HTML_BUILD_ATTEMPTS)
-          return renderReportHtml(built, images satisfies EmbeddedImages);
+          return renderReportHtml(built, images satisfies EmbeddedImages, options.brand ?? null);
       }
     },
     async compare(baseRunId, targetRunId) {

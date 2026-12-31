@@ -80,7 +80,8 @@ describe('missing evidence is seen when the report is built', () => {
     expect(page).toContain(
       `data-metric="evidence_available">${facts.available} / ${after.evidence.length}<`,
     );
-    expect(page.match(/<img /g)).toHaveLength(
+    // K-395: the header's own mark is not evidence.
+    expect(page.replace(/<header class="marka">.*?<\/header>/s, '').match(/<img /g)).toHaveLength(
       after.evidence.filter((e) => e.export === 'embedded').length,
     );
     // And it stays cached from there on.
@@ -104,7 +105,7 @@ describe('missing evidence is seen when the report is built', () => {
     expect(facts.available).toBe(0);
     expect(missingFacts(await exportedJson(w, run.id))).toEqual(facts);
     const page = await html(w, run.id);
-    expect(page).not.toContain('<img');
+    expect(page.replace(/<header class="marka">.*?<\/header>/s, '')).not.toContain('<img');
     expect(page.match(/data-export="omitted_missing"/g)).toHaveLength(first.evidence.length);
   });
 });

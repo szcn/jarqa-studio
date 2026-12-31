@@ -8,6 +8,18 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Report header: a thin line at the top of the report screen and of the exported single file,
+  with the JARQA mark on the left and the organisation's logo on the right. `STUDIO_BRAND_LOGO`
+  (path of a PNG or SVG file, at most 256 KB, checked once at startup; an SVG with a script, an
+  event attribute, an outside reference or a DOCTYPE is refused) and `STUDIO_BRAND_NAME` (read
+  out by screen readers). Both logos are embedded as `data:` pictures; the report's content
+  security policy is unchanged. Unset by default: the right side stays empty.
+  `GET /api/brand` gives the logo to the interface, never the file path.
+- MCP server: a conversation or Jira link with several runs opens a short list (name, result,
+  "Raporu aç") in the new layout. A conversation link whose run does not exist yet shows a
+  waiting page ("Test hazırlanıyor") instead of 404; it reloads itself every 3 s, leads to the
+  run once it exists and gives up after 5 minutes.
+
 - Knowledge overview: `GET /api/knowledge/gateway/bank-states` asks the knowledge service, with
   the key, how many documents each attached bank really holds. The page shows "N banka bağlı ·
   M belge" and a state for each bank (full, empty, missing, key refused, no answer); at most four
@@ -221,6 +233,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- MCP server: every link given to a person now leads to the new report. `/r/<run>` redirects
+  to the live watch page while the run is on its way and shows the reader report once it has
+  ended; the watch page moves to the report by itself when the run ends. `/c/` and `/j/` with
+  one run redirect to that run's report. The old run page and the old combined page open only
+  with `?gorunum=kayit`. Tool descriptions and `reportNote` suggest one link (`watchUrl`
+  while running, `reportUrl` afterwards); end-of-job drafts carry the run's own report.
+
 - A knowledge search gets two minutes: `STUDIO_KNOWLEDGE_RECALL_TIMEOUT_MS` defaults to 120 s
   (it was 30 s) and one question never takes more than two minutes in all. The context step may
   take 125 s, and while a run's context is gathered neither the first-answer limit nor the
@@ -245,6 +264,12 @@ All notable changes to this project are documented here. The format follows
   re-exported from `knowledge-gateway.ts`).
 
 ### Fixed
+
+- MCP server, shared installation: the conversation, Jira and old run pages read from Studio
+  without the service header and showed "502 Studio yanıt vermedi". They now read like the
+  watch page, frames and evidence do.
+- The report screen of a run on its way turns into the report when the run ends also while the
+  event channel is down (it is read again every 5 s).
 
 - A recall limit above 55 s made the context step throw the whole knowledge block away as a
   time-out; the search now always ends before the step does, and the banks that answered are

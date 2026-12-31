@@ -3676,6 +3676,11 @@ export const tr = {
       body: 'Rapor, koşu bittiğinde kayıtlı doğrulamalardan oluşur. Süren koşuyu çalışma alanında izleyebilirsin.',
       open: 'Çalışma alanında aç',
     },
+    // Raporun en üstündeki ince başlık: solda JARQA, sağda kurumun logosu (`STUDIO_BRAND_LOGO`).
+    brand: {
+      // Kurumun adı verilmediğinde logonun ekran okuyucu metni; indirilen dosyada da aynısı.
+      organisationLogo: 'Kurum logosu',
+    },
     // K-386: raporun okuyana dönük üst bölümü. Durum, platform ve tür sözcükleri indirilen dosya ve
     // hata özetiyle aynıdır (`apps/server/src/reports/strings.ts`).
     view: {

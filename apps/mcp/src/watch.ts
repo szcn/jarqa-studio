@@ -133,6 +133,8 @@ const SCRIPT = `
   const cfg = JSON.parse(document.getElementById('cfg').textContent);
   const $ = (id) => document.getElementById(id);
   const img = $('frame'), empty = $('empty'), box = $('framebox');
+  // K-395: the page saw the run alive; when it ends the page goes to the report by itself.
+  let live = false;
   let last = null, capturedAt = null, done = false, busy = false, url = null, shownQ = null, sending = false, startedAt = null, finishedAt = null;
   const LABEL = {queued:'Sırada',pending:'Sırada',planning:'Planlıyor',running:'Canlı',paused:'Duraklatıldı',waiting:'Yanıt bekliyor',waiting_for_input:'Yanıt bekliyor',completed:'Bitti',cancelled:'Durduruldu',failed:'Hata',error:'Hata',interrupted:'Kesildi'};
   const RESULT = {passed:'Geçti',failed:'Kaldı',blocked:'Engellendi',inconclusive:'Sonuçsuz',error:'Hata'};
@@ -270,7 +272,12 @@ const SCRIPT = `
       steps.forEach((st, i) => { const li = el('li', i === 0 && !s.final ? 'cur' : ''); li.appendChild(el('time', '', clock(st.at))); li.appendChild(el('span', '', st.text)); list.appendChild(li); });
       $('nstep').textContent = ((s.steps && s.steps.total) || 0) + ' adım'; $('nostep').hidden = steps.length > 0;
       question(asking ? s.questions[0] : null);
-      if (s.final && !done) { done = true; frame(); }
+      if (!s.final) live = true;
+      if (s.final && !done) {
+        done = true; frame();
+        // Opened after the end (a link kept from before): the page stays, the button is there.
+        if (live && cfg.reportUrl) setTimeout(() => { location.replace(cfg.reportUrl); }, cfg.leaveMs);
+      }
     } catch { /* yoksay */ }
   }
   function tick() {
@@ -292,6 +299,8 @@ export function renderWatchPage(input: WatchPageInput): { html: string; nonce: s
     frameUrl: input.frameUrl,
     statusUrl: input.statusUrl,
     answerUrl: input.answerUrl,
+    reportUrl: input.reportUrl,
+    leaveMs: 2500,
     intervalMs: input.intervalMs,
   }).replace(/</g, '\\u003c');
   const html = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Canlı izleme · ${esc(input.title)}</title><style>${STYLE}</style></head><body>

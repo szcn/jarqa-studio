@@ -527,7 +527,8 @@ describe('run report', () => {
     expect(gone.assertions[0]!.missingEvidenceIds).toHaveLength(1);
     const goneHtml = (await get(w, `/api/test-runs/${kept.id}/report.html`)).body;
     expect(goneHtml).toContain('kanıt dosyası artık yok');
-    expect(goneHtml).not.toContain('<img');
+    // K-395: the header's own marks are pictures too; no evidence picture is in the file.
+    expect(goneHtml.replace(/<header class="marka">.*?<\/header>/s, '')).not.toContain('<img');
 
     // Five runs, five different verdicts.
     expect(
@@ -936,16 +937,17 @@ describe('report export', () => {
         ),
         failures: [],
       },
-      new Map([[shot.id, { mediaType: 'image/png', base64: 'AAAA' }]]),
+      // K-395: a value the header's own mark cannot hold by chance.
+      new Map([[shot.id, { mediaType: 'image/png', base64: 'c2Vuc2l0aXZlLXNob3Q=' }]]),
     );
     expect(html).toContain('hassas kanıt dışa aktarılmadı');
-    expect(html).not.toContain('AAAA');
+    expect(html).not.toContain('c2Vuc2l0aXZlLXNob3Q=');
     const large = renderReportHtml({
       ...built,
       evidence: built.evidence.map((e) => ({ ...e, export: 'omitted_large' as const })),
     });
     expect(large).toContain('büyük kanıt dışa aktarılmadı');
-    expect(large).not.toContain('<img');
+    expect(large.replace(/<header class="marka">.*?<\/header>/s, '')).not.toContain('<img');
     // Traces and browser state never travel: the run's trace is marked, not embedded.
     const trace = built.evidence.find((e) => e.type === 'trace');
     if (trace) expect(trace.export).toBe('omitted_sensitive');

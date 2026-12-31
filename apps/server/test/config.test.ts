@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  BRAND_NAME_MAX_CHARS,
   ConfigError,
   DEFAULT_MAX_CONCURRENT_EXECUTORS,
   DEFAULT_MAX_LIVE_RUNS_PER_CONVERSATION,
@@ -9,7 +10,12 @@ import {
   isLoopbackHost,
   loadConfig,
 } from '../src/config.ts';
+import { BRAND_NAME_MAX } from '@studio/contracts';
 import { REPO_ROOT } from '../src/paths.ts';
+
+it("K-395: the name limit written out in config.ts is the contract's", () => {
+  expect(BRAND_NAME_MAX_CHARS).toBe(BRAND_NAME_MAX);
+});
 
 describe('config', () => {
   it('applies defaults and resolves paths against the repo root', () => {
@@ -89,6 +95,22 @@ describe('config', () => {
     );
     expect(loadConfig({ STUDIO_DATA_DIR: '/abs/data' }).dataDir).toBe('/abs/data');
     expect(loadConfig({ STUDIO_WEB_DIST: '/abs/dist' }).webDist).toBe('/abs/dist');
+  });
+
+  it('reads the organisation logo and its name; empty means none', () => {
+    expect(loadConfig({})).not.toHaveProperty('brandLogo');
+    expect(loadConfig({})).not.toHaveProperty('brandName');
+    const empty = loadConfig({ STUDIO_BRAND_LOGO: ' ', STUDIO_BRAND_NAME: '' });
+    expect(empty).not.toHaveProperty('brandLogo');
+    expect(empty).not.toHaveProperty('brandName');
+    const config = loadConfig({
+      STUDIO_BRAND_LOGO: 'brand/ornek.svg',
+      STUDIO_BRAND_NAME: ' Örnek\tA.Ş. ',
+    });
+    expect(config.brandLogo).toBe(path.join(REPO_ROOT, 'brand', 'ornek.svg'));
+    expect(config.brandName).toBe('Örnek A.Ş.');
+    expect(loadConfig({ STUDIO_BRAND_LOGO: '/srv/logo.png' }).brandLogo).toBe('/srv/logo.png');
+    expect(() => loadConfig({ STUDIO_BRAND_NAME: 'x'.repeat(121) })).toThrow(ConfigError);
   });
 
   it('treats empty values as unset', () => {

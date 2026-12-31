@@ -9,6 +9,8 @@
  */
 import { reportPartialPass } from '@studio/contracts';
 import type { ReportCase, ReportEvidence, ReportExchange, RunReport } from '@studio/contracts';
+import { BRAND_CSS, brandHeaderHtml } from './html-brand.ts';
+import type { ReportBrand } from './html-brand.ts';
 import { esc } from './html-escape.ts';
 import { omittedText, renderReportView } from './html-view.ts';
 import type { EmbeddedImages } from './html-view.ts';
@@ -27,6 +29,7 @@ import {
 
 export { esc } from './html-escape.ts';
 export type { EmbeddedImages } from './html-view.ts';
+export type { ReportBrand } from './html-brand.ts';
 
 export const REPORT_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
 
@@ -137,7 +140,11 @@ ${headers(exchange.responseHeaders)}${body(exchange.responseBody)}
 ${exchange.bodyTruncated ? `<p class="muted">${esc(T.bodyTruncated)}</p>` : ''}`;
 }
 
-export function renderReportHtml(report: RunReport, images: EmbeddedImages = new Map()): string {
+export function renderReportHtml(
+  report: RunReport,
+  images: EmbeddedImages = new Map(),
+  brand: ReportBrand | null = null,
+): string {
   const { run, snapshot } = report;
   const evidenceById = new Map(report.evidence.map((item) => [item.id, item]));
   const stepsById = new Map(report.steps.map((step) => [step.id, step]));
@@ -575,11 +582,12 @@ ${dl([
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(T.reportTitle)}: ${esc(run.title)}</title>
-<style>${view.css}${RECORD_CSS}</style>
+<style>${view.css}${BRAND_CSS}${RECORD_CSS}</style>
 </head>
 <body>
 ${view.controls}
 <main>
+${brandHeaderHtml(brand)}
 ${view.main}
 <details class="kart kayit"><summary><h2>${esc(T.record)}</h2><span class="muted">${esc(T.recordNote)}</span></summary><div>
 ${out.join('\n')}

@@ -1,4 +1,5 @@
 import type { AgentSystem } from './agents/index.ts';
+import type { Brand } from './brand.ts';
 import type { Config } from './config.ts';
 import type { DatabaseHandle } from './db/connection.ts';
 import type { DraftsRepository } from './db/drafts-repo.ts';
@@ -62,6 +63,8 @@ export interface StudioContext {
   readonly skillFrames?: SkillFrames | undefined;
   /** Run history, reports, exports, narrative, comparison (FAZ 6). */
   readonly reports: Reports;
+  /** The organisation's logo for the report header (`STUDIO_BRAND_LOGO`), checked at startup. */
+  readonly brand: Brand;
   /** Jira connections, issue reading, run links, defect drafts, guarded writes (FAZ 7). */
   readonly jira: Jira;
   /** Company-knowledge ingestion (FAZ 7.3); null unless `STUDIO_KNOWLEDGE_ENABLED`. */

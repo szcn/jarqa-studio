@@ -27,6 +27,9 @@ export const NARRATIVE_REQUEST_TIMEOUT_MS = 15_000;
  */
 export const NARRATIVE_POLL_MS = import.meta.env.MODE === 'test' ? 20 : 2000;
 
+/** How often a live run's report is asked for again WHILE THE EVENT CHANNEL IS DOWN (K-395). */
+export const LIVE_REPORT_POLL_MS = import.meta.env.MODE === 'test' ? 20 : 5000;
+
 export interface RunReportApiOptions extends ApiClientOptions {
   reportTimeoutMs?: number;
 }
@@ -92,6 +95,10 @@ export interface RunReportQuery {
 /** The report of a run, as the server derived it. One read. */
 export function useRunReport(runId: string | null): RunReportQuery {
   const online = useConnection(isOnline);
+  // K-395: the report of a run on its way follows the run's events. Only while the event
+  // channel is not open it is read again on a timer, so the page still turns into the report
+  // when the run ends.
+  const eventsLive = useConnection((state) => state.socket === 'open');
   const query = useQuery(
     {
       queryKey: runId === null ? NONE : reportKeys.report(runId),
@@ -100,6 +107,8 @@ export function useRunReport(runId: string | null): RunReportQuery {
       retry,
       retryDelay,
       staleTime: 0,
+      refetchInterval: (query) =>
+        !eventsLive && query.state.data?.technical.final === false ? LIVE_REPORT_POLL_MS : false,
     },
     queryClient,
   );

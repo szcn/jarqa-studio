@@ -93,6 +93,13 @@ spec:
             # sırrından. Örnek ayrı iş yükü: deploy/hindsight.example.yaml.
             # - name: STUDIO_KNOWLEDGE_ENABLED
             #   value: "1"
+            # Raporun üstündeki başlıkta, sağda görünen kurum logosu (K-395): PNG ya da SVG
+            # dosyasının kap içindeki yolu (en çok 256 KB) ve ekran okuyucunun okuyacağı ad.
+            # Verilmezse (ya da boş verilirse) sağ taraf boştur.
+            # - name: STUDIO_BRAND_LOGO
+            #   value: /app/brand/logo.png
+            # - name: STUDIO_BRAND_NAME
+            #   value: Kurum adı
             # - name: STUDIO_KNOWLEDGE_URL
             #   value: http://hindsight:8888
             # - name: STUDIO_KNOWLEDGE_API_KEY

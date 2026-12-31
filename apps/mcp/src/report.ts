@@ -30,6 +30,12 @@ export interface ReportOptions {
   /** Sayfa içi bağlantılar (göreli adres üretir). */
   links: LinkMaker;
   access: Access;
+  /**
+   * K-395: Studio'ya giden okuma isteklerine eklenecek başlıklar. Ortak kurulumda Studio
+   * kimliksiz isteği kabul etmez; imzalı bağlantının arkasındaki sayfalar kişisiz hizmet
+   * başlığıyla okur (K-371). Yerelde boştur.
+   */
+  headers?: Record<string, string>;
 }
 
 export interface ReportResult {
@@ -37,6 +43,8 @@ export interface ReportResult {
   html: string;
   /** Satır içi betik için CSP nonce'u. */
   nonce: string;
+  /** K-395: sayfa yerine gidilecek adres (tek koşusu olan konuşma ya da Jira işi). */
+  redirect?: string;
 }
 
 const MAX_STEPS_SHOWN = 400;
@@ -66,7 +74,7 @@ async function getJson(opts: ReportOptions, path: string): Promise<Json> {
   let res: Response;
   try {
     res = await fetch(`${opts.studioBase}${path}`, {
-      headers: { accept: 'application/json' },
+      headers: { accept: 'application/json', ...opts.headers },
       signal: AbortSignal.timeout(opts.timeoutMs),
     });
   } catch (err) {
@@ -557,6 +565,15 @@ const CSS = `
   .errbox .code{font:600 3rem/1 var(--mono);color:var(--brand-text);letter-spacing:-.03em}
   .errbox h1{margin:14px 0 8px;font-size:1.2rem;color:var(--fg);font-weight:600}
   .errbox p{margin:0;color:var(--fg-sec);font-size:.9rem;overflow-wrap:anywhere}
+  .runlist{max-width:760px;margin:28px auto 0}
+  .runlist h1{margin:0 0 4px;font-size:1.25rem;color:var(--fg);font-weight:600;overflow-wrap:anywhere}
+  .runlist .sub{margin:0 0 18px;color:var(--fg-sec);font-size:.9rem}
+  .runlist ol{list-style:none;margin:0;padding:0;border:1px solid var(--line-def);border-radius:14px;overflow:hidden;background:var(--panel)}
+  .runlist li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:14px 16px;border-top:1px solid var(--line-def)}
+  .runlist li:first-child{border-top:0}
+  .runlist .rl-t{flex:1 1 260px;min-width:0;color:var(--fg);font-weight:500;overflow-wrap:anywhere}
+  .runlist .rl-t small{display:block;margin-top:2px;color:var(--fg-sec);font-weight:400;font-size:.8rem}
+  .runlist .rl-o{flex:0 0 auto;font-weight:600;white-space:nowrap}
   .find{border:1px solid var(--line-def);border-left:4px solid var(--fg-muted);border-radius:12px;background:var(--panel);padding:14px 16px;margin-top:10px}
   .find.crit{border-left-color:var(--fail)}.find.high{border-left-color:var(--brand)}.find.med{border-left-color:var(--warn)}.find.unverified{border-left-color:var(--run)}
   .find .fh{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
@@ -1501,6 +1518,129 @@ export async function buildCombined(
     const data = await Promise.all(shown.map((r) => loadRun(opts, String(r.id))));
     return renderCombined(kind, id, data, runs.length, truncated, opts);
   });
+}
+
+/**
+ * K-395: bir konuşmanın ya da Jira işinin koşuları, yeni düzende. Kişiye verilen bağlantı artık
+ * eski birleşik sayfayı açmaz: tek koşu varsa doğrudan o koşunun raporuna gidilir (`redirect`),
+ * birden çoksa kısa bir liste gösterilir (koşunun adı, sonucu, "Raporu aç"). Eski birleşik sayfa
+ * yalnız `?gorunum=kayit` ile açılır (`buildCombined`).
+ */
+export async function buildRunIndex(
+  kind: 'c' | 'j',
+  id: string,
+  opts: ReportOptions,
+  /** Bekleme sayfasının ilk açıldığı an (sorgudaki `b`, saniye) ve şimdi (ms). */
+  wait: { since: unknown; now: number } = { since: null, now: Date.now() },
+): Promise<ReportResult> {
+  if (kind === 'c' ? !ID_RE.test(id) : !JIRA_RE.test(id))
+    return renderErrorPage(404, 'Rapor bulunamadı', 'Geçersiz kimlik.');
+  return guarded(id, async () => {
+    const { runs, truncated } = await listRuns(opts, kind, id);
+    // İş başlarken verilen bağlantı konuşmanındır; koşu kaydı birkaç saniye sonra oluşur.
+    if (runs.length === 0 && kind === 'c') return renderWaitingPage(id, opts, wait);
+    if (runs.length === 0)
+      return renderErrorPage(404, 'Koşu bulunamadı', `${id} işi için kayıtlı bir koşu yok.`);
+    if (runs.length === 1) {
+      const only = String(runs[0].id ?? '');
+      if (ID_RE.test(only))
+        return { status: 302, html: '', nonce: '', redirect: opts.links.run(only) };
+    }
+    return renderRunIndex(kind, id, runs, truncated, opts);
+  });
+}
+
+/** Bekleme sayfası kendini bu aralıkla yeniler ve en çok bu kadar bekler. */
+export const WAIT_REFRESH_SEC = 3;
+export const WAIT_LIMIT_SEC = 300;
+
+/**
+ * K-395: koşusu henüz olmayan konuşmanın sayfası. `run_test` bağlantıyı hemen verir, koşu
+ * kaydı 10–12 sn sonra oluşur; o arada tıklayan "404" yerine "Test hazırlanıyor" görür. Sayfa
+ * betiksizdir: `meta refresh` ile kendini yeniler, koşu oluşunca aynı adres koşunun sayfasına
+ * (sürüyorsa canlı izlemeye) yönlenir. İlk açılış anı adreste `b` ile taşınır (imzanın parçası
+ * değildir, yalnız beklemeyi sınırlar): `WAIT_LIMIT_SEC` dolunca yenileme durur.
+ */
+function renderWaitingPage(
+  id: string,
+  opts: ReportOptions,
+  wait: { since: unknown; now: number },
+): ReportResult {
+  const nowSec = Math.floor(wait.now / 1000);
+  const given =
+    typeof wait.since === 'string' && /^\d{1,12}$/.test(wait.since) ? Number(wait.since) : NaN;
+  // Gelecekteki ya da okunmayan değer "şimdi" sayılır: sınır uzatılamaz, kısaltılabilir.
+  const since = Number.isFinite(given) && given <= nowSec ? given : nowSec;
+  const nonce = randomBytes(16).toString('base64');
+  if (nowSec - since >= WAIT_LIMIT_SEC) {
+    const body = `  <div class="errbox" data-wait="stopped"><h1>Test başlamadı</h1><p>Sohbetteki yanıta bak. Test başladıysa bu sayfayı yenileyebilirsin.</p></div>`;
+    return {
+      status: 200,
+      html: page('JARQA · Test başlamadı', 'Otomatik QA', body, nonce, false),
+      nonce,
+    };
+  }
+  const next = `${opts.links.conversation(id)}&b=${since}`;
+  const body = `  <div class="errbox" data-wait="waiting"><h1>Test hazırlanıyor</h1><p>Koşu başlayınca bu sayfa kendiliğinden canlı izlemeye geçer.</p></div>`;
+  const html = page('JARQA · Test hazırlanıyor', 'Otomatik QA', body, nonce, false).replace(
+    /<head>/i,
+    () => `<head><meta http-equiv="refresh" content="${WAIT_REFRESH_SEC};url=${escapeHtml(next)}">`,
+  );
+  return { status: 200, html, nonce };
+}
+
+function renderRunIndex(
+  kind: 'c' | 'j',
+  id: string,
+  runs: Json[],
+  truncated: boolean,
+  opts: ReportOptions,
+): ReportResult {
+  const ctx = makeCtx(opts);
+  const { t } = ctx;
+  // En yeni koşu üstte; en çok `MAX_COMBINED_RUNS` satır.
+  const shown = runs.slice(-MAX_COMBINED_RUNS).reverse();
+  const heading =
+    kind === 'j'
+      ? `${id} · test raporları`
+      : `${String(shown[0]?.title ?? 'Konuşma')} · test raporları`;
+  const rows = shown
+    .map((run) => {
+      const runId = String(run.id ?? '');
+      const info = runResultInfo(run);
+      const when = fmtTsi(run.startedAt ?? run.createdAt);
+      const link = ID_RE.test(runId)
+        ? `<a class="rl-o" href="${escapeHtml(ctx.links.run(runId))}">Raporu aç</a>`
+        : '';
+      return `      <li><span class="rl-t">${t(clip(String(run.title ?? 'Koşu'), 140))}${when ? `<small>${t(when)}</small>` : ''}</span><span class="pill ${info.tone}"><span class="dot"></span>${t(info.label)}</span>${link}</li>`;
+    })
+    .join('\n');
+  const hidden = runs.length - shown.length;
+  const note =
+    hidden > 0 || truncated
+      ? `<p class="sub" style="margin-top:14px">En yeni ${shown.length} koşu gösteriliyor.</p>`
+      : '';
+  const nonce = randomBytes(16).toString('base64');
+  const body = `  <div class="runlist">
+    <h1>${t(clip(heading, 160))}</h1>
+    <p class="sub">${runs.length} koşu. Her koşunun kendi raporu vardır.</p>
+    <ol>
+${rows}
+    </ol>
+    ${note}
+  </div>
+  <div class="foot"><span>JARQA Studio · Otomatik QA</span><span>·</span><span>Test raporları</span></div>`;
+  return {
+    status: 200,
+    html: page(
+      `JARQA · ${escapeHtml(clip(heading, 80))}`,
+      'Otomatik QA · Test raporları',
+      body,
+      nonce,
+      false,
+    ),
+    nonce,
+  };
 }
 
 function renderCombined(

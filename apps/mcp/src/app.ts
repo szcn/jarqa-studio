@@ -8,6 +8,7 @@ import { z } from 'zod';
 import {
   buildCombined,
   buildReport,
+  buildRunIndex,
   renderErrorPage,
   reportHeaders,
   isPartialPassRun,
@@ -133,7 +134,7 @@ export const BASE_INSTRUCTIONS = [
 ].join('\n');
 
 const REPORT_NOTE =
-  'reportUrl tarayıcıda açılan HTML rapordur (ekran görüntüleri, video, bulgular). Kullanıcıya bağlantı olarak göster. Bağlantı yalnız bu raporu açar ve sürelidir. watchUrl varsa koşu sürerken ekranı canlı gösteren sayfadır: koşu başlar başlamaz kullanıcıya göster.';
+  'Kullanıcıya TEK bağlantı öner: koşu sürerken watchUrl (ekranı canlı gösteren sayfa; koşu başlar başlamaz göster, koşu bitince rapora kendisi geçer), koşu bitince reportUrl (ekran görüntüleri ve bulgularla HTML rapor). reportUrl koşu sürerken açılırsa canlı sayfaya yönlenir. Bağlantı yalnız bu koşuyu açar ve sürelidir. conversationReportUrl / jiraReportUrl o konuşmanın ya da Jira işinin koşularını listeler (tek koşu varsa doğrudan raporunu açar); yalnız kullanıcı birden çok koşuyu isterse ver.';
 
 /** K-385: testin rapor alanları; kayıtta olmayan alan dönüşte de yoktur. */
 const REPORT_FIELDS = [
@@ -1000,7 +1001,8 @@ export function createApp(cfg: AppConfig): express.Express {
       verdictLabel: runResultInfo(run).label,
       counts: { total, passed, failed, other: Math.max(0, total - passed - failed) },
       findings,
-      reportUrl: String(links.jiraReportUrl ?? links.reportUrl ?? ''),
+      // K-395: "Rapor" bu koşunun kendi raporudur (yeni düzen); işin öteki koşuları değil.
+      reportUrl: String(links.reportUrl ?? links.jiraReportUrl ?? ''),
       mask,
     });
     return {
@@ -1605,7 +1607,7 @@ export function createApp(cfg: AppConfig): express.Express {
       'get_run_status',
       {
         description:
-          'Bir koşunun durumunu döndürür: status, verdict, verdictSource, criteria (her biri source ile), steps, durationMs. verdictLabel doluysa (ör. "Kısmen geçti") kullanıcıya sonucu bu adla söyleyin. conversationId verilirse o konuşmanın en yeni koşusu bulunur. Her dönüşte HTML rapor adresi vardır (reportUrl; varsa conversationReportUrl ve jiraReportUrl birleşik rapordur): bunları kullanıcıya bağlantı olarak gösterin. Koşu bittiyse ve bir Jira işine bağlıysa nextActions döner: içindeki soruları kullanıcıya sorun, taslağı gösterin, kullanıcı açıkça onaylamadan Jira\'ya hiçbir şey yazmayın.',
+          'Bir koşunun durumunu döndürür: status, verdict, verdictSource, criteria (her biri source ile), steps, durationMs. verdictLabel doluysa (ör. "Kısmen geçti") kullanıcıya sonucu bu adla söyleyin. conversationId verilirse o konuşmanın en yeni koşusu bulunur. Her dönüşte rapor adresi vardır: kullanıcıya tek bağlantı gösterin, koşu sürerken watchUrl, bitince reportUrl (conversationReportUrl ve jiraReportUrl o konuşmanın ya da işin koşularını listeler). Koşu bittiyse ve bir Jira işine bağlıysa nextActions döner: içindeki soruları kullanıcıya sorun, taslağı gösterin, kullanıcı açıkça onaylamadan Jira\'ya hiçbir şey yazmayın.',
         inputSchema: {
           conversationId: z
             .string()
@@ -1749,7 +1751,7 @@ export function createApp(cfg: AppConfig): express.Express {
       'get_report',
       {
         description:
-          'Bir koşunun raporu: özet (summary), doğrulamalar (assertions) ve kanıt (evidence) listesinin özeti, yapılandırılmış JSON olarak. Dönüşteki reportUrl ekran görüntüleri ve videoyla birlikte tam HTML rapordur; kullanıcıya mutlaka gösterin (jiraReportUrl / conversationReportUrl: birleşik rapor). verdictLabel doluysa (ör. "Kısmen geçti") kullanıcıya sonucu bu adla söyleyin. failureSummaryText kalan testlerin ve ürüne sorulacakların hazır metnidir (ne beklendi, ne oldu, nasıl yinelenir): kullanıcı hata özeti isterse değiştirmeden verin. downloadUrl aynı raporu görselleri içinde tek HTML dosyası olarak indirir. productQuestion dolu olan belirsiz (inconclusive) test hata değildir, ürün sahibine sorulacak sorudur. Koşu bittiyse ve bir Jira işine bağlıysa nextActions döner: soruları kullanıcıya sorun, taslağı gösterin, kullanıcı açıkça onaylamadan Jira\'ya hiçbir şey yazmayın.',
+          'Bir koşunun raporu: özet (summary), doğrulamalar (assertions) ve kanıt (evidence) listesinin özeti, yapılandırılmış JSON olarak. Dönüşteki reportUrl ekran görüntüleri ve videoyla birlikte tam HTML rapordur; kullanıcıya mutlaka gösterin (jiraReportUrl / conversationReportUrl: o işin ya da konuşmanın koşularının listesi; yalnız istenirse). verdictLabel doluysa (ör. "Kısmen geçti") kullanıcıya sonucu bu adla söyleyin. failureSummaryText kalan testlerin ve ürüne sorulacakların hazır metnidir (ne beklendi, ne oldu, nasıl yinelenir): kullanıcı hata özeti isterse değiştirmeden verin. downloadUrl aynı raporu görselleri içinde tek HTML dosyası olarak indirir. productQuestion dolu olan belirsiz (inconclusive) test hata değildir, ürün sahibine sorulacak sorudur. Koşu bittiyse ve bir Jira işine bağlıysa nextActions döner: soruları kullanıcıya sorun, taslağı gösterin, kullanıcı açıkça onaylamadan Jira\'ya hiçbir şey yazmayın.',
         inputSchema: { runId: z.string().min(1).describe('Koşu kimliği') },
       },
       safe(async ({ runId }) => {
@@ -2242,6 +2244,9 @@ export function createApp(cfg: AppConfig): express.Express {
     secrets: [TOKEN],
     links: relLinks,
     access: (res.locals.access as Access | undefined) ?? 'r',
+    // K-395: ortak kurulumda Studio kimliksiz okumayı reddeder (502 görünürdü); bu sayfalar da
+    // izleme, kare ve kanıt gibi kişisiz hizmet başlığıyla okur.
+    headers: serviceHeader(),
   });
   const sendPage = (res: Response, page: ReportResult) =>
     res.status(page.status).set(reportHeaders(page.nonce)).send(page.html);
@@ -2252,7 +2257,9 @@ export function createApp(cfg: AppConfig): express.Express {
    * tek bağlantı eklenir: eski sayfa (`?gorunum=kayit`), video oynatıcısı orada. `null`: bu
    * sayfa verilemiyor (koşu sürüyor, kayıt yok, Studio raporu üretemedi); eski sayfa gösterilir.
    */
-  const readerPage = async (runId: string): Promise<{ html: Buffer; csp: string } | null> => {
+  const readerPage = async (
+    runId: string,
+  ): Promise<{ html: Buffer; csp: string } | 'running' | null> => {
     const get = (path: string, ms: number) =>
       fetch(`${STUDIO_BASE}/api/test-runs/${enc(runId)}${path}`, {
         headers: serviceHeader(),
@@ -2264,7 +2271,14 @@ export function createApp(cfg: AppConfig): express.Express {
         await summary.body?.cancel();
         return null;
       }
-      if (((await summary.json()) as { final?: unknown }).final !== true) return null;
+      // K-395: süren koşunun raporu yoktur; bağlantı canlı izleme sayfasına gider. "Sürüyor"
+      // demek için canlı sayfanın baktığı şeye (koşunun durumu) bakılır: ikisi ayrı düşerse
+      // sayfalar birbirine yollamaz, eski sayfa açılır.
+      const s = (await summary.json()) as { final?: unknown; run?: { state?: unknown } };
+      if (s.final !== true)
+        return typeof s.run?.state === 'string' && !RUN_STATE_FINAL.has(s.run.state)
+          ? 'running'
+          : null;
       const [up, evidence] = await Promise.all([
         get('/report.html', Math.max(STUDIO_TIMEOUT_MS, 120_000)),
         get('/evidence', STUDIO_TIMEOUT_MS)
@@ -2313,6 +2327,13 @@ export function createApp(cfg: AppConfig): express.Express {
     const legacy = req.query.by === 'conversation' && opts.access === 'master';
     if (!legacy && req.query.gorunum !== 'kayit' && ID_RE.test(String(req.params.runId))) {
       const reader = await readerPage(String(req.params.runId));
+      // K-395: koşu sürüyorsa aynı adres canlı izleme sayfasına yönlenir; koşu bitince yeni
+      // raporu gösterir (canlı sayfa bitişi görünce buraya kendisi döner).
+      if (reader === 'running')
+        return void res
+          .status(302)
+          .set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' })
+          .redirect(relLinks.watch(String(req.params.runId)));
       if (reader !== null)
         return void res
           .status(200)
@@ -2336,13 +2357,28 @@ export function createApp(cfg: AppConfig): express.Express {
     );
   });
 
-  // Birleşik rapor: bir konuşmanın ya da bir Jira işinin bütün koşuları.
-  app.get('/c/:conversationId', async (req, res) => {
-    sendPage(res, await buildCombined('c', String(req.params.conversationId), reportOpts(res)));
-  });
-  app.get('/j/:jiraKey', async (req, res) => {
-    sendPage(res, await buildCombined('j', normJira(String(req.params.jiraKey)), reportOpts(res)));
-  });
+  // Bir konuşmanın ya da bir Jira işinin koşuları. K-395: tek koşu varsa o koşunun yeni raporuna
+  // gidilir, birden çoksa kısa bir liste; eski birleşik sayfa yalnız `?gorunum=kayit` ile.
+  const runsPage = async (kind: 'c' | 'j', id: string, req: Request, res: Response) => {
+    if (req.query.gorunum === 'kayit')
+      return void sendPage(res, await buildCombined(kind, id, reportOpts(res)));
+    const page = await buildRunIndex(kind, id, reportOpts(res), {
+      since: req.query.b,
+      now: Date.now(),
+    });
+    if (page.redirect !== undefined)
+      return void res
+        .status(302)
+        .set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' })
+        .redirect(page.redirect);
+    sendPage(res, page);
+  };
+  app.get('/c/:conversationId', (req, res) =>
+    runsPage('c', String(req.params.conversationId), req, res),
+  );
+  app.get('/j/:jiraKey', (req, res) =>
+    runsPage('j', normJira(String(req.params.jiraKey)), req, res),
+  );
 
   // K-387: Studio'nun tek dosyalık raporu (görseller içinde, betiksiz) olduğu gibi iner.
   app.get('/d/:runId', async (req, res) => {
