@@ -14,6 +14,7 @@
  * the verdict and the counts are `outcome.ts`'s.
  */
 import type { ReportCase, ReportEnvironmentIssue } from '@studio/contracts';
+import { readUnreachable } from '../execution/environment-reason.ts';
 import { foldWord } from '../execution/report-fields.ts';
 import { T } from './strings.ts';
 
@@ -71,10 +72,41 @@ export function saysBrowserUnavailable(text: string | null | undefined): boolean
   return BROWSER_NOT_STARTED.test(foldWord(text).replace(/[’‘`]/g, "'"));
 }
 
-/** Null: fewer than two blocked tests say it. */
+/** The run's technical end, as the report carries it. */
+export interface EnvironmentIssueRun {
+  state: string;
+  reason: string | null;
+}
+
+/**
+ * K-399: the run ended `failed` with the engine's own reason "the address does not answer". The
+ * source is the run's record, not a text of the agent. The tests that did not run are the ones
+ * the engine closed `blocked` (and any still without a result); there may be none at all.
+ */
+function unreachableIssueOf(
+  cases: readonly EnvironmentIssueCase[],
+  run: EnvironmentIssueRun,
+): ReportEnvironmentIssue | null {
+  const unreachable = run.state === 'failed' ? readUnreachable(run.reason) : null;
+  if (unreachable === null) return null;
+  const notRun = cases.filter((item) => item.result === 'blocked' || item.result === null);
+  return {
+    code: 'environment_unreachable',
+    caseIds: notRun.map((item) => item.id),
+    text: T.environmentUnreachable(unreachable, notRun.length, cases.length),
+  };
+}
+
+/**
+ * Null: the site was reached (or the run did not end for that), and fewer than two blocked tests
+ * say that the browser did not start. An unreachable site comes first: it is the engine's word.
+ */
 export function environmentIssueOf(
   cases: readonly EnvironmentIssueCase[],
+  run?: EnvironmentIssueRun,
 ): ReportEnvironmentIssue | null {
+  const unreachable = run === undefined ? null : unreachableIssueOf(cases, run);
+  if (unreachable !== null) return unreachable;
   const caseIds = cases
     .filter(
       (item) =>

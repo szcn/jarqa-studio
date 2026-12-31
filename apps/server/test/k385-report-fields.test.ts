@@ -696,8 +696,13 @@ describe('K-385: a data folder of the version before (migration 0030)', () => {
     const w = await world({ dataDir });
     const sqlite = w.app.studio.database.sqlite;
     expect(sqlite.prepare('SELECT * FROM test_runs').all()).toEqual(
-      // K-390 (migration 0031) adds the run's devices; an old run has none.
-      runs.map((row) => ({ ...row, app_versions_json: null, devices_json: null })),
+      // K-390 (migration 0031) adds the run's devices, 0033 its mobile builds; an old run has none.
+      runs.map((row) => ({
+        ...row,
+        app_versions_json: null,
+        devices_json: null,
+        app_builds_json: null,
+      })),
     );
     expect(sqlite.prepare('SELECT * FROM test_cases ORDER BY idx').all()).toEqual(
       cases.map((row) => ({

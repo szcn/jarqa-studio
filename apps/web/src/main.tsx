@@ -58,6 +58,10 @@ void import('./workspace/viewSuggestion').then(({ startViewTriggerSync }) =>
 void import('./api/jiraQueries').then(({ startJiraSync }) => startJiraSync(connectionMonitor));
 // K-332: external MCP connections, for `mcp.connection.changed`.
 void import('./api/mcpQueries').then(({ startMcpSync }) => startMcpSync(connectionMonitor));
+// The Bitrise token and the mobile test builds, for `app.build.changed`.
+void import('./api/appBuildsQueries').then(({ startAppBuildSync }) =>
+  startAppBuildSync(connectionMonitor),
+);
 // Knowledge sources, sync runs and documents: the same, for `knowledge.*` events.
 void import('./api/knowledgeQueries').then(({ startKnowledgeSync }) =>
   startKnowledgeSync(connectionMonitor),

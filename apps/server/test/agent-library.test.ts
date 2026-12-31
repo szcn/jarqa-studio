@@ -107,14 +107,17 @@ describe('the built-in library and real execution', () => {
 
     // With the engine every listed tool is offered (the knowledge tools only with company
     // knowledge on: FAZ 7.4, K-223; `review.reverify` only once the engine's re-verification is
-    // wired: FAZ 8 F, K-257); without it the experts only design.
+    // wired: FAZ 8 F, K-257; `app.acquire` only with its definition file, as in
+    // `agent-routes.test.ts`); without it the experts only design.
     const isKnowledgeTool = (tool: string) => tool.startsWith('knowledge.');
     const unwired: readonly string[] = FAZ8_UNWIRED_TOOLS;
     expect(
       service
         .list()
         .flatMap((agent) => agent.unavailableTools)
-        .filter((tool) => !isKnowledgeTool(tool) && !unwired.includes(tool)),
+        .filter(
+          (tool) => !isKnowledgeTool(tool) && !unwired.includes(tool) && tool !== 'app.acquire',
+        ),
     ).toEqual([]);
     app.studio.agents.useExecution(null);
     expect(service.load('ui-test-expert')!.summary.unavailableTools).toEqual(

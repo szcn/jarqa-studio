@@ -20,12 +20,24 @@ import type { TestPlan } from '@studio/contracts';
 import { JiraCredentials } from '../src/jira/credentials.ts';
 import { buildJiraTools } from '../src/jira/tools.ts';
 import { DATA_NOTICE } from '../src/jira/tools.ts';
+import { sanitizeJiraText } from '../src/jira/text.ts';
 import type { ToolRunContext } from '../src/agents/ports.ts';
+import {
+  ANDROID_APP,
+  OTHER_ACCOUNT,
+  SHARED_ACCOUNT,
+  definitionFile,
+  installUrl,
+  manualComment,
+  templateComment,
+} from './app-build-helpers.ts';
+import type { Logger } from '../src/logger.ts';
 import { agentMd, byAgent, FIXTURE_SKILLS, resultsOf, writeLibrary } from './agent-helpers.ts';
 import { idle } from './chat-helpers.ts';
 import { executionAgents } from './faz5-helpers.ts';
 import { failedCase, uiCase, world } from './faz6-helpers.ts';
 import type { World } from './faz6-helpers.ts';
+import { captureLogger } from './helpers.ts';
 import {
   AC_FIELD,
   CANARY,
@@ -56,9 +68,32 @@ interface Setup {
   connection: JiraConnection;
 }
 
-async function setup(options: { connect?: boolean; settleMs?: number } = {}): Promise<Setup> {
+async function setup(
+  options: {
+    connect?: boolean;
+    settleMs?: number;
+    /** Of the mobile builds; without it the feature is off, as on most servers. */
+    buildsFile?: string;
+    logger?: Logger;
+  } = {},
+): Promise<Setup> {
   const secrets = new MemoryJiraSecrets();
   const w = await world({
+    ...(options.logger === undefined ? {} : { logger: options.logger }),
+    ...(options.buildsFile === undefined
+      ? {}
+      : {
+          config: {
+            appBuilds: {
+              file: options.buildsFile,
+              testMode: true,
+              // Nothing listens here: these tests stop at the links.
+              apiBase: 'http://127.0.0.1:9',
+              cacheMaxBytes: 1e9,
+              cacheMaxAgeMs: 1e9,
+            },
+          },
+        }),
     jira: {
       secrets,
       testMode: true,
@@ -1158,6 +1193,70 @@ describe('Gerçek koşu düzeltmeleri', () => {
     expect(head).toContain('Ortamı YALNIZ bu listeden seçtir');
   });
 
+  it('#644 korumalar kapalıyken araç koşuyla aynı şeyi söyler: üretim dışında izin VAR, sorma; üretimde ve korumalar açıkken metin aynı', async () => {
+    const { w } = await setup();
+    const service = w.app.studio.jira.service;
+    const environments = w.app.studio.execution.environments;
+    await environments.create({
+      name: 'Okuma',
+      baseUrl: 'http://read.test',
+      extraOrigins: [],
+      kind: 'test',
+      allowWrites: false,
+    });
+    await environments.create({
+      name: 'Canlı',
+      baseUrl: 'http://live.test',
+      extraOrigins: [],
+      kind: 'production',
+      allowWrites: false,
+    });
+    const head = async (guards: 'on' | 'off' | undefined, environment?: string) => {
+      const context = { ...toolContext(conversation(w)), ...(guards ? { guards } : {}) };
+      const tools = buildJiraTools(context as ToolRunContext, service);
+      const got = await tools['jira.issue.get']().run({
+        ref: 'DEMO-1',
+        ...(environment ? { environment } : {}),
+      });
+      return got.text.slice(0, got.text.indexOf('<jira_data '));
+    };
+    const ASK = 'wantsWrites: true';
+
+    // Guards on (and unset): today's text, word for word.
+    for (const guards of ['on', undefined] as const) {
+      const on = await head(guards, 'Okuma');
+      expect(on).toContain('- veri değiştirme izni: YOK. Veri değiştiren testler engellenir;');
+      expect(on).toContain(ASK);
+    }
+    expect(await head('on')).toMatch(
+      /- "Okuma" · tür test · adres http:\/\/read\.test · veri değiştirme izni YOK/,
+    );
+
+    // Guards off, not production: what the run says.
+    const off = await head('off', 'Okuma');
+    expect(off).toContain('- veri değiştirme izni: VAR. Bu kurulumda korumalar kapalı');
+    expect(off).toContain('Veri değiştirme iznini SORMA.');
+    expect(off).not.toContain(ASK);
+    expect(off).not.toContain('izni: YOK');
+    const listed = await head('off');
+    expect(listed).toMatch(
+      /- "Okuma" · tür test · adres http:\/\/read\.test · veri değiştirme izni VAR/,
+    );
+    // Production never, guards off or not.
+    expect(listed).toMatch(
+      /- "Canlı" · tür production · adres http:\/\/live\.test · veri değiştirme izni YOK/,
+    );
+    for (const guards of ['on', 'off'] as const)
+      expect(await head(guards, 'Canlı')).toContain(
+        '- veri değiştirme izni: YOK (üretim ortamı; hiçbir yolla verilmez). Veri değiştiren testler engellenir.',
+      );
+    // An environment registered with the permission reads the same in both.
+    for (const guards of ['on', 'off'] as const)
+      expect(await head(guards, 'Mağaza')).toContain(
+        '- veri değiştirme izni: VAR. Kullanıcı bu izni ortamı kaydederken verdi',
+      );
+  });
+
   it('#R2 plan yokken rapor izlenebilirliği bağlı kaydın kriterleridir ve Jira zinciriyle aynıdır', async () => {
     const { w } = await setup();
     const conversationId = conversation(w);
@@ -1814,5 +1913,278 @@ describe('FAZ 7.1: açık soruların yanıtı (E-02, K-150), okuma geçmişi (#1
     expect(secrets.values.get(`jira-${connection.id}-email`)).toBe(MOCK_EMAIL);
     expect(res.body).not.toContain(MOCK_EMAIL);
     expect(JiraConnection.parse(res.json()).status.state).toBe('connected');
+  });
+});
+
+describe('Bitrise linkleri (mobil build)', () => {
+  const BUILD = '11111111-2222-4333-8444-555555555555';
+  const ART = 'a1b2c3d4e5f60718';
+  const ART_2 = 'b1b2c3d4e5f60718';
+
+  type Issue = Parameters<JiraMock['addIssue']>[0];
+  type Comment = Issue['comments'][number];
+  let next = 1;
+  const comment = (body: Comment['body'], more: Partial<Comment> = {}): Comment => ({
+    id: String(70_000 + next++),
+    author: 'Uydurma Kişi',
+    created: '2026-10-14T12:30:00.000+0300',
+    body,
+    wiki: '',
+    ...more,
+  });
+  const addIssue = (key: string, more: Partial<Issue> = {}): void =>
+    mock.addIssue({
+      key,
+      summary: 'Uydurma mobil iş',
+      description: null,
+      status: 'To Do',
+      issueType: 'Story',
+      priority: 'Medium',
+      labels: [],
+      components: [],
+      fixVersions: [],
+      created: '2026-10-01T09:00:00.000+0000',
+      updated: '2026-10-14T09:00:00.000+0000',
+      comments: [],
+      subtasks: [],
+      links: [],
+      attachments: [],
+      ...more,
+    });
+  const link = (key: string): Issue['links'][number] => ({
+    type: 'Relates',
+    outward: 'relates to',
+    inward: 'relates to',
+    key,
+    direction: 'outward',
+  });
+  const automatic = (key: string, artifact = ART) =>
+    templateComment({ build: BUILD, artifact, key, site: mock.url });
+  /** Bitrise's own comment: written by the shared account of the definition file. */
+  const bitriseComment = (key: string, artifact = ART, more: Partial<Comment> = {}): Comment =>
+    comment(automatic(key, artifact), { accountId: SHARED_ACCOUNT, ...more });
+  const paths = () => mock.requests.map((r) => r.path);
+
+  it('işin kendi yorumlarından en yeniden kimlik, zaman ve tür döner; metin ve gizli adres dönmez', async () => {
+    const { w } = await setup({ buildsFile: definitionFile() });
+    addIssue('MOB-1', {
+      description: manualComment(installUrl('c1b2c3d4e5f60718')),
+      comments: [bitriseComment('MOB-1'), comment(manualComment(installUrl(ART_2)))],
+      links: [link('MOB-2')],
+    });
+    addIssue('MOB-2', { comments: [bitriseComment('MOB-2', 'd1b2c3d4e5f60718')] });
+    mock.requests.length = 0;
+    const found = await w.app.studio.jira.service.bitriseRefs('MOB-1');
+    const at = '2026-10-14T09:30:00.000Z';
+    const base = { appSlug: ANDROID_APP, issueKey: 'MOB-1', relation: 'issue' };
+    expect(found).toEqual({
+      incomplete: false,
+      refs: [
+        { ...base, buildSlug: null, artifactSlug: ART_2, kind: 'manual', at, branchKey: null },
+        { ...base, buildSlug: BUILD, artifactSlug: ART, kind: 'template', at, branchKey: 'MOB-1' },
+        {
+          ...base,
+          buildSlug: null,
+          artifactSlug: 'c1b2c3d4e5f60718',
+          kind: 'manual',
+          at: null,
+          branchKey: null,
+        },
+      ],
+    });
+    // Kendi linki olan işin bağlı işlerine bakılmaz.
+    expect(paths().some((path) => path.includes('MOB-2'))).toBe(false);
+    // Kurulum sayfasının adresi hiçbir yere yazılmaz.
+    expect(databaseText(w)).not.toContain('uydurmasayfa01');
+  });
+
+  it('işte link yoksa bağlı işler, alt işler ve üst iş okunur; en çok 10', async () => {
+    const { w } = await setup({ buildsFile: definitionFile() });
+    addIssue('MOB-10', { parentKey: 'MOB-13', links: [link('MOB-11')], subtasks: ['MOB-12'] });
+    addIssue('MOB-11', { comments: [bitriseComment('MOB-11')] });
+    addIssue('MOB-12');
+    addIssue('MOB-13', { description: manualComment(installUrl(ART_2)) });
+    const found = await w.app.studio.jira.service.bitriseRefs('MOB-10');
+    expect(found.incomplete).toBe(false);
+    expect(found.refs.map((r) => [r.issueKey, r.relation, r.kind, r.artifactSlug])).toEqual([
+      ['MOB-11', 'related', 'template', ART],
+      ['MOB-13', 'related', 'manual', ART_2],
+    ]);
+
+    // Üst işe her zaman yer kalır; okunmayan iş eksik sayılır.
+    const many = Array.from({ length: 14 }, (_, i) => `MOB-${100 + i}`);
+    for (const key of many) addIssue(key);
+    addIssue('MOB-20', { parentKey: 'MOB-13', subtasks: many });
+    mock.requests.length = 0;
+    const wide = await w.app.studio.jira.service.bitriseRefs('MOB-20');
+    expect(wide.incomplete).toBe(true);
+    expect(wide.refs.map((r) => r.issueKey)).toEqual(['MOB-13']);
+    const readKeys = new Set(paths().map((path) => /MOB-\d+/.exec(path)?.[0]));
+    expect(readKeys.size).toBe(11);
+  });
+
+  it('günlük kaç linkin otomatik sayıldığını söyler, kimin yazdığını söylemez (B17)', async () => {
+    const { logger, lines } = await captureLogger('debug');
+    const { w } = await setup({ buildsFile: definitionFile(), logger });
+    const other = { accountId: OTHER_ACCOUNT };
+    addIssue('MOB-80', {
+      comments: [bitriseComment('MOB-80'), comment(automatic('MOB-80', ART_2), other)],
+    });
+    // The shared account was replaced: the same comments, none of them automatic any more.
+    addIssue('MOB-81', { comments: [comment(automatic('MOB-81'), other)] });
+    for (const key of ['MOB-80', 'MOB-81']) await w.app.studio.jira.service.bitriseRefs(key);
+    const read = lines.filter(({ msg }) => msg === 'bitrise links read from jira');
+    expect(read.map(({ links, automatic: found }) => [Number(links) > 0, found])).toEqual([
+      [true, 1],
+      [true, 0],
+    ]);
+    for (const account of [SHARED_ACCOUNT, OTHER_ACCOUNT, 'Uydurma Kişi'])
+      expect(JSON.stringify(lines)).not.toContain(account);
+  });
+
+  it('açıklamadaki link, otomatik yorum biçiminde olsa da elle sayılır', async () => {
+    const { w } = await setup({ buildsFile: definitionFile() });
+    addIssue('MOB-25', { description: automatic('MOB-25') });
+    const { refs } = await w.app.studio.jira.service.bitriseRefs('MOB-25');
+    expect(refs.map((r) => [r.kind, r.at, r.branchKey])).toEqual([
+      ['manual', null, null],
+      ['manual', null, null],
+    ]);
+  });
+
+  describe('otomatik yorum yalnız tanım dosyasındaki ortak hesabındır (S1)', () => {
+    const TEMPLATE = [['template', BUILD, ART]];
+    /** Not dropped: the same two links, each standing alone like a person's. */
+    const BY_HAND = [
+      ['manual', null, ART],
+      ['manual', BUILD, null],
+    ];
+    const kinds = async (w: World, key: string, people: Partial<Comment>) => {
+      addIssue(key, { comments: [comment(automatic(key), people)] });
+      const { refs } = await w.app.studio.jira.service.bitriseRefs(key);
+      expect(refs.every((ref) => ref.at === '2026-10-14T09:30:00.000Z')).toBe(true);
+      return refs.map((ref) => [ref.kind, ref.buildSlug, ref.artifactSlug]);
+    };
+    const shared = { accountId: SHARED_ACCOUNT };
+    const other = { accountId: OTHER_ACCOUNT };
+
+    it.each<[string, Partial<Comment>, unknown[]]>([
+      ['listedeki hesap', shared, TEMPLATE],
+      ['düzenleyen bilgisi hiç yok', { ...shared, people: { updateAuthor: undefined } }, TEMPLATE],
+      ['listede olmayan hesap', other, BY_HAND],
+      [
+        'kimliğin yalnız harf büyüklüğü farklı',
+        { accountId: SHARED_ACCOUNT.toUpperCase() },
+        BY_HAND,
+      ],
+      ['hesap kimliği yok (yalnız ad)', {}, BY_HAND],
+      ['yazar yok', { people: { author: undefined, updateAuthor: undefined } }, BY_HAND],
+      ['yazar boş', { people: { author: null, updateAuthor: null } }, BY_HAND],
+      ['yazar okunamıyor', { people: { author: SHARED_ACCOUNT, updateAuthor: null } }, BY_HAND],
+      [
+        'hesap kimliği metin değil',
+        { people: { author: { accountId: [SHARED_ACCOUNT] }, updateAuthor: null } },
+        BY_HAND,
+      ],
+      [
+        'yazar yok, düzenleyen listede',
+        { people: { author: undefined, updateAuthor: shared } },
+        BY_HAND,
+      ],
+      [
+        'ortak hesap yazmış, başkası düzenlemiş',
+        { ...shared, people: { updateAuthor: other } },
+        BY_HAND,
+      ],
+      [
+        'ortak hesap yazmış, düzenleyenin hesabı bilinmiyor',
+        { ...shared, people: { updateAuthor: { displayName: 'Uydurma Kişi' } } },
+        BY_HAND,
+      ],
+      [
+        'başkası yazmış, ortak hesap düzenlemiş',
+        { ...other, people: { updateAuthor: shared } },
+        BY_HAND,
+      ],
+    ])('%s', async (_name, people, expected) => {
+      const { w } = await setup({ buildsFile: definitionFile() });
+      expect(await kinds(w, 'MOB-70', people)).toEqual(expected);
+    });
+
+    it('liste yoksa hiçbir yorum otomatik değildir', async () => {
+      const { w } = await setup();
+      expect(await kinds(w, 'MOB-70', shared)).toEqual(BY_HAND);
+    });
+
+    it('bağlı işin yorumunda da aynı denetim', async () => {
+      const { w } = await setup({ buildsFile: definitionFile() });
+      addIssue('MOB-71', { links: [link('MOB-72'), link('MOB-73')] });
+      addIssue('MOB-72', { comments: [comment(automatic('MOB-72'), other)] });
+      addIssue('MOB-73', { comments: [bitriseComment('MOB-73', ART_2)] });
+      const { refs } = await w.app.studio.jira.service.bitriseRefs('MOB-71');
+      expect(refs.map((ref) => [ref.issueKey, ref.kind])).toEqual([
+        ['MOB-72', 'manual'],
+        ['MOB-72', 'manual'],
+        ['MOB-73', 'template'],
+      ]);
+    });
+  });
+
+  it('kısıtlı yorumun linki dönmez', async () => {
+    const { w } = await setup({ buildsFile: definitionFile() });
+    addIssue('MOB-30', {
+      comments: [
+        bitriseComment('MOB-30', ART, { visibility: { type: 'role', value: 'Developers' } }),
+        comment(manualComment(installUrl(ART_2)), { jsdPublic: false }),
+      ],
+    });
+    expect((await w.app.studio.jira.service.bitriseRefs('MOB-30')).refs).toEqual([]);
+  });
+
+  it('en yeni 200 yorum okunur; daha eskisi kaldıysa söylenir', async () => {
+    const { w } = await setup({ buildsFile: definitionFile() });
+    addIssue('MOB-40', { comments: [bitriseComment('MOB-40')] });
+    mock.addOldComments('MOB-40', 250);
+    const found = await w.app.studio.jira.service.bitriseRefs('MOB-40');
+    expect(found.refs.map((r) => r.artifactSlug)).toEqual([ART]);
+    expect(found.incomplete).toBe(true);
+  });
+
+  it('maskenin bozduğu link sağlam döner', async () => {
+    const { w } = await setup({ buildsFile: definitionFile() });
+    // `app-build-links.test.ts` bu uydurma kimliğin nasıl bulunduğunu gösterir: IBAN sanılıyor.
+    const unlucky = Array.from(
+      { length: 5000 },
+      (_, i) => `ab12cdef${String(10_000_000 + i)}`,
+    ).find((id) => sanitizeJiraText(installUrl(id), 5000).text.includes('[maskeli:iban]'))!;
+    addIssue('MOB-50', { comments: [comment(manualComment(installUrl(unlucky)))] });
+    const { service } = w.app.studio.jira;
+    const related = await service.related({ issueKey: 'MOB-50', kinds: ['comments'] });
+    expect(related.comments[0]!.body).not.toContain(unlucky);
+    const found = await service.bitriseRefs('MOB-50');
+    expect(found.refs.map((r) => r.artifactSlug)).toEqual([unlucky]);
+  });
+
+  it('iş okunamazsa hata; okunamayan bağlı iş eksik sayılır, hız sınırı yine hatadır', async () => {
+    const { w } = await setup({ buildsFile: definitionFile() });
+    const { service } = w.app.studio.jira;
+    await expect(service.bitriseRefs('MOB-404')).rejects.toMatchObject({
+      jiraCode: 'jira_issue_not_found',
+    });
+    await expect(service.bitriseRefs('DENIED-1')).rejects.toMatchObject({
+      jiraCode: 'jira_forbidden',
+    });
+    addIssue('MOB-60', { links: [link('DENIED-1'), link('MOB-404'), link('MOB-61')] });
+    addIssue('MOB-61', { comments: [bitriseComment('MOB-61')] });
+    const found = await service.bitriseRefs('MOB-60');
+    expect(found.incomplete).toBe(true);
+    expect(found.refs.map((r) => r.issueKey)).toEqual(['MOB-61']);
+    addIssue('MOB-62', { links: [link('LIMIT-1')] });
+    await expect(service.bitriseRefs('MOB-62')).rejects.toMatchObject({
+      jiraCode: 'jira_rate_limited',
+    });
+    await expect(
+      service.bitriseRefs('MOB-61', { signal: AbortSignal.abort() }),
+    ).rejects.toMatchObject({ jiraCode: 'jira_unavailable', reason: 'cancelled' });
   });
 });

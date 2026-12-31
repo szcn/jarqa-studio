@@ -1,3 +1,4 @@
+import { AnswerQuestionRequest } from '@studio/contracts';
 import { describe, expect, it } from 'vitest';
 import { agentQuestion } from '../test/definitions';
 import { apiError, call, json, withFetch } from '../test/fetch';
@@ -75,6 +76,27 @@ describe('questions api', () => {
     expect(call(second.fetch).body).toEqual({ answers: [{ id: 'ortam', value: 'deny' }] });
   });
 
+  it('says that the user does not have a secret with `declined` and sends no value', async () => {
+    const answered = secretQuestion('q-s', { status: 'answered', answerMessageId: 'm2' });
+    const { api, fetch } = apiWith(() =>
+      json({ question: answered, userMessageId: 'm2', assistantMessageId: 'm3' }),
+    );
+    await api.answer('q-s', [
+      { id: 'hesap', value: 'yok' },
+      { id: 'parola', declined: true },
+    ]);
+    expect(call(fetch).body).toEqual({
+      answers: [
+        { id: 'hesap', value: 'yok' },
+        { id: 'parola', declined: true },
+      ],
+    });
+    // The contract takes it as it is sent, with an empty value.
+    expect(
+      AnswerQuestionRequest.parse(toAnswerRequest([{ id: 'parola', declined: true }])).answers,
+    ).toEqual([{ id: 'parola', value: '', declined: true }]);
+  });
+
   it('surfaces a question that is no longer open, without the secret in the error', async () => {
     const { api } = apiWith(() => apiError(409, 'conflict'));
     const error = await api
@@ -116,6 +138,16 @@ describe('createAnswerKeys', () => {
     expect(second).not.toBe(first);
     expect(keys.keyFor('q2', [{ id: 'parola', secret: 'iki' }])).not.toBe(second);
     expect(made).toBe(3);
+  });
+
+  it('tells "I do not have it" from a typed value, and a retry of it is the same request', () => {
+    let made = 0;
+    const keys = createAnswerKeys(() => `k${(made += 1)}`);
+    const typed = keys.keyFor('q1', [{ id: 'parola', secret: 'bir' }]);
+    const declined = keys.keyFor('q1', [{ id: 'parola', declined: true }]);
+    expect(declined).not.toBe(typed);
+    expect(keys.keyFor('q1', [{ id: 'parola', declined: true }])).toBe(declined);
+    expect(keys.keyFor('q1', [{ id: 'parola', secret: 'bir' }])).not.toBe(declined);
   });
 
   it('keeps no answer: only a fingerprint that does not contain the value', () => {

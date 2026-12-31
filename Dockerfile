@@ -76,6 +76,8 @@ COPY package.json pnpm-workspace.yaml ./
 COPY packages/contracts ./packages/contracts
 COPY apps/server ./apps/server
 COPY library ./library
+# K-413: test build'inin tanım dosyaları (STUDIO_MOBILE_BUILDS_FILE bu yolu gösterir; sır taşımaz).
+COPY config/mobile-builds ./config/mobile-builds
 COPY --from=build /app/apps/web/dist ./apps/web/dist
 # K-371: Studio'nun MCP sunucusu (derlenmiş). İkinci kap bunu çalıştırır; ayarlar apps/mcp/README.md.
 COPY apps/mcp/package.json ./apps/mcp/package.json

@@ -52,6 +52,8 @@ import type {
   TestRun,
   UpdateJiraConnectionRequest,
 } from '@studio/contracts';
+import { bitriseLinksOf } from '../app-builds/links.ts';
+import type { BitriseRef, BitriseRefs, BitriseRefsOptions } from '../app-builds/types.ts';
 import { AppError, ConflictError, NotFoundError, ValidationError } from '../errors.ts';
 import type { EventBus } from '../events/bus.ts';
 import type { Logger } from '../logger.ts';
@@ -103,6 +105,11 @@ export interface JiraServiceOptions {
   fetch?: FetchLike | undefined;
   /** Timeouts and retry tuning (tests shorten them). */
   client?: Pick<JiraClientOptions, 'timeoutMs' | 'maxRetries' | 'baseDelayMs' | 'maxDelayMs'>;
+  /**
+   * The account ids that write Bitrise's automatic comments
+   * (`AppBuildDefinitionFile.automaticCommentAuthors`). Without them no comment is automatic.
+   */
+  automaticCommentAuthors?: readonly string[] | undefined;
 }
 
 /** How an open question's kind is named in the user's answer message (E-02, K-150). */
@@ -138,6 +145,9 @@ const BASE_FIELDS = [
 
 /** Data Center "Epic Link" field type (K-117); its id differs per site. */
 const EPIC_LINK_SCHEMA = 'com.pyxis.greenhopper.jira:gh-epic-link';
+/** `bitriseRefs`: the newest comments read per issue, and the related issues read at most. */
+const BITRISE_COMMENTS_MAX = 200;
+const BITRISE_RELATED_MAX = 10;
 /** How long a connection's discovered Epic Link field id is reused. */
 const FIELD_META_TTL_MS = 10 * 60_000;
 
@@ -149,6 +159,20 @@ function restrictedComment(record: Record<string, unknown>): boolean {
   const visibility = record.visibility;
   if (visibility !== undefined && visibility !== null) return true;
   return record.jsdPublic === false;
+}
+
+/**
+ * Whether Bitrise's shared account wrote the comment and nobody else changed it since. A person
+ * who can edit it could otherwise put their own link under the shared account's name. An unknown
+ * writer or editor is not the shared account. Data Center gives no account ids: always false there.
+ */
+function writtenBySharedAccount(
+  { author, updateAuthor }: Record<string, unknown>,
+  accounts: ReadonlySet<unknown>,
+): boolean {
+  const shared = (person: unknown): boolean =>
+    accounts.has((person as { accountId?: unknown } | null | undefined)?.accountId);
+  return shared(author) && ((updateAuthor ?? null) === null || shared(updateAuthor));
 }
 
 /** Cloud: parent issue type at hierarchy level 1 is an epic; without a level, by name. */
@@ -168,6 +192,12 @@ export function isoTime(value: unknown): string | null {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})$/.test(value))
     return null;
   return Number.isFinite(Date.parse(value.replace(/([+-]\d{2})(\d{2})$/, '$1:$2'))) ? value : null;
+}
+
+/** The same time in UTC (`2026-10-14T09:30:00.000Z`), or null. */
+function utcTime(value: unknown): string | null {
+  const time = isoTime(value)?.replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
+  return time === undefined ? null : new Date(time).toISOString();
 }
 
 /** A Jira object id (digits in practice); anything else becomes empty. */
@@ -211,11 +241,13 @@ function authKind(method: JiraAuthMethod): JiraAuth['kind'] {
 
 export class JiraService {
   readonly #o: JiraServiceOptions;
+  readonly #automaticCommentAuthors: ReadonlySet<unknown>;
   /** Per connection: the Data Center Epic Link field id (`/field`), and when it was looked up. */
   readonly #fieldMeta = new Map<string, { epicLink: string | null; at: number }>();
 
   constructor(options: JiraServiceOptions) {
     this.#o = options;
+    this.#automaticCommentAuthors = new Set(options.automaticCommentAuthors);
   }
 
   /** `STUDIO_JIRA_WRITE=1`: real sites are writable (K-122 lock opened by the installer). */
@@ -1296,6 +1328,99 @@ export class JiraService {
         ...[...parsed.subtasks, ...parsed.links].map((r) => r.summary),
       ]);
     return parsed;
+  }
+
+  /**
+   * The Bitrise links of an issue, for the mobile build tool: identifiers, comment time and
+   * "automatic or written by hand" only. Reads the RAW description and comments, because the
+   * masking `related()` applies can break an id; no text leaves this method, and nothing is stored.
+   *
+   * The issue itself first; only when it has no link, its linked issues, subtasks and parent (at
+   * most 10 in all). Restricted comments are dropped unread, as everywhere. A comment is automatic
+   * only when Bitrise's shared account wrote it; the same comment by anybody else is kept as one
+   * written by hand. Whose it was is not returned or logged. `incomplete` says that
+   * older comments, further related issues or an unreadable one were left out. Not read: Jira's
+   * "Web links" and the Data Center Epic Link field.
+   */
+  async bitriseRefs(issueKey: string, options: BitriseRefsOptions = {}): Promise<BitriseRefs> {
+    const focus =
+      typeof options.conversationId === 'string'
+        ? this.#o.store.getFocus(options.conversationId)
+        : undefined;
+    const connectionId =
+      options.connectionId ??
+      (focus?.issueKey === issueKey
+        ? focus.connectionId
+        : this.#target(issueKey, undefined).connectionId);
+    const { row, client } = await this.clientFor(connectionId);
+    const site = { origin: row.origin, basePath: row.baseUrl.slice(row.origin.length) };
+    let incomplete = false;
+
+    const readOne = async (key: string, relation: BitriseRef['relation']) => {
+      const [raw, page] = await Promise.all([
+        client.issue(
+          key,
+          relation === 'issue'
+            ? ['description', 'issuelinks', 'subtasks', 'parent']
+            : ['description'],
+          options.signal,
+        ),
+        client.comments(key, BITRISE_COMMENTS_MAX, options.signal, 'newest'),
+      ]);
+      if ((page.total ?? page.comments.length) > page.comments.length) incomplete = true;
+      const fields = (raw.fields ?? {}) as Record<string, unknown>;
+      const refsOf = (body: unknown, at: string | null, allowTemplate: boolean): BitriseRef[] => {
+        const { links, truncated } = bitriseLinksOf(body, { site, allowTemplate });
+        if (truncated) incomplete = true;
+        return links.map((link) => ({ ...link, at, issueKey: key, relation }));
+      };
+      const refs = page.comments.flatMap((item) => {
+        if (!item || typeof item !== 'object') return [];
+        const record = item as Record<string, unknown>;
+        if (restrictedComment(record)) return [];
+        const automatic = writtenBySharedAccount(record, this.#automaticCommentAuthors);
+        return refsOf(record.body, utcTime(record.created), automatic);
+      });
+      return { fields, refs: [...refs, ...refsOf(fields.description, null, false)] };
+    };
+
+    const own = await readOne(issueKey, 'issue');
+    let refs = own.refs;
+    let issuesRead = 1;
+    if (refs.length === 0) {
+      const { links, subtasks } = relatedKeysOf(own.fields);
+      const parent = JiraIssueKey.safeParse(
+        (own.fields.parent as { key?: unknown } | null | undefined)?.key,
+      ).data;
+      const others = [...new Set([...links, ...subtasks])].filter(
+        (key) => key !== issueKey && key !== parent,
+      );
+      const room = BITRISE_RELATED_MAX - (parent === undefined ? 0 : 1);
+      if (others.length > room) incomplete = true;
+      for (const key of [...others.slice(0, room), ...(parent === undefined ? [] : [parent])]) {
+        try {
+          refs = [...refs, ...(await readOne(key, 'related')).refs];
+          issuesRead += 1;
+        } catch (err) {
+          // One related issue without access must not hide the others; an outage must not look
+          // like "no link".
+          if (
+            !isJiraError(err) ||
+            (err.jiraCode !== 'jira_issue_not_found' && err.jiraCode !== 'jira_forbidden')
+          )
+            throw err;
+          incomplete = true;
+        }
+      }
+    }
+    // `automatic` staying 0 everywhere is the sign that Bitrise's comments are written by another
+    // account than the definition file names.
+    const automatic = refs.filter(({ kind }) => kind === 'template').length;
+    this.#o.logger.info(
+      { connectionId: row.id, issuesRead, links: refs.length, automatic, incomplete },
+      'bitrise links read from jira',
+    );
+    return { refs, incomplete };
   }
 
   /** Text of related data read in a conversation (comments, related summaries), for `hostFromJira`. */

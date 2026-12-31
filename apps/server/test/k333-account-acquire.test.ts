@@ -1144,8 +1144,10 @@ describe('K-333: the agent tool and the API', () => {
     const [password] = rig.poster.passwords();
     expect(password).toBeDefined();
     // The live test run of the conversation got the entries (its vault masks them).
-    expect(liveNames).toContain(calls[0]!.outcome!.vaultEntry);
-    expect(liveNames).toContain(calls[0]!.outcome!.userEntry);
+    const acquired = calls[0]!.outcome!;
+    if (acquired.kind !== 'account_acquisition') throw new Error('beklenmeyen sonuç türü');
+    expect(liveNames).toContain(acquired.vaultEntry);
+    expect(liveNames).toContain(acquired.userEntry);
     // The record: GET by environment and conversation.
     const list = AccountAcquisitionListResponse.parse(
       (

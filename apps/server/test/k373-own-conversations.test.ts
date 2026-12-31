@@ -6,10 +6,11 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
-import { EVENTS_WS_PATH } from '@studio/contracts';
+import { AppBuildsOverview, EVENTS_WS_PATH } from '@studio/contracts';
 import type { ServerMessage } from '@studio/contracts';
 import { loadConfig } from '../src/config.ts';
 import { isClassifiedRoute, Ownership, ROUTE_SCOPES } from '../src/identity/ownership.ts';
+import { definitionFile } from './app-build-helpers.ts';
 import { chat, rid } from './chat-helpers.ts';
 import { listen, onCleanup, waitFor } from './helpers.ts';
 
@@ -34,16 +35,31 @@ const mcp = (email: string, role?: string): Who => ({
 });
 const SERVICE: Who = { headers: { 'x-studio-delegate-service': SECRET } };
 
-async function world(pod = true, admins: string[] = []) {
+async function world(pod = true, admins: string[] = [], mobileBuilds = false) {
   const built = await chat({
-    config: pod
-      ? {
-          deployment: 'pod',
-          identityHeader: 'x-forwarded-email',
-          delegateSecret: SECRET,
-          ...(admins.length > 0 ? { admins } : {}),
-        }
-      : { delegateSecret: SECRET },
+    ...(mobileBuilds ? { appBuildAdb: null } : {}),
+    config: {
+      ...(mobileBuilds
+        ? {
+            appBuilds: {
+              file: definitionFile(),
+              testMode: true,
+              // Nothing listens here: these tests only read records.
+              apiBase: 'http://127.0.0.1:9',
+              cacheMaxBytes: 1e9,
+              cacheMaxAgeMs: 1e9,
+            },
+          }
+        : {}),
+      ...(pod
+        ? {
+            deployment: 'pod' as const,
+            identityHeader: 'x-forwarded-email',
+            ...(admins.length > 0 ? { admins } : {}),
+          }
+        : {}),
+      delegateSecret: SECRET,
+    },
   });
   built.provider.script = async function* () {
     yield { type: 'text', text: 'tamam' };
@@ -117,6 +133,16 @@ async function world(pod = true, admins: string[] = []) {
            VALUES (?, 'ui-test-expert', 'UI uzmanı', 1, ?, 'chat', '', 'completed', 'claude-local', ?, ?)`,
         )
         .run(id, conversationId, now, createdBy);
+      return id;
+    },
+    appBuild(conversationId: string | null, agentRunId = 'yok', at = now): string {
+      const id = randomUUID();
+      sqlite
+        .prepare(
+          `INSERT INTO app_builds (id, issue_key, state, agent_run_id, conversation_id, started_at)
+           VALUES (?, 'XYZ-1', 'finished', ?, ?, ?)`,
+        )
+        .run(id, agentRunId, conversationId, at);
       return id;
     },
     draft(conversationId: string): string {
@@ -399,6 +425,68 @@ describe('K-373: somebody else’s work, and nobody’s, does not exist', () => 
     expect((await w.call('GET', '/api/drafts/new-conversation', mcp(AYSE))).json().text).toBe(
       'yarım',
     );
+  });
+});
+
+describe('K-373: mobile builds (`app.acquire`)', () => {
+  const listed = async (w: Awaited<ReturnType<typeof world>>, who: Who): Promise<string[]> => {
+    const body = (await w.call('GET', '/api/app-builds', who)).json();
+    return AppBuildsOverview.parse(body).items.map(({ id }) => id);
+  };
+
+  it('the list shows only one’s own records; an administrator sees everybody’s, nobody’s stays hidden', async () => {
+    const w = await world(true, [ADMIN], true);
+    const [mine, theirs] = [await w.start(web(AYSE)), await w.start(web(BORA))];
+    const own = w.seed.appBuild(mine);
+    const other = w.seed.appBuild(theirs);
+    // Tried from the Agents page: the agent run knows whose it is, there is no conversation.
+    const trial = w.seed.appBuild(null, w.seed.agentRun(null, await w.userId(web(AYSE))));
+    w.seed.appBuild(await w.seed.unowned());
+    w.seed.appBuild(null);
+    expect(await listed(w, web(AYSE))).toEqual([trial, own]);
+    expect(await listed(w, web(BORA))).toEqual([other]);
+    expect(await listed(w, web(ADMIN))).toEqual([trial, other, own]);
+  });
+
+  it('many newer records of others do not push one’s own out of the list', async () => {
+    const w = await world(true, [], true);
+    const [mine, theirs] = [await w.start(web(AYSE)), await w.start(web(BORA))];
+    const own = w.seed.appBuild(mine, 'yok', '2026-12-01T00:00:00.000Z');
+    for (let i = 0; i < 120; i += 1) w.seed.appBuild(theirs);
+    expect(await listed(w, web(AYSE))).toEqual([own]);
+    expect((await listed(w, web(BORA))).length).toBeLessThanOrEqual(100);
+  });
+
+  it('locally the list is everybody’s', async () => {
+    const w = await world(false, [], true);
+    const id = w.seed.appBuild(null);
+    expect(await listed(w, { headers: {} })).toEqual([id]);
+  });
+
+  it('an event is its owner’s, by the conversation or by the record', async () => {
+    const w = await world(true, [], true);
+    const { ownership } = w.app;
+    const conversationId = await w.start(web(AYSE));
+    const agentRunId = w.seed.agentRun(null, await w.userId(web(AYSE)));
+    const [ayse, bora] = await Promise.all([w.userId(web(AYSE)), w.userId(web(BORA))]);
+    const event = (sessionId: string | null, runId: string, appBuildId: string) =>
+      w.app.studio.bus.publish({
+        type: 'app.build.changed',
+        sessionId,
+        payload: {
+          ...{ appBuildId, agentRunId: runId, conversationId: sessionId },
+          ...{ state: 'finished', code: 'kuruldu' },
+        },
+      });
+    for (const sent of [
+      event(conversationId, 'yok', w.seed.appBuild(conversationId)),
+      event(null, agentRunId, w.seed.appBuild(null, agentRunId)),
+    ]) {
+      expect(ownership.receives({ id: ayse, all: false }, sent, null)).toBe(true);
+      expect(ownership.receives({ id: bora, all: false }, sent, null)).toBe(false);
+      // Also when it was that person's request that led to it being published.
+      expect(ownership.receives({ id: bora, all: false }, sent, bora)).toBe(false);
+    }
   });
 });
 

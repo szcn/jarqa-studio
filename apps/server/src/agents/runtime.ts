@@ -275,8 +275,11 @@ export interface StandaloneRunRequest {
  * conversation message (no turn starts; the conversation may be busy meanwhile).
  */
 export interface GraphQuestionPort {
-  /** The question was answered: `lines` is the answer as the restarted task reads it. */
-  answered(question: AgentQuestion, lines: readonly string[]): void;
+  /**
+   * The question was answered: `lines` is the answer as the restarted task reads it, `declined`
+   * the names of the secrets the user said they do not have.
+   */
+  answered(question: AgentQuestion, lines: readonly string[], declined: readonly string[]): void;
   /** The question was closed without an answer (dismissed, superseded). */
   dismissed(question: AgentQuestion): void;
   /** K-354: when the task's wait for this question ends (epoch ms); null when it does not wait. */
@@ -358,6 +361,8 @@ export const SKILL_MODE_STUDIO_TOOLS: readonly StudioTool[] = [
   'run.finish',
   'user.ask',
   'account.acquire',
+  // Not in `SKILL_MODE_ALWAYS`: only an executor whose definition lists it installs builds.
+  'app.acquire',
 ];
 
 /** K-330b / K-333: the skill-mode Studio tools every executor gets, whatever its definition. */
@@ -387,7 +392,15 @@ export interface QuestionAnswer {
   value: string;
   /** Multiple choice: the chosen options; `value` is ignored when given. */
   values?: string[] | undefined;
+  /** `secret` only: the user does not have it. No value goes with it. */
+  declined?: true | undefined;
 }
+
+/**
+ * What closing a question stores on one of its items: the choice of an approval (K-179), or that
+ * the user does not have the secret (never a value).
+ */
+type ItemDecision = ApprovalDecision | 'declined';
 
 export interface QuestionAnswered {
   question: AgentQuestion;
@@ -496,8 +509,8 @@ export class AgentRuntime implements AgentTurns {
   readonly #askWaiters = new AskWaiters();
   /** Questions being answered through `answerQuestionDirect` right now. */
   readonly #answering = new Set<string>();
-  /** K-179: the approval decisions of an `answerQuestionDirect` answer, until it is stored. */
-  readonly #decisions = new Map<string, Map<string, ApprovalDecision>>();
+  /** What an `answerQuestionDirect` answer adds to the question's items, until it is stored. */
+  readonly #decisions = new Map<string, Map<string, ItemDecision>>();
   /** Test run id → the skills it was opened with for that run only (`run.start` `skills`). */
   readonly #runSkillNames = new Map<string, string[]>();
   readonly #runSkills: RunSkills = {
@@ -2609,14 +2622,15 @@ export class AgentRuntime implements AgentTurns {
     messageId: string | null,
     /** False: the run is over, there is nothing to resume. */
     resume = true,
-    /** K-179: answered approval items, by item id: the decision stored with the answer. */
-    decisions: ReadonlyMap<string, ApprovalDecision> = new Map(),
+    /** By item id: what is stored with the answer (the card shows it). */
+    decisions: ReadonlyMap<string, ItemDecision> = new Map(),
   ): AgentQuestion {
     const question = this.question(id);
     const items =
       status === 'answered' && decisions.size > 0
         ? question.questions.map((item) => {
             const decision = decisions.get(item.id);
+            if (decision === 'declined') return { ...item, declined: true as const };
             return item.approval && decision
               ? { ...item, approval: { ...item.approval, decision } }
               : item;
@@ -2733,7 +2747,8 @@ export class AgentRuntime implements AgentTurns {
    * Answers a question of any kind (`POST /api/questions/:id/answer`) and continues the
    * conversation. Secret values go to the execution engine's in-memory vault and nowhere else:
    * the user message that continues the conversation, the events and the provider prompt only
-   * say THAT a secret was given. An environment decision goes to the engine's environment
+   * say THAT a secret was given, or that the user does not have it (`declined`: the engine is
+   * told nothing about it). An environment decision goes to the engine's environment
    * registry the same way. 404 unknown question, 409 not open / conversation busy, 400 invalid.
    */
   async answerQuestionDirect(
@@ -2755,13 +2770,15 @@ export class AgentRuntime implements AgentTurns {
     if (this.#answering.has(questionId)) throw new ConflictError('Bu soru şu an yanıtlanıyor');
 
     const invalid: Array<{ path: string; message: string }> = [];
-    const decisions = new Map<string, ApprovalDecision>();
+    const decisions = new Map<string, ItemDecision>();
     const lines: string[] = [];
     const resume: Parameters<RunTools['resumeAfterInput']>[1] = [];
     /** Lines (by position) that report an environment approval, written from its real result. */
     const approvals = new Map<number, { id: string; baseUrl: string }>();
     /** K-369: lines (by position) of the secrets to store, written from what really happened. */
     const saves = new Map<number, { id: string; name: string }>();
+    /** The secrets the user does not have: told to the agent, kept nowhere. */
+    const declined: string[] = [];
     // K-360: an ordinary (MCP) user's answer reaches the run only, never the shared vault.
     const mayStore = currentActor()?.restricted !== true;
     for (const [index, answer] of answers.entries())
@@ -2781,9 +2798,27 @@ export class AgentRuntime implements AgentTurns {
         continue;
       }
       const answer = given[0]!;
+      if (answer.declined === true && item.kind !== 'secret') {
+        invalid.push({ path, message: 'Yalnız gizli girdi "bende yok" diye yanıtlanabilir' });
+        continue;
+      }
       if (item.kind === 'secret') {
-        if (answer.value === '' || item.secretName === undefined) {
+        if (answer.declined === true && (answer.value !== '' || (answer.values ?? []).length > 0)) {
+          invalid.push({ path, message: 'Gizli girdi hem verilip hem "bende yok" denemez' });
+          continue;
+        }
+        if ((answer.value === '' && answer.declined !== true) || item.secretName === undefined) {
           invalid.push({ path, message: 'Gizli girdi boş olamaz' });
+          continue;
+        }
+        if (answer.declined === true) {
+          // Not in `resume`: the vaults, the parked secrets and the run stay as they are.
+          declined.push(item.secretName);
+          decisions.set(item.id, 'declined');
+          // Every line of this kind starts the same way, a one-time code's too.
+          lines.push(
+            `Gizli girdi verilmedi: ${item.secretName} (${item.oneTime === true ? 'tek kullanımlık kod; ' : ''}kullanıcıda yok). Yeniden isteme; ona bağlı senaryoları "engelli" say, kalanları sürdür.`,
+          );
           continue;
         }
         // K-369: a durable secret is stored in the vault the item names; a one-time code never.
@@ -2873,13 +2908,13 @@ export class AgentRuntime implements AgentTurns {
       if (graphPort) {
         // K-246: the task takes the answer first (it refuses when it no longer waits), then the
         // question closes; only that task restarts.
-        graphPort.answered(question, lines);
+        graphPort.answered(question, lines, declined);
         const closed = this.#closeQuestion(questionId, 'answered', null, false, decisions);
         return { question: closed, userMessageId: null, assistantMessageId: null };
       }
       if (claim !== null) {
         const closed = this.#closeQuestion(questionId, 'answered', null, false, decisions);
-        claim.deliver({ kind: 'answered', lines });
+        claim.deliver({ kind: 'answered', lines, declined });
         return { question: closed, userMessageId: null, assistantMessageId: null };
       }
       const sent = await this.#conversations!.send(question.conversationId, {

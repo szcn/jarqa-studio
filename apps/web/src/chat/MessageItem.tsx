@@ -34,6 +34,7 @@ import { ToolFailureReason } from './jira/toolErrors';
 import { MessageUsageSummary } from './MessageUsage';
 import { AgentRunPart } from './parts/AgentRunPart';
 import { AccountAcquireOutcome } from './parts/AccountAcquireOutcome';
+import { AppAcquireOutcome } from './parts/AppAcquireOutcome';
 import { TestRunPart } from './parts/TestRunPart';
 import { DraftRefPart } from './parts/DraftRefPart';
 import { QuestionPart } from './parts/QuestionPart';
@@ -111,9 +112,11 @@ function ToolActivity({
 }) {
   const denied = part.status === 'denied';
   const graph = part.tool === 'graph.submit' && !denied;
+  const finished = part.status === 'succeeded' || part.status === 'failed';
   // K-333: an account acquisition shows its code, user name and vault entry under the call.
-  const account =
-    part.tool === 'account.acquire' && (part.status === 'succeeded' || part.status === 'failed');
+  const account = part.tool === 'account.acquire' && finished;
+  // A mobile test build: what was installed, or why not, and the candidates of a question.
+  const appBuild = part.tool === 'app.acquire' && finished;
   const details = (
     <details
       className={cx(
@@ -123,7 +126,7 @@ function ToolActivity({
       data-testid="tool-activity"
       data-status={part.status}
     >
-      <summary className="flex min-h-8 cursor-pointer list-none flex-wrap items-center gap-x-2 rounded-md px-2.5 text-fg-secondary hover:text-fg [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-8 cursor-pointer list-none flex-wrap items-center gap-x-2 rounded-md px-2.5 py-1 text-fg-secondary hover:text-fg [&::-webkit-details-marker]:hidden">
         <ChevronRight
           className="size-3 shrink-0 transition-transform motion-fast group-open/tool:rotate-90"
           aria-hidden="true"
@@ -131,8 +134,10 @@ function ToolActivity({
         <span className="min-w-0 flex-1 truncate font-mono text-fg">{part.tool}</span>
         <span
           className={cx(
-            'ml-auto flex shrink-0 items-center gap-1.5',
-            part.status === 'failed' ? 'text-failure' : denied ? 'text-warning' : 'text-fg-muted',
+            'ml-auto flex items-center gap-1.5',
+            // A reason can be a sentence: it wraps beside the tool's name, never out of the line.
+            part.status === 'failed' ? 'shrink-[9999] text-failure' : 'shrink-0',
+            part.status === 'failed' ? '' : denied ? 'text-warning' : 'text-fg-muted',
           )}
         >
           {part.status === 'running' ? <Spinner className="size-3" /> : null}
@@ -164,6 +169,13 @@ function ToolActivity({
       <div className="flex min-w-0 flex-col gap-1.5">
         {details}
         <AccountAcquireOutcome runId={runId} toolUseId={part.toolUseId} />
+      </div>
+    );
+  if (appBuild)
+    return (
+      <div className="flex min-w-0 flex-col gap-1.5">
+        {details}
+        <AppAcquireOutcome runId={runId} toolUseId={part.toolUseId} />
       </div>
     );
   if (!graph) return details;

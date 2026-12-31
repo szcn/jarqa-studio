@@ -120,10 +120,20 @@ export function ownRecord(report: RunReport) {
 
 export const reportPage = (page: Page): Locator => page.getByTestId('report-page');
 
+/** Opens the complete record under the reader's part (K-386); it starts closed. */
+export async function openRecord(page: Page): Promise<void> {
+  const toggle = page.getByTestId('report-record-toggle');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await toggle.click();
+  await expect(page.getByTestId('report-record')).toBeVisible();
+}
+
+/** The report of a finished run with its complete record open. */
 export async function openReport(page: Page, runId: string): Promise<void> {
   await page.goto(`/runs/${runId}/report`);
   await expect(reportPage(page)).toHaveAttribute('data-run-id', runId);
   await expect(reportPage(page)).toHaveAttribute('data-final', 'true');
+  await openRecord(page);
 }
 
 const COUNT_KEYS = [

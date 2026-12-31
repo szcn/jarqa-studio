@@ -148,6 +148,8 @@ describe('execution tools: offered only when listed and an engine is wired', () 
       ...FAZ8_UNWIRED_TOOLS,
       // K-333: off without an acquisition definition.
       'account.acquire',
+      // Mobile builds: off without a definition file.
+      'app.acquire',
       // K-390: off without the device bridge.
       'device.use',
     ]);
@@ -183,6 +185,7 @@ describe('execution tools: offered only when listed and an engine is wired', () 
           tool.id.startsWith('knowledge.') ||
           pending.includes(tool.id) ||
           tool.id === 'account.acquire' ||
+          tool.id === 'app.acquire' ||
           tool.id === 'device.use',
       ),
     ).toBe(true);
@@ -202,6 +205,8 @@ describe('execution tools: offered only when listed and an engine is wired', () 
       'review.reverify',
       // K-333: resets a test account's password on the test site.
       'account.acquire',
+      // Installs a mobile test build on an emulator.
+      'app.acquire',
       // K-390: changes the device a bridged mobile run drives.
       'device.use',
     ]);

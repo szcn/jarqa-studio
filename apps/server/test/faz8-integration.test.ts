@@ -1047,6 +1047,58 @@ describe('FAZ 8 fix #381 (K-300): the tasks of a graph share its secrets', () =>
     expect(w.app.studio.execution.runs.graphSecretNames(graph.id)).toEqual([]);
   }, 30_000);
 
+  it('a password the user does not have: the asking task goes on, no task of the graph is told to ask again', async () => {
+    const w = await world();
+    w.tasks = {
+      ui: [
+        play(w.provider, [
+          {
+            tool: 'task.needs_input',
+            args: {
+              reason: 'Oturum gerekiyor',
+              questions: [
+                { text: 'Test hesabının parolası', kind: 'secret', secretName: 'PAROLA' },
+              ],
+              partialOutput: null,
+            },
+          },
+          { text: 'parola istendi' },
+        ]),
+        play(w.provider, [{ text: 'ui-ENGELLİ' }]),
+      ],
+      api: [play(w.provider, [{ text: 'api-ENGELLİ' }])],
+    };
+    w.orchestrator = submit([
+      task('ui', 'api-runner', reads(w)),
+      task('api', 'api-runner', { ...reads(w), dependsOn: ['ui'] }),
+    ]);
+    const sent = await create(w.app, 'oturumlu uçları sına');
+    const graph0 = await onlyGraph(w.app, sent.conversation.id);
+    const waiting = await settled(w.app, graph0.id, 'waiting_for_input');
+    await idle(w.app, sent.conversation.id);
+    const answered = await post(
+      w.app,
+      `/api/questions/${taskIn(waiting, 'ui').questionId!}/answer`,
+      { answers: [{ id: 'q1', declined: true }], clientRequestId: rid() },
+    );
+    expect(answered.statusCode, answered.body).toBe(200);
+    expect(answered.json()).toMatchObject({
+      question: { status: 'answered', questions: [{ id: 'q1', declined: true }] },
+      userMessageId: null,
+      assistantMessageId: null,
+    });
+    await waitFor(() => w.inputs.get('api') !== undefined);
+    expect(w.app.studio.execution.runs.graphSecretNames(graph0.id)).toEqual([]);
+    // The restarted attempt reads the answer; the task after it only the graph's note.
+    expect(w.inputs.get('ui')!.at(-1)).toContain('Gizli girdi verilmedi: PAROLA');
+    expect(w.inputs.get('ui')![0]).not.toContain('kendisinde olmadığını söyledi: PAROLA');
+    for (const input of [w.inputs.get('ui')!.at(-1)!, w.inputs.get('api')!.at(-1)!]) {
+      expect(input).toContain('kendisinde olmadığını söyledi: PAROLA');
+      // The general rule ("ask for the password before you close them blocked") yields to it.
+      expect(input).toContain('kullanıcı onu veremeyeceğini söylemediyse');
+    }
+  }, 30_000);
+
   it('a secret parked for the conversation reaches every task run of the graph, not only the first', async () => {
     const w = await world();
     w.tasks = { a: [secretExecutor(w, 'a')], b: [secretExecutor(w, 'b')] };

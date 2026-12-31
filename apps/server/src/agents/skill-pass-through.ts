@@ -1,6 +1,6 @@
 /**
  * K-330b (skill mode, `STUDIO_GUARDS=off`): a conversation message that asks to RUN a named
- * skill ("ILS-7222 işini qa-test-akisi skill'iyle test et") goes straight to an executor, the
+ * skill ("KLM-7222 işini qa-test-akisi skill'iyle test et") goes straight to an executor, the
  * way the same sentence starts a skill in Claude: the user's text verbatim, that skill in the
  * workspace, no orchestrator turn, no questions, no rewritten task.
  */

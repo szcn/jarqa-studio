@@ -49,6 +49,7 @@ describe('migrations', () => {
       'account_acquisitions',
       'agent_questions',
       'agent_runs',
+      'app_builds',
       'app_metadata',
       'assertions',
       'case_result_history',

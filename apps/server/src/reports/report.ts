@@ -801,6 +801,7 @@ export async function buildReport(deps: ReportDeps, runId: string): Promise<RunR
       ...(run.appVersions !== undefined ? { appVersions: run.appVersions } : {}),
       ...(run.devices !== undefined ? { devices: run.devices } : {}),
       jiraKey: run.jiraKey ?? null,
+      ...(run.appBuilds ? { appBuilds: run.appBuilds } : {}),
       createdAt: run.createdAt,
       startedAt: run.startedAt,
       finishedAt: run.finishedAt,
@@ -854,7 +855,7 @@ export async function buildReport(deps: ReportDeps, runId: string): Promise<RunR
     failures,
     warnings,
     // K-396: said once at the top of the report; the tests themselves stay where they are.
-    environmentIssue: environmentIssueOf(reportCases),
+    environmentIssue: environmentIssueOf(reportCases, outcome.technical),
     limits: {
       embedMaxBytes: EMBED_MAX_BYTES,
       embedTotalMaxBytes: EMBED_TOTAL_MAX_BYTES,

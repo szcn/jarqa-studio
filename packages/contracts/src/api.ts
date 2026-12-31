@@ -1166,6 +1166,11 @@ export const AnswerQuestionRequest = z.strictObject({
         value: z.string().max(4000).default(''),
         /** Çok seçimli soruda seçilenler; verilirse `value` yok sayılır. */
         values: z.array(z.string().max(200)).max(8).optional(),
+        /**
+         * Yalnız `secret` maddesinde: kullanıcıda bu bilgi yok. `value` boş kalır, kasaya bir şey
+         * yazılmaz, ajana verilmediği söylenir. Boş `value` tek başına bu anlama gelmez (400).
+         */
+        declined: z.literal(true).optional(),
       }),
     )
     .min(1)

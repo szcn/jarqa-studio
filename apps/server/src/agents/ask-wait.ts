@@ -9,7 +9,8 @@
  */
 
 export type AskOutcome =
-  | { kind: 'answered'; lines: readonly string[] }
+  /** `declined`: the names of the secrets the user does not have. */
+  | { kind: 'answered'; lines: readonly string[]; declined?: readonly string[] }
   /** Closed without an answer. */
   | { kind: 'dismissed' }
   /** Nobody answered in time; the question is still open. */

@@ -4,8 +4,9 @@
 # Runs the device commands of the person's own mobile tests on this computer: on a phone at the
 # end of a cable, on an Android emulator or on an iPhone simulator. It dials out to Studio (a
 # long poll), opens no port, and runs nothing but the device commands in FLAGS below and the
-# install of the test app that Studio keeps. It never updates itself: a new version arrives when
-# the person pastes the install command again.
+# install of the test app that Studio keeps or found for the test. It never removes an app or its
+# data, and never updates itself: a new version arrives when the person pastes the install command
+# again.
 #
 #   jarqa-kopru.zsh calistir   the loop launchd keeps running
 #   jarqa-kopru.zsh durum      what is connected and which device a test would use
@@ -18,7 +19,7 @@ setopt no_monitor no_notify no_bg_nice extended_glob typeset_silent
 zmodload zsh/system zsh/datetime zsh/zselect
 umask 077
 
-typeset -gr VERSION=mac/2 PROTOCOL=1 CLI_VERSION=1.0.32
+typeset -gr VERSION=mac/3 PROTOCOL=1 CLI_VERSION=1.0.32
 typeset -gr DIR=${JARQA_DIR:-$HOME/.jarqa}
 typeset -gr LABEL=com.jarqa.device-bridge
 typeset -gr AGENT=$HOME/Library/LaunchAgents/$LABEL.plist
@@ -319,10 +320,21 @@ serial_of() { # a device's id → what adb calls it; an emulator's id is its nam
   return 1
 }
 
+studio_dns() { # the servers that a VPN gave this Mac for Studio's own domain only; none without one
+  # An emulator asks the general servers, which do not know the company's names as this Mac does.
+  scutil --dns 2>/dev/null < /dev/null | awk -v host=.${${${BASE#*://}%%/*}%%:*} '
+    /for scoped queries/ { exit }
+    /^resolver / { domain = "" }
+    $1 == "domain" { domain = "." $3 }
+    /^ *nameserver/ && domain != "" && $3 ~ /^[0-9.]+$/ && !seen[$3]++ &&
+      substr(host, length(host) - length(domain) + 1) == domain { print $3 }' | head -4 | paste -sd, -
+}
+
 start_android() { # avd, seconds
-  local serial; local -i until=$(( EPOCHSECONDS + $2 ))
+  local serial dns=$(studio_dns); local -i until=$(( EPOCHSECONDS + $2 ))
+  [[ -n $dns ]] && log "$1 VPN'in DNS'iyle açılıyor"
   # Through a second shell, so that the emulator is nobody's child and outlives the bridge.
-  ( $EMULATOR -avd $1 ${JARQA_HEADLESS:+-no-window} ${JARQA_HEADLESS:+-no-audio} > /dev/null 2>&1 < /dev/null & )
+  ( $EMULATOR -avd $1 ${dns:+-dns-server} $dns ${JARQA_HEADLESS:+-no-window} ${JARQA_HEADLESS:+-no-audio} > /dev/null 2>&1 < /dev/null & )
   while (( EPOCHSECONDS < until )); do
     pause 2
     serial=$(serial_of $1) &&
@@ -390,7 +402,7 @@ app() { # where, id, sha256, platform, package: that file on the chosen device; 
   elif at=$(place); [[ -n $at && -r $mark && $(<$mark) == "$sum $at" ]]; then
     result=present
   else
-    fetch $2 && put_on && print -rn -- "$sum $(place)" > $mark
+    fetch $2 && put_on && print -rn -- "$sum $(place)" > $mark && detail=${${at:+kept}:-new}
   fi
   [[ -n $reason ]] && result=failed
   log "test uygulaması $package: $result${reason:+, $reason}${detail:+ (${detail[1,200]})}"
@@ -428,7 +440,7 @@ fetch() { # id: the file, whole, from Studio or from an earlier test
 put_on() { # adb and simctl themselves: both name the cause of a failure, the device program loses it
   local text; local -i rc; local -a found
   if [[ -n $serial ]]; then
-    limited $(( until - EPOCHSECONDS )) $ADB -s $serial install -r -t $file > $T/app.log 2>&1 < /dev/null; rc=$?
+    limited $(( until - EPOCHSECONDS )) $ADB -s $serial install -r -t -d $file > $T/app.log 2>&1 < /dev/null; rc=$?
   else
     mkdir $T/app; limited $(( until - EPOCHSECONDS )) ditto -x -k $file $T/app > /dev/null 2>&1 < /dev/null
     found=($T/app/(^__MACOSX/)#*.app(N/)); print 'Zip dosyası açılamadı ya da içinde .app yok.' > $T/app.log; rc=1
@@ -448,7 +460,7 @@ put_on() { # adb and simctl themselves: both name the cause of a failure, the de
       [[ $text =~ '#([0-9]+)[^#]*#([0-9]+)' ]] && detail="en az Android API $match[1] istiyor, cihazda API $match[2] var"
       [[ $text =~ 'Have ([0-9.]+); need ([0-9.]+)' ]] && detail="en az iOS $match[2] istiyor, cihazda iOS $match[1] var" ;;
     *(NO_MATCHING_ABIS|CPU_ABI_INCOMPATIBLE)*|*'CPU architecture'*) reason=abi detail='işlemci türü uymuyor' ;;
-    *) reason=other; (( rc == 124 )) && detail='Kurulum zamanında bitmedi.' ;;
+    *) reason=other; (( rc == 124 )) && reason=timeout detail='' ;;
   esac
   return 1
 }

@@ -2,6 +2,7 @@ export * from './common.ts';
 export * from './source.ts';
 export * from './status.ts';
 export * from './definition.ts';
+export * from './app-build.ts';
 export * from './account.ts';
 export * from './agent.ts';
 export * from './orchestration.ts';

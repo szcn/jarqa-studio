@@ -280,6 +280,8 @@ interface LiveGraph {
   >;
   /** K-352: task id → the question its RUNNING attempt asked and is (or was) waiting on. */
   readonly asked: Map<string, AgentQuestion>;
+  /** Secrets the user does not have: like the given ones (K-300), known to every task. */
+  readonly declined: Set<string>;
   readonly carry: Map<string, Carry>;
   /** Task id → failed attempts so far (retries are counted against the policy). */
   readonly failures: Map<string, number>;
@@ -722,6 +724,7 @@ export class GraphScheduler implements GraphQuestionPort {
       runs: new Map(),
       needs: new Map(),
       asked: new Map(),
+      declined: new Set(),
       carry: new Map(),
       failures: new Map(),
       activeMs: new Map(),
@@ -1310,6 +1313,14 @@ export class GraphScheduler implements GraphQuestionPort {
         '',
         `Bu grafiğin kasasında gizli girdiler var: ${secrets.map((name) => `\`{{secret:${name}}}\``).join(', ')}. Değerlerini göremezsin; koşu araçlarının girdilerinde bu başvurularla kullan, yeniden isteme.`,
       );
+    const declined = [...(this.#live.get(graph.id)?.declined ?? [])].filter(
+      (name) => !secrets.includes(name),
+    );
+    if (declined.length > 0)
+      lines.push(
+        '',
+        `Kullanıcı şu gizli girdilerin kendisinde olmadığını söyledi: ${declined.join(', ')}. Yeniden isteme; onlara bağlı senaryoları "engelli" (\`blocked\`) say, kalanları sürdür.`,
+      );
     if (carry) {
       lines.push('', `Bu görevin önceki denemesi kullanıcıdan bilgi istedi: ${carry.reason}`);
       if (carry.partial)
@@ -1323,7 +1334,7 @@ export class GraphScheduler implements GraphQuestionPort {
     }
     lines.push(
       '',
-      "Kurallar: Bu görevi bağımsız bir bağlamda yürütüyorsun; konuşma geçmişini ve başka görevlerin çalışmasını görmezsin. Yalnız bu görevi yap ve beklenen çıktıyı yaz. Kullanıcıya doğrudan soru soramazsın: işi yapmak için zorunlu bir bilgi eksikse ve `task.needs_input` aracı sana sunulduysa onunla iste ve yanıtını bitir; sunulmadıysa eksik bilgiyi çıktında açıkça yaz. Test hesabıyla oturum gerekiyorsa ve parolası yukarıda kasada listelenmiyorsa, o testleri `blocked` kapatmadan önce parolayı `task.needs_input` ile `kind: 'secret'` olarak iste (#381).",
+      "Kurallar: Bu görevi bağımsız bir bağlamda yürütüyorsun; konuşma geçmişini ve başka görevlerin çalışmasını görmezsin. Yalnız bu görevi yap ve beklenen çıktıyı yaz. Kullanıcıya doğrudan soru soramazsın: işi yapmak için zorunlu bir bilgi eksikse ve `task.needs_input` aracı sana sunulduysa onunla iste ve yanıtını bitir; sunulmadıysa eksik bilgiyi çıktında açıkça yaz. Test hesabıyla oturum gerekiyorsa ve parolası yukarıda kasada listelenmiyorsa ve kullanıcı onu veremeyeceğini söylemediyse, o testleri `blocked` kapatmadan önce parolayı `task.needs_input` ile `kind: 'secret'` olarak iste (#381).",
     );
     return lines.join('\n');
   }
@@ -1913,11 +1924,18 @@ export class GraphScheduler implements GraphQuestionPort {
   }
 
   /** GraphQuestionPort: the answer restarts only the task that asked. */
-  answered(question: AgentQuestion, lines: readonly string[]): void {
+  answered(
+    question: AgentQuestion,
+    lines: readonly string[],
+    declined: readonly string[] = [],
+  ): void {
     const { graphId, graphTaskId } = question;
     const live = graphId ? this.#live.get(graphId) : undefined;
     const graph = graphId ? this.#store.get(graphId) : undefined;
     const task = graph?.tasks.find((candidate) => candidate.id === graphTaskId);
+    const remember = (): void => {
+      for (const name of declined) live?.declined.add(name);
+    };
     // K-352: the task's run is still there (it asked while running).
     if (
       graphId &&
@@ -1930,6 +1948,7 @@ export class GraphScheduler implements GraphQuestionPort {
       const need = live.needs.get(task.id);
       if (need?.question?.id === question.id) {
         need.answer = lines;
+        remember();
         return;
       }
       const claim = this.#waiters.claim(question.id);
@@ -1942,6 +1961,7 @@ export class GraphScheduler implements GraphQuestionPort {
         target.inputRounds += 1;
       });
       // The run goes on where it was: the answer is its tool call's result.
+      remember();
       claim.deliver({ kind: 'answered', lines });
       return;
     }
@@ -1955,6 +1975,7 @@ export class GraphScheduler implements GraphQuestionPort {
     )
       throw new ConflictError('Bu görev artık yanıt beklemiyor');
     this.#restartWith(graphId, live, task.id, question, lines);
+    remember();
     this.#pump(graphId);
   }
 

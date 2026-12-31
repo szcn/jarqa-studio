@@ -268,4 +268,106 @@ describe('K-332: provider stream', () => {
     expect(completed.output).toBe('FIXTURE_TOKEN=••••••');
     expect(JSON.stringify(events)).not.toContain(SECRET);
   });
+
+  it('skill mode: a call the filter refuses is `denied`, a tool that fails itself is `failed`', async () => {
+    const dir = tempDir('studio-k332-');
+    const executable = path.join(dir, 'claude');
+    writeFileSync(executable, '#!/bin/sh\nexit 64\n');
+    chmodSync(executable, 0o755);
+    /** What Claude Code does with a call: the hooks that fit decide, a refusal is its result. */
+    const call = async function* (
+      options: Options,
+      id: string,
+      tool: string,
+      own: { text: string; isError: boolean },
+    ) {
+      yield {
+        type: 'assistant',
+        parent_tool_use_id: null,
+        uuid: `a-${id}`,
+        session_id: 's1',
+        message: { content: [{ type: 'tool_use', id, name: tool, input: {} }] },
+      };
+      let refusal: string | undefined;
+      for (const entry of options.hooks!.PreToolUse!) {
+        if (entry.matcher !== undefined && !new RegExp(entry.matcher).test(tool)) continue;
+        for (const hook of entry.hooks) {
+          const output = (await hook(
+            {
+              hook_event_name: 'PreToolUse',
+              tool_name: tool,
+              tool_input: {},
+              tool_use_id: id,
+              cwd: dir,
+            } as unknown as HookInput,
+            id,
+            { signal: new AbortController().signal },
+          )) as {
+            hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string };
+          };
+          if (output.hookSpecificOutput?.permissionDecision === 'deny')
+            refusal = output.hookSpecificOutput.permissionDecisionReason;
+        }
+      }
+      yield {
+        type: 'user',
+        parent_tool_use_id: null,
+        session_id: 's1',
+        message: {
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: id,
+              content: refusal ?? own.text,
+              is_error: refusal !== undefined || own.isError,
+            },
+          ],
+        },
+      };
+    };
+    sdk.play = async function* (raw) {
+      const options = raw as Options;
+      yield* call(options, 't1', 'mcp__fixture__cwd', { text: 'çalıştı', isError: false });
+      yield* call(options, 't2', 'mcp__fixture__echo', { text: 'bozuk girdi', isError: true });
+      yield* call(options, 't3', 'mcp__fixture__echo', { text: 'tamam', isError: false });
+      yield {
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        stop_reason: 'end_turn',
+        result: '',
+        session_id: 's1',
+        usage: { input_tokens: 1, output_tokens: 1 },
+      };
+    };
+    const provider = new ClaudeCodeProvider({
+      workDir: path.join(dir, 'chat'),
+      appVersion: '0.0.0-test',
+      executablePath: executable,
+      env: { PATH: '/usr/bin:/bin' },
+    });
+    const phases: string[] = [];
+    for await (const event of provider.stream({
+      conversationId: 'c1',
+      prompt: 'x',
+      model: null,
+      session: { id: null, resumeAt: null },
+      history: [],
+      profile: {
+        systemPrompt: 'p',
+        tools: [READ],
+        skillMode: { cwd: dir, mcpServers: {} },
+        externalMcp: external(['echo']),
+      },
+      ephemeral: true,
+      signal: new AbortController().signal,
+    }))
+      if (event.type === 'tool' && event.phase !== 'started')
+        phases.push(`${event.toolUseId} ${event.tool} ${event.phase}`);
+    expect(phases).toEqual([
+      't1 fixture:cwd denied',
+      't2 fixture:echo failed',
+      't3 fixture:echo completed',
+    ]);
+  });
 });

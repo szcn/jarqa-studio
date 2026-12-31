@@ -508,6 +508,24 @@ describe('K-396: one environment cause is said once', () => {
     expect(runReport('run-1', { cases }).environmentIssue).toBeNull();
   });
 
+  it('K-399: a site that could not be reached is said the same way, also with no test at all', () => {
+    const text =
+      'Studio sunucusu test sitesine ulaşamadı: https://test.example.test, adres bulunamadı (DNS). Ortam sorunu (ağ izni, VPN ya da adres); hiçbir senaryo koşulmadı.';
+    show(
+      runReport('run-1', {
+        cases: [],
+        environmentIssue: { code: 'environment_unreachable', caseIds: [], text },
+      }),
+    );
+    const notice = screen.getByTestId('report-environment-issue');
+    expect(notice.textContent).toBe(text);
+    expect(screen.getAllByText(text)).toHaveLength(1);
+    expect(
+      notice.compareDocumentPosition(screen.getByTestId('report-overview')) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it('the group made only of those tests starts closed, counts as before, and opens by hand', async () => {
     const cases = [blocked('b1', 0), blocked('b2', 1), blocked('b3', 2)];
     const { user } = show(

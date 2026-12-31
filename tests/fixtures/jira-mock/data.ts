@@ -94,6 +94,10 @@ export interface MockComment {
   visibility?: { type: 'role' | 'group'; value: string };
   /** Service Management: `false` is an internal note. */
   jsdPublic?: boolean;
+  /** The writer's account id, as Cloud gives it. Without it the answer names no account. */
+  accountId?: string;
+  /** Raw values instead of the normal people of the answer; `undefined` leaves the field out. */
+  people?: { author?: unknown; updateAuthor?: unknown };
 }
 
 export interface MockIssue {

@@ -146,6 +146,17 @@ interface Computer {
   closing: CloseReason | null;
   /** Called on the next request of this computer: a run that waits for it to come back. */
   wakers: Set<() => void>;
+  /**
+   * K-413: the files only this computer may fetch, while it installs them: a mobile build that a
+   * run of its owner found. Unlike an uploaded test app nobody else sees it.
+   */
+  offers: Map<string, FileOffer>;
+}
+
+/** `ended`: the installation is over (or its run is): a download still on its way breaks off. */
+interface FileOffer {
+  path: string;
+  ended: AbortSignal;
 }
 
 interface Binding {
@@ -177,7 +188,8 @@ interface Binding {
 
 /** What became of a test app on a run's device (`installApp`). */
 export type AppOutcome =
-  | { status: 'present' | 'installed' }
+  /** `kept`: did the device have the app before? Its data is still there then. Null: not told. */
+  | { status: 'present' | 'installed'; kept: boolean | null; device: string }
   | { status: 'failed'; reason: DeviceBridgeAppReason; message: string };
 
 /** A run that cannot start: the code and the one sentence shown on the web and by Claude. */
@@ -296,6 +308,7 @@ export class DeviceBridgeHub {
         runId: null,
         closing: null,
         wakers: new Set(),
+        offers: new Map(),
       };
       this.#computers.set(key, computer);
     } else {
@@ -346,6 +359,11 @@ export class DeviceBridgeHub {
     return { computer };
   }
 
+  /** K-413: the file a session may fetch now although it is no uploaded test app; null: none. */
+  offered(session: BridgeSession, id: string): FileOffer | null {
+    return (session.computer as Computer).offers.get(id) ?? null;
+  }
+
   #wake(computer: Computer): void {
     const wakers = [...computer.wakers];
     computer.wakers.clear();
@@ -364,14 +382,15 @@ export class DeviceBridgeHub {
    * will (the bridge asks a lane again only when it has nothing of that lane in hand). A device
    * command is NOT sent again (a tap must not go twice): its tool gets the sentence that tells
    * the model to read the screen again. `prepare` and `app` do no harm twice: they go back to
-   * the head of the queue.
+   * the head of the queue, unless their run is over.
    */
   #lostInFlight(computer: Computer, lane: Lane): void {
     const state = computer.lanes[lane];
     const job = state.inFlight;
     if (job === null) return;
     state.inFlight = null;
-    if (job.kind === 'prepare' || job.kind === 'app') {
+    const over = job.runId !== null && !this.#runs.has(job.runId);
+    if (!over && (job.kind === 'prepare' || job.kind === 'app')) {
       // Its time starts again when the bridge takes it again.
       if (job.timer !== null) clearTimeout(job.timer);
       job.timer = null;
@@ -1091,11 +1110,18 @@ export class DeviceBridgeHub {
   /**
    * 2. teslim: the bridge puts a test app on the run's device (job `app`: it downloads the file
    * from Studio, checks its digest and installs it; an app that is already there is left alone).
-   * Once per app and device in a run.
+   * Once per app and device in a run. `file` (K-413): not an uploaded app; this computer alone may
+   * fetch it, and only until the job or the run ends.
    */
-  installApp(
+  async installApp(
     runId: string,
-    app: { id: string; sha256: string; platform: DeviceBridgePlatform; package: string },
+    app: {
+      id: string;
+      sha256: string;
+      platform: DeviceBridgePlatform;
+      package: string;
+      file?: string;
+    },
   ): Promise<AppOutcome> {
     const binding = this.#runs.get(runId);
     const failed = (reason: DeviceBridgeAppReason, detail: string): AppOutcome => ({
@@ -1103,15 +1129,19 @@ export class DeviceBridgeHub {
       reason,
       message: deviceBridgeAppText(reason, { device: binding?.device?.name ?? null, detail }),
     });
-    if (binding === undefined)
-      return Promise.resolve(failed('other', 'koşu bir bilgisayara bağlı değil'));
+    if (binding === undefined) return failed('other', 'koşu bir bilgisayara bağlı değil');
+    // A switch to the other platform in progress: the app goes to the device it ends with.
+    if (binding.switching !== null) await binding.switching;
     const device = binding.device;
     if (device === null || device.platform !== app.platform)
-      return Promise.resolve(failed('other', 'cihaz bu uygulamanın platformunda değil'));
+      return failed('other', 'cihaz bu uygulamanın platformunda değil');
     const key = app.id + '\n' + device.id;
     const known = binding.apps.get(key);
     if (known !== undefined) return known;
     const run = (async (): Promise<AppOutcome> => {
+      const { offers } = binding.computer;
+      const offer = new AbortController();
+      if (app.file !== undefined) offers.set(app.id, { path: app.file, ended: offer.signal });
       const result = await this.#send(
         binding.computer,
         'app',
@@ -1119,14 +1149,17 @@ export class DeviceBridgeHub {
         'action',
         this.#wait('app', DEVICE_BRIDGE_APP_WAIT_MS),
         binding.runId,
-      );
+      ).finally(() => {
+        offers.delete(app.id);
+        offer.abort();
+      });
       if (result.exit === EXIT_BRIDGE || (result.exit !== 0 && !this.#connected(binding.computer)))
         return {
           status: 'failed',
           reason: 'download',
           message: deviceBridgeText('connection_lost', { computer: binding.computer.name }),
         };
-      if (result.exit === EXIT_TIMEOUT) return failed('other', 'kurulum zamanında bitmedi');
+      if (result.exit === EXIT_TIMEOUT) return failed('timeout', '');
       let parsed: DeviceBridgeAppResult | null;
       try {
         parsed = DeviceBridgeAppResult.parse(JSON.parse(result.body.toString('utf8')));
@@ -1142,7 +1175,9 @@ export class DeviceBridgeHub {
           computerId: binding.computer.computerId,
           detail: parsed.status + ' ' + app.platform,
         });
-        return { status: parsed.status };
+        const { status, detail } = parsed;
+        const kept = status === 'present' || detail === 'kept' || (detail === 'new' ? false : null);
+        return { status, kept, device: device.name };
       }
       return failed(parsed.reason ?? 'other', parsed.detail);
     })();
@@ -1198,6 +1233,19 @@ export class DeviceBridgeHub {
         job.settle = null;
         settle?.({ exit: EXIT_BRIDGE, stderr: RUN_OVER_TEXT, body: Buffer.alloc(0) });
       }
+    }
+    // K-413: an installation the bridge already took. Nobody waits for it any more: its file is
+    // closed now, and the lane is free as soon as the bridge answers or asks again, at the latest
+    // after the time a lost computer gets (the next run's `prepare` stands behind it).
+    const busy = computer.lanes.action.inFlight;
+    if (busy !== null && busy.kind === 'app' && busy.runId === runId) {
+      const settle = busy.settle;
+      busy.settle = () => undefined;
+      if (busy.timer !== null) clearTimeout(busy.timer);
+      busy.timer = null;
+      busy.timeoutMs = Math.min(busy.timeoutMs, this.#wait('return', DEVICE_BRIDGE_RETURN_MS));
+      this.#arm(computer, busy);
+      settle?.({ exit: EXIT_BRIDGE, stderr: RUN_OVER_TEXT, body: Buffer.alloc(0) });
     }
     void this.#send(computer, 'release', [], 'action', this.#wait('release', 10_000));
   }

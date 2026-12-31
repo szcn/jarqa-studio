@@ -78,21 +78,26 @@ const END = {
   usage: { input_tokens: 1, output_tokens: 1 },
 };
 
-async function toolEvents(
-  script: (options: Record<string, unknown>) => AsyncGenerator<unknown>,
-  tools: ToolSpec[] = [READ],
-): Promise<RuntimeEvent[]> {
+/** The provider; `query` is the script above, so the executable is never started. */
+function claude(): InstanceType<typeof ClaudeCodeProvider> {
   const dir = tempDir('studio-claude-gate-');
   const executable = path.join(dir, 'claude');
   writeFileSync(executable, '#!/bin/sh\nexit 64\n');
   chmodSync(executable, 0o755);
-  sdk.play = script;
-  const provider = new ClaudeCodeProvider({
+  return new ClaudeCodeProvider({
     workDir: path.join(dir, 'chat'),
     appVersion: '0.0.0-test',
     executablePath: executable,
     env: { PATH: '/usr/bin:/bin' },
   });
+}
+
+async function toolEvents(
+  script: (options: Record<string, unknown>) => AsyncGenerator<unknown>,
+  tools: ToolSpec[] = [READ],
+): Promise<RuntimeEvent[]> {
+  sdk.play = script;
+  const provider = claude();
   const events: RuntimeEvent[] = [];
   for await (const event of provider.stream({
     conversationId: 'c1',
@@ -268,5 +273,179 @@ describe("claude code: a failing tool's code", () => {
     ).toBe('ab');
     expect(resultText('düz')).toBe('düz');
     expect(resultText(undefined)).toBe('');
+  });
+});
+
+describe('claude code: a resumed session that first reports a command left in the background', () => {
+  /** What Claude Code 2.1.326 sends (seen with a real `sleep`): a turn of its own, no model call. */
+  const NOTICE = {
+    ...END,
+    stop_reason: null,
+    num_turns: 0,
+    origin: { kind: 'task-notification' },
+    usage: { input_tokens: 0, output_tokens: 0 },
+  };
+  const INIT = { type: 'system', subtype: 'init', session_id: 's1', model: 'claude-haiku' };
+  const REPORT = {
+    type: 'system',
+    subtype: 'task_notification',
+    status: 'stopped',
+    session_id: 's1',
+  };
+  const text = (value: string, uuid: string) => [
+    {
+      type: 'stream_event',
+      parent_tool_use_id: null,
+      session_id: 's1',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: value } },
+    },
+    {
+      type: 'assistant',
+      parent_tool_use_id: null,
+      uuid,
+      session_id: 's1',
+      message: { content: [{ type: 'text', text: value }] },
+    },
+  ];
+  const usage = (input: number, cacheRead: number, output: number) => ({
+    input_tokens: input,
+    cache_read_input_tokens: cacheRead,
+    output_tokens: output,
+  });
+
+  async function resumed(
+    script: () => AsyncGenerator<unknown>,
+    signal = new AbortController().signal,
+  ): Promise<RuntimeEvent[]> {
+    sdk.play = script;
+    const events: RuntimeEvent[] = [];
+    for await (const event of claude().stream({
+      conversationId: 'c1',
+      prompt: 'Yanıtım: ayse',
+      model: null,
+      session: { id: 's1', resumeAt: 'a0' },
+      history: [{ role: 'user', text: 'önceki ileti' }],
+      profile: { systemPrompt: 'p', tools: [READ], maxTurns: 4 },
+      ephemeral: false,
+      signal,
+    }))
+      events.push(event);
+    return events;
+  }
+  const last = (events: RuntimeEvent[]) =>
+    events.filter((event) => event.type === 'done' || event.type === 'error');
+
+  it("the notice's result does not end the turn: the user's message is answered", async () => {
+    const events = await resumed(async function* () {
+      yield REPORT;
+      yield INIT;
+      yield NOTICE;
+      yield INIT;
+      yield assistant([{ id: 't1', name: 'mcp__studio__skill_read' }]);
+      yield results([{ id: 't1', text: 'içerik' }]);
+      yield* text('KIRMIZI', 'a2');
+      yield { ...END, num_turns: 2, usage: usage(2, 100, 9) };
+    });
+    expect(events.map((event) => event.type)).toEqual([
+      'session',
+      'model',
+      'tool',
+      'tool',
+      'text',
+      'checkpoint',
+      'done',
+    ]);
+    expect(events).toContainEqual({ type: 'session', sessionId: 's1', mode: 'native' });
+    expect(events).toContainEqual({ type: 'text', text: 'KIRMIZI' });
+    expect(events).toContainEqual({ type: 'checkpoint', providerMessageId: 'a2' });
+    expect(events.at(-1)).toEqual({
+      type: 'done',
+      stopReason: 'end_turn',
+      usage: { inputTokens: 102, outputTokens: 9, cacheReadTokens: 100 },
+    });
+  });
+
+  it('what several notices used is counted with the answer', async () => {
+    const events = await resumed(async function* () {
+      yield INIT;
+      yield { ...NOTICE, num_turns: 1, usage: usage(3, 40, 5) };
+      yield { ...NOTICE, num_turns: 1, usage: usage(1, 50, 2) };
+      yield* text('KIRMIZI', 'a2');
+      yield { ...END, usage: usage(2, 100, 9) };
+    });
+    expect(last(events)).toEqual([
+      {
+        type: 'done',
+        stopReason: 'end_turn',
+        usage: { inputTokens: 196, outputTokens: 16, cacheReadTokens: 190 },
+      },
+    ]);
+  });
+
+  it('the only result of the stream still ends the turn, once', async () => {
+    // Nobody answered: an error the user can retry, never an empty answer.
+    expect(
+      last(
+        await resumed(async function* () {
+          yield INIT;
+          yield NOTICE;
+        }),
+      ),
+    ).toEqual([
+      {
+        type: 'error',
+        error: expect.objectContaining({ code: 'provider_unavailable', retryable: true }) as object,
+      },
+    ]);
+    // Claude Code answered both in one turn.
+    const together = await resumed(async function* () {
+      yield INIT;
+      yield* text('KIRMIZI', 'a2');
+      yield { ...NOTICE, stop_reason: 'end_turn', num_turns: 1, usage: usage(2, 100, 9) };
+    });
+    expect(last(together)).toEqual([
+      {
+        type: 'done',
+        stopReason: 'end_turn',
+        usage: { inputTokens: 102, outputTokens: 9, cacheReadTokens: 100 },
+      },
+    ]);
+    expect(together).toContainEqual({ type: 'checkpoint', providerMessageId: 'a2' });
+  });
+
+  it('an error, a refusal and a stop end the turn as before', async () => {
+    const failed = await resumed(async function* () {
+      yield INIT;
+      yield { ...NOTICE, is_error: true, result: 'API Error: 429 rate limit' };
+      yield* text('okunmaz', 'a2');
+      yield END;
+    });
+    expect(last(failed)).toEqual([
+      { type: 'error', error: expect.objectContaining({ code: 'rate_limited' }) as object },
+    ]);
+    const refused = await resumed(async function* () {
+      yield INIT;
+      yield NOTICE;
+      yield { ...END, stop_reason: 'refusal' };
+    });
+    expect(last(refused)).toEqual([
+      { type: 'error', error: expect.objectContaining({ code: 'refusal' }) as object },
+    ]);
+    const broken = await resumed(async function* () {
+      yield INIT;
+      yield NOTICE;
+      throw new Error('Claude Code process exited with code 1');
+    });
+    expect(last(broken)).toHaveLength(1);
+    expect(last(broken)[0]!.type).toBe('error');
+    const stop = new AbortController();
+    const stopped = await resumed(async function* () {
+      yield INIT;
+      yield NOTICE;
+      stop.abort();
+      yield INIT;
+      yield END;
+    }, stop.signal);
+    expect(last(stopped)).toEqual([]);
   });
 });

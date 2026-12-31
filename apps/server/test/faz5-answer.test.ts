@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AgentQuestion, AnswerQuestionResponse } from '@studio/contracts';
 import { byAgent } from './agent-helpers.ts';
 import { count, createDone, expectApiError, idle, ofType, post, rid } from './chat-helpers.ts';
 import { agentRig, ask, get, lastQuestion, START } from './faz5-helpers.ts';
 import type { AgentRig } from './faz5-helpers.ts';
+import { AppError } from '../src/errors.ts';
 import { deferred } from './fake-provider.ts';
 
 const SECRET = 'Pazar123!-çok-gizli';
@@ -276,5 +277,154 @@ describe('POST /api/questions/:id/answer: exactly once', () => {
         .statusCode,
     ).toBe(204);
     expect(count(app, 'question_answers')).toBe(0);
+  });
+});
+
+describe('POST /api/questions/:id/answer: a secret the user does not have (`declined`)', () => {
+  const PASSWORD = { text: 'Kurumsal hesabın parolası', kind: 'secret', secretName: 'KURUMSAL' };
+  const CODE = { text: 'E-posta kodu', kind: 'secret', secretName: 'KOD', oneTime: true };
+  const answer = (built: AgentRig & { question: { id: string } }, body: object) =>
+    post(built.app, answerUrl(built.question.id), body);
+
+  it('is an answer: the run goes on without the secret and the agent is told which one is missing', async () => {
+    const built = await waiting([PASSWORD, CODE, { text: 'Hangi rol?' }]);
+    const res = await answer(built, {
+      answers: [
+        { id: 'q1', value: '', declined: true },
+        { id: 'q2', declined: true },
+        { id: 'q3', value: 'alıcı' },
+      ],
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    const { question } = AnswerQuestionResponse.parse(res.json());
+    expect(question.status).toBe('answered');
+    // The card reads it from the stored question, after a reload too.
+    expect(question.questions.map((item) => item.declined)).toEqual([true, true, undefined]);
+    await idle(built.app, built.conversationId);
+    const stored = await get(built.app, `/api/questions/${question.id}`);
+    expect(AgentQuestion.parse(stored.json()).questions).toEqual(question.questions);
+    // Neither secret item reaches the engine: nothing to store, park or resolve.
+    expect(built.fake.resumed).toEqual([
+      { questionId: built.question.id, answers: [{ id: 'q3', kind: 'text', value: 'alıcı' }] },
+    ]);
+    expect([...built.fake.runs.values()][0]!.state).toBe('running');
+    const told = built.provider.calls.at(-1)!.prompt;
+    expect(told).toContain('Gizli girdi verilmedi: KURUMSAL');
+    // Every kind of secret starts the same way (the card's E2E looks for it).
+    expect(told).toMatch(/^Gizli girdi verilmedi: KURUMSAL /m);
+    expect(told).toMatch(/^Gizli girdi verilmedi: KOD /m);
+    expect(told).toContain('Yeniden isteme');
+    expect(told).toContain('"engelli"');
+    expect(told).not.toContain('Gizli girdi verildi');
+  });
+
+  it('whoever reads the question on `question.answered` finds the mark', async () => {
+    const built = await waiting([PASSWORD, { ...PASSWORD, secretName: 'BIREYSEL' }]);
+    const read: unknown[] = [];
+    built.app.studio.bus.subscribe((event) => {
+      if (event.type !== 'question.answered') return;
+      const { questions } = built.app.studio.agents.questions.get(event.payload.questionId)!;
+      read.push(questions.map((item) => ('declined' in item ? item.declined : 'yok')));
+    });
+    const res = await answer(built, {
+      answers: [
+        { id: 'q1', declined: true },
+        { id: 'q2', value: SECRET },
+      ],
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(read).toEqual([[true, 'yok']]);
+    await idle(built.app, built.conversationId);
+  });
+
+  it('an answer that is taken back leaves no mark; the next answer decides on its own', async () => {
+    const built = await waiting([PASSWORD]);
+    const before = built.app.studio.agents.questions.get(built.question.id)!;
+    vi.spyOn(built.app.studio.engine, 'send').mockRejectedValueOnce(
+      new AppError('provider_unavailable', 503, 'Bu sağlayıcı kullanılamıyor'),
+    );
+    const failed = await answer(built, { answers: [{ id: 'q1', declined: true }] });
+    expectApiError(failed, 503, 'provider_unavailable');
+    expect(built.app.studio.agents.questions.get(built.question.id)).toEqual(before);
+    expect(before.status).toBe('open');
+
+    const res = await answer(built, { answers: [{ id: 'q1', value: SECRET }] });
+    expect(res.statusCode, res.body).toBe(200);
+    const { question } = AnswerQuestionResponse.parse(res.json());
+    expect(question.status).toBe('answered');
+    expect(question.questions[0]).not.toHaveProperty('declined');
+    await idle(built.app, built.conversationId);
+    expect(built.provider.calls.at(-1)!.prompt).not.toContain('verilmedi');
+  });
+
+  it('one secret given, the other one not: only the given one reaches the run', async () => {
+    const built = await waiting([PASSWORD, { ...PASSWORD, secretName: 'BIREYSEL' }]);
+    const res = await answer(built, {
+      answers: [
+        { id: 'q1', declined: true },
+        { id: 'q2', value: SECRET },
+      ],
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    await idle(built.app, built.conversationId);
+    expect(built.fake.resumed.at(-1)!.answers).toEqual([
+      { id: 'q2', kind: 'secret', value: SECRET, secretName: 'BIREYSEL' },
+    ]);
+    expect(
+      AnswerQuestionResponse.parse(res.json()).question.questions.map((item) => item.declined),
+    ).toEqual([true, undefined]);
+    const told = built.provider.calls.at(-1)!.prompt;
+    expect(told).toContain('Gizli girdi verilmedi: KURUMSAL');
+    expect(told).toContain('Gizli girdi verildi: BIREYSEL');
+    expect(told).not.toContain(SECRET);
+  });
+
+  it('declined with a value, on another kind of item, or an empty value alone: 400, the question stays open', async () => {
+    const built = await waiting([PASSWORD, { text: 'Hangi rol?' }]);
+    const role = { id: 'q2', value: 'alıcı' };
+    for (const answers of [
+      [{ id: 'q1', value: SECRET, declined: true }, role],
+      [{ id: 'q1', values: [SECRET], declined: true }, role],
+      [{ id: 'q1', value: '' }, role],
+      [{ id: 'q1' }, role],
+      [{ id: 'q1', value: '', declined: false }, role],
+      [
+        { id: 'q1', declined: true },
+        { ...role, declined: true },
+      ],
+      [
+        { id: 'q1', declined: true },
+        { id: 'q2', declined: true },
+      ],
+    ]) {
+      const res = await answer(built, { answers });
+      expectApiError(res, 400, 'validation_failed');
+      expect(res.body).not.toContain(SECRET);
+    }
+    expect(built.fake.resumed).toEqual([]);
+    expect(
+      AgentQuestion.parse((await get(built.app, `/api/questions/${built.question.id}`)).json())
+        .status,
+    ).toBe('open');
+  });
+
+  it('the idempotency key tells "do not have it" from a value', async () => {
+    for (const [first, second] of [
+      [{ declined: true }, { value: SECRET }],
+      [{ value: SECRET }, { declined: true }],
+    ]) {
+      const built = await waiting([PASSWORD]);
+      const clientRequestId = rid();
+      const send = (item: object) =>
+        answer(built, { answers: [{ id: 'q1', ...item }], clientRequestId });
+      const original = await send(first!);
+      expect(original.statusCode, original.body).toBe(200);
+      await idle(built.app, built.conversationId);
+      const again = await send(first!);
+      expect(again.statusCode, again.body).toBe(200);
+      expect(again.json()).toEqual(original.json());
+      expectApiError(await send(second!), 409, 'conflict');
+      expect(built.fake.resumed).toHaveLength(1);
+    }
   });
 });

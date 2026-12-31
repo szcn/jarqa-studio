@@ -196,6 +196,8 @@ export function listVerdicts(
         unsound,
         agentPassed: run.verdictSource === 'agent' && run.result === 'passed',
         partialPass: runPartialPass(run),
+        // K-399: the list says the same sentence as the report.
+        stateReason: run.stateReason,
       }),
     };
   });

@@ -24,7 +24,7 @@ import { skillMd } from './skill-fixtures.ts';
 import { waitFor } from './helpers.ts';
 
 const SKILL = 'qa-test-akisi';
-const MESSAGE = `ILS-7222 işini ${SKILL} skill'iyle test et`;
+const MESSAGE = `KLM-7222 işini ${SKILL} skill'iyle test et`;
 
 const ORCHESTRATOR = agentMd('qa-orchestrator', {
   title: 'QA Orchestrator',
@@ -96,7 +96,7 @@ describe('K-330b: naming a skill', () => {
     expect(namedSkill(`skill: ${SKILL} ile çalıştır`, names)).toBe(SKILL);
     expect(namedSkill('Qa-Test-Akisi skill ile koş', names)).toBe(SKILL);
     expect(namedSkill(`${SKILL} skill'ini güncelle`, names)).toBeNull();
-    expect(namedSkill('ILS-7222 işini test et', names)).toBeNull();
+    expect(namedSkill('KLM-7222 işini test et', names)).toBeNull();
     expect(namedSkill(`${SKILL}-v2 skill'iyle test et`, names)).toBeNull();
   });
 });
@@ -112,7 +112,7 @@ describe('K-330b: the server fast path', () => {
       const cwd = input.profile?.skillMode?.cwd;
       if (cwd !== undefined)
         skillText = readFileSync(path.join(cwd, '.claude', 'skills', SKILL, 'SKILL.md'), 'utf8');
-      yield { type: 'text', text: 'Karar: KOŞULLU · out/ILS-7222/rapor.md' };
+      yield { type: 'text', text: 'Karar: KOŞULLU · out/KLM-7222/rapor.md' };
       yield done();
     };
     const accepted = await createDone(app, MESSAGE, { agentId: 'qa-orchestrator' });
@@ -231,7 +231,7 @@ describe('K-330b: the executor in skill mode', () => {
     const fake = {
       readIssue: () =>
         Promise.resolve({
-          issueKey: 'ILS-7222',
+          issueKey: 'KLM-7222',
           connectionId: 'c1',
           issue: {
             summary: 'Sentetik iş',
@@ -270,14 +270,14 @@ describe('K-330b: the executor in skill mode', () => {
       const token = /const TOKEN = "([0-9a-f]+)"/.exec(helper)![1]!;
       const res = await app.inject({
         method: 'GET',
-        url: '/api/skill-mode/jira/ILS-7222',
+        url: '/api/skill-mode/jira/KLM-7222',
         headers: { 'x-studio-skill-token': token },
       });
       printed = res.body;
       refused = (
         await app.inject({
           method: 'GET',
-          url: '/api/skill-mode/jira/ILS-7222',
+          url: '/api/skill-mode/jira/KLM-7222',
           headers: { 'x-studio-skill-token': 'f'.repeat(48) },
         })
       ).statusCode;
@@ -285,7 +285,7 @@ describe('K-330b: the executor in skill mode', () => {
       yield done();
     };
     await createDone(app, 'Mağazayı test et', { agentId: 'ui-test-expert' });
-    expect(printed).toContain('# ILS-7222 · Sentetik iş');
+    expect(printed).toContain('# KLM-7222 · Sentetik iş');
     expect(printed).toContain('Yapılanlar: filtre eklendi');
     expect(printed).not.toContain('TEST RAPORU');
     expect(printed).toContain('İnsan QA sonuç yorumu çıkarıldı: 1');
@@ -297,7 +297,7 @@ describe('K-330b: the executor in skill mode', () => {
 
 describe('K-330b: the skill result and the reasons', () => {
   const SONUC = JSON.stringify({
-    key: 'ILS-1',
+    key: 'KLM-1',
     verdict: 'KOŞULLU',
     scenarios: [
       { id: 'F1', title: 'Filtre', result: 'geçti', note: 'API 200, 12 satır' },
@@ -308,7 +308,7 @@ describe('K-330b: the skill result and the reasons', () => {
   });
 
   it('parses the team format and the verdict words', () => {
-    const result = parseSkillResult('ILS-1/sonuc.json', SONUC)!;
+    const result = parseSkillResult('KLM-1/sonuc.json', SONUC)!;
     expect(result.verdict).toEqual({ value: 'partial', label: 'KOŞULLU' });
     expect(result.cases.map((c) => [c.title, c.outcome])).toEqual([
       ['F1 · Filtre', 'passed'],
@@ -332,7 +332,7 @@ describe('K-330b: the skill result and the reasons', () => {
     );
     r.tools.importSkillResult!(
       runId,
-      parseSkillResult('ILS-1/sonuc.json', SONUC)!,
+      parseSkillResult('KLM-1/sonuc.json', SONUC)!,
       'ui-test-expert',
     );
     const { run, cases } = r.execution.runs.detail(runId);
@@ -341,7 +341,7 @@ describe('K-330b: the skill result and the reasons', () => {
       verdictSource: 'agent',
       agentVerdict: { verdict: 'partial' },
     });
-    expect(run.agentVerdict!.notes).toContain('Skill kararı: KOŞULLU (out/ILS-1/sonuc.json)');
+    expect(run.agentVerdict!.notes).toContain('Skill kararı: KOŞULLU (out/KLM-1/sonuc.json)');
     expect(run.agentVerdict!.notes).toContain('ajan notu');
     expect(cases.map((c) => [c.result, c.resultReason, c.verdictSource])).toEqual([
       ['passed', 'API 200, 12 satır', 'agent'],
@@ -356,7 +356,7 @@ describe('K-330b: the skill result and the reasons', () => {
     const runId = await r.startRun();
     await r.tools.beginCase(runId, CASE, r.caller());
     await r.tools.endCase(runId, { outcome: 'passed', reason: 'ajanın gerekçesi' }, r.caller());
-    r.tools.importSkillResult!(runId, parseSkillResult('ILS-1/sonuc.json', SONUC)!, null);
+    r.tools.importSkillResult!(runId, parseSkillResult('KLM-1/sonuc.json', SONUC)!, null);
     await r.tools.finish(runId, { summary: 'Bitti.' }, r.caller());
     const { run, cases } = r.execution.runs.detail(runId);
     expect(cases.map((c) => c.resultReason)).toEqual(['ajanın gerekçesi']);

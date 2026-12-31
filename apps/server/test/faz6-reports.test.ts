@@ -280,6 +280,8 @@ describe('run snapshot', () => {
           agent_verdict_json: agentVerdict,
           // K-359: the knowledge settings a run started with; an old run has none.
           knowledge_json: knowledge,
+          // The mobile builds of a run (`app.acquire`); an old run has none.
+          app_builds_json: appBuilds,
           // K-385: the tested app's versions; an old run has none.
           app_versions_json: appVersions,
           // K-390: the devices a run drove; an old run has none.
@@ -295,9 +297,10 @@ describe('run snapshot', () => {
             verdictSource,
             agentVerdict,
             knowledge,
+            appBuilds,
             appVersions,
             devices,
-          ]).toEqual([null, null, null, null, null, null, null, null, null, null]);
+          ]).toEqual([null, null, null, null, null, null, null, null, null, null, null]);
           return rest;
         },
       ),

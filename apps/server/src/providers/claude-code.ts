@@ -3,7 +3,12 @@ import { accessSync, constants, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createSdkMcpServer, deleteSession, query, tool } from '@anthropic-ai/claude-agent-sdk';
-import type { Options, SDKAssistantMessageError, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type {
+  Options,
+  SDKAssistantMessageError,
+  SDKMessage,
+  SDKResultSuccess,
+} from '@anthropic-ai/claude-agent-sdk';
 import type {
   MessageError,
   ProviderCapabilities,
@@ -234,11 +239,13 @@ const externalFilteredMessage = (name: string): string =>
 /**
  * K-332: the external servers next to Studio's own, as the Agent SDK takes them (launched by
  * `ExternalMcpProfile.launch`, secrets in place). Skill mode has no permission gate, so the
- * `toolsAllow` filter is a PreToolUse hook there.
+ * `toolsAllow` filter is a PreToolUse hook there; like the gate, it notes the calls it refuses
+ * in `deniedToolUses`, so they are recorded as denied and not as the tool's own failure.
  */
 function externalOptions(
   profile: TurnProfile,
   launched: Record<string, ExternalMcpServer>,
+  deniedToolUses: Set<string>,
 ): Pick<Options, 'hooks'> & { servers: Record<string, ExternalMcpServer> } {
   const external = profile.externalMcp;
   if (external === undefined || Object.keys(launched).length === 0) return { servers: {} };
@@ -257,6 +264,7 @@ function externalOptions(
               const name = 'tool_name' in input ? input.tool_name : '';
               const tool = externalMcpTool(external, name);
               if (tool === null || external.allows(tool.server, tool.tool)) return {};
+              if ('tool_use_id' in input) deniedToolUses.add(input.tool_use_id);
               return {
                 hookSpecificOutput: {
                   hookEventName: 'PreToolUse' as const,
@@ -370,7 +378,7 @@ export function profileOptions(
       }),
     ),
   });
-  const external = externalOptions(profile, launched);
+  const external = externalOptions(profile, launched, deniedToolUses);
   const skill = profile.skillMode;
   if (skill !== undefined)
     // K-330 (skill mode): like a skill run in Claude. Claude's built-in tools and its own system
@@ -707,6 +715,26 @@ function toIso(epoch: number | undefined): string | null {
 }
 
 type RunOutcome = 'finished' | 'session_lost';
+
+interface TurnUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+}
+
+/** `sum` with what one result reports (the SDK counts each of them on its own). */
+function addUsage(sum: TurnUsage, usage: SDKResultSuccess['usage']): TurnUsage {
+  const cacheRead = usage.cache_read_input_tokens ?? 0;
+  return {
+    inputTokens:
+      sum.inputTokens +
+      (usage.input_tokens ?? 0) +
+      cacheRead +
+      (usage.cache_creation_input_tokens ?? 0),
+    outputTokens: sum.outputTokens + (usage.output_tokens ?? 0),
+    cacheReadTokens: sum.cacheReadTokens + cacheRead,
+  };
+}
 
 /**
  * Primary provider: the Claude Code installed on this machine, driven through the official
@@ -1127,6 +1155,20 @@ export class ClaudeCodeProvider implements AIProvider {
     let finished = false;
     let emittedText = false;
     let fallbackText = '';
+    /** What the turn used so far. */
+    let usage: TurnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+    /** The result of a background command's report (see below), until the real one comes. */
+    let notice: SDKResultSuccess | null = null;
+    /** The events that end a turn that succeeded. */
+    const ending = function* (result: SDKResultSuccess): Generator<RuntimeEvent> {
+      if (!emittedText && fallbackText !== '') yield { type: 'text', text: fallbackText };
+      if (input.profile?.outputSchema !== undefined && result.structured_output !== undefined)
+        yield { type: 'structured', value: result.structured_output };
+      // A structured-output turn does not end on a plain answer; it is not a rewind point.
+      if (checkpoint !== null && !input.ephemeral && input.profile?.outputSchema === undefined)
+        yield { type: 'checkpoint', providerMessageId: checkpoint };
+      yield { type: 'done', stopReason: result.stop_reason, usage };
+    };
     let checkpoint: string | null = null;
     let assistantError: SDKAssistantMessageError | undefined;
     let sessionAnnounced = false;
@@ -1229,7 +1271,7 @@ export class ClaudeCodeProvider implements AIProvider {
             openTools.delete(block.tool_use_id);
             if (call.external === true) {
               const text = resultText(block.content);
-              // K-332: the gate refused it (gated mode, outside the connection's `toolsAllow`).
+              // K-332: outside the connection's `toolsAllow` (the gate, or skill mode's hook).
               const refused = deniedToolUses.delete(block.tool_use_id);
               yield {
                 type: 'tool',
@@ -1282,29 +1324,15 @@ export class ClaudeCodeProvider implements AIProvider {
               };
               return 'finished';
             }
-            if (!emittedText && fallbackText !== '') yield { type: 'text', text: fallbackText };
-            if (input.profile?.outputSchema !== undefined && m.structured_output !== undefined)
-              yield { type: 'structured', value: m.structured_output };
-            // A structured-output turn does not end on a plain answer; it is not a rewind point.
-            if (
-              checkpoint !== null &&
-              !input.ephemeral &&
-              input.profile?.outputSchema === undefined
-            )
-              yield { type: 'checkpoint', providerMessageId: checkpoint };
-            const u = m.usage;
-            yield {
-              type: 'done',
-              stopReason: m.stop_reason,
-              usage: {
-                inputTokens:
-                  (u.input_tokens ?? 0) +
-                  (u.cache_read_input_tokens ?? 0) +
-                  (u.cache_creation_input_tokens ?? 0),
-                outputTokens: u.output_tokens ?? 0,
-                cacheReadTokens: u.cache_read_input_tokens ?? 0,
-              },
-            };
+            usage = addUsage(usage, m.usage);
+            if (m.origin?.kind === 'task-notification') {
+              // A resumed session first reports the background command the previous turn left
+              // behind; that report has a result of its own. The user's message comes after it.
+              finished = false;
+              notice = m;
+              continue;
+            }
+            yield* ending(m);
             return 'finished';
           }
           if (
@@ -1360,6 +1388,12 @@ export class ClaudeCodeProvider implements AIProvider {
       this.#running.delete(abort);
     }
     if (!finished && !input.signal.aborted) {
+      // No other result came. When the model answered in the report's turn, that was the answer;
+      // when it said nothing, the message is unanswered: an error to retry, not an empty reply.
+      if (notice !== null && (emittedText || fallbackText !== '' || notice.num_turns > 0)) {
+        yield* ending(notice);
+        return 'finished';
+      }
       yield {
         type: 'error',
         error: {

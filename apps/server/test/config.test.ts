@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  appBuildsOf,
   BRAND_NAME_MAX_CHARS,
   ConfigError,
   DEFAULT_MAX_CONCURRENT_EXECUTORS,
@@ -44,6 +45,14 @@ describe('config', () => {
       allowedOrigins: ['http://127.0.0.1:8900', 'http://localhost:8900'],
       jiraTestMode: false,
       jiraGatewayBase: 'https://api.atlassian.com',
+      // Mobile builds: off until a definition file is named.
+      appBuilds: {
+        file: null,
+        testMode: false,
+        apiBase: 'https://api.bitrise.io',
+        cacheMaxBytes: 5 * 1024 * 1024 * 1024,
+        cacheMaxAgeMs: 14 * 24 * 60 * 60 * 1000,
+      },
       knowledge: {
         enabled: false,
         url: null,
@@ -216,6 +225,58 @@ describe('config', () => {
     expect(() =>
       loadConfig({ STUDIO_JIRA_TEST_MODE: '1', STUDIO_JIRA_GATEWAY_BASE: 'http://127.0.0.1' }),
     ).toThrow(/STUDIO_JIRA_GATEWAY_BASE/);
+  });
+
+  it('mobile builds: definition file, cache limits and a directory under the data directory', () => {
+    const config = loadConfig({
+      STUDIO_DATA_DIR: '/abs/data',
+      STUDIO_MOBILE_BUILDS_FILE: 'config/mobile-builds/example.json',
+      STUDIO_APP_BUILDS_MAX_BYTES: '1073741824',
+      STUDIO_APP_BUILDS_MAX_AGE_DAYS: '3',
+    });
+    expect(appBuildsOf(config)).toEqual({
+      file: path.join(REPO_ROOT, 'config', 'mobile-builds', 'example.json'),
+      testMode: false,
+      apiBase: 'https://api.bitrise.io',
+      cacheMaxBytes: 1024 * 1024 * 1024,
+      cacheMaxAgeMs: 3 * 24 * 60 * 60 * 1000,
+      cacheDir: '/abs/data/app-builds',
+    });
+    // A hand-built config (tests) need not name the block: the feature is off.
+    expect(appBuildsOf({ dataDir: '/x' })).toEqual({
+      ...appBuildsOf(loadConfig({})),
+      cacheDir: '/x/app-builds',
+    });
+    expect(() => loadConfig({ STUDIO_APP_BUILDS_MAX_BYTES: '1000' })).toThrow(
+      /STUDIO_APP_BUILDS_MAX_BYTES/,
+    );
+    expect(() => loadConfig({ STUDIO_APP_BUILDS_MAX_AGE_DAYS: '0' })).toThrow(
+      /STUDIO_APP_BUILDS_MAX_AGE_DAYS/,
+    );
+  });
+
+  it('Bitrise address: the real API, or a loopback mock only in Bitrise test mode', () => {
+    expect(
+      loadConfig({
+        STUDIO_BITRISE_TEST_MODE: '1',
+        STUDIO_BITRISE_API_BASE: 'http://127.0.0.1:50123',
+      }).appBuilds,
+    ).toMatchObject({ testMode: true, apiBase: 'http://127.0.0.1:50123' });
+    for (const bad of [
+      'http://127.0.0.1:50123', // without test mode
+      'https://api.bitrise.io/',
+      'https://api.bitrise.io/v0.1',
+      'https://api.bitrise.io.ornek.com',
+      'https://ornek.com',
+    ])
+      expect(() => loadConfig({ STUDIO_BITRISE_API_BASE: bad }), bad).toThrow(
+        /STUDIO_BITRISE_API_BASE/,
+      );
+    for (const bad of ['http://localhost:50123', 'http://127.0.0.1', 'http://127.0.0.1:1/x'])
+      expect(
+        () => loadConfig({ STUDIO_BITRISE_TEST_MODE: '1', STUDIO_BITRISE_API_BASE: bad }),
+        bad,
+      ).toThrow(/STUDIO_BITRISE_API_BASE/);
   });
 
   it('recognises loopback hosts', () => {

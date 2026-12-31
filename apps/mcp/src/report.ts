@@ -464,9 +464,11 @@ const CSS = `
     color-scheme:dark;
   }}
   *{box-sizing:border-box}
-  body{margin:0;background:
+  html{background:var(--canvas)}
+  body{margin:0;min-height:100vh;min-height:100dvh;background:
       radial-gradient(1100px 520px at 80% -10%,var(--brand-soft) 0%,transparent 58%),
       radial-gradient(900px 500px at 5% 8%,var(--ai-soft) 0%,transparent 55%),var(--canvas);
+    background-repeat:no-repeat;
     color:var(--fg-body);font-family:var(--font);font-size:15px;line-height:1.6;-webkit-font-smoothing:antialiased}
   .wrap{max-width:980px;margin:0 auto;padding-left:max(18px,env(safe-area-inset-left,0px));padding-right:max(18px,env(safe-area-inset-right,0px));padding-block:30px 64px}
   .topbar{display:flex;align-items:center;gap:11px;margin-bottom:22px}

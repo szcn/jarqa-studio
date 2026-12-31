@@ -220,7 +220,9 @@ export function deviceBridgeText(
 /**
  * 2. teslim: köprü işi `app` (`<appId> <sha256> <platform> <paket>`) sonucu. Köprü dosyayı
  * Studio'dan indirir, özetini denetler ve koşunun cihazına kurar; aynı dosya zaten kuruluysa
- * dokunmaz. Uygulamayı silmez, verisini temizlemez.
+ * dokunmaz. Uygulamayı silmez, verisini temizlemez. Köprünün 3. sürümü test derlemesinde (hata
+ * ayıklanabilir) daha eski sürüme de geçer, veri kalır; başarıda `detail`: uygulama önceden
+ * kuruluysa `kept`, değilse `new`. Daha eski köprü boş bırakır.
  */
 export const DeviceBridgeAppReason = z.enum([
   'download',
@@ -229,6 +231,7 @@ export const DeviceBridgeAppReason = z.enum([
   'older',
   'user_restricted',
   'space',
+  'timeout',
   'system',
   'abi',
   'other',
@@ -255,8 +258,10 @@ export const DEVICE_BRIDGE_APP_TEXT: Record<DeviceBridgeAppReason, string> = {
   older:
     '{cihaz} üzerinde bu uygulamanın daha yeni bir sürümü kurulu. Onu silip testi yeniden iste.',
   user_restricted:
-    'Telefon kuruluma izin vermedi. Telefon ekranındaki soruyu onayla ya da Geliştirici seçeneklerinde "USB üzerinden yükle"yi aç.',
+    'Telefon kuruluma izin vermedi. Telefon ekranındaki soruyu onayla ya da Geliştirici seçeneklerinde "USB üzerinden yükle"yi aç. Xiaomi bunun için SIM kart isteyebilir; Samsung\'da "Otomatik Engelleyici" kurulumu durdurabilir.',
   space: '{cihaz} üzerinde yer kalmamış.',
+  timeout:
+    'Kurulum zamanında bitmedi. {cihaz} ekranında bir soru varsa yanıtla, sonra testi yeniden iste.',
   system: 'Bu uygulama {cihaz} için uygun değil ({detail}).',
   abi: 'Bu uygulama {cihaz} için uygun değil ({detail}).',
   other: 'Test uygulaması kurulamadı: {detail}',

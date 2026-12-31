@@ -402,6 +402,8 @@ describe('tool modules and the per-agent allowlist (K-162)', () => {
       'review.reverify',
       // K-333: the account module.
       'account.acquire',
+      // Mobile builds: a module of their own.
+      'app.acquire',
       // K-390: the device bridge module.
       'device.use',
       ...FAZ8_PENDING_TOOLS,

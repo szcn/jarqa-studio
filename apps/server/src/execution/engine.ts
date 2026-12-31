@@ -38,6 +38,7 @@ import type {
   RerunRequest,
   RunDataScope,
   RunInstruction,
+  RunAppBuild,
   RunKnowledge,
   RunLimits,
   RunState,
@@ -134,6 +135,7 @@ import {
   normalizeReportFields,
   parseAppVersion,
 } from './report-fields.ts';
+import { unreachableReason } from './environment-reason.ts';
 import type { CaseReportFields } from './report-fields.ts';
 import { reportFieldColumns } from './store.ts';
 import type { CompareRecord, ReplayableStep, RunStore, StepReplay } from './store.ts';
@@ -208,9 +210,14 @@ export interface ExecutionEngineOptions {
   guards?: (() => 'off' | 'on') | undefined;
   /** K-359: the knowledge settings in force for a conversation; written on its runs' records. */
   knowledgeOf?(conversationId: string): RunKnowledge | null;
+  /** The mobile builds an agent run has installed so far; written on the test run it starts. */
+  appBuildsOf?(agentRunId: string): RunAppBuild[];
   /** K-385: the version of an app installed on a device; null when it cannot be read. */
   appVersion?(target: { device: string; app: string }): Promise<string | null>;
 }
+
+/** `TestRun.appBuilds` holds at most this many. */
+const APP_BUILDS_MAX = 20;
 
 export const DEFAULT_RUN_HOLD_LIMIT_MS = 120 * 60 * 1000;
 /** A-02: how long shutdown waits for runs to close before it kills the browser under them. */
@@ -1486,6 +1493,29 @@ export class ExecutionEngine implements RunTools {
     return live ? (this.#store.getRun(live.id) ?? null) : null;
   }
 
+  /**
+   * A mobile build was installed (`app.acquire`) while a run is going: it is added to the run of
+   * the same agent run, or to the one the caller works in (an answered question is a new agent run
+   * in the same test run). Installing the same file on the same device again replaces its entry.
+   */
+  attachAppBuild(build: RunAppBuild, caller: RunLookup & { agentRunId: string }): void {
+    const active = this.activeFor(caller)?.id;
+    for (const live of this.#live.values()) {
+      if (live.ended || live.mode !== 'agent') continue;
+      if (live.agentRunId !== caller.agentRunId && live.id !== active) continue;
+      const others = (this.#store.getRun(live.id)?.appBuilds ?? []).filter(
+        (known) =>
+          known.device !== build.device ||
+          known.build.packageName !== build.build.packageName ||
+          known.build.sha256 !== build.build.sha256,
+      );
+      this.#store.updateRun(live.id, {
+        app_builds_json: JSON.stringify([...others, build].slice(-APP_BUILDS_MAX)),
+      });
+      this.#publishState(live.id);
+    }
+  }
+
   #taskRun(graph: { graphId: string; graphTaskId: string }): LiveRun | undefined {
     for (const live of this.#live.values())
       if (
@@ -1740,6 +1770,7 @@ export class ExecutionEngine implements RunTools {
         : {}),
       ...(input.scope ? { dataScope: input.scope } : {}),
       ...this.#knowledgeOf(input.conversationId),
+      ...this.#appBuildsOf(input.agentRunId),
       createdAt: new Date().toISOString(),
       startedAt: null,
       finishedAt: null,
@@ -1761,6 +1792,11 @@ export class ExecutionEngine implements RunTools {
     } catch {
       return {};
     }
+  }
+
+  #appBuildsOf(agentRunId: string | null): { appBuilds?: RunAppBuild[] } {
+    const builds = (agentRunId !== null && this.#o.appBuildsOf?.(agentRunId)) || [];
+    return builds.length > 0 ? { appBuilds: builds.slice(-APP_BUILDS_MAX) } : {};
   }
 
   #dropParked(conversationId: string, entry: ParkedSecrets): void {
@@ -1872,21 +1908,28 @@ export class ExecutionEngine implements RunTools {
     this.#graphSecrets.delete(graphId);
   }
 
-  /** `preparing`: is the environment answering? If not the run ends `failed`, open cases `blocked`. */
-  async #prepare(live: LiveRun): Promise<boolean> {
+  /**
+   * `preparing`: is the environment answering? If not the run ends `failed`, open cases
+   * `blocked`. Null: it answers. Otherwise the reason the run did not start (K-399: with why the
+   * address did not answer, when the probe could tell).
+   */
+  async #prepare(live: LiveRun): Promise<string | null> {
     this.#setState(live, 'preparing');
-    const reachable = await this.#o
+    const probed = await this.#o
       .probe(live.environment.baseUrl, live.abort.signal, live.environment.proxy ?? null)
       .catch(() => false);
-    if (live.ended) return false;
-    if (reachable) return true;
-    const reason = `Ortam yanıt vermiyor: ${live.environment.baseUrl}`;
+    if (live.ended) return unreachableReason(live.environment.baseUrl);
+    if (probed === true) return null;
+    const reason = unreachableReason(
+      live.environment.baseUrl,
+      probed === false ? null : probed.cause,
+    );
     await this.#close(live, {
       state: 'failed',
       reason,
       open: () => ({ result: 'blocked', reason }),
     });
-    return false;
+    return reason;
   }
 
   async start(
@@ -2017,10 +2060,11 @@ export class ExecutionEngine implements RunTools {
       if (scope !== null && holder !== null) this.#locks.release(scope, holder);
       throw err;
     }
-    if (!(await this.#prepare(live)))
+    const unreachable = await this.#prepare(live);
+    if (unreachable !== null)
       throw new ExecutionRefusal(
         'environment_unreachable',
-        `Ortam yanıt vermiyor: ${environment.baseUrl}. Koşu başlatılamadı; uygulamanın çalıştığını doğrulayın.`,
+        `${unreachable}. Koşu başlatılamadı; uygulamanın çalıştığını doğrulayın.`,
         // The run is recorded (failed while preparing): the caller can point at it.
         { baseUrl: environment.baseUrl, runId: run.id },
       );
@@ -4566,7 +4610,7 @@ export class ExecutionEngine implements RunTools {
       messageId: null,
       signal: live.abort.signal,
     };
-    if (!(await this.#prepare(live))) return;
+    if ((await this.#prepare(live)) !== null) return;
     this.#store.updateRun(live.id, { started_at: new Date().toISOString() });
     this.#setState(live, 'running');
 

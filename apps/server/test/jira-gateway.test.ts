@@ -653,6 +653,7 @@ describe('Göç 0010', () => {
       'case_report_fields',
       'run_devices',
       'test_apps',
+      'app_builds',
     ]);
     expect(
       after.sqlite
@@ -794,6 +795,7 @@ describe('Göç 0011', () => {
       'case_report_fields',
       'run_devices',
       'test_apps',
+      'app_builds',
     ]);
     const store = new JiraStore(after.sqlite);
     const row = store.getConnection('j1')!;

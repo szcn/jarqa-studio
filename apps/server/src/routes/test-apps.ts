@@ -28,7 +28,8 @@ const notFound = (): AppError =>
 /**
  * K-391: test apps. The list is the installation's: anybody signed in uploads and deletes.
  * `GET /api/device-bridge/apps/:id` is the device bridge's (K-379): a bridge session and nothing
- * else opens it.
+ * else opens it. It also gives the mobile build a run of that computer's owner found (K-413), to
+ * that computer alone and only while it installs it.
  */
 export async function registerTestAppRoutes(
   root: FastifyInstance,
@@ -115,9 +116,12 @@ export async function registerTestAppRoutes(
     // The bridge fetches the file it is about to install. Outside the sign-in (the door): only
     // a live bridge session's token opens it, checked before anything is said about the id.
     app.get(`${DEVICE_BRIDGE_PREFIX}/apps/:id`, async (request, reply) => {
-      bridgeSessionOf(bridge, request);
+      const session = bridgeSessionOf(bridge, request);
       const id = (request.params as { id?: string }).id ?? '';
-      const file = TEST_APP_ID.test(id) ? service.filePathOf(id) : null;
+      const stored = TEST_APP_ID.test(id) ? service.filePathOf(id) : null;
+      // K-413: or the build a run of this computer's owner found; it ends with its installation.
+      const offer = TEST_APP_ID.test(id) ? (bridge?.hub.offered(session, id) ?? null) : null;
+      const file = stored ?? offer?.path ?? null;
       if (file === null) throw notFound();
       let size: number;
       try {
@@ -129,7 +133,7 @@ export async function registerTestAppRoutes(
         .code(200)
         .header('content-length', size)
         .type(OCTET_STREAM)
-        .send(createReadStream(file));
+        .send(createReadStream(file, stored === null && offer ? { signal: offer.ended } : {}));
     });
   });
 }

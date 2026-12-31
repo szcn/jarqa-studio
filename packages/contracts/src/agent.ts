@@ -75,6 +75,11 @@ export const StudioTool = z.enum([
    * tanım dosyası (`STUDIO_ACCOUNT_ACQUISITION_FILE`) yoksa "bu sunucuda kapalı" görünür.
    */
   'account.acquire',
+  /*
+   * Mobil Bitrise (P1): Jira işinin test build'ini bulup cihaza kurar (`AppAcquireToolRequest`,
+   * app-build.ts). `ToolModule` ile gelir (P4); modülü bağlanana dek "Modülü bağlı değil" görünür.
+   */
+  'app.acquire',
   /* K-390: köprülü mobil koşuda öteki platformun cihazına geçiş (cihaz köprüsü modülü) */
   'device.use',
 ]);

@@ -33,14 +33,15 @@ interface InFlight {
 /**
  * What makes two answer requests "the same": the items and their values, in question order.
  * The value of a `secret` item is left out on purpose: a secret is never stored, not even as a
- * hash (a low-entropy secret could be guessed from one). The text of the other items reaches
- * the conversation as a user message anyway.
+ * hash (a low-entropy secret could be guessed from one); only whether the user has it counts.
+ * The text of the other items reaches the conversation as a user message anyway.
  */
 function fingerprintOf(question: AgentQuestion, answers: AnswerQuestionRequest['answers']): string {
   const kinds = new Map(question.questions.map((item) => [item.id, item.kind]));
   const canonical = answers
     .map((answer) => {
-      if (kinds.get(answer.id) === 'secret') return [answer.id, 'secret'];
+      if (kinds.get(answer.id) === 'secret')
+        return [answer.id, answer.declined === true ? 'declined' : 'secret'];
       const value = answer.values !== undefined ? answer.values.join(', ') : answer.value;
       return [answer.id, value.trim()];
     })

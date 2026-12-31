@@ -191,13 +191,14 @@ Then, in Skill Mode, try something like: _"Test Pazar at http://127.0.0.1:8890: 
 
 Everything is optional. Copy `.env.example` to `.env` and adjust. The main settings:
 
-| Variable                 | Default           | Description                                                                                              |
-| ------------------------ | ----------------- | -------------------------------------------------------------------------------------------------------- |
-| `STUDIO_HOST`            | `127.0.0.1`       | Address the server binds to. A non-loopback address also needs `STUDIO_ALLOW_REMOTE=1`.                  |
-| `STUDIO_PORT`            | `8901`            | Server port                                                                                              |
-| `STUDIO_ALLOWED_HOSTS`   | —                 | In remote mode, the host names the browser may use (comma-separated).                                    |
-| `STUDIO_ALLOWED_ORIGINS` | —                 | Extra browser origins (comma-separated, full origins).                                                   |
-| `STUDIO_DEFAULT_MODEL`   | `claude-opus-5-6` | Model used when a run names none, if your Claude Code lists it. `none` leaves the choice to Claude Code. |
+| Variable                    | Default           | Description                                                                                                                                                                                                            |
+| --------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `STUDIO_HOST`               | `127.0.0.1`       | Address the server binds to. A non-loopback address also needs `STUDIO_ALLOW_REMOTE=1`.                                                                                                                                |
+| `STUDIO_PORT`               | `8901`            | Server port                                                                                                                                                                                                            |
+| `STUDIO_ALLOWED_HOSTS`      | —                 | In remote mode, the host names the browser may use (comma-separated).                                                                                                                                                  |
+| `STUDIO_ALLOWED_ORIGINS`    | —                 | Extra browser origins (comma-separated, full origins).                                                                                                                                                                 |
+| `STUDIO_DEFAULT_MODEL`      | `claude-opus-5-6` | Model used when a run names none, if your Claude Code lists it. `none` leaves the choice to Claude Code.                                                                                                               |
+| `STUDIO_MOBILE_BUILDS_FILE` | —                 | Optional: find the Android test build of a Jira issue on Bitrise, download it and install it on the test device. Path of a definition file, for example `config/mobile-builds/example.json`. See `docs/APP-BUILDS.md`. |
 
 All other settings are documented next to the feature they belong to and in `apps/server/src/config.ts`.
 

@@ -19,9 +19,11 @@ export type EnvironmentAnswer = (typeof ENVIRONMENT_ANSWERS)[number];
  * - `values`: the chosen options of a multiple-choice question
  * - `secret`: a secret input. It goes to the run's in-memory vault and nowhere else; keep it
  *   out of stores, logs, query caches and error messages, and drop it once this call returns.
+ * - `declined`: a secret the user does not have. No value goes with it; the agent is told that
+ *   it was not given.
  */
 export type QuestionAnswer = { id: string } & (
-  { value: string } | { values: string[] } | { secret: string }
+  { value: string } | { values: string[] } | { secret: string } | { declined: true }
 );
 
 /** The body as it is sent: a multiple-choice answer carries `values` and no `value`. */
@@ -34,6 +36,7 @@ export function toAnswerRequest(
   return {
     answers: answers.map((answer) => {
       if ('values' in answer) return { id: answer.id, values: [...answer.values] };
+      if ('declined' in answer) return { id: answer.id, declined: true };
       return { id: answer.id, value: 'secret' in answer ? answer.secret : answer.value };
     }),
     ...(clientRequestId === undefined ? {} : { clientRequestId }),

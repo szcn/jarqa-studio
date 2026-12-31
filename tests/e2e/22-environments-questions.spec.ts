@@ -837,6 +837,73 @@ test.describe('secret input', () => {
     }
   });
 
+  test('secret input the user does not have: "bende yok" answers the question without a value, nothing is stored, and the run goes on with what needs no login', async ({
+    page,
+    studio,
+  }) => {
+    await createEnvironment(studio.url);
+    const run = await startRun(studio.url, 'run-ask', (r) => r.state === 'waiting_for_input');
+    const answers = trackAnswers(page);
+    await openRun(page, run.id);
+    const card = page.getByTestId('run-question-card');
+    const input = card.getByTestId('secret-input');
+    const decline = card.getByRole('checkbox', { name: 'PAROLA bende yok' });
+    const submit = card.getByTestId('question-answer');
+    // Neither typed nor marked: the answer cannot be sent, and the card says what is missing.
+    await expect(submit).toBeDisabled();
+    await expect(card.getByTestId('secret-needed')).toBeVisible();
+    await expect(card.getByTestId('secret-vault')).toBeVisible();
+
+    // Marked: what was typed is gone from the page and the field is closed.
+    await input.fill(TARGET_PASSWORD);
+    await decline.check();
+    await expect(input).toHaveValue('');
+    await expect(input).toBeDisabled();
+    expect(await pageHolds(page, TARGET_PASSWORD)).toEqual(HOLDS_NOTHING);
+    await expect(card.getByTestId('secret-decline-note')).toContainText(
+      'Ajan bu bilgi olmadan sürer',
+    );
+    await expect(card.getByTestId('secret-vault')).toHaveCount(0);
+    await expect(submit).toBeEnabled();
+    expect(blocking(await scan(page, 'secret-question-declined'))).toEqual([]);
+    // Taken back: the field is open again, and empty.
+    await decline.uncheck();
+    await expect(input).toBeEnabled();
+    await expect(input).toHaveValue('');
+    await expect(submit).toBeDisabled();
+    await decline.check();
+    expect(answers).toEqual([]);
+
+    await submit.click();
+    await expect(card).toHaveCount(0);
+    expect(answers).toHaveLength(1);
+    const sent = JSON.parse(answers[0]!) as { answers: { id: string }[] };
+    expect(sent.answers).toEqual([{ id: sent.answers[0]!.id, declined: true }]);
+
+    // The run was not closed: the agent blocks what needs the login and does the rest.
+    const ended = await waitForRunState(studio.url, run.id, isTerminal);
+    expect(ended.state).toBe('completed');
+    expect(ended.counts).toMatchObject({ total: 2, passed: 1, failed: 0, blocked: 1 });
+    await expect(statusBar(page)).toHaveAttribute('data-state', 'completed');
+    const vault = await getJson<{ names: string[] }>(
+      `${studio.url}/api/environments/${run.environment.id}/secrets`,
+    );
+    expect(vault.body.names).toEqual([]);
+
+    // The answered question says that the secret was not given, also after a reload.
+    await page.getByTestId('run-conversation').click();
+    await expect(page).toHaveURL(`${studio.url}/c/${run.conversationId}`);
+    await expect(page.getByTestId('secret-declined')).toBeVisible();
+    await expect(page.getByTestId('secret-given')).toHaveCount(0);
+    await page.reload();
+    await waitConnected(page);
+    await expect(page.getByTestId('secret-declined')).toBeVisible();
+    await expect(page.getByTestId('secret-given')).toHaveCount(0);
+    const said = JSON.stringify(await serverConversation(studio.url, run.conversationId));
+    expect(said).not.toContain('Gizli girdi verildi: PAROLA');
+    expect(said).not.toContain(TARGET_PASSWORD);
+  });
+
   test('F4 secret input, closed unanswered: the run that waits is closed without a result', async ({
     page,
     studio,
@@ -850,8 +917,9 @@ test.describe('secret input', () => {
     await expect(card.getByTestId('question-dismiss-note')).toContainText(
       'Yanıtlamadan kapatırsan bu soruyu bekleyen koşu kapatılır.',
     );
-    // An empty answer is not sent.
-    await card.getByTestId('question-answer').click();
+    // An empty answer is not sent: neither the button nor Enter in the field does it.
+    await expect(card.getByTestId('question-answer')).toBeDisabled();
+    await card.getByTestId('secret-input').press('Enter');
     await page.waitForTimeout(300);
     expect(answers).toEqual([]);
     expect((await serverRun(studio.url, run.id)).run.state).toBe('waiting_for_input');

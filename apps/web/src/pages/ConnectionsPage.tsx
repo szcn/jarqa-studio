@@ -17,6 +17,7 @@ import {
 import { isPlausibleApiKey, providersApi } from '../api/providers';
 import { readFailureLine } from '../api/readFailure';
 import { ServerFactsProvider, useProviders, useServerFacts } from '../api/queries';
+import { BitrisePanel } from '../connection/bitrise/BitrisePanel';
 import { JiraPanel } from '../connection/jira/JiraPanel';
 import { McpPanel } from '../connection/mcp/McpPanel';
 import { deriveStatus } from '../connection/machine';
@@ -838,6 +839,7 @@ function ConnectionsPageContent() {
       <ServerPanel />
       <ProvidersPanel />
       <JiraPanel />
+      <BitrisePanel />
       <McpPanel />
     </PageFrame>
   );

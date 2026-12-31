@@ -8,6 +8,34 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Report: a run that ended because Studio's server could not reach the test site says so once
+  at its top, with the address and, when known, the cause ("Studio sunucusu test sitesine
+  ulaşamadı: <address>, <cause>. …"), on the report screen, in the exported single file and in
+  the MCP `get_report` result. `RunReport.environmentIssue` has a second code,
+  `environment_unreachable`; its `caseIds` may be empty. The source is the run's recorded reason.
+  The reachability probe now says why it failed (DNS, refused connection, no connection, late answer, certificate;
+  never the raw error text) and waits 15 seconds instead of 5. A recorded technical reason
+  replaces the general sentence beside the verdict, in the report and in the run list.
+- Mobile test builds from Jira: `app.acquire` finds the Android test build of a Jira issue on
+  Bitrise, downloads it and installs it on the test device. A rule picks the build, not the model
+  (the links in the issue, its linked issues, then its branch); when more than one fits, the
+  person is asked. The package name is read from the file itself and has to be on the definition
+  file's list, so a production app is never installed. In a run that the device bridge drives the
+  build goes to the person's own computer, and to that computer alone; without a bridge to an
+  Android emulator beside Studio, or to a phone on a USB cable there. The person is asked before
+  a phone is used that they did not name, and nothing is removed or cleared on it. When the phone
+  refuses the build (another signature, a newer version, no permission, no space, no answer in
+  time), the result says what the person has to do, and the same run goes on after that; a run
+  over the bridge does the same. Off by default: `STUDIO_MOBILE_BUILDS_FILE` names the
+  definition file (`config/mobile-builds/example.json`), and the read-only API token is entered
+  once under Connections → Bitrise. `GET /api/app-builds`, the event `app.build.changed`, a card
+  in the chat and a line in the report; migration 0033. See `docs/APP-BUILDS.md`.
+- Device bridge 3 (`mac/3`, `windows/3`): goes back to an older test build without losing the
+  app's data (`adb install -d`) and says whether the app was on the device before. On a Mac it
+  starts a closed emulator with the DNS server the VPN gives for Studio's domain, so that an app
+  reaches a test backend inside a company network. Version 2 goes on working.
+- A question for a secret can be answered with "bende yok": the run goes on, and what needs that
+  value is reported as not run.
 - Shared installation: a second kind of administrator key that READS test runs from outside the
   sign-in (Settings → "Yönetici anahtarları" → "test koşularını okuma"; 7, 30 or 90 days,
   revocable). It opens `GET` under `/api/admin/read` and nothing else: runs, steps, checks,
@@ -288,6 +316,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Jira tool with guards off: outside production it now says what the run says about changing
+  data ("VAR", and no advice to ask for the permission). The registered setting said "YOK" while
+  the run was allowed to write, so the agent could report a contradiction or ask needlessly.
+  With guards on, and for a production environment, the text is unchanged.
+- Unit tests: the fixed ports of the two scripted-run files (8907, 8908) can be moved with
+  `STUDIO_TEST_FAZ5_PORT` / `STUDIO_TEST_FAZ6_PORT`, so two working copies can run their unit
+  tests on one machine at the same time.
+- A notification of a command left in the background no longer ends the next turn: the person's
+  message was lost behind an empty answer.
 - In a container the skill-mode browser did not start ("No usable sandbox!") and every web test
   ended as blocked: a container usually has no user namespaces, and the Playwright MCP server asks
   Chromium for its own sandbox on Linux. Before it listens, the server now starts the installed

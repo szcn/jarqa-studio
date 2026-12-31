@@ -5,6 +5,8 @@ import { AskWaiters, answeredText } from '../src/agents/ask-wait.ts';
 import { loadConfig } from '../src/config.ts';
 import { agentChat, byAgent, resultsOf } from './agent-helpers.ts';
 import { create, createDone, detail, expectApiError, idle, post, rid } from './chat-helpers.ts';
+import { agentScript } from './fake-provider.ts';
+import { agentRig, ask, START } from './faz5-helpers.ts';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -127,6 +129,45 @@ describe('K-352: `user.ask` waits in its call (skill mode)', () => {
       answers: [{ id: 'q1', value: 'SATICI' }],
     });
     expectApiError(again, 409, 'conflict');
+  });
+
+  it('a secret the user does not have: the waiting call says so and does not tell the agent to use it', async () => {
+    const built = await agentRig({
+      config: { guards: 'off', askWaitMs: 10_000, askWaitChat: true },
+      skillModePlaywright: () => null,
+    });
+    const { app, provider, fake } = built;
+    const secret = (secretName: string) => ({ text: secretName, kind: 'secret', secretName });
+    provider.script = agentScript(provider, [
+      START,
+      ask([secret('KURUMSAL'), secret('BIREYSEL')]),
+      { text: 'SORU-SONRASI' },
+    ]);
+    const sent = await create(app, 'başla', { agentId: 'ui-test-expert' });
+    const id = sent.conversation.id;
+    const question = await openQuestion(app, id);
+    expect(question).toMatchObject({ status: 'open', waiting: true });
+    const res = await post(app, `/api/questions/${question.id}/answer`, {
+      answers: [
+        { id: 'q1', declined: true },
+        { id: 'q2', value: 'Synth-Parola-352' },
+      ],
+      clientRequestId: rid(),
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    await idle(app, id);
+    expect(fake.resumed.at(-1)!.answers).toEqual([
+      { id: 'q2', kind: 'secret', value: 'Synth-Parola-352', secretName: 'BIREYSEL' },
+    ]);
+    expect(
+      AnswerQuestionResponse.parse(res.json()).question.questions.map((item) => item.declined),
+    ).toEqual([true, undefined]);
+    const result = resultsOf(provider, 'user.ask')[0]!;
+    expect(result.isError).toBeFalsy();
+    expect(result.text).toContain('Gizli girdi verilmedi: KURUMSAL');
+    expect(result.text).toContain('{{secret:BIREYSEL}}');
+    expect(result.text).not.toContain('{{secret:KURUMSAL}}');
+    expect(JSON.stringify((await detail(app, id)).messages)).toContain('SORU-SONRASI');
   });
 
   it('no answer in time: the turn ends with the open question, answered as before', async () => {

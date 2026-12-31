@@ -22,7 +22,9 @@ import {
 } from '@studio/contracts';
 import { AppError } from '../errors.ts';
 import type { McpKeys } from '../identity/mcp-keys.ts';
+import { issueKeyIn } from '../knowledge/anchor.ts';
 import type { Logger } from '../logger.ts';
+import type { BridgedDevice } from '../app-builds/types.ts';
 import type { ExternalMcpProfile, ExternalMcpServer } from '../providers/types.ts';
 import { BRIDGE_HIDDEN_MOBILE_TOOLS, BRIDGE_MOBILE_TOOLS } from './allowlist.ts';
 import { DeviceBridgeBlocked, DeviceBridgeHub } from './hub.ts';
@@ -77,6 +79,19 @@ export function deviceKindOf(text: string): RunDeviceKind {
   return virtual === real ? '' : virtual ? 'virtual' : 'real';
 }
 
+/** `work`, or the reason of `signal` when that comes first (the work itself goes on). */
+async function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  const stopped = Promise.withResolvers<never>();
+  const stop = (): void => stopped.reject(signal.reason);
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    return await Promise.race([work, stopped.promise]);
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+}
+
 /** A run that may not start; the message is the sentence shown to the person. */
 export function blockedError(
   code: DeviceBridgeNoticeCode,
@@ -121,6 +136,8 @@ export interface DeviceBridgeOptions {
   hub?: Partial<HubOptions>;
   /** 2. teslim: the uploaded test apps; absent or null: nothing is installed. */
   testApps?: () => TestAppsPort | null;
+  /** K-413: can `app.acquire` find the build of a Jira issue here (definitions and a token)? */
+  issueBuilds?: () => Promise<boolean>;
 }
 
 /** 2. teslim: a test app as the run binding needs it (the store's record). */
@@ -161,6 +178,8 @@ interface AppNote {
   app: BridgeTestApp | null;
   outcome: AppOutcome | null;
   listed?: BridgeTestApp[];
+  /** K-413: nothing yet, because the request names a Jira issue, whose own build comes first. */
+  issue?: boolean;
 }
 
 interface RunApps {
@@ -187,6 +206,13 @@ const describeApp = (app: BridgeTestApp): string =>
 
 export function appLine(platform: DeviceBridgePlatform, note: AppNote): string {
   const label = PLATFORM_LABEL[platform];
+  if (note.issue === true)
+    return (
+      `- Test uygulaması (${label}): istekte Jira işi var, henüz hiçbir şey kurulmadı. app.acquire sunuluyorsa önce onunla işin kendi test build'ini kur.` +
+      (note.listed === undefined
+        ? ''
+        : ` İşin build'i yoksa Studio'da yüklü olanı device.use ile kurdur ({ platform: '${platform}', app: 'ad, paket ya da kimlik' }): ${note.listed.map(describeApp).join('; ')}.`)
+    );
   if (note.listed !== undefined && note.listed.length > 0)
     return (
       `- Test uygulaması (${label}): Studio'da bu platform için birden çok uygulama yüklü ve istekte hiçbirinin adı geçmiyor; hiçbiri kurulmadı. Studio'da yüklü: ` +
@@ -206,7 +232,7 @@ export function appLine(platform: DeviceBridgePlatform, note: AppNote): string {
 const VAULT_TOOLS = new Set(['mobile_type_keys']);
 
 const PROMPT = [
-  '- Cihaz bu makinede değil: buradaki adb, xcrun ve emülatör komutları onu görmez, deneme. Cihazla yalnız mobil araçlarla konuşursun. Uygulama kurma, uygulama verisini silme, pano, ekran videosu ve ekran görüntüsünü dosyaya kaydetme kapalıdır; bunları deneme.',
+  '- Cihaz bu makinede değil: buradaki adb, xcrun ve emülatör komutları onu görmez, deneme. Cihazla yalnız mobil araçlarla konuşursun. Uygulama verisini silme, pano, ekran videosu ve ekran görüntüsünü dosyaya kaydetme kapalıdır; bunları deneme. Uygulamayı mobil araçla kurma: yalnız app.acquire (Jira işinden bulunan test build) ve device.use (Studio içinde yüklü test uygulaması) kurar.',
   '- Bir mobil araç cihaz köprüsünden ya da bilgisayarın bağlı olmadığından söz eden bir hata döndürürse yeniden deneme: hatadaki cümleyi kullanıcıya aynen ilet ve dur.',
   '- Araç zaman aşımı ya da bağlantı hatası verirse ekranı yeniden oku; bağlantı 90 saniye içinde dönebilir, hemen engelli yazma.',
   '- mobile_batch_commands yok; adımları tek tek gönder.',
@@ -516,6 +542,58 @@ export class DeviceBridge {
     return { ok: false, code: 'app_failed', message: note.outcome.message };
   }
 
+  /**
+   * K-413: the device a run drives, for a mobile build that `app.acquire` found. The file goes
+   * to the person's computer by the same job as an uploaded test app, and only to that computer.
+   * Null: no bridge drives this run.
+   */
+  buildDevice(runId: string): BridgedDevice | null {
+    const info = this.hub.runInfo(runId);
+    if (info === null) return null;
+    const { device } = info;
+    const blocked =
+      info.blocked?.message ?? (device === null ? deviceBridgeText('device_gone') : null);
+    return {
+      name: device?.name ?? null,
+      platform: device?.platform ?? null,
+      blocked,
+      install: async (
+        { id, file, sha256, title, packageName, versionName, versionCode },
+        signal,
+      ) => {
+        const app: BridgeTestApp = {
+          id,
+          platform: 'android',
+          name: title,
+          package: packageName,
+          version: versionName,
+          build: versionCode,
+          sha256,
+          uploadedBy: null,
+        };
+        const outcome = await unlessAborted(
+          this.hub.installApp(runId, {
+            id,
+            sha256,
+            platform: app.platform,
+            package: packageName,
+            file,
+          }),
+          signal,
+        );
+        const state = this.#apps.get(runId);
+        if (outcome.status !== 'failed' && state !== undefined) {
+          // From here on this is the platform's app: a later `device.use` keeps it, and its
+          // version is the tested one once the run opens it.
+          const note: AppNote = { app, outcome };
+          state.asked.set(app.platform, Promise.resolve(note));
+          state.done.set(app.platform, note);
+        }
+        return outcome;
+      },
+    };
+  }
+
   /** Every stored test app, newest first; nothing when they cannot be read. */
   #stored(): BridgeTestApp[] {
     try {
@@ -547,13 +625,21 @@ export class DeviceBridge {
     const run = (async (): Promise<AppNote> => {
       let app: BridgeTestApp | null = asked;
       let listed: BridgeTestApp[] | undefined;
+      // K-413: the build of the issue in the request comes before an app nobody asked for.
+      let issue = false;
       if (app === null) {
         const picked = pickApp(
           this.#stored().filter((stored) => stored.platform === platform),
           { chosenIds: state.appIds, text: state.text },
         );
-        if (picked.kind === 'app') app = picked.app;
-        else if (picked.kind === 'open') listed = picked.listed;
+        if (picked.kind === 'open') listed = picked.listed;
+        issue =
+          platform === 'android' &&
+          !(picked.kind === 'app' && picked.why !== 'only') &&
+          issueKeyIn(state.text) !== null &&
+          (await this.#options.issueBuilds?.()) === true;
+        if (picked.kind === 'app' && !issue) app = picked.app;
+        else if (picked.kind === 'app') listed = [picked.app];
       }
       const outcome =
         app === null
@@ -564,7 +650,12 @@ export class DeviceBridge {
               platform,
               package: app.package,
             });
-      const note: AppNote = { app, outcome, ...(listed !== undefined ? { listed } : {}) };
+      const note: AppNote = {
+        app,
+        outcome,
+        ...(listed !== undefined ? { listed } : {}),
+        ...(issue ? { issue } : {}),
+      };
       state.done.set(platform, note);
       return note;
     })();

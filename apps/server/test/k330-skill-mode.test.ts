@@ -479,6 +479,16 @@ describe('K-330: an executor run in skill mode', () => {
         external: true,
         output: `HTTP 200\nbelirteç=${SECRET}\n`,
       };
+      // A tool the connection's `toolsAllow` leaves out: refused, it never ran.
+      const refused = {
+        type: 'tool' as const,
+        toolUseId: 'mcp-1',
+        tool: 'mobil:mobile_install_app',
+        summary: 'mobile_install_app',
+        external: true as const,
+      };
+      yield { ...refused, phase: 'started' };
+      yield { ...refused, phase: 'denied', output: 'Bu araç kapalı.' };
       yield* callTool(input, 'run.case', {
         action: 'end',
         outcome: 'passed',
@@ -517,6 +527,15 @@ describe('K-330: an executor run in skill mode', () => {
     const steps = app.studio.execution.store.listSteps(run.id, { limit: 50 });
     const bash = steps.find((s) => s.tool === 'Bash');
     expect(bash).toMatchObject({ kind: 'observation', status: 'succeeded' });
+    // The refused call is on the agent run's record, not among the test run's steps.
+    const [agentRun] = app.studio.agents.runs.listByConversation(done.conversation.id);
+    expect(
+      agentRun!.toolCalls.filter((c) => !/^run\./.test(c.tool)).map((c) => [c.tool, c.status]),
+    ).toEqual([
+      ['Bash', 'completed'],
+      ['mobil:mobile_install_app', 'denied'],
+    ]);
+    expect(steps.some((s) => s.tool === 'mobil:mobile_install_app')).toBe(false);
 
     // Report file attached after the run closed; skill offered back as a draft.
     await waitFor(() =>

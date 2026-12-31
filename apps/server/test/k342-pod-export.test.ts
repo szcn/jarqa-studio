@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import path from 'node:path';
 import BetterSqlite3 from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
+import { BitriseToken } from '../src/app-builds/bitrise.ts';
 import { KeychainJiraSecrets } from '../src/jira/credentials.ts';
 import type { RawKeychainEntry } from '../src/jira/credentials.ts';
 import { EncryptedFileBackend, secretStoreFile } from '../src/secrets/backend.ts';
@@ -101,6 +102,10 @@ describe('K-342: pod export', () => {
     writeFileSync(path.join(dataDir, 'evidence', 'r1', 'a.txt'), 'kanıt');
     mkdirSync(path.join(dataDir, 'workspaces', 'w'), { recursive: true });
     writeFileSync(path.join(dataDir, 'workspaces', 'w', 'gecici.txt'), 'geçici');
+    // Downloaded test builds: up to gigabytes, downloaded again where they are needed (B10).
+    const cache = path.join(dataDir, 'app-builds', 'file-0001');
+    mkdirSync(cache, { recursive: true });
+    writeFileSync(path.join(cache, 'app.apk'), 'uydurma apk');
     const before = new Map(source.values);
 
     const outDir = path.join(tempDir('k342-out-'), 'paket');
@@ -110,6 +115,10 @@ describe('K-342: pod export', () => {
     expect(report.copied).toContain('evidence');
     expect(report.copied).not.toContain('workspaces');
     expect(report.copied).not.toContain('logs');
+    expect(report.copied).not.toContain('app-builds');
+    expect(existsSync(path.join(outDir, 'app-builds'))).toBe(false);
+    // The source keeps it.
+    expect(existsSync(path.join(cache, 'app.apk'))).toBe(true);
     expect(readFileSync(path.join(outDir, 'evidence', 'r1', 'a.txt'), 'utf8')).toBe('kanıt');
     expect(existsSync(path.join(outDir, 'workspaces'))).toBe(false);
     expect(readdirSync(outDir)).not.toContain('studio.lock');
@@ -147,6 +156,28 @@ describe('K-342: pod export', () => {
 
     // A second run never overwrites a package.
     await expect(exportForPod({ dataDir, outDir, source, key: KEY })).rejects.toThrow(/not empty/);
+  });
+
+  it('carries the Bitrise token whole, also one longer than a keychain entry; none is not missing', async () => {
+    const dataDir = tempDir('bitrise-src-');
+    const { app } = await startApp({ dataDir });
+    await app.close();
+    const pack = async (token: string | null) => {
+      const source = memoryBackend();
+      const keyed = new KeychainJiraSecrets((account) => source.entry(account));
+      if (token !== null) await new BitriseToken(keyed).save(token);
+      const outDir = path.join(tempDir('bitrise-out-'), 'paket');
+      const { secrets } = await exportForPod({ dataDir, outDir, source, key: KEY });
+      const backend = new EncryptedFileBackend({ file: secretStoreFile(outDir), key: KEY });
+      const carried = new BitriseToken(new KeychainJiraSecrets((name) => backend.entry(name)));
+      return { secrets, token: await carried.read() };
+    };
+    for (const token of ['uydurma-bitrise-belirteci', LONG])
+      expect(await pack(token)).toEqual({
+        secrets: { carried: ['bitrise-api-token'], missing: [] },
+        token,
+      });
+    expect(await pack(null)).toEqual({ secrets: { carried: [], missing: [] }, token: null });
   });
 
   /** A source with two people: one with a Claude token (and an identity), one without. */

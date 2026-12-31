@@ -373,8 +373,14 @@ test('F6-6 one flow: runs list → the failed run → its report → the failure
   await expect(reportPage(page)).toHaveAttribute('data-run-id', source.id);
   await expect(reportPage(page)).toHaveAttribute('data-verdict', 'failed');
 
-  // 3. The failure: reproduction, expected, actual.
+  // 3. The failure: the reader's row of the test, and from it the test's entry in the complete
+  //    record (K-386): reproduction, expected, actual.
+  const reader = page.getByTestId(`report-row-${failedCase.id}`);
+  await reader.getByTestId('report-row-line').click();
+  await expect(reader.getByTestId('report-box-expected')).toContainText(failure.expected!);
+  await reader.getByTestId('report-row-record').click();
   const box = page.getByTestId(`report-failure-${failedCase.id}`);
+  await expect(box).toBeInViewport();
   await expect(box.getByTestId('report-failure-expected')).toContainText(failure.expected!);
   await expect(box.getByTestId('report-failure-actual')).toContainText(failure.actual!);
   await expect(box.getByTestId('report-failure-repro').locator('li')).toHaveCount(
@@ -407,8 +413,8 @@ test('F6-6 one flow: runs list → the failed run → its report → the failure
   await expect
     .poll(() => image.evaluate((node) => (node as HTMLImageElement).naturalWidth))
     .toBeGreaterThan(300);
-  // Still on the report.
-  await expect(page).toHaveURL(new RegExp(`/runs/${source.id}/report$`));
+  // Still on the report, its record open.
+  await expect(page).toHaveURL(new RegExp(`/runs/${source.id}/report\\?record=open$`));
 
   // 5. The same evidence on the run screen: the address names evidence, test and step, and a
   //    reload opens the same evidence again.

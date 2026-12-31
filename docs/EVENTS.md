@@ -82,6 +82,7 @@ tablolardaki olayların tümü kalıcıdır; geçici olanlar `run.frame` ve `wor
 | `agent.changed`               | `agentId`, `revision`                                                                                                   | – (`agentId` tanım adıdır; zarfa taşınmaz)            | `GET /api/agents/:id`                        |
 | `environment.changed`         | `environmentId`                                                                                                         | –                                                     | `GET /api/environments`                      |
 | `account.acquisition.changed` | `acquisitionId`, `environmentId`, `agentRunId`, `conversationId`, `state`, `code` (kullanıcı adı, parola, belirteç yok) | `sessionId`, `agentRunId`                             | `GET /api/account-acquisitions`              |
+| `app.build.changed`           | `appBuildId`, `agentRunId`, `conversationId`, `state`, `code` (build, cihaz, iş ve adres yok)                           | `sessionId`, `agentRunId`                             | `GET /api/app-builds`                        |
 
 ### Konuşma ve ileti
 

@@ -644,9 +644,16 @@ export type ReportWarning = z.infer<typeof ReportWarning>;
  * yalnız kapalı başlar.
  */
 export const ReportEnvironmentIssue = z.object({
-  /** `browser_unavailable`: test tarayıcısı başlatılamadı. */
-  code: z.enum(['browser_unavailable']),
-  /** Etkilenen testler, rapor sırasıyla (en az iki). */
+  /**
+   * `browser_unavailable`: test tarayıcısı başlatılamadı (K-396).
+   * `environment_unreachable`: Studio sunucusu test sitesine ulaşamadı (K-399); kaynağı koşunun
+   * kayıtlı bitiş nedenidir, ajanın metni değil.
+   */
+  code: z.enum(['browser_unavailable', 'environment_unreachable']),
+  /**
+   * Koşulmayan testler, rapor sırasıyla. `browser_unavailable` için en az iki;
+   * `environment_unreachable` için boş olabilir (koşu hiç test açmadan bitti).
+   */
   caseIds: z.array(Id),
   /** Raporun en üstündeki tek satır (Türkçe, sunucunun metni). */
   text: z.string(),
@@ -697,6 +704,8 @@ export const RunReport = z.object({
     /** K-390 (eklemeli): koşunun cihazları, platform başına. */
     devices: TestRun.shape.devices,
     jiraKey: z.string().nullable(),
+    /** Mobil Bitrise (eklemeli): koşuda kurulan build'ler (`TestRun.appBuilds`). */
+    appBuilds: TestRun.shape.appBuilds,
     createdAt: Timestamp,
     startedAt: Timestamp.nullable(),
     finishedAt: Timestamp.nullable(),

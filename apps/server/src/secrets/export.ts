@@ -10,6 +10,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import BetterSqlite3 from 'better-sqlite3';
+import { BITRISE_TOKEN_ACCOUNT } from '../app-builds/bitrise.ts';
 import { KNOWLEDGE_KEYCHAIN_ACCOUNT } from '../config.ts';
 import { displayNameOf, IDENTITY_PATTERN } from '../identity/store.ts';
 import { KeychainJiraSecrets } from '../jira/credentials.ts';
@@ -17,7 +18,15 @@ import { EncryptedFileBackend, secretStoreFile } from './backend.ts';
 import type { SecretBackend } from './backend.ts';
 
 /** Data-directory entries that are not carried: per-process, rebuilt, or replaced by the export. */
-const SKIPPED = [/^studio\.db/, /^studio\.lock$/, /^logs$/, /^workspaces$/, /^secrets$/];
+const SKIPPED = [
+  /^studio\.db/,
+  /^studio\.lock$/,
+  /^logs$/,
+  /^workspaces$/,
+  /^secrets$/,
+  // The APK cache (`appBuildsOf`): gigabytes, downloaded again when needed.
+  /^app-builds$/,
+];
 
 export interface PodExportReport {
   database: { file: string; schemaVersion: number };
@@ -212,6 +221,8 @@ export async function exportForPod(options: {
           `bilgi kaynağı "${String(row.name)}" (${String(row.kind)}): yerel yoldan okuyor`,
         );
     }
+    // The installation's Bitrise token. In the keyed store: a long one is split over entries.
+    await carry(BITRISE_TOKEN_ACCOUNT, true);
     // Entries outside the keyed store: stored as they are.
     for (const account of [KNOWLEDGE_KEYCHAIN_ACCOUNT, 'anthropic-api-key']) {
       const value = await options.source.entry(account).get();

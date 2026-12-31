@@ -14,7 +14,7 @@ import {
   removeStaleSkillWorkspaces,
 } from './agents/skill-workspace.ts';
 import type { SkillModeSettings } from './agents/skill-workspace.ts';
-import { guardsOf, KNOWLEDGE_KEYCHAIN_ACCOUNT } from './config.ts';
+import { appBuildsOf, guardsOf, KNOWLEDGE_KEYCHAIN_ACCOUNT } from './config.ts';
 import type { Config } from './config.ts';
 import type { StudioContext } from './context.ts';
 import { ConversationEngine } from './conversations/engine.ts';
@@ -99,13 +99,19 @@ import type { AIProvider, CredentialStore } from './providers/types.ts';
 import { registerAgentRunRoutes } from './routes/agent-runs.ts';
 import { registerMcpConnectionRoutes } from './routes/mcp-connections.ts';
 import { registerAccountAcquisitionRoutes } from './routes/account-acquisitions.ts';
+import { registerAppBuildRoutes } from './routes/app-builds.ts';
 import { registerSkillSessionRoutes } from './routes/skill-sessions.ts';
-import { findAdb, SkillFrames, type SkillFramesOptions } from './agents/skill-frames.ts';
+import { SkillFrames, type SkillFramesOptions } from './agents/skill-frames.ts';
+import { findAdb } from './app-builds/adb.ts';
+import { appBuildToolModule, createAppBuilds } from './app-builds/index.ts';
 import { AndroidDevices, parseNets } from './devices/android.ts';
 import { createAppVersionReader } from './devices/app-version.ts';
 import { SkillSessions } from './agents/skill-session.ts';
 import { accountToolModule, createAccountAcquisition } from './accounts/index.ts';
 import type { AccountAcquisitionOverrides } from './accounts/index.ts';
+import { BitriseClient, BitriseToken } from './app-builds/bitrise.ts';
+import { loadBuildDefinitions } from './app-builds/definitions.ts';
+import type { BitriseRefsSource } from './app-builds/types.ts';
 import { McpService } from './mcp/service.ts';
 import { registerAgentRoutes } from './routes/agents.ts';
 import { registerConversationRoutes } from './routes/conversations.ts';
@@ -180,6 +186,10 @@ export interface BuildAppOptions {
   environmentSecrets?: SecretStore;
   /** K-333: test seams of the account acquisition (fake test DB reader, poster, definitions). */
   accountAcquisition?: AccountAcquisitionOverrides;
+  /** Where an issue's Bitrise links come from. Defaults to the Jira service; tests: a stand-in. */
+  bitriseRefs?: BitriseRefsSource;
+  /** The `adb` that installs mobile builds; null: none. Defaults to this machine's; tests: a mock. */
+  appBuildAdb?: string | null;
   /**
    * Company knowledge (FAZ 7.3), only when `config.knowledge.enabled`. Defaults: keychain key,
    * real network, docker profile probe; tests inject an in-process fake Hindsight and probe.
@@ -465,6 +475,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         const effective = knowledge.gateway.effective(conversationId);
         return { settings: effective.settings, inherited: effective.inherited };
       },
+      appBuildsOf: (agentRunId) => appBuilds?.installedBy(agentRunId) ?? [],
       bus,
       logger,
       config,
@@ -533,6 +544,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       },
     });
     agents.runtime.useConversations(engine);
+    // Mobile test builds (Bitrise): off without a definition file; an invalid one stops the start.
+    // Before Jira, which needs to know whose comments are Bitrise's own.
+    const buildSettings = appBuildsOf(config);
+    const buildDefinitions =
+      buildSettings.file === null ? null : loadBuildDefinitions(buildSettings.file);
     // After the reports: the run link reads the report's traceability.
     const jira = createJira({
       sqlite: database.sqlite,
@@ -543,6 +559,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       siteWrites: config.jiraWrite === true,
       gatewayBase: config.jiraGatewayBase,
       secretStore: keyedSecrets,
+      automaticCommentAuthors: buildDefinitions?.automaticCommentAuthors,
       overrides: options.jira,
     });
     jira.service.useReports((runId) => reports.report(runId));
@@ -643,6 +660,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       config.deployment === 'pod' && config.mcpKeysFile !== undefined
         ? new DeviceBridge({
             testApps: () => bridgeTestApps,
+            // Without a token `app.acquire` finds nothing: then the uploaded app comes first.
+            issueBuilds: async () =>
+              buildDefinitions !== null && (await bitriseToken.stored().catch(() => false)),
             keys: new McpKeys({ file: config.mcpKeysFile }),
             logger,
             guards: () => guards,
@@ -737,6 +757,33 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     agents.registerToolModule(accountToolModule(() => accounts));
     // K-390: a bridged mobile run moves to the other platform's device with `device.use`.
     agents.registerToolModule(deviceBridgeToolModule(() => deviceBridge));
+
+    const bitriseToken = new BitriseToken(options.environmentSecrets ?? keyedSecrets);
+    const bitriseRefs = options.bitriseRefs ?? jira.service;
+    /** A new client for each resolution: its request ceiling covers one. */
+    const bitriseReader = (): BitriseClient =>
+      new BitriseClient({
+        apiBase: buildSettings.apiBase,
+        testMode: buildSettings.testMode,
+        token: () => bitriseToken.read(),
+      });
+    const appBuilds =
+      buildDefinitions === null
+        ? null
+        : createAppBuilds({
+            sqlite: database.sqlite,
+            file: buildDefinitions,
+            settings: buildSettings,
+            refs: bitriseRefs,
+            reader: bitriseReader,
+            adb: options.appBuildAdb === undefined ? findAdb() : options.appBuildAdb,
+            // K-413: a run on somebody's own computer gets the build there, through the bridge.
+            bridge: deviceBridge === null ? undefined : (runId) => deviceBridge.buildDevice(runId),
+            runs: execution.runs,
+            publish: (event) => bus.publish(event),
+            logger,
+          });
+    agents.registerToolModule(appBuildToolModule(() => appBuilds));
 
     // FAZ 8 package C (K-247, K-248): skill composition (`skill.compose`) and co-authoring.
     const composition = createComposition({
@@ -920,6 +967,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     registerEventLogRoutes(app, ctx);
     registerMcpConnectionRoutes(app, mcp);
     registerAccountAcquisitionRoutes(app, accounts, execution.environments, ctx.bootId);
+    registerAppBuildRoutes(app, {
+      definitions: buildDefinitions?.apps ?? null,
+      token: bitriseToken,
+      refs: bitriseRefs,
+      reader: bitriseReader,
+      records: (limit) => appBuilds?.recent(limit) ?? [],
+    });
     registerSkillSessionRoutes(app, {
       sessions: skillSessions,
       enabled: config.skillStorageState === true,
@@ -967,6 +1021,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         logger.warn({ staleRuns }, 'agent runs interrupted by the previous shutdown');
       const execRecovered = execution.recover();
       reports.recover();
+      // After the agent and test runs: what they had in use is free again.
+      appBuilds?.recover();
       const knowledgeRuns = knowledge?.recover() ?? 0;
       if (knowledgeRuns > 0)
         logger.warn({ knowledgeRuns }, 'knowledge sync runs interrupted by the previous shutdown');
@@ -1013,6 +1069,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       const left = (reserve: number): number => Math.max(0, deadline - Date.now() - reserve);
       const turnsWait = Math.floor(grace * 0.3);
       await Promise.all([engine.shutdown(turnsWait), agents.runtime.shutdown(turnsWait)]);
+      // Their downloads and `adb` processes stop with them; the records are still to be closed.
+      await appBuilds?.idle(left(Math.floor(grace * 0.5)));
       // Runs get what is left but a reserve for the reports and the providers.
       await execution.shutdown(left(Math.floor(grace * 0.25)));
       // A knowledge run in flight is aborted and left `interrupted` (resumable).

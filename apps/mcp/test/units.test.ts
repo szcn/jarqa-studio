@@ -39,8 +39,8 @@ describe('kapsamlı bağlantı imzası', () => {
       { pageSec: 60, mediaSec: 3600 },
       () => now,
     );
-    const url = links.jira('tsa-12');
-    expect(url).toContain('/j/TSA-12?e=');
+    const url = links.jira('xyz-12');
+    expect(url).toContain('/j/XYZ-12?e=');
     expect(url).not.toContain('ana-belirtec');
     const a = links.media('ev-1');
     now += 5;
@@ -184,13 +184,13 @@ describe('bulgular', () => {
 
 describe('iş sonu soruları', () => {
   const base: FollowupInput = {
-    jiraKey: 'TSA-12',
+    jiraKey: 'XYZ-12',
     final: true,
     runTitle: 'Randevu takvimi',
     verdictLabel: 'BAŞARISIZ',
     counts: { total: 8, passed: 1, failed: 4, other: 3 },
     findings: deriveFindings('run-1', CASES),
-    reportUrl: 'https://ornek.test/j/TSA-12?e=1&k=x',
+    reportUrl: 'https://ornek.test/j/XYZ-12?e=1&k=x',
     mask: makeMasker(['ana-belirtec-0123456789']),
   };
 
@@ -216,8 +216,8 @@ describe('iş sonu soruları', () => {
       linkTo: string;
     };
     expect(bugs.issues.map((i) => i.caseId)).toEqual(['c3', 'c4']);
-    expect(bugs.suggestedProjectKey).toBe('TSA');
-    expect(bugs.linkTo).toBe('TSA-12');
+    expect(bugs.suggestedProjectKey).toBe('XYZ');
+    expect(bugs.linkTo).toBe('XYZ-12');
     const sec = actions.find((a) => a.id === 'security_handoff')!;
     expect(String(sec.draft.body)).toContain('yetkisiz erişim');
     expect(sec.note).toContain('hata kaydı AÇMA');
@@ -236,7 +236,7 @@ describe('iş sonu soruları', () => {
     ]);
     const body = String(buildNextActions({ ...base, findings: leaky })[0].draft.body);
     expect(body).toContain('1/8 kriter geçti');
-    expect(body).toContain('https://ornek.test/j/TSA-12');
+    expect(body).toContain('https://ornek.test/j/XYZ-12');
     expect(body).not.toContain('abcdefghijklmnop');
     expect(body).not.toContain('gizli123');
   });

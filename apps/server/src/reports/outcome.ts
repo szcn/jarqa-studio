@@ -22,7 +22,13 @@ import type {
   TestResult,
 } from '@studio/contracts';
 import { countCases, deriveCaseResult, deriveRunResult } from '../execution/verdict.ts';
-import { PARTIAL_PASS_LABEL, REASON_TEXT, STATE_LABEL, VERDICT_LABEL } from './strings.ts';
+import {
+  PARTIAL_PASS_LABEL,
+  REASON_TEXT,
+  STATE_LABEL,
+  T as T_REPORT,
+  VERDICT_LABEL,
+} from './strings.ts';
 
 export interface OutcomeCase {
   testCase: Pick<TestCase, 'id' | 'state' | 'result' | 'verification'>;
@@ -186,12 +192,21 @@ export function decideVerdict(input: {
    * "Kısmen geçti" and the reason says the real numbers; `overall` is decided as before.
    */
   partialPass?: boolean;
+  /** K-399: the run's recorded reason; a technical end says it instead of the general sentence. */
+  stateReason?: string | null;
 }): VerdictDecision {
   const { state, counts } = input;
   const total = counts.total;
   const reasons: VerdictDecision['reasons'] = [];
   const because = (code: ReportReasonCode, n = 0): void => {
-    reasons.push({ code, message: REASON_TEXT[code](n, total, counts) });
+    const recorded = code === 'run_technical_end' ? (input.stateReason ?? '').trim() : '';
+    reasons.push({
+      code,
+      message:
+        recorded === ''
+          ? REASON_TEXT[code](n, total, counts)
+          : T_REPORT.technicalEndBecause(/[.!?…]$/.test(recorded) ? recorded : `${recorded}.`),
+    });
   };
   const missingCheck = input.unsound.missingRequiredCheck;
   const noEvidence = input.unsound.insufficientEvidence;
@@ -286,6 +301,7 @@ export function computeOutcome(input: OutcomeInput): Outcome {
       contradicted: input.cases.filter(contradictedPass).length,
     },
     agentPassed: run.verdictSource === 'agent' && run.result === 'passed',
+    stateReason: run.stateReason,
     partialPass: isPartialPass({
       source: run.verdictSource,
       agentVerdict: run.agentVerdict?.verdict,

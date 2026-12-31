@@ -98,7 +98,7 @@ export const tr = {
     identityRequiredBody:
       "Studio'ya erişmek için şirket girişinden (SSO) geçmelisin. Oturum açıldıktan sonra bu sayfa yüklenir.",
     mobileNote:
-      'Native mobil koşuları yerel bir cihaz ya da emülatör ister; bu kurulumda (paylaşımlı sunucu) yok. Tarayıcıdaki mobil görünüm (responsive) koşuları çalışmayı sürdürür.',
+      'Bu kurulumda (paylaşımlı sunucu) cihaz yok: native mobil koşuları kendi bilgisayarındaki telefonda, emülatörde ya da simülatörde çalışır. Bilgisayarını “MCP anahtarım” ekranındaki komutla bağla. Tarayıcıdaki mobil görünüm (responsive) koşuları için bu gerekmez.',
     visibleBrowserNote:
       'Tarayıcı bu kurulumda görünmez (headless) çalışır; koşuyu canlı izleyemezsin ama ekran görüntüsü, DOM ve ağ kanıtı her zamanki gibi toplanır.',
   },
@@ -422,7 +422,7 @@ export const tr = {
   },
   connections: {
     title: 'Bağlantılar',
-    body: 'Studio sunucusunun anlık durumu, model sağlayıcıları, Jira siteleri ve dış MCP sunucuları.',
+    body: 'Studio sunucusunun anlık durumu, model sağlayıcıları, Jira siteleri, Bitrise ve dış MCP sunucuları.',
     serverTitle: 'Studio sunucusu',
     recheck: 'Yeniden kontrol et',
     status: 'Durum',
@@ -757,6 +757,119 @@ export const tr = {
       saveFailed: 'Bağlantı kaydedilemedi.',
       invalid: 'Sunucu kaydı geçersiz buldu.',
       notFound: 'Bağlantı artık yok; liste yeniden okundu.',
+    },
+  },
+  /*
+   * Mobil test build'i (`app.acquire`). Sonuç kodu, soru nedeni ve uyarı metinleri burada değil,
+   * sözleşmededir (`APP_ACQUIRE_TEXT`, `APP_ACQUIRE_QUESTION_TEXT`, `appBuildWarningText`).
+   */
+  appBuilds: {
+    connection: {
+      title: 'Bitrise',
+      body: 'Bir Jira işindeki Bitrise linkinden mobil test build’ini bulmak için kullanılır. Studio Bitrise’ı yalnız okur.',
+      podNote:
+        'Bu kurulumda (paylaşımlı sunucu) cihaz yok: test build’i kendi bilgisayarındaki Android telefona ya da emülatöre kurulur. Bilgisayarını “MCP anahtarım” ekranındaki komutla bağla. Ağ adresiyle bağlanan telefona kurulmaz.',
+      loading: 'Bitrise ayarı okunuyor',
+      loadError: 'Bitrise ayarı okunamadı',
+      offline: 'Sunucuya ulaşılamadığı için Bitrise ayarı okunamıyor.',
+      disabledTitle: 'Bu sunucuda kapalı',
+      disabledBody:
+        'Mobil build tanım dosyası yüklü değil. Açmak için sunucu, tanım dosyasını gösteren STUDIO_MOBILE_BUILDS_FILE ayarıyla başlatılmalı.',
+      noStoreTitle: 'Güvenli depo kullanılamıyor',
+      noStoreBody:
+        'Sunucunun güvenli deposuna (anahtar zinciri ya da paylaşımlı kurulumun şifreli kasası) erişilemiyor. Belirteç başka hiçbir yere yazılmadığı için kaydedilemez.',
+      token: {
+        label: 'Bitrise belirteci',
+        hint: 'Bitrise’ta oluşturulan Workspace API belirteci. Gönderilince bu alandan silinir ve güvenli depoya yazılır; Studio onu bir daha göstermez.',
+        invalid: 'Belirteç boşluk ya da özel karakter içeremez ve en çok 2000 karakter olabilir.',
+        stored: 'Belirteç kayıtlı',
+        storedBody: 'Belirteç güvenli depoda duruyor; değeri hiçbir yerde gösterilmez.',
+        storedDisabledBody:
+          'Güvenli depoda bir belirteç var, ama özellik kapalı olduğu için kullanılmıyor.',
+        missing: 'Belirteç yok',
+        missingBody: 'Bitrise’tan build okunabilmesi için belirteç gerekir.',
+        save: 'Kaydet',
+        saved: 'Belirteç kaydedildi. Uygulamaları okuyabildiğini Erişimi dene ile sına.',
+        saveError: 'Belirteç kaydedilemedi',
+        replace: 'Belirteci değiştir',
+        remove: 'Belirteci kaldır',
+        removeTitle: 'Bitrise belirteci kaldırılsın mı?',
+        removeBody:
+          'Belirteç güvenli depodan silinir. Yenisi girilene kadar Bitrise’tan build okunamaz.',
+        removeConfirm: 'Kaldır',
+        removed: 'Belirteç kaldırıldı.',
+        removeError: 'Belirteç kaldırılamadı',
+      },
+      test: {
+        button: 'Erişimi dene',
+        error: 'Erişim denenemedi',
+        done: 'Erişim denendi: {time}',
+        code: {
+          tamam: 'Erişim var',
+          build_yok: 'Erişim var, build yok',
+          yetki_yok: 'Yetki yok',
+          bitrise_ulasilamadi: 'Ulaşılamadı',
+          denenmedi: 'Denenmedi',
+        },
+        body: {
+          tamam: 'Belirteç bu uygulamanın build’lerini okuyabiliyor.',
+          build_yok: 'Belirteç uygulamayı okuyabiliyor, ama uygulamada hiç build yok.',
+          denenmedi: 'Bu uygulama için Bitrise’a istek gönderilmedi.',
+        },
+      },
+      apps: {
+        title: 'Tanımlı uygulamalar',
+        body: 'Yalnız izinli paketler kurulabilir; listede olmayan paket (ör. üretim) kurulmaz.',
+        packages: 'İzinli paketler',
+        slug: 'Uygulama kimliği',
+      },
+    },
+    platform: {
+      android: 'Android',
+      ios: 'iOS',
+    },
+    card: {
+      heading: 'Mobil test build’i',
+      candidates: 'Adaylar',
+      candidatesNote: 'Bu kart yalnız gösterir; yanıtını sohbette ver.',
+      candidateMissing: 'Linkin build’i bulunamadı',
+      installable: 'Kurulabilir',
+      notInstallable: 'Kurulamaz',
+      readError: 'Test build’i sonucu okunamadı.',
+    },
+    run: {
+      title: 'Test edilen uygulama',
+    },
+    warnings: 'Uyarılar',
+    facts: {
+      build: 'Build',
+      version: 'Sürüm',
+      versionWithCode: '{name} ({code})',
+      branch: 'Dal',
+      commit: 'Commit',
+      package: 'Paket',
+      source: 'Kaynak',
+      status: 'Durum',
+      issue: 'Jira işi',
+      device: 'Cihaz',
+      installedAt: 'Kurulum',
+    },
+    source: {
+      issue: 'İşin kendi linki',
+      related: 'Bağlı işin linki',
+      branch: 'İşin dalı',
+      user: 'Kullanıcının seçtiği numara',
+    },
+    status: {
+      success: 'Başarılı',
+      running: 'Sürüyor',
+      failed: 'Hatalı',
+      missing: 'Bulunamadı',
+    },
+    origin: {
+      template: 'Otomatik yorum',
+      manual: 'Elle yazılmış link',
+      branch: 'Dal listesi',
     },
   },
   modelPicker: {
@@ -2467,6 +2580,14 @@ export const tr = {
       hintVault:
         'Bu değer sohbete ve kayıtlara yazılmaz. Koşunun belleğine ve yukarıda adı geçen ortam kasasına yazılır; kasadan Ortamlar ekranında silebilirsin.',
       givenNote: 'Gizli girdi verildi. Değer burada gösterilmez.',
+      /* Kullanıcıda olmayan bilgi: alan boş bırakılmaz, "bende yok" diye işaretlenir. */
+      decline: '{name} bende yok',
+      declineNote: 'Ajan bu bilgi olmadan sürer; ona bağlı senaryolar engelli kalabilir.',
+      needed: 'Göndermek için her gizli alanı doldur ya da “bende yok” diye işaretle.',
+      declinedNote: 'Verilmedi: “bende yok” diye yanıtlandı.',
+      answeredWithoutNote: 'Yanıtlandı. Gizli değer verilmedi.',
+      graphAnsweredWithoutNote:
+        'Yanıt göreve iletildi; görev yeniden başladı. Gizli değer verilmedi.',
       /* FAZ 8 (#381, K-300): yanıtlanmış grafik sorusunun gizli girdisi. */
       graphAnsweredNote:
         'Yanıt göreve iletildi; görev yeniden başladı. Gizli değer burada ve sohbette gösterilmez.',

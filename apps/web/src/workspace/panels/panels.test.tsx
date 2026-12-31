@@ -130,13 +130,14 @@ describe('agent draft panel', () => {
     const fields = screen.getByTestId('definition-fields');
     expect(within(fields).getByText(t('drafts.fields.name'))).toBeTruthy();
     expect(within(fields).getByText('Örnek ajan')).toBeTruthy();
-    expect(await screen.findByText('Örnek yönerge.')).toBeTruthy();
+    // The Markdown chunk is loaded on first use: on a busy machine that takes over a second.
+    expect(await screen.findByText('Örnek yönerge.', {}, { timeout: 10_000 })).toBeTruthy();
     expect(screen.getByTestId('draft-validity').textContent).toContain(
       t('drafts.validation.valid'),
     );
     expect(disabled(button(t('drafts.actions.save')))).toBe(false);
     expect(screen.queryByTestId('draft-issues')).toBeNull();
-  });
+  }, 15_000);
 
   it('redraws live when the same draft is updated and marks what changed', async () => {
     const first = agentDraft();

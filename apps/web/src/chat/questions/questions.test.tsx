@@ -374,12 +374,23 @@ describe('secret input', () => {
     expect(answer.mock.calls[1]![2]).not.toBe(answer.mock.calls[0]![2]);
   });
 
-  it('sends nothing while an item has no answer', async () => {
+  it('cannot be sent while a secret is neither typed nor marked as missing', async () => {
     const answer = vi.spyOn(questionsApi, 'answer');
     const user = mountCard(secretQuestion());
-    await user.click(screen.getByTestId('question-answer'));
-    expect(screen.getByTestId('question-error').textContent).toBe(t('questions.incomplete'));
+    const send = screen.getByTestId('question-answer');
+    expect(send).toHaveProperty('disabled', true);
+    // The disabled button says why.
+    expect(send.getAttribute('aria-describedby')).toBe(screen.getByTestId('secret-needed').id);
+    expect(screen.getByTestId('secret-needed').textContent).toBe(t('questions.secret.needed'));
+    await user.type(screen.getByTestId('secret-input'), '{Enter}');
     expect(answer).not.toHaveBeenCalled();
+
+    await user.type(screen.getByTestId('secret-input'), 'x');
+    expect(send).toHaveProperty('disabled', false);
+    expect(screen.queryByTestId('secret-needed')).toBeNull();
+    expect(send.hasAttribute('aria-describedby')).toBe(false);
+    await user.clear(screen.getByTestId('secret-input'));
+    expect(send).toHaveProperty('disabled', true);
   });
 
   it('answers a mixed question whole through the answer endpoint, choices as values', async () => {
@@ -468,7 +479,7 @@ describe('secret input', () => {
     await waitFor(() => expect(dismiss).toHaveBeenCalledWith('q-secret'));
   });
 
-  it('cannot be sent while a reply is running', () => {
+  it('cannot be sent while a reply is running', async () => {
     seedConversation([userMessage('u1', 'Merhaba'), assistantMessage('m1', 'Soru')], {
       activeMessageId: 'm1',
     });
@@ -477,8 +488,270 @@ describe('secret input', () => {
         <SecretQuestionCard question={secretQuestion()} />
       </TooltipProvider>,
     );
+    await userEvent.setup().type(screen.getByTestId('secret-input'), SECRET);
     expect(screen.getByTestId('question-answer')).toHaveProperty('disabled', true);
     expect(screen.getByTestId('question-busy').textContent).toBe(t('questions.busy'));
+  });
+});
+
+describe('a secret the user does not have ("bende yok")', () => {
+  const vault = {
+    environmentId: 'e1',
+    environmentName: 'Mağaza test',
+    entry: 'parola',
+    overwrites: false,
+  };
+  const secretItem = (id: string, secretName: string, over: object = {}) => ({
+    ...secretQuestion().questions[0]!,
+    id,
+    secretName,
+    ...over,
+  });
+  /** What the agent asked in the first real run: two accounts, each a name and a password. */
+  const accounts = (over: Partial<Question> = {}) =>
+    secretQuestion('q-hesap', {
+      questions: [
+        {
+          id: 'kurumsal',
+          text: 'Kurumsal hesap e-postası?',
+          options: [],
+          multiple: false,
+          kind: 'text',
+        },
+        secretItem('kurumsal-parola', 'KURUMSAL_PAROLA', { vault }),
+        {
+          id: 'bireysel',
+          text: 'Bireysel hesap e-postası?',
+          options: [],
+          multiple: false,
+          kind: 'text',
+        },
+        secretItem('bireysel-parola', 'BIREYSEL_PAROLA', { vault }),
+      ],
+      ...over,
+    });
+  const field = (id: string) => {
+    const item = document.querySelector<HTMLElement>(
+      `[data-testid="secret-item"][data-item="${id}"]`,
+    );
+    return within(item!);
+  };
+  const inputOf = (id: string) => field(id).getByTestId('secret-input') as HTMLInputElement;
+  const declineOf = (id: string) => field(id).getByTestId('secret-decline') as HTMLInputElement;
+
+  it('is one option per secret, named after it, and works from the keyboard', async () => {
+    const user = mountCard(accounts());
+    const box = screen.getByRole('checkbox', {
+      name: t('questions.secret.decline', { name: 'KURUMSAL_PAROLA' }),
+    });
+    expect(box).toBe(declineOf('kurumsal-parola'));
+    expect(
+      screen.getByRole('checkbox', {
+        name: t('questions.secret.decline', { name: 'BIREYSEL_PAROLA' }),
+      }),
+    ).toBe(declineOf('bireysel-parola'));
+
+    inputOf('kurumsal-parola').focus();
+    await user.tab();
+    expect(document.activeElement).toBe(box);
+    await user.keyboard(' ');
+    expect(box).toHaveProperty('checked', true);
+    // The focus stays on the option, so it can be taken back with the same key.
+    expect(document.activeElement).toBe(box);
+    await user.keyboard(' ');
+    expect(box).toHaveProperty('checked', false);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('drops what was typed, closes the field and says what follows; taking it back opens it empty', async () => {
+    const spies = consoleSpies();
+    const user = mountCard(accounts());
+    const id = 'kurumsal-parola';
+    await user.type(inputOf(id), SECRET);
+    await user.click(field(id).getByTestId('secret-toggle'));
+    expect(inputOf(id).type).toBe('text');
+    expect(field(id).queryByTestId('secret-decline-note')).toBeNull();
+
+    await user.click(declineOf(id));
+    expect(inputOf(id)).toMatchObject({ value: '', disabled: true, type: 'password' });
+    expect(field(id).getByTestId('secret-toggle')).toHaveProperty('disabled', true);
+    expect(leakSurfaces(spies)).not.toContain(SECRET);
+    const note = field(id).getByTestId('secret-decline-note');
+    expect(note.textContent).toBe(t('questions.secret.declineNote'));
+    expect(note.closest('[role="status"]')).toBeTruthy();
+    expect(declineOf(id).getAttribute('aria-describedby')).toBe(note.id);
+    // Nothing is stored or used, so nothing says it is; the other field is as it was.
+    expect(field(id).queryByTestId('secret-vault')).toBeNull();
+    expect(field(id).queryByTestId('secret-destination')).toBeNull();
+    // Nor does the warning that points at that line.
+    expect(field(id).queryByText(t('questions.secret.agentWarning'))).toBeNull();
+    expect(field('bireysel-parola').getByTestId('secret-vault')).toBeTruthy();
+    expect(inputOf('bireysel-parola').disabled).toBe(false);
+
+    await user.click(declineOf(id));
+    expect(inputOf(id)).toMatchObject({ value: '', disabled: false });
+    expect(field(id).queryByTestId('secret-decline-note')).toBeNull();
+    expect(declineOf(id).hasAttribute('aria-describedby')).toBe(false);
+    expect(field(id).getByTestId('secret-vault')).toBeTruthy();
+    // Typed anew it is masked: the earlier "show" does not carry over.
+    await user.type(inputOf(id), 'x');
+    expect(inputOf(id).type).toBe('password');
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('opens the send button only when every secret is typed or marked as missing', async () => {
+    const question = accounts();
+    const answer = vi.spyOn(questionsApi, 'answer').mockResolvedValue(answeredOf(question));
+    const user = mountCard(question);
+    const send = screen.getByTestId('question-answer');
+    const [corporate, personal] = screen.getAllByTestId('question-free');
+    await user.click(declineOf('kurumsal-parola'));
+    expect(send).toHaveProperty('disabled', true);
+    await user.type(inputOf('bireysel-parola'), SECRET);
+    expect(send).toHaveProperty('disabled', false);
+    // Taken back: the empty field holds the answer again.
+    await user.click(declineOf('kurumsal-parola'));
+    expect(send).toHaveProperty('disabled', true);
+    await user.click(declineOf('kurumsal-parola'));
+
+    // The text items still need their own answer.
+    await user.click(send);
+    expect(screen.getByTestId('question-error').textContent).toBe(t('questions.incomplete'));
+    expect(answer).not.toHaveBeenCalled();
+    await user.type(corporate!, 'hesabım yok');
+    await user.type(personal!, 'ayse@example.test');
+    await user.click(send);
+    await waitFor(() => expect(answer).toHaveBeenCalledTimes(1));
+    expect(answer).toHaveBeenCalledWith(
+      'q-hesap',
+      [
+        { id: 'kurumsal', value: 'hesabım yok' },
+        { id: 'kurumsal-parola', declined: true },
+        { id: 'bireysel', value: 'ayse@example.test' },
+        { id: 'bireysel-parola', secret: SECRET },
+      ],
+      expect.stringMatching(REQUEST_ID),
+    );
+  });
+
+  it('says where a value is kept only while one can still be given', async () => {
+    const user = mountCard(accounts());
+    expect(screen.getByTestId('secret-hint').textContent).toBe(t('questions.secret.hintVault'));
+    await user.click(declineOf('kurumsal-parola'));
+    expect(screen.getByTestId('secret-hint').textContent).toBe(t('questions.secret.hintVault'));
+    await user.click(declineOf('bireysel-parola'));
+    expect(screen.queryByTestId('secret-hint')).toBeNull();
+    cleanup();
+
+    // The secret left to give is not a stored one: the note is the one for memory alone.
+    const second = mountCard(
+      secretQuestion('q-iki', {
+        questions: [
+          secretItem('bir', 'BIR_PAROLA', { vault }),
+          secretItem('iki', 'IKI_KOD', { oneTime: true }),
+        ],
+      }),
+    );
+    await second.click(declineOf('bir'));
+    expect(screen.getByTestId('secret-hint').textContent).toContain(t('questions.secret.hint'));
+  });
+
+  it('a refused answer keeps the marks for another try, as the same request', async () => {
+    const question = secretQuestion();
+    const answer = vi
+      .spyOn(questionsApi, 'answer')
+      .mockRejectedValueOnce(new ApiClientError('network', 'Bağlantı yok'))
+      .mockResolvedValue(answeredOf(question));
+    const user = mountCard(question);
+    await user.click(screen.getByTestId('secret-decline'));
+    await user.click(screen.getByTestId('question-answer'));
+    await screen.findByTestId('question-error');
+    expect(screen.getByTestId('secret-decline')).toHaveProperty('checked', true);
+    await user.click(screen.getByTestId('question-answer'));
+    await waitFor(() => expect(answer).toHaveBeenCalledTimes(2));
+    expect(answer.mock.calls[1]).toEqual(answer.mock.calls[0]);
+  });
+
+  it('is held while the answer is on its way', async () => {
+    const question = secretQuestion();
+    let done!: (response: ReturnType<typeof answeredOf>) => void;
+    vi.spyOn(questionsApi, 'answer').mockImplementation(
+      () => new Promise((resolve) => (done = resolve)),
+    );
+    const user = mountCard(question);
+    await user.click(screen.getByTestId('secret-decline'));
+    await user.click(screen.getByTestId('question-answer'));
+    expect(screen.getByTestId('secret-decline')).toHaveProperty('disabled', true);
+    await act(async () => done(answeredOf(question)));
+  });
+
+  it('answers a graph task’s question the same way', async () => {
+    const question = secretQuestion('q-graph', {
+      testRunId: null,
+      graphId: 'g1',
+      graphTaskId: 'secret-a',
+    });
+    const answer = vi.spyOn(questionsApi, 'answer').mockResolvedValue({
+      question: {
+        ...question,
+        status: 'answered',
+        questions: question.questions.map((item) => ({ ...item, declined: true as const })),
+      },
+      userMessageId: null,
+      assistantMessageId: null,
+    });
+    const user = mountPart(question);
+    await user.click(screen.getByTestId('secret-decline'));
+    await user.click(screen.getByTestId('question-answer'));
+    await waitFor(() => expect(screen.getByTestId('secret-declined')).toBeTruthy());
+    expect(answer.mock.calls[0]!.slice(0, 2)).toEqual([
+      'q-graph',
+      [{ id: 'parola', declined: true }],
+    ]);
+    expect(screen.getByTestId('question-outcome').textContent).toBe(
+      t('questions.secret.graphAnsweredWithoutNote'),
+    );
+  });
+
+  it('shows afterwards which secret was not given, from what the server stored', () => {
+    const asked = accounts().questions;
+    const closed = (declined: string[], status: 'answered' | 'dismissed' = 'answered') =>
+      accounts({
+        status,
+        answerMessageId: status === 'answered' ? 'm2' : null,
+        questions: asked.map((item) =>
+          declined.includes(item.id) ? { ...item, declined: true as const } : item,
+        ),
+      });
+    const row = (id: string) =>
+      within(document.querySelector<HTMLElement>(`li[data-item="${id}"]`)!);
+
+    mountCard(closed(['kurumsal-parola']));
+    expect(row('kurumsal-parola').getByTestId('secret-declined').textContent).toBe(
+      t('questions.secret.declinedNote'),
+    );
+    expect(row('kurumsal-parola').queryByTestId('secret-given')).toBeNull();
+    expect(row('bireysel-parola').getByTestId('secret-given').textContent).toBe(
+      t('questions.secret.givenNote'),
+    );
+    expect(row('bireysel-parola').queryByTestId('secret-declined')).toBeNull();
+    expect(screen.getByTestId('question-outcome').textContent).toBe(
+      t('questions.secret.answeredNote'),
+    );
+    cleanup();
+
+    // None was given: nothing says a value is being hidden.
+    mountCard(closed(['kurumsal-parola', 'bireysel-parola']));
+    expect(screen.queryByTestId('secret-given')).toBeNull();
+    expect(screen.getByTestId('question-outcome').textContent).toBe(
+      t('questions.secret.answeredWithoutNote'),
+    );
+    cleanup();
+
+    // Closed without an answer: neither given nor said to be missing.
+    mountCard(closed([], 'dismissed'));
+    expect(screen.queryByTestId('secret-given')).toBeNull();
+    expect(screen.queryByTestId('secret-declined')).toBeNull();
   });
 });
 
@@ -594,11 +867,10 @@ describe('graph task secret input (#381, K-300)', () => {
     );
     useChat.setState({ send });
     const user = userEvent.setup();
+    await user.type(screen.getByTestId('secret-input'), SECRET);
     // A reply running in the chat does not hold a graph task's question back.
     expect(screen.getByTestId('question-answer')).toHaveProperty('disabled', false);
     expect(screen.queryByTestId('question-busy')).toBeNull();
-
-    await user.type(screen.getByTestId('secret-input'), SECRET);
     await user.click(screen.getByTestId('question-answer'));
     await waitFor(() =>
       expect(screen.getByTestId('question').getAttribute('data-status')).toBe('answered'),

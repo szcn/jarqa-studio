@@ -17,7 +17,7 @@
  */
 import { z } from 'zod';
 
-import { Id, Timestamp } from './common.ts';
+import { Id, JiraIssueKey, Timestamp } from './common.ts';
 import { SourceRef } from './source.ts';
 import { EvidenceType } from './execution.ts';
 import { ReportVerdict, RequirementStatus } from './report.ts';
@@ -81,10 +81,6 @@ export const JIRA_API_VERSION_FOR: Record<JiraDeployment, '2' | '3'> = {
   data_center: '2',
 };
 
-/** Jira kayıt anahtarı: `PROJE-123`. */
-export const JIRA_ISSUE_KEY_PATTERN = /^[A-Z][A-Z0-9_]+-[1-9]\d{0,9}$/;
-export const JiraIssueKey = z.string().max(40).regex(JIRA_ISSUE_KEY_PATTERN);
-export type JiraIssueKey = z.infer<typeof JiraIssueKey>;
 export const JiraProjectKey = z
   .string()
   .max(30)

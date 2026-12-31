@@ -255,6 +255,30 @@ describe('K-369: the question card and the answer', () => {
     expect(JSON.stringify(built.events)).not.toContain(NEW);
   });
 
+  it('the user does not have it: nothing is sent to be stored, the message says it was not given', async () => {
+    const built = await waiting([
+      { text: 'Parola', kind: 'secret', secretName: 'HESAP_A', rejected: true },
+      { text: 'E-posta kodu', kind: 'secret', secretName: 'EPOSTA_KODU', oneTime: true },
+    ]);
+    const { app, fake, question, conversationId } = built;
+    expect(question.questions[0]).toMatchObject({ vault: TARGET });
+    const res = await post(app, `/api/questions/${question.id}/answer`, {
+      answers: [
+        { id: 'q1', declined: true },
+        { id: 'q2', value: '482913' },
+      ],
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    await idle(app, conversationId);
+    expect(fake.resumed.at(-1)!.answers).toEqual([
+      { id: 'q2', kind: 'secret', value: '482913', secretName: 'EPOSTA_KODU' },
+    ]);
+    const text = messages(app, conversationId);
+    expect(text).toContain('Gizli girdi verilmedi: HESAP_A');
+    expect(text).toContain('Tek kullanımlık kod verildi: EPOSTA_KODU (kasaya kaydedilmez)');
+    expect(text).not.toContain('kasasında');
+  });
+
   it('a restricted user (MCP) does not write to the shared vault: the answer reaches the run only', async () => {
     const built = await waiting([{ text: 'Parola', kind: 'secret', secretName: 'HESAP_A' }]);
     const { app, fake, question, conversationId } = built;

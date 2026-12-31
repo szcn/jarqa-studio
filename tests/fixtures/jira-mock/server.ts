@@ -687,15 +687,25 @@ export async function startJiraMock(options: JiraMockOptions): Promise<JiraMock>
         startAt,
         maxResults,
         total: issue.comments.length,
-        comments: page.map((c) => ({
-          id: c.id,
-          author: { displayName: c.author, emailAddress: 'someone@example.test' },
-          created: c.created,
-          updated: c.created,
-          body: version === '3' ? c.body : c.wiki,
-          ...(c.visibility ? { visibility: c.visibility } : {}),
-          ...(c.jsdPublic !== undefined ? { jsdPublic: c.jsdPublic } : {}),
-        })),
+        comments: page.map((c) => {
+          const author = {
+            displayName: c.author,
+            emailAddress: 'someone@example.test',
+            ...(c.accountId === undefined ? {} : { accountId: c.accountId }),
+          };
+          return {
+            id: c.id,
+            author,
+            // Jira names the writer here too, until somebody else edits the comment.
+            updateAuthor: author,
+            ...c.people,
+            created: c.created,
+            updated: c.created,
+            body: version === '3' ? c.body : c.wiki,
+            ...(c.visibility ? { visibility: c.visibility } : {}),
+            ...(c.jsdPublic !== undefined ? { jsdPublic: c.jsdPublic } : {}),
+          };
+        }),
       });
     }
     if (issuePath) {

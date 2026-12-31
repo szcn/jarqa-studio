@@ -1088,11 +1088,13 @@ export function buildTools(
                   testRunId: question.testRunId,
                 },
               });
+              const secretNote = (given: readonly string[]): string[] =>
+                given.length > 0
+                  ? [
+                      `Gizli girdi yanıtı sana gösterilmez. Yanıt geldikten sonra değeri araç girdilerinde ${given.map((n) => `\`{{secret:${n}}}\``).join(', ')} olarak kullan; değeri tahmin etme, hiçbir yere düz metin yazma.`,
+                    ]
+                  : [];
               const notes: string[] = [];
-              if (names.length > 0)
-                notes.push(
-                  `Gizli girdi yanıtı sana gösterilmez. Yanıt geldikten sonra değeri araç girdilerinde ${names.map((n) => `\`{{secret:${n}}}\``).join(', ')} olarak kullan; değeri tahmin etme, hiçbir yere düz metin yazma.`,
-                );
               if (fromJira.size > 0)
                 notes.push(
                   `Onay kartı kullanıcıya bu adresin Jira kaydının metninde geçtiğini söylüyor (${[...fromJira.values()].join(', ')}). Test adresi kayıttan türetilmez: kullanıcı kendi ortamı olduğunu onaylamadıkça kullanma.`,
@@ -1106,8 +1108,12 @@ export function buildTools(
               let late = '';
               if (deps.askWait !== undefined && deps.askWait.ms > 0 && approvals.size === 0) {
                 const outcome = await deps.askWait.wait(question.id, context.signal);
-                if (outcome.kind === 'answered')
-                  return ok([answeredText(outcome.lines), ...notes].join('\n'));
+                if (outcome.kind === 'answered') {
+                  const given = names.filter((name) => !outcome.declined?.includes(name));
+                  return ok(
+                    [answeredText(outcome.lines), ...secretNote(given), ...notes].join('\n'),
+                  );
+                }
                 if (outcome.kind === 'dismissed')
                   return fail(
                     'Kullanıcı soruyu yanıtlamadan kapattı. Aynı soruyu yeniden sorma; elindekiyle sür ya da eksik bilgiyi açıkça yaz.',
@@ -1119,6 +1125,7 @@ export function buildTools(
               return ok(
                 [
                   `Sorular kullanıcıya gösterildi.${waiting}${late}`,
+                  ...secretNote(names),
                   ...notes,
                   'Şimdi DUR: yanıtı kısa bir cümleyle bitir ve kullanıcının yanıtını bekle; yanıtı tahmin etme.',
                 ].join('\n'),

@@ -3,6 +3,7 @@
  * exported file opens without the web application, so its i18n table is not involved).
  */
 import type {
+  AppBuildSource,
   ComparisonClass,
   EvidenceExportMode,
   EvidenceType,
@@ -172,6 +173,14 @@ export const EXPORT_LABEL: Record<EvidenceExportMode, string> = {
   omitted_missing: 'kanıt dosyası artık yok (saklama süresi doldu ya da silindi)',
 };
 
+/** Where the build came from (`AppBuildSource`), in the words the screens use. */
+export const APP_SOURCE_LABEL: Record<AppBuildSource, string> = {
+  issue: 'İşin kendi linki',
+  related: 'Bağlı işin linki',
+  branch: 'İşin dalı',
+  user: 'Kullanıcının seçtiği numara',
+};
+
 export const T = {
   reportTitle: 'Test koşusu raporu',
   // K-386: the reader's part of the exported file.
@@ -197,6 +206,24 @@ export const T = {
   /** K-396: the one line at the top when the test browser kept several scenarios from running. */
   browserUnavailable: (n: number): string =>
     `Test tarayıcısı açılmadı. Ortam sorunu; ${n} senaryo koşulmadı.`,
+  /**
+   * K-399: the one line at the top when Studio's server could not reach the test site. `notRun`
+   * of `total` tests did not run; with none that ran (or no test at all) it says so plainly.
+   */
+  environmentUnreachable: (
+    site: { address: string; cause: string | null },
+    notRun: number,
+    total: number,
+  ): string =>
+    `Studio sunucusu test sitesine ulaşamadı: ${site.address}${
+      site.cause === null ? '' : `, ${site.cause}`
+    }. Ortam sorunu (ağ izni, VPN ya da adres); ${
+      notRun >= total
+        ? 'hiçbir senaryo koşulmadı'
+        : `${total} senaryodan ${notRun} tanesi koşulmadı`
+    }.`,
+  /** K-399: a run that ended for a recorded technical reason says that reason. */
+  technicalEndBecause: (reason: string): string => `Koşu teknik nedenle bitti: ${reason}`,
   whatWasDone: 'Ne yapıldı',
   whyNotRun: 'Neden koşulmadı',
   questionTitle: 'Ürüne sorulacak',
@@ -249,6 +276,17 @@ export const T = {
   started: 'Başladı',
   finished: 'Bitti',
   duration: 'Süre',
+  appBuilds: 'Test edilen uygulama',
+  appIssue: 'Jira işi',
+  appBuild: 'Bitrise build',
+  appPackage: 'Paket',
+  appVersion: 'Sürüm',
+  appBranch: 'Dal',
+  appCommit: 'Commit',
+  appHash: 'Dosya özeti (sha256)',
+  appSource: 'Seçimin kaynağı',
+  appDevice: 'Cihaz',
+  appInstalledAt: 'Doğrulandı',
   environment: 'Ortam (koşu anında)',
   envName: 'Ad',
   envUrl: 'Adres',

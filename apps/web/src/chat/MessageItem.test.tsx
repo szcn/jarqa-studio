@@ -48,11 +48,13 @@ describe('message states', () => {
     expect(item.textContent).toContain('Merhaba **dünya**');
 
     const { item: reply } = mount('a1');
-    // Plain text first, Markdown once its chunk has loaded.
+    // Plain text first, Markdown once its chunk has loaded: over a second on a busy machine.
     expect(reply.textContent).toContain('kalın');
-    await waitFor(() => expect(within(reply).getByText('kalın').tagName).toBe('STRONG'));
+    await waitFor(() => expect(within(reply).getByText('kalın').tagName).toBe('STRONG'), {
+      timeout: 10_000,
+    });
     expect(within(reply).queryByTestId('message-ended')).toBeNull();
-  });
+  }, 15_000);
 
   it('shows a waiting line for a reply that has no text yet, and no actions while it streams', () => {
     seedConversation([u1, assistantMessage('a1', '', { status: 'streaming' })], {

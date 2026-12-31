@@ -31,6 +31,7 @@ import {
   testRun,
   testRunDetail,
 } from '../../test/runs';
+import { runAppBuild } from '../../test/appBuilds';
 import { agentQuestion } from '../../test/definitions';
 import { runWorkspace } from '../../workspace/store';
 
@@ -42,6 +43,23 @@ const barResult = () => within(screen.getByTestId('run-status-bar')).getByTestId
 
 beforeEach(online);
 afterEach(resetRunTests);
+
+describe('/runs/$runId — mobile build', () => {
+  it('shows "Test edilen uygulama" in the summary of a run that has one, and only there', async () => {
+    mockRunReads({
+      details: [
+        testRunDetail({ run: testRun('run-1', { appBuilds: [runAppBuild()] }) }),
+        testRunDetail({ run: testRun('run-2') }),
+      ],
+    });
+    const { router } = await mount('run-1');
+    const summary = await screen.findByTestId('run-summary');
+    expect(within(summary).getByTestId('run-app-builds').textContent).toContain('#11937');
+    await router.navigate({ to: '/runs/$runId', params: { runId: 'run-2' } });
+    await waitFor(() => expect(screen.queryByTestId('run-app-builds')).toBeNull());
+    expect(screen.getByTestId('run-summary')).toBeTruthy();
+  });
+});
 
 describe('/runs/$runId — status bar', () => {
   it('shows lifecycle, the active agent with its skills, task, current test and step, elapsed time', async () => {

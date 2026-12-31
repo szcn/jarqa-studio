@@ -2,6 +2,7 @@
  * HTTP düzeyi: sahte bir Studio'ya karşı rapor sayfaları, imzalı bağlantılar, medya ucu ve
  * araç dönüşleri. Sahte Studio gerçek Studio gibi bayt aralığı (Range) desteklemez.
  */
+import { chromium } from '@playwright/test';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -34,8 +35,8 @@ const mkRun = (id: string, conv: string, jiraKey: string | null, result: string,
   durationMs: 61_000,
 });
 const RUNS = [
-  mkRun('run-a', 'conv-1', 'tsa-12', 'failed', '2026-12-24T10:00:00.000Z'),
-  mkRun('run-b', 'conv-2', 'TSA-12', 'passed', '2026-12-24T11:00:00.000Z'),
+  mkRun('run-a', 'conv-1', 'xyz-12', 'failed', '2026-12-24T10:00:00.000Z'),
+  mkRun('run-b', 'conv-2', 'XYZ-12', 'passed', '2026-12-24T11:00:00.000Z'),
   mkRun('run-c', 'conv-3', 'ACR-7', 'passed', '2026-12-24T12:00:00.000Z'),
 ];
 /** K-390 (madde 12): Studio'nun "Kısmen geçti" dediği koşu (kayıtta `partialPass`); listelerde yok. */
@@ -364,7 +365,7 @@ describe('araç dönüşleri', () => {
     const d = await tool('get_report', { runId: 'run-a' });
     expect(d.reportUrl).toMatch(/^https:\/\/rapor\.ornek\.invalid\/r\/run-a\?e=\d+&k=[\w-]+$/);
     expect(d.conversationReportUrl).toContain('/c/conv-1?');
-    expect(d.jiraReportUrl).toContain('/j/TSA-12?');
+    expect(d.jiraReportUrl).toContain('/j/XYZ-12?');
     // K-395: tek bağlantı önerilir (sürerken watchUrl, bitince reportUrl).
     expect(d.reportNote).toContain('Kullanıcıya TEK bağlantı öner');
     expect(d.reportNote).toContain('koşu sürerken watchUrl');
@@ -386,15 +387,25 @@ describe('araç dönüşleri', () => {
     expect(bugs).toHaveLength(1);
     // K-395: iş sonu metinlerindeki "Rapor" bu koşunun kendi raporudur (yeni düzen).
     expect(bugs[0].description).toContain('/r/run-a?');
-    expect(bugs[0].description).not.toContain('/j/TSA-12?');
+    expect(bugs[0].description).not.toContain('/j/XYZ-12?');
     expect(d.nextActions[0].draft.body).toContain('/r/run-a?');
-    expect(d.nextActions[0].draft.body).not.toContain('/j/TSA-12?');
+    expect(d.nextActions[0].draft.body).not.toContain('/j/XYZ-12?');
   });
 
   it('K-387 get_report: hata özeti Studio’nun metnidir; testler rapor alanlarını taşır', async () => {
     const d = await tool('get_report', { runId: 'run-a' });
     expect(d.failureSummaryText).toBe(SUMMARY_TEXT);
     expect(d.environmentIssue).toBe('Test tarayıcısı açılmadı. Ortam sorunu; 2 senaryo koşulmadı.');
+    // K-399: the sentence is Studio's whatever the cause; the server hands it on as it is.
+    const saved = REPORT.environmentIssue;
+    const unreachable =
+      'Studio sunucusu test sitesine ulaşamadı: https://test.example.test, bağlantı reddedildi. Ortam sorunu (ağ izni, VPN ya da adres); hiçbir senaryo koşulmadı.';
+    REPORT.environmentIssue = { code: 'environment_unreachable', caseIds: [], text: unreachable };
+    try {
+      expect((await tool('get_report', { runId: 'run-a' })).environmentIssue).toBe(unreachable);
+    } finally {
+      REPORT.environmentIssue = saved;
+    }
     expect(d.appVersions).toEqual(REPORT.run.appVersions);
     expect(d.devices).toEqual(REPORT.run.devices);
     const byId = Object.fromEntries(d.cases.map((c: Json) => [c.id, c]));
@@ -453,7 +464,7 @@ describe('araç dönüşleri', () => {
   it('get_run_status: aynı adresler ve sorular; Jira işine bağlı olmayan koşuda soru yok', async () => {
     const a = await tool('get_run_status', { runId: 'run-a' });
     expect(a.reportUrl).toContain('/r/run-a?');
-    expect(a.jiraKey).toBe('tsa-12');
+    expect(a.jiraKey).toBe('xyz-12');
     expect(a.nextActions).toHaveLength(3);
     const byConv = await tool('get_run_status', { conversationId: 'conv-2' });
     expect(byConv.runId).toBe('run-b');
@@ -582,7 +593,7 @@ describe('rapor sayfaları ve bağlantı kapsamı', () => {
   it('daha geniş rapora bağlantı yalnız ana belirteçle açılan sayfada görünür', async () => {
     expect(html).not.toContain('birleşik raporu →');
     const master = await (await fetch(`${base}/r/run-a?token=${TOKEN}`)).text();
-    expect(master).toContain('TSA-12 işinin birleşik raporu →');
+    expect(master).toContain('XYZ-12 işinin birleşik raporu →');
     expect(master).not.toContain(TOKEN);
   });
 
@@ -616,7 +627,7 @@ describe('rapor sayfaları ve bağlantı kapsamı', () => {
     const res = await fetch(local(links.jiraReportUrl), { redirect: 'manual' });
     expect(res.status).toBe(200);
     const page = await res.text();
-    expect(page).toContain('TSA-12 · test raporları');
+    expect(page).toContain('XYZ-12 · test raporları');
     expect(page).not.toContain('birleşik test raporu');
     expect(page).not.toContain('class="rcard"');
     expect(page).toContain('run-a başlığı');
@@ -638,12 +649,12 @@ describe('rapor sayfaları ve bağlantı kapsamı', () => {
     // İmza kuralı aynı: imzasız ya da başka işin imzasıyla açılmaz.
     const code = async (u: string) => (await fetch(u, { redirect: 'manual' })).status;
     expect(await code(local(links.jiraReportUrl).replace(/\?.*$/, ''))).toBe(401);
-    expect(await code(local(links.jiraReportUrl).replace('/j/TSA-12', '/j/TSA-13'))).toBe(401);
+    expect(await code(local(links.jiraReportUrl).replace('/j/XYZ-12', '/j/XYZ-13'))).toBe(401);
   });
 
   it('birleşik rapor (Jira işi) yalnız ?gorunum=kayit ile: anahtarın bütün koşuları, harf büyüklüğünden bağımsız; başka işin koşusu girmez', async () => {
     const page = await (await fetch(local(links.jiraReportUrl) + '&gorunum=kayit')).text();
-    expect(page).toContain('TSA-12 · birleşik test raporu');
+    expect(page).toContain('XYZ-12 · birleşik test raporu');
     expect(page.match(/class="rcard"/g)).toHaveLength(2);
     expect(page).toContain('run-a başlığı');
     expect(page).toContain('run-b başlığı');
@@ -681,12 +692,38 @@ describe('K-395: koşusu henüz olmayan konuşmanın bağlantısı bekleme sayfa
     /<meta http-equiv="refresh" content="3;url=([^"]+)">/.exec(html)?.[1]?.replace(/&amp;/g, '&');
   const get = (pathAndQuery: string) => fetch(`${base}${pathAndQuery}`, { redirect: 'manual' });
 
+  it('kısa sayfada arka plan pencereyi bir kez doldurur, yinelenmez (gerçek tarayıcı)', async () => {
+    const html = await (await get(`/c/conv-w?token=${TOKEN}`)).text();
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+      // The page refreshes itself; the picture is taken from the text as it was served.
+      await page.setContent(html.replace(/<meta http-equiv="refresh"[^>]*>/i, ''));
+      const seen = await page.evaluate(() => ({
+        body: document.body.getBoundingClientRect().height,
+        window: window.innerHeight,
+        repeat: getComputedStyle(document.body).backgroundRepeat,
+      }));
+      expect(seen.body).toBeGreaterThanOrEqual(seen.window);
+      expect(seen.repeat).toMatch(/^no-repeat(, no-repeat)*$/);
+      if (process.env.STUDIO_TEST_SHOT_DIR)
+        await page.screenshot({
+          path: `${process.env.STUDIO_TEST_SHOT_DIR}/mcp-kisa-sayfa.png`,
+        });
+    } finally {
+      await browser.close();
+    }
+  });
+
   it('koşu yokken "Test hazırlanıyor" (200), kendini 3 sn\'de bir yeniler; ilk açılış anı adreste taşınır', async () => {
     const before = Math.floor(Date.now() / 1000);
     const first = await get(`/c/conv-w?token=${TOKEN}`);
     expect(first.status).toBe(200);
     const page = await first.text();
     expect(page).toContain('Test hazırlanıyor');
+    // A short page: the background fills the window once instead of repeating under the box.
+    expect(page).toMatch(/body\{margin:0;min-height:100vh;min-height:100dvh;background:/);
+    expect(page).toContain('background-repeat:no-repeat;');
     expect(page).not.toContain('Koşu bulunamadı');
     expect(page).not.toContain(TOKEN);
     expect(page).not.toContain('<script');
@@ -812,7 +849,7 @@ describe('K-395: ortak kurulumda (Studio kimlik ister) kişiye verilen bağlant�
       const jira = await open(links.jiraReportUrl);
       expect(jira.status).toBe(200);
       const page = await jira.text();
-      expect(page).toContain('TSA-12 · test raporları');
+      expect(page).toContain('XYZ-12 · test raporları');
       expect(page.match(/Raporu aç/g)).toHaveLength(2);
       expect(page).not.toContain(SHARED_SECRET);
       expect(page).not.toContain('Şirket girişinden');
@@ -827,7 +864,7 @@ describe('K-395: ortak kurulumda (Studio kimlik ister) kişiye verilen bağlant�
       const combined = await open(links.jiraReportUrl + '&gorunum=kayit');
       expect(combined.status).toBe(200);
       const page = await combined.text();
-      expect(page).toContain('TSA-12 · birleşik test raporu');
+      expect(page).toContain('XYZ-12 · birleşik test raporu');
       expect(page).not.toContain(SHARED_SECRET);
       const old = await open(links.reportUrl + '&gorunum=kayit');
       expect(old.status).toBe(200);

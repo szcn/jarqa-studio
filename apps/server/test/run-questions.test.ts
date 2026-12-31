@@ -5,9 +5,11 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { expectApiError, ofType, post } from './chat-helpers.ts';
+import { MemoryJiraSecrets } from '../../../tests/fixtures/jira-mock/secrets.ts';
+import { expectApiError, idle, ofType, post } from './chat-helpers.ts';
 import { CASE, rig } from './execution-fakes.ts';
 import type { Rig } from './execution-fakes.ts';
+import { agentScript, ScriptedProvider } from './fake-provider.ts';
 import { waitFor } from './helpers.ts';
 
 function conversation(app: FastifyInstance): string {
@@ -230,5 +232,56 @@ describe('a run that ended dismisses the questions it left open', () => {
         caller,
       ),
     ).rejects.toMatchObject({ code: 'secret_unknown' });
+  });
+
+  it('a secret the user does not have: the waiting run goes on, no vault and no later run gets anything', async () => {
+    const store = new MemoryJiraSecrets();
+    const provider = new ScriptedProvider();
+    provider.script = agentScript(provider, [{ text: 'sürdürdüm' }]);
+    const r = await rig({ environmentSecrets: store, providers: [provider] });
+    const env = r.execution.environments.list()[0]!;
+    const conversationId = conversation(r.app);
+    const caller = r.caller({ conversationId });
+    const login = (runId: string) =>
+      r.tools.request(
+        runId,
+        {
+          description: 'giriş',
+          spec: { method: 'GET', url: '/x', headers: { authorization: '{{secret:PAROLA}}' } },
+          assertions: [{ type: 'status', expected: 200 }],
+        },
+        caller,
+      );
+    const vault = {
+      environmentId: env.id,
+      environmentName: env.name,
+      entry: 'parola',
+      overwrites: false,
+    };
+    const runId = await r.startRun(caller);
+    await r.tools.beginCase(runId, CASE, caller);
+    const asked = question(r.app, conversationId, runId, [{ ...SECRET_ITEMS[0], vault }]);
+    r.tools.waitForInput(runId, asked);
+    const res = await post(r.app, `/api/questions/${asked}/answer`, {
+      answers: [{ id: 'q1', declined: true }],
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(closings(r, asked)).toEqual([{ status: 'answered', testRunId: runId }]);
+    expect(r.execution.runs.get(runId).state).toBe('running');
+    await expect(login(runId)).rejects.toMatchObject({ code: 'secret_unknown' });
+    expect(await r.execution.secrets!.names(env.id)).toEqual([]);
+
+    // Asked with no run alive, the answer would be parked for the next run: there is nothing to park.
+    await r.tools.finish(runId, { summary: '' }, caller);
+    await idle(r.app, conversationId);
+    const free = question(r.app, conversationId, null, SECRET_ITEMS);
+    const parked = await post(r.app, `/api/questions/${free}/answer`, {
+      answers: [{ id: 'q1', declined: true }],
+    });
+    expect(parked.statusCode, parked.body).toBe(200);
+    await idle(r.app, conversationId);
+    const next = await r.startRun(caller);
+    await r.tools.beginCase(next, CASE, caller);
+    await expect(login(next)).rejects.toMatchObject({ code: 'secret_unknown' });
   });
 });

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AppAcquireResult } from './app-build.ts';
 import { Id, Timestamp } from './common.ts';
 
 /* ===================== Test sitesi hesap edinme (K-333, sahibi kararı 22.12.2026) ===================== */
@@ -286,7 +287,7 @@ export const AccountAcquisitionFile = z.union([
 
 /**
  * K-333 (eklemeli): bir Studio aracının kaydına yazdığı yapılandırılmış sonuç. Yalnız sunucunun
- * kendi yazdığı, gizli değer taşımayan alanlar. Şimdilik tek tür: hesap edinme.
+ * kendi yazdığı, gizli değer taşımayan alanlar: hesap edinme ve mobil test build'i.
  */
 export const ToolCallOutcome = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -299,5 +300,6 @@ export const ToolCallOutcome = z.discriminatedUnion('kind', [
     resetsUsed: z.number().int().min(0),
     resetsMax: z.number().int().min(1),
   }),
+  z.strictObject({ kind: z.literal('app_build'), ...AppAcquireResult.shape }),
 ]);
 export type ToolCallOutcome = z.infer<typeof ToolCallOutcome>;

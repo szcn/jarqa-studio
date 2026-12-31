@@ -1,6 +1,5 @@
 import { z } from 'zod';
-import { GraphTaskId, Id, Timestamp } from './common.ts';
-import { JiraIssueKey } from './jira.ts';
+import { GraphTaskId, Id, JiraIssueKey, Timestamp } from './common.ts';
 import { KnowledgeBankId, KnowledgeDocumentId } from './knowledge-refs.ts';
 
 /**

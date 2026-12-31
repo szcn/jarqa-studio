@@ -6,6 +6,11 @@
 #   - /data kalıcı disk
 #   - STUDIO_SECRET_KEY küme sırrından (kaybolursa bütün gizli değerler yeniden girilir)
 #   - pod'a yalnız SSO vekili ulaşabilmeli (NetworkPolicy) ya da STUDIO_PROXY_SECRET verilmeli
+#
+# Eski sürüme dönme: yeni sürüm ilk açılışta /data/studio.db dosyasını yükseltir; hemen öncesinde
+# /data/studio.db.bak-<eski şema numarası> yedeğini alır (son üçü kalır). Eski sürüm yükseltilmiş
+# dosyayı açmaz. Studio kapalıyken studio.db kenara alınır, yedek studio.db adıyla kopyalanır,
+# studio.db-wal ile studio.db-shm silinir, eski imaj başlatılır.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -42,6 +47,9 @@ spec:
           env:
             - name: STUDIO_ALLOWED_HOSTS
               value: studio.example.com
+            # İndirilen raporun ve hata özetinin saatleri bu dilimde yazılır; verilmezse UTC.
+            - name: TZ
+              value: Europe/Istanbul
             # SSO vekilinin kişiyi yazdığı başlık (varsayılan x-forwarded-email).
             - name: STUDIO_IDENTITY_HEADER
               value: x-forwarded-email
@@ -83,6 +91,13 @@ spec:
             # toplam alan sınırı, bayt. Varsayılan 5 GB, en az 500 MB. /data diskinde bu kadar yer olmalı.
             # - name: STUDIO_TEST_APPS_MAX_BYTES
             #   value: '5368709120'
+            # K-401 / K-413: Jira işinin Android test build'ini Bitrise'dan alıp cihaz köprüsüyle kişinin
+            # kendi cihazına kurma. Tanım dosyası imajdadır; ayar verilmezse özellik kapalıdır. Pod'dan
+            # api.bitrise.io:443 ve storage.googleapis.com:443 çıkışı gerekir. Bitrise belirteci burada
+            # durmaz: Bağlantılar → Bitrise ekranından girilir. İndirilen dosyalar /data/app-builds
+            # altında en çok 5 GB tutar (STUDIO_APP_BUILDS_MAX_BYTES).
+            # - name: STUDIO_MOBILE_BUILDS_FILE
+            #   value: config/mobile-builds/example.json
             # K-372: ağ üzerinden Android test cihazı bağlanabilecek ağ aralıkları (CIDR, virgülle).
             # Verilmezse Ayarlar'da "Android cihaz" bölümü görünmez. Pod'dan bu aralığa çıkış gerekir.
             # - name: STUDIO_ADB_ALLOWED_NETS

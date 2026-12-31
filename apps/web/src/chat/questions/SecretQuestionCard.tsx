@@ -26,11 +26,10 @@ import {
 /** Values by question item id. */
 type Values<T> = Record<string, T>;
 
-/**
- * The field of one secret. It is uncontrolled on purpose: the value exists only as the
- * element's own value. React state would also write it into the `value` attribute of the
- * markup; this way the component only ever knows whether something was typed.
- */
+/** The row of a checkbox or radio: the whole row is the target. */
+const OPTION_CLASS =
+  'flex min-h-8 cursor-pointer items-center gap-2.5 rounded-sm border border-line-subtle px-2.5 py-1 text-sm text-fg-body transition-colors motion-fast hover:border-line-strong hover:bg-hover has-checked:border-line-strong has-checked:bg-raised has-checked:text-fg has-disabled:cursor-not-allowed pointer-coarse:min-h-10';
+
 /**
  * Where a typed secret goes, in the server's words and never in the model's: the stored
  * environment of the run the question holds up, or, for a question outside a run, a note that
@@ -131,23 +130,37 @@ function SecretVaultNote({ item }: { item: QuestionItem }) {
   );
 }
 
+/**
+ * The field of one secret. It is uncontrolled on purpose: the value exists only as the
+ * element's own value. React state would also write it into the `value` attribute of the
+ * markup; this way the component only ever knows whether something was typed.
+ *
+ * Next to it the user can say that they do not have it: the field is then emptied and closed,
+ * and everything said about a value (where it goes, where it is kept) goes with it.
+ */
 function SecretField({
   item,
   testRunId,
   graph,
   filled,
+  declined,
   disabled,
   register,
   onFilled,
+  onDeclined,
 }: {
   item: QuestionItem;
   testRunId: string | null;
   graph: boolean;
   filled: boolean;
+  declined: boolean;
   disabled: boolean;
   register(id: string, element: HTMLInputElement | null): void;
   onFilled(filled: boolean): void;
+  onDeclined(declined: boolean): void;
 }) {
+  const name = item.secretName ?? item.id;
+  const noteId = useId();
   const [shown, setShown] = useState(false);
   // Nothing typed, nothing to show: after a send the field is masked again.
   const visible = shown && filled;
@@ -161,14 +174,16 @@ function SecretField({
         <p className="text-sm break-words text-fg-secondary" data-testid="secret-question-text">
           {item.text}
         </p>
-        <p className="text-xs text-fg-muted">{t('questions.secret.agentWarning')}</p>
+        {declined ? null : (
+          <p className="text-xs text-fg-muted">{t('questions.secret.agentWarning')}</p>
+        )}
       </div>
       <Input
         type={visible ? 'text' : 'password'}
         ref={(element) => register(item.id, element)}
-        label={t('questions.secret.label', { name: item.secretName ?? item.id })}
-        placeholder={t('questions.secret.placeholder')}
-        disabled={disabled}
+        label={t('questions.secret.label', { name })}
+        placeholder={declined ? undefined : t('questions.secret.placeholder')}
+        disabled={disabled || declined}
         autoComplete="new-password"
         autoCapitalize="off"
         autoCorrect="off"
@@ -180,7 +195,7 @@ function SecretField({
             size="sm"
             label={visible ? t('questions.secret.hide') : t('questions.secret.show')}
             pressed={visible}
-            disabled={disabled || !filled}
+            disabled={disabled || declined || !filled}
             onClick={() => setShown(!visible)}
             data-testid="secret-toggle"
           >
@@ -190,8 +205,41 @@ function SecretField({
         onChange={(event) => onFilled(event.target.value !== '')}
         data-testid="secret-input"
       />
-      <SecretDestination item={item} testRunId={testRunId} graph={graph} />
-      <SecretVaultNote item={item} />
+      <div className="flex min-w-0 flex-col">
+        <label className={OPTION_CLASS}>
+          <input
+            type="checkbox"
+            checked={declined}
+            disabled={disabled}
+            aria-describedby={declined ? noteId : undefined}
+            onChange={(event) => {
+              setShown(false);
+              onDeclined(event.target.checked);
+            }}
+            className="size-3.5 shrink-0 accent-ai"
+            data-testid="secret-decline"
+          />
+          <span className="min-w-0 break-words">{t('questions.secret.decline', { name })}</span>
+        </label>
+        {/* Always there, so that a screen reader hears the note when it appears. */}
+        <div role="status">
+          {declined ? (
+            <p
+              id={noteId}
+              className="pt-1.5 text-xs text-fg-body"
+              data-testid="secret-decline-note"
+            >
+              {t('questions.secret.declineNote')}
+            </p>
+          ) : null}
+        </div>
+      </div>
+      {declined ? null : (
+        <>
+          <SecretDestination item={item} testRunId={testRunId} graph={graph} />
+          <SecretVaultNote item={item} />
+        </>
+      )}
     </div>
   );
 }
@@ -218,10 +266,7 @@ function ChoiceField({
         {item.options.map((option) => {
           const checked = value.includes(option);
           return (
-            <label
-              key={option}
-              className="flex min-h-8 cursor-pointer items-center gap-2.5 rounded-sm border border-line-subtle px-2.5 py-1 text-sm text-fg-body transition-colors motion-fast hover:border-line-strong hover:bg-hover has-checked:border-line-strong has-checked:bg-raised has-checked:text-fg has-disabled:cursor-not-allowed pointer-coarse:min-h-10"
-            >
+            <label key={option} className={OPTION_CLASS}>
               <input
                 type={item.multiple ? 'checkbox' : 'radio'}
                 name={name}
@@ -248,10 +293,15 @@ function ChoiceField({
   );
 }
 
-/** A closed question: what was asked, and never what was answered. */
+/**
+ * A closed question: what was asked, and never what was answered. A secret says whether it was
+ * given; `declined` is the server's record of one the user does not have.
+ */
 function ClosedItems({ question }: QuestionCardProps) {
   const answered = question.status === 'answered';
   const graph = isGraphQuestion(question);
+  const secrets = question.questions.filter((item) => item.kind === 'secret');
+  const noneGiven = secrets.length > 0 && secrets.every((item) => item.declined);
   return (
     <div
       className="flex min-w-0 flex-col gap-2"
@@ -269,9 +319,13 @@ function ClosedItems({ question }: QuestionCardProps) {
                 {item.kind === 'secret' ? (
                   <span className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
                     <Badge>{t('questions.secret.badge')}</Badge>
-                    {answered ? (
+                    {!answered ? null : item.declined ? (
+                      <span data-testid="secret-declined">
+                        {t('questions.secret.declinedNote')}
+                      </span>
+                    ) : (
                       <span data-testid="secret-given">{t('questions.secret.givenNote')}</span>
-                    ) : null}
+                    )}
                   </span>
                 ) : item.options.length > 0 ? (
                   <span className="text-xs text-fg-muted">{item.options.join(' · ')}</span>
@@ -282,9 +336,15 @@ function ClosedItems({ question }: QuestionCardProps) {
         ))}
       </ul>
       <p className="text-xs text-fg-muted" role="status" data-testid="question-outcome">
-        {answered
-          ? t(graph ? 'questions.secret.graphAnsweredNote' : 'questions.secret.answeredNote')
-          : t('questions.dismissedNote')}
+        {!answered
+          ? t('questions.dismissedNote')
+          : noneGiven
+            ? t(
+                graph
+                  ? 'questions.secret.graphAnsweredWithoutNote'
+                  : 'questions.secret.answeredWithoutNote',
+              )
+            : t(graph ? 'questions.secret.graphAnsweredNote' : 'questions.secret.answeredNote')}
       </p>
     </div>
   );
@@ -300,6 +360,10 @@ function ClosedItems({ question }: QuestionCardProps) {
  * read from the element when the answer is sent, handed to the request from that closure, and
  * the element is emptied as soon as the server has taken it.
  * Afterwards the card only says that a secret was given; the value never comes back.
+ *
+ * A secret the user does not have is marked as such and answered without a value, so a question
+ * about an account nobody has can be answered and its run goes on. An empty field alone never
+ * means that: the answer cannot be sent while a secret is neither typed nor marked.
  */
 export function SecretQuestionCard({ question }: QuestionCardProps) {
   const sendBlock = useChat(selectSendBlock(question.conversationId));
@@ -311,6 +375,8 @@ export function SecretQuestionCard({ question }: QuestionCardProps) {
   const blocked = answersDirectly(question) ? null : sendBlock;
   const fields = useRef(new Map<string, HTMLInputElement>());
   const [filled, setFilled] = useState<Values<boolean>>({});
+  const [declined, setDeclined] = useState<Values<boolean>>({});
+  const neededId = useId();
   const [texts, setTexts] = useState<Values<string>>({});
   const [chosen, setChosen] = useState<Values<string[]>>({});
   const [decisions, setDecisions] = useState<Values<EnvironmentAnswer>>({});
@@ -328,6 +394,7 @@ export function SecretQuestionCard({ question }: QuestionCardProps) {
   const forget = useCallback(() => {
     for (const element of fields.current.values()) element.value = '';
     setFilled({});
+    setDeclined({});
   }, []);
 
   const open = question.status === 'open';
@@ -347,9 +414,18 @@ export function SecretQuestionCard({ question }: QuestionCardProps) {
     set((current) => ({ ...current, [id]: next }));
   };
 
+  /** Marked as missing, the typed value is dropped at once; taking it back opens it empty. */
+  const decline = (id: string, next: boolean) => {
+    const element = fields.current.get(id);
+    if (element) element.value = '';
+    edit(setFilled, id, false);
+    edit(setDeclined, id, next);
+  };
+
   /** The answer of one item, or null while it has none. */
   const answerOf = (item: QuestionItem): QuestionAnswer | null => {
     if (item.kind === 'secret') {
+      if (declined[item.id]) return { id: item.id, declined: true };
       const secret = secretOf(item.id);
       return secret === '' ? null : { id: item.id, secret };
     }
@@ -429,11 +505,14 @@ export function SecretQuestionCard({ question }: QuestionCardProps) {
   }
 
   const locked = busy !== null;
-  const hasSecret = question.questions.some((item) => item.kind === 'secret');
+  const waits = blocked === 'busy';
+  const secrets = question.questions.filter((item) => item.kind === 'secret');
+  // A secret is answered by a value or by "I do not have it"; an empty field is neither.
+  const needsSecret = secrets.some((item) => !filled[item.id] && !declined[item.id]);
+  /** Secrets that carry a value, or still may: what the note under the fields is about. */
+  const expected = secrets.filter((item) => !declined[item.id]);
   // K-369: the note under the fields must not say "kept in memory only" when a value is stored.
-  const savesToVault = question.questions.some(
-    (item) => item.kind === 'secret' && item.oneTime !== true && item.vault !== undefined,
-  );
+  const savesToVault = expected.some((item) => item.oneTime !== true && item.vault !== undefined);
   return (
     <form
       className="flex min-w-0 flex-col gap-3"
@@ -454,9 +533,11 @@ export function SecretQuestionCard({ question }: QuestionCardProps) {
             testRunId={question.testRunId}
             graph={graph}
             filled={filled[item.id] ?? false}
+            declined={declined[item.id] ?? false}
             disabled={locked}
             register={register}
             onFilled={(next) => edit(setFilled, item.id, next)}
+            onDeclined={(next) => decline(item.id, next)}
           />
         ) : item.kind === 'environment' ? (
           <EnvironmentChoice
@@ -489,7 +570,7 @@ export function SecretQuestionCard({ question }: QuestionCardProps) {
           />
         ),
       )}
-      {hasSecret ? (
+      {expected.length > 0 ? (
         <p className="text-xs text-fg-muted" data-testid="secret-hint">
           {savesToVault ? (
             t('questions.secret.hintVault')
@@ -507,9 +588,13 @@ export function SecretQuestionCard({ question }: QuestionCardProps) {
         <p className="text-xs text-failure" role="alert" data-testid="question-error">
           {error}
         </p>
-      ) : blocked === 'busy' ? (
+      ) : waits ? (
         <p className="text-xs text-fg-muted" role="status" data-testid="question-busy">
           {t('questions.busy')}
+        </p>
+      ) : needsSecret ? (
+        <p id={neededId} className="text-xs text-fg-muted" data-testid="secret-needed">
+          {t('questions.secret.needed')}
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
@@ -518,7 +603,8 @@ export function SecretQuestionCard({ question }: QuestionCardProps) {
           size="sm"
           variant="primary"
           loading={busy === 'send'}
-          disabled={blocked !== null || busy === 'dismiss'}
+          disabled={blocked !== null || busy === 'dismiss' || needsSecret}
+          aria-describedby={needsSecret && error === null && !waits ? neededId : undefined}
           data-testid="question-answer"
           className="pointer-coarse:h-10"
         >

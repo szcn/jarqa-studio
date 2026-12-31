@@ -413,6 +413,12 @@ export const AgentQuestion = z.object({
             overwrites: z.boolean(),
           })
           .optional(),
+        /**
+         * Yalnız yanıtlanmış `secret` maddesinde: kullanıcı bu bilginin kendisinde olmadığını
+         * söyledi (`AnswerQuestionRequest.answers[].declined`). Sunucu soruyu kapatırken yazar;
+         * değer taşımaz. Alan yoksa gizli girdi verilmiştir.
+         */
+        declined: z.literal(true).optional(),
         environment: z
           .object({
             baseUrl: z.url().max(300),

@@ -817,7 +817,7 @@ fetch(URL_BASE + '/' + encodeURIComponent(key), { method: 'GET', headers: { ${JS
 
 /** K-330b: what a skill's `out/**\/sonuc.json` says, in Studio's terms. */
 export interface SkillResult {
-  /** The file it came from (`ILS-1/sonuc.json`). */
+  /** The file it came from (`KLM-1/sonuc.json`). */
   file: string;
   verdict: {
     value: 'passed' | 'failed' | 'partial' | 'inconclusive' | 'blocked';

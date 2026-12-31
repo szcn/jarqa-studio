@@ -294,6 +294,8 @@ export function useEnvironments() {
  * - `run.instruction`: the run's instructions
  * - `environment.changed`: the environments
  * - `report.narrative.updated`: the narrative of the run's report (FAZ 6)
+ * - `app.build.changed`: the details (`appBuilds`). The event does not name the test run, so every
+ *   open detail is read again; an acquisition starts and ends once, this is rare
  * - `question.asked` / `question.answered`: the detail (`questionId`, `waiting_for_input`) of
  *   the run the event names in `testRunId`, and the lists; nothing when it names no run. The
  *   question itself is refreshed by `startDefinitionSync`.
@@ -346,6 +348,8 @@ export function staleRunKeysForEvent(event: ExecutionEvent): QueryKey[] {
     case 'report.narrative.updated':
       // The narrative box of that run's report (`reportKeys.narrative` in `runReport.ts`).
       return [runNarrativeKey(event.payload.testRunId)];
+    case 'app.build.changed':
+      return [runKeys.details];
     case 'review.updated':
       return [runKeys.reviews(event.payload.testRunId), runKeys.review(event.payload.reviewId)];
     case 'question.asked':

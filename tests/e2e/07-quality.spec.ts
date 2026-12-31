@@ -205,6 +205,8 @@ test('fresh install: first-ever page load has no console errors and no failed re
   for (const id of ['connections', 'settings', 'agents', 'skill-mode']) {
     await page.getByTestId(`nav-${id}`).click();
     await expect(page.getByTestId(`nav-${id}`)).toHaveAttribute('aria-current', 'page');
+    // Leaving cuts a read nobody waits for, and this one asks the keychain: it takes longer.
+    if (id === 'connections') await expect(page.getByTestId('bitrise-disabled')).toBeVisible();
     await page.waitForTimeout(200);
   }
   expect(issues.all()).toEqual([]);
@@ -245,6 +247,8 @@ test('a session of normal use produces no console errors and no failed requests'
   ]) {
     await page.getByTestId(`nav-${id}`).click();
     await expect(page.getByTestId(`nav-${id}`)).toHaveAttribute('aria-current', 'page');
+    // Leaving cuts a read nobody waits for, and this one asks the keychain: it takes longer.
+    if (id === 'connections') await expect(page.getByTestId('bitrise-disabled')).toBeVisible();
   }
   // Back in the conversation (browser history), its draft is still there; clear it.
   await page.goto(conversation);

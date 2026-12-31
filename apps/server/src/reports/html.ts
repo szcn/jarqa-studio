@@ -7,7 +7,7 @@
  * K-386: the reader's part comes first (`html-view.ts`); what follows here is the complete
  * technical record, closed until it is asked for.
  */
-import { reportPartialPass } from '@studio/contracts';
+import { appBuildWarningText, reportPartialPass } from '@studio/contracts';
 import type { ReportCase, ReportEvidence, ReportExchange, RunReport } from '@studio/contracts';
 import { BRAND_CSS, brandHeaderHtml } from './html-brand.ts';
 import type { ReportBrand } from './html-brand.ts';
@@ -15,6 +15,7 @@ import { esc } from './html-escape.ts';
 import { omittedText, renderReportView } from './html-view.ts';
 import type { EmbeddedImages } from './html-view.ts';
 import {
+  APP_SOURCE_LABEL,
   CATEGORY_LABEL,
   EVIDENCE_TYPE_LABEL,
   EXPORT_LABEL,
@@ -261,6 +262,28 @@ ${verdictSourceHtml(report)}
       ],
     ])}`,
   );
+  if (run.appBuilds && run.appBuilds.length > 0)
+    push(
+      `<h3>${esc(T.appBuilds)}</h3>${run.appBuilds
+        .map(({ build, source, warnings, ...installed }) =>
+          dl([
+            [T.appIssue, esc(installed.issueKey)],
+            [T.appBuild, esc(`#${build.buildNumber} · ${build.appTitle}`)],
+            [T.appPackage, `<span class="mono">${esc(build.packageName)}</span>`],
+            [T.appVersion, esc(`${build.versionName ?? '—'} (${build.versionCode ?? '—'})`)],
+            [T.appBranch, esc(build.branch ?? '—')],
+            [T.appCommit, `<span class="mono">${esc(build.commit ?? '—')}</span>`],
+            [T.appHash, `<span class="mono">${esc(build.sha256 ?? '—')}</span>`],
+            [T.appSource, esc(APP_SOURCE_LABEL[source])],
+            [T.appDevice, esc(installed.device ?? '—')],
+            [T.appInstalledAt, esc(installed.installedAt)],
+            ...(warnings.length > 0
+              ? [[T.warnings, list(warnings.map(appBuildWarningText))] as [string, string]]
+              : []),
+          ]),
+        )
+        .join('')}`,
+    );
   push(
     `<h3>${esc(T.environment)}</h3>${dl([
       [T.envName, esc(env.name)],

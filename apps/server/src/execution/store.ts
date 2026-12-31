@@ -10,6 +10,7 @@ import type {
   EvidenceType,
   RecordedAction,
   RunDataScope,
+  RunAppBuild,
   RunDevice,
   RunKnowledge,
   RunInstruction,
@@ -256,6 +257,7 @@ export type RunPatch = Partial<{
   question_id: Value;
   started_at: Value;
   finished_at: Value;
+  app_builds_json: Value;
 }>;
 
 export type CasePatch = Partial<{
@@ -431,6 +433,9 @@ export class RunStore {
       ...(row.knowledge_json !== null && row.knowledge_json !== undefined
         ? { knowledge: json<RunKnowledge>(row.knowledge_json) }
         : {}),
+      ...(row.app_builds_json !== null && row.app_builds_json !== undefined
+        ? { appBuilds: json<RunAppBuild[]>(row.app_builds_json) }
+        : {}),
       ...(row.app_versions_json !== null && row.app_versions_json !== undefined
         ? { appVersions: json<AppVersion[]>(row.app_versions_json) }
         : {}),
@@ -452,8 +457,8 @@ export class RunStore {
     this.#run(
       `INSERT INTO test_runs (id, conversation_id, agent_run_id, title, task, mode, rerun_of, state,
          agents_json, skills_json, environment_json, browser_json, limits_json, current_agent_id, created_at,
-         graph_id, graph_task_id, data_scope_json, reverify_round, knowledge_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         graph_id, graph_task_id, data_scope_json, reverify_round, knowledge_json, app_builds_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       run.id,
       run.conversationId,
       run.agentRunId,
@@ -474,6 +479,7 @@ export class RunStore {
       run.dataScope ? JSON.stringify(run.dataScope) : null,
       extra.reverifyRound ?? null,
       run.knowledge ? JSON.stringify(run.knowledge) : null,
+      run.appBuilds ? JSON.stringify(run.appBuilds) : null,
     );
   }
 

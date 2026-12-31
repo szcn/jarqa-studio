@@ -45,6 +45,12 @@
  *   [[handoff:<agentId>]]    conversation.handoff to that agent
  *   [[tool-denied]]          asks for `Bash`, which no agent has: the call is denied
  *   [[account-acquire:<envId>:<role>]]  (K-333) account.acquire on that environment
+ *   [[app-acquire:<KEY>[:<device>]]]  (mobile Bitrise) app.acquire for that issue: installed on
+ *                            the device, or only downloaded without one. Beside a run marker the
+ *                            build comes first, in the same turn, so the run carries it
+ *                            (`appBuilds`); without a build the run does not start. A message
+ *                            that is only a number ("11409", "#11409") after it is the user's
+ *                            choice of a build: the same call with that `buildNumber`
  *   [[jira-propose:<KEY>]]   (FAZ 7.1) jira.criteria.propose for that issue (read in this
  *                            conversation): one assumption and two open questions (environment,
  *                            account) that the user answers in the conversation or the Jira panel
@@ -111,8 +117,6 @@
  *   [[req:<AC-id>[,<AC-id>…]]]  (FAZ 7) beside a run marker: the run's tests are opened with
  *                             these `requirementIds` (criterion ids of the linked Jira issue),
  *                             so the criterion → test → assertion → evidence trace is real.
- *   [[run-no-browser:<baseUrl>]] (K-396) run.start → three tests closed `blocked`, each saying
- *                             that the browser could not be started → run.finish.
  *   [[run-planned:<baseUrl>]]  (FAZ 6) plan.submit with three requirements and two scenarios
  *                             (R1 ← S1 "Geçerli hesapla giriş", R2 ← S2 "Hatalı parolayla
  *                             giriş", R3 "İlan listesi sayfalanır" has NO scenario) → run.start
@@ -121,6 +125,13 @@
  *                             assert /listings; passes) → run.finish. The report's traceability:
  *                             R1 `verified`, R2 `planned_not_run` (S2 `not_run`), R3
  *                             `not_covered`; coverage 1 / 3.
+ *   [[run-no-browser:<baseUrl>]] (K-396) run.start → three tests closed `blocked`, each saying
+ *                             that the browser could not be started → run.finish.
+ *   [[run-reader:<baseUrl>]]  (K-385/K-386) run.start → three tests on three platforms, closed
+ *                             with the fields written for the report's reader: "İlan sayfası
+ *                             başlığı" (the page; fails on purpose), "Telefonda boş sonuç" (the
+ *                             page 390 px wide; `inconclusive` with a `productQuestion`), "İlan
+ *                             listesi" (GET /api/listings; passes) → run.finish.
  *   [[run-api:<baseUrl>]]     run.start → http.openapi /api/openapi.json → test "İlan listesi"
  *                             (GET /api/listings: status, fields, openapi) → test "Sağlık ucu
  *                             404 döner" (GET /api/health expecting 404: fails on purpose) →
@@ -143,6 +154,9 @@
  *                             fills the password as `{{secret:PAROLA}}`, logs in as
  *                             ayse@example.test, asserts /listings and finishes the run. The
  *                             test passes only when the secret given is the real password.
+ *                             Answered with "bende yok" (`declined`), the next turn closes that
+ *                             test as blocked, asserts /listings without a login in a second
+ *                             test and finishes the run: one passed, one blocked.
  *   [[run-slow:<baseUrl>]]    run.start → test "Yavaş gözlem" → open /listings → 40 ×
  *                             (browser.observe + 250 ms) → assert → run.finish: about 12 s, to
  *                             pause, instruct, stop or refresh mid-run. Ends by itself: a test
@@ -245,6 +259,7 @@ process.env.STUDIO_LIBRARY_DIR ??= writeFixtureLibrary({
   knowledgeAgent: process.env.STUDIO_E2E_KNOWLEDGE_AGENT === '1',
   faz8: process.env.STUDIO_E2E_FAZ8 === '1',
   accountAgent: process.env.STUDIO_E2E_ACCOUNT_AGENT === '1',
+  mobileAgent: process.env.STUDIO_E2E_MOBILE_AGENT === '1',
 });
 
 const MARKDOWN = [
@@ -573,6 +588,45 @@ function saveApprovalAnswer(input: TurnInput): AsyncGenerator<RuntimeEvent> | nu
   })();
 }
 
+const APP_MARKER = /\[\[app-acquire:([A-Z][A-Z0-9_]{1,28}-[1-9]\d{0,9})(?::([\w.-]{1,120}))?\]\]/;
+/** The answer to "which build?": a number and nothing else. */
+const BUILD_CHOICE = /^\s*#?(\d{1,9})\s*$/;
+
+/**
+ * The `app.acquire` input this turn's message asks for. A bare number is the user's choice for
+ * the last message that was not one, so a number that was refused can be answered again.
+ */
+function appRequestOf(input: TurnInput): Record<string, unknown> | null {
+  const chosen = BUILD_CHOICE.exec(input.prompt)?.[1];
+  const asked =
+    chosen === undefined
+      ? input.prompt
+      : input.history.findLast((item) => item.role === 'user' && !BUILD_CHOICE.test(item.text))
+          ?.text;
+  const [marker, issueKey, device] = APP_MARKER.exec(asked ?? '') ?? [];
+  if (marker === undefined) return null;
+  return {
+    issueKey,
+    ...(device === undefined ? {} : { device }),
+    ...(chosen === undefined ? {} : { buildNumber: Number(chosen) }),
+  };
+}
+
+/** Calls the real `app.acquire` and says how it went; true when there is a build to test. */
+async function* acquireApp(
+  input: TurnInput,
+  request: Record<string, unknown>,
+): AsyncGenerator<RuntimeEvent, boolean> {
+  const result = yield* callTool(input, 'app.acquire', request);
+  const done = result !== null && !result.isError;
+  let text = '`app.acquire` hata verdi. ';
+  if (result === null) text = '`app.acquire` aracını kullanamıyorum. ';
+  else if (done) text = '`app.acquire` tamamlandı. ';
+  else if (result.code === 'secim_gerekli') text = 'Hangi build’i kurayım? Numarasını yaz. ';
+  yield { type: 'text', text };
+  return done;
+}
+
 /** An agent answer that calls the real tools its markers name, with text in between. */
 async function* agentAnswer(input: TurnInput): AsyncGenerator<RuntimeEvent> {
   const calls = TOOL_MARKERS.flatMap((marker) => {
@@ -607,6 +661,8 @@ async function* agentAnswer(input: TurnInput): AsyncGenerator<RuntimeEvent> {
             : `\`${call.tool}\` tamamlandı. `,
     };
   }
+  const app = appRequestOf(input);
+  if (app !== null) yield* acquireApp(input, app);
   yield { type: 'text', text: 'Bitti.' };
   yield { type: 'done', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
 }
@@ -901,6 +957,63 @@ async function* runCompensated(input: TurnInput, base: string): Events<void> {
 }
 
 /**
+ * `[[run-reader]]`: what an agent writes for the report's reader (`summary`, `actual`, `steps`,
+ * `testType`, `productQuestion`). The platforms are not in it: Studio knows them.
+ */
+async function* runReader(input: TurnInput, base: string): Events<void> {
+  yield* must(input, 'run.start', { title: 'Pazar ilan sayfası testleri', baseUrl: base });
+  yield { type: 'text', text: 'Koşu açıldı. ' };
+  yield* beginCase(
+    input,
+    'İlan sayfası başlığı',
+    'ui',
+    'positive',
+    `Sayfanın başlığı "${WRONG_HEADING}" olur.`,
+  );
+  yield* must(input, 'browser.open', { url: `${base}/listings` });
+  // Fails on purpose, every time: a failed assertion is a result, not a tool error.
+  yield* must(input, 'browser.assert', {
+    description: `Sayfa başlığı "${WRONG_HEADING}" olur`,
+    assertion: {
+      type: 'text',
+      target: { locator: { role: 'heading', name: 'İlanlar', exact: true } },
+      expected: WRONG_HEADING,
+      match: 'equals',
+    },
+  });
+  yield* must(input, 'run.case', {
+    action: 'end',
+    testType: 'tasarım',
+    summary: 'Sayfanın başlığı beklenenden farklı.',
+    actual: 'Başlıkta `İlanlar` yazıyor.',
+    steps: ['İlan sayfasını giriş yapmadan aç.', 'Sayfanın başlığını oku.'],
+  });
+
+  yield* beginCase(input, 'Telefonda boş sonuç', 'ui', 'exploratory', 'Beklenti yazılı değil.');
+  yield* act(input, { action: 'viewport', viewport: { width: 390, height: 844 } });
+  yield* must(input, 'browser.observe', {});
+  yield* must(input, 'run.case', {
+    action: 'end',
+    outcome: 'inconclusive',
+    reason: 'Boş sonuçta ne görüneceği yazılı değil.',
+    testType: 'fonksiyonel',
+    productQuestion: 'Sonuç yokken öneri gösterilsin mi?',
+  });
+
+  yield* beginCase(input, 'İlan listesi', 'api', 'positive', '200 döner; toplam 35 ilan vardır.');
+  yield* must(input, 'http.request', {
+    description: 'İlanların ilk sayfası',
+    request: { method: 'GET', url: `${base}/api/listings` },
+    assertions: [
+      { type: 'status', expected: 200 },
+      { type: 'field_equals', path: 'total', expected: 35 },
+    ],
+  });
+  yield* must(input, 'run.case', { action: 'end', testType: 'fonksiyonel' });
+  yield { type: 'text', text: 'Üç test sınandı. ' };
+}
+
+/**
  * `[[run-no-browser]]` (K-396): what a run looks like when the test browser cannot be started.
  * The agent opens no page: every test is closed `blocked` with the same cause in its own words,
  * and the expected result is still the task's.
@@ -1192,6 +1305,36 @@ async function* runAskAnswered(input: TurnInput): Events<void> {
   yield { type: 'text', text: 'Gizli parolayla giriş sınandı. ' };
 }
 
+/**
+ * How the line starts that tells the agent about a secret the user does not have (`declined`;
+ * `runtime.ts`), the counterpart of `Gizli girdi verildi: <AD>`.
+ */
+const SECRET_NOT_GIVEN = `Gizli girdi verilmedi: ${SECRET_NAME}`;
+
+/** The turn after "bende yok": what needs the login is blocked, the rest of the run goes on. */
+async function* runAskDeclined(input: TurnInput, base: string): Events<void> {
+  yield* must(input, 'run.case', {
+    action: 'end',
+    outcome: 'blocked',
+    reason: `${SECRET_NAME} verilmedi; giriş yapılamadı.`,
+  });
+  yield { type: 'text', text: 'Parola verilmedi, giriş testi engelli. ' };
+  yield* beginCase(
+    input,
+    'Girişsiz ilan listesi',
+    'ui',
+    'positive',
+    'İlan listesi giriş yapmadan görünür.',
+  );
+  yield* must(input, 'browser.open', { url: `${base}/listings` });
+  yield* must(input, 'browser.assert', {
+    description: 'İlan listesi görünür',
+    assertion: { type: 'visible', target: byTestId('results') },
+  });
+  yield* endCase(input);
+  yield { type: 'text', text: 'Giriş gerektirmeyen test sürdü. ' };
+}
+
 const SLOW_OBSERVATIONS = 40;
 const SLOW_PAUSE_MS = 250;
 
@@ -1363,7 +1506,7 @@ async function* runEnvAskAnswered(input: TurnInput): Events<void> {
 }
 
 const RUN_MARKER =
-  /\[\[run-(login-fail-verified|login-fail|login|public-fail|compensated|api-auth|api|ask|slow|hold|unknown-env|env-ask|mixed|long|planned|no-browser)(?::(https?:\/\/[^\]\s]+))?\]\]/;
+  /\[\[run-(login-fail-verified|login-fail|login|public-fail|compensated|api-auth|api|ask|slow|hold|unknown-env|env-ask|mixed|long|planned|reader|no-browser)(?::(https?:\/\/[^\]\s]+))?\]\]/;
 
 interface RunMarker {
   name:
@@ -1382,10 +1525,13 @@ interface RunMarker {
     | 'mixed'
     | 'long'
     | 'planned'
+    | 'reader'
     | 'no-browser';
   base: string;
   /** The marker is in an earlier user message and this prompt answers its question. */
   answered: boolean;
+  /** The answer says that the user does not have the secret (`ask` only). */
+  declined?: boolean;
 }
 
 function parseRunMarker(text: string): { name: RunMarker['name']; base: string | null } | null {
@@ -1409,16 +1555,17 @@ function runMarkerOf(input: TurnInput): RunMarker | 'malformed' | null {
   }
   if (/\[\[run-[a-z-]*/.test(input.prompt)) return 'malformed';
   const secretGiven = input.prompt.includes(`Gizli girdi verildi: ${SECRET_NAME}`);
+  const secretDeclined = input.prompt.includes(SECRET_NOT_GIVEN);
   const approved = input.prompt.includes('Ortam onaylandı: ');
-  if (!secretGiven && !approved) return null;
+  if (!secretGiven && !secretDeclined && !approved) return null;
   const earlier = input.history
     .filter((item) => item.role === 'user')
     .map((item) => parseRunMarker(item.text))
     .filter((marker) => marker !== null)
     .at(-1);
   if (earlier === undefined) return null;
-  if (earlier.name === 'ask' && secretGiven && earlier.base !== null)
-    return { name: 'ask', base: earlier.base, answered: true };
+  if (earlier.name === 'ask' && (secretGiven || secretDeclined) && earlier.base !== null)
+    return { name: 'ask', base: earlier.base, answered: true, declined: secretDeclined };
   if (earlier.name === 'env-ask' && approved && earlier.base !== null)
     return { name: 'env-ask', base: earlier.base, answered: true };
   if (earlier.name === 'unknown-env' && approved)
@@ -1458,6 +1605,7 @@ const NEEDS: Record<RunMarker['name'], string[]> = {
   mixed: ['run.start', 'run.case', 'run.finish', 'http.request', ...BROWSER_TOOLS],
   long: ['run.start', 'run.case', 'run.finish', ...BROWSER_TOOLS],
   planned: ['plan.submit', 'run.start', 'run.case', 'run.finish', ...BROWSER_TOOLS],
+  reader: ['run.start', 'run.case', 'run.finish', 'http.request', ...BROWSER_TOOLS],
   'no-browser': ['run.start', 'run.case', 'run.finish'],
 };
 
@@ -1476,12 +1624,19 @@ async function* runAnswer(input: TurnInput, marker: RunMarker): AsyncGenerator<R
     const missing = NEEDS[marker.name].find((tool) => !offered.has(tool));
     const planFirst = !marker.answered && /\[\[plan\]\]/.test(input.prompt);
     if (planFirst && !offered.has('plan.submit')) throw new MissingTool('plan.submit');
+    const app = marker.answered ? null : appRequestOf(input);
+    if (app !== null && !offered.has('app.acquire')) throw new MissingTool('app.acquire');
     if (missing !== undefined) throw new MissingTool(missing);
     yield { type: 'text', text: 'Başlıyorum. ' };
     // Plan first, when asked to: the plan comes to the front before the run begins.
     if (planFirst) {
       yield* must(input, 'plan.submit', { plan: PLAN });
       yield { type: 'text', text: 'Planı gönderdim. ' };
+    }
+    // The build before the run, as an agent does: the run this turn opens next carries it.
+    if (app !== null && !(yield* acquireApp(input, app))) {
+      yield { type: 'done', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+      return;
     }
     let waiting = false;
     if (marker.name === 'login') {
@@ -1514,15 +1669,19 @@ async function* runAnswer(input: TurnInput, marker: RunMarker): AsyncGenerator<R
     } else if (marker.name === 'long') {
       started = true;
       yield* runLong(input, base);
-    } else if (marker.name === 'no-browser') {
-      started = true;
-      yield* runNoBrowser(input, base);
     } else if (marker.name === 'planned') {
       started = true;
       yield* runPlanned(input, base);
+    } else if (marker.name === 'no-browser') {
+      started = true;
+      yield* runNoBrowser(input, base);
+    } else if (marker.name === 'reader') {
+      started = true;
+      yield* runReader(input, base);
     } else if (marker.name === 'ask') {
       started = true;
-      if (marker.answered) yield* runAskAnswered(input);
+      if (marker.declined) yield* runAskDeclined(input, base);
+      else if (marker.answered) yield* runAskAnswered(input);
       else waiting = (yield* runAsk(input, base)) === 'waiting';
     } else if (marker.name === 'env-ask') {
       started = true;
@@ -1797,7 +1956,10 @@ provider.script = async function* (input) {
     const approvalAnswer = saveApprovalAnswer(input);
     if (approvalAnswer !== null) return yield* approvalAnswer;
   }
-  if (input.profile !== undefined && TOOL_MARKERS.some((marker) => marker.pattern.test(prompt)))
+  if (
+    input.profile !== undefined &&
+    (TOOL_MARKERS.some((marker) => marker.pattern.test(prompt)) || appRequestOf(input) !== null)
+  )
     return yield* agentAnswer(input);
   const fail = /\[\[fail:([a-z_]+)\]\]/.exec(prompt);
   if (fail) {

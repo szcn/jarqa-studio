@@ -51,6 +51,8 @@ export function createJira(options: {
   gatewayBase?: string | undefined;
   /** K-342: the server's keyed secret store (keychain or encrypted file). */
   secretStore?: JiraSecretStore | undefined;
+  /** See `JiraServiceOptions.automaticCommentAuthors`. */
+  automaticCommentAuthors?: readonly string[] | undefined;
   overrides?: JiraOptions | undefined;
 }): Jira {
   const overrides = options.overrides ?? {};
@@ -77,6 +79,7 @@ export function createJira(options: {
     runs: options.execution.store,
     fetch: overrides.fetch,
     ...(overrides.client ? { client: overrides.client } : {}),
+    automaticCommentAuthors: options.automaticCommentAuthors,
   });
   const defects = new DefectService({
     store,

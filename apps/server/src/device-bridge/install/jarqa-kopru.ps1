@@ -31,7 +31,7 @@ Add-Type -AssemblyName System.Net.Http
 [Net.ServicePointManager]::Expect100Continue = $false
 [Net.ServicePointManager]::UseNagleAlgorithm = $false
 
-$VERSION = 'windows/2'; $CLI_VERSION = '1.0.32'; $SELF = $PSCommandPath
+$VERSION = 'windows/3'; $CLI_VERSION = '1.0.32'; $SELF = $PSCommandPath
 $DIR = [IO.Path]::GetFullPath($(if ($env:JARQA_DIR) { $env:JARQA_DIR } else { "$env:USERPROFILE/.jarqa" }))
 $CLI = if ($env:JARQA_MOBILECLI) { $env:JARQA_MOBILECLI } else { "$DIR/mobilecli-$CLI_VERSION.exe" }
 $env:DO_NOT_TRACK = '1'; $env:MOBILEMCP_DISABLE_TELEMETRY = '1'
@@ -391,7 +391,7 @@ function App([string]$id, [string]$sum, [string]$platform, [string]$package) { #
   $file = [IO.Path]::GetFullPath("$DIR/uygulama/$sum.apk")
   $mark = 'kurulu/' + ($SHARED.Selected -creplace '[^A-Za-z0-9._-]', '_') + ".$package"
   foreach ($folder in 'uygulama', 'kurulu') { $null = [IO.Directory]::CreateDirectory("$DIR/$folder") }
-  $result = 'installed'; $why = $null   # why not: a reason and its detail
+  $result = 'installed'; $why = $null; $had = ''   # why not: a reason and its detail; had the device the app before?
   $serial = SerialOf $SHARED.Selected
   $at = if ($serial) { Place $serial $package }
   if (-not $serial) { $why = 'other', 'Cihaz bağlı değil.' }
@@ -399,9 +399,9 @@ function App([string]$id, [string]$sum, [string]$platform, [string]$package) { #
   else {
     $why = Fetch $id $sum $file $until.AddSeconds(-180)
     if (-not $why) { $why = PutOn $serial $file $until }
-    if (-not $why) { Keep $mark "$sum $(Place $serial $package)" }
+    if (-not $why) { Keep $mark "$sum $(Place $serial $package)"; $had = if ($at) { 'kept' } else { 'new' } }
   }
-  $reason = 'null'; $detail = '""'
+  $reason = 'null'; $detail = Json $had
   if ($why) { $result = 'failed'; $reason = Json $why[0]; $detail = Json $why[1] 200 }
   Log "test uygulaması $($package): $result$(if ($why) { ", $($why[0]) $detail" })"
   Answer 0 '' ('{"status":"' + $result + '","reason":' + $reason + ',"detail":' + $detail + '}')
@@ -457,7 +457,7 @@ function Download([string]$id, [string]$to, [DateTime]$until) { # nothing when i
 }
 
 function PutOn([string]$serial, [string]$file, [DateTime]$until) { # adb itself: it names the cause of a failure, the device program loses it
-  $done = Run ($until - [DateTime]::UtcNow).TotalSeconds $ADB '-s', $serial, 'install', '-r', '-t', $file
+  $done = Run ($until - [DateTime]::UtcNow).TotalSeconds $ADB '-s', $serial, 'install', '-r', '-t', '-d', $file
   $text = ([Text.Encoding]::UTF8.GetString($done.Out + $done.Err) -csplit '[\r\n]+' | Where-Object { $_ }) -join ' '
   if ($done.Code -eq 0 -and -not $text.Contains('Failure [')) { return }
   $detail = $text -creplace '.*Failure \[', '' -creplace '\].*', ''
@@ -474,7 +474,8 @@ function PutOn([string]$serial, [string]$file, [DateTime]$until) { # adb itself:
     }
     'NO_MATCHING_ABIS|CPU_ABI_INCOMPATIBLE' { return 'abi', 'işlemci türü uymuyor' }
   }
-  'other', $(if ($done.Code -eq 124) { 'Kurulum zamanında bitmedi.' } else { $detail })
+  if ($done.Code -eq 124) { return 'timeout', '' }
+  'other', $detail
 }
 
 # ---------------------------------------------------------------- talking to Studio

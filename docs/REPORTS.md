@@ -117,6 +117,7 @@ Asıl okur testi isteyen kişi ve geliştiricidir. Testin kaydına onun için bi
 
 - **Beklenen sonuç beklentinin kendisidir.** "Görev metnindeki T111 beklentisi" gibi yalnız bir yeri gösteren ifade gönderme sayılır: `run.case` onu koşuda bir kez ajana geri verir; skill'in sonuç dosyasında (`sonuc.json`) rapora alınmaz ve alan boş kalır. Test koşulamasa da beklenen sonuç yazılır.
 - **Tek ortam sorunu tek satırdır.** Tarayıcı açılmadığı için koşulamayan en az iki senaryo varsa raporun en üstünde tek satır durur: "Test tarayıcısı açılmadı. Ortam sorunu; N senaryo koşulmadı." Senaryolar altta, kapalı durur; sayılar ve karar değişmez. Yalnız tarayıcının kendisi açılmadığında yazılır; "tarayıcıda giriş ekranı açılamadı" gibi siteye ulaşılamayan koşuda her senaryo kendi nedenini söyler. Aynı cümle tek dosyalık HTML'de ve MCP `get_report` dönüşünde (`environmentIssue`) vardır.
+- **Siteye ulaşılamadıysa (K-399).** Koşu "Ortam yanıt vermiyor" nedeniyle bittiyse aynı bantta tek satır durur: "Studio sunucusu test sitesine ulaşamadı: <adres>[, <neden>]. Ortam sorunu (ağ izni, VPN ya da adres); hiçbir senaryo koşulmadı." Kaynağı koşunun kayıtlı nedenidir. Bazı testler koşulduysa sayı doğru söylenir. Kayıtlı başka bir teknik neden kararın yanında yazılır.
 
 ## Okuma düzeni: ekran ve tek dosya (K-386)
 

@@ -78,7 +78,7 @@ Aynı köke iki bağlantı eklenemez (409).
 | `PRIV-1`          | İçerik politikası ve kişisel veri (FAZ7-C): özet, açıklama, kriter ve yorumda tekil kanarya (`LOCAL_CANARY`); bahsetme, yorum yazarı, telefon, plaka, TCKN, IBAN (`PII_SAMPLES`); "Kapsam dışı" satırı; Highest + Bug |
 | Başka her anahtar | 404 (`jira_issue_not_found`)                                                                                                                                                                                          |
 
-Ek alanlar: `customfield_10060` "Test ortamı notu" (kanarya e-posta içerir), `customfield_10061` "Müşteri etkisi" (seçenek), `customfield_10062` "Gizli alan" (hiçbir izin listesinde olmamalı). `expand=names` istenirse yanıt `names` taşır. Sayaçlar (BURST-1, FLAKY-1) `reset` ile sıfırlanır. `mock.addOldComments(key, n)` kayda 2020 tarihli `n` eski yorum ekler (çok yorumlu kayıt).
+Ek alanlar: `customfield_10060` "Test ortamı notu" (kanarya e-posta içerir), `customfield_10061` "Müşteri etkisi" (seçenek), `customfield_10062` "Gizli alan" (hiçbir izin listesinde olmamalı). `expand=names` istenirse yanıt `names` taşır. Sayaçlar (BURST-1, FLAKY-1) `reset` ile sıfırlanır. `mock.addOldComments(key, n)` kayda 2020 tarihli `n` eski yorum ekler (çok yorumlu kayıt). Yorumda `accountId` yazarın hesap kimliğidir; `people` yanıttaki `author` ve `updateAuthor` alanlarını olduğu gibi değiştirir (`undefined`: alan hiç gelmez).
 
 ## Uçlar
 

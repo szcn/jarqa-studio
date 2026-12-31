@@ -1,3 +1,4 @@
+import { unreachableCause } from './environment-reason.ts';
 import { randomUUID } from 'node:crypto';
 import { EnvironmentProxy } from '@studio/contracts';
 import type { Environment, SaveEnvironmentRequest } from '@studio/contracts';
@@ -17,7 +18,16 @@ import type { StudioOrigins } from './policy.ts';
 import type { OriginPolicy } from './ports.ts';
 import type { RunStore } from './store.ts';
 
-export const PROBE_TIMEOUT_MS = 5000;
+export const PROBE_TIMEOUT_MS = 15_000;
+
+/**
+ * K-399: a probe that failed may say why, as one of `unreachableCause`'s short phrases. A plain
+ * `false` (what test doubles give) is a failure without a known cause.
+ */
+export interface ProbeFailure {
+  reachable: false;
+  cause: string | null;
+}
 
 /**
  * Is the environment answering at all? Any HTTP response counts; only a failed connection does
@@ -27,7 +37,7 @@ export type ReachabilityProbe = (
   baseUrl: string,
   signal: AbortSignal,
   proxy?: EnvironmentProxy | null,
-) => Promise<boolean>;
+) => Promise<boolean | ProbeFailure>;
 
 export const httpProbe: ReachabilityProbe = async (baseUrl, signal, proxy) => {
   const send: FetchLike = proxy ? createSocksFetch(proxy) : (url, init) => fetch(url, init);
@@ -39,8 +49,12 @@ export const httpProbe: ReachabilityProbe = async (baseUrl, signal, proxy) => {
     });
     await response.body?.cancel().catch(() => {});
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    // A stopped run is not a site that does not answer: nothing is said about why.
+    return {
+      reachable: false,
+      cause: signal.aborted ? null : unreachableCause(err, PROBE_TIMEOUT_MS),
+    };
   }
 };
 

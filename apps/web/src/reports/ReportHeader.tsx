@@ -6,6 +6,7 @@ import { Badge } from '../ds';
 import { t } from '../i18n';
 import { formatDateTime, formatDuration } from '../lib/format';
 import { ProxyNote, ResultLabel, RunSection } from '../runs/parts';
+import { RunAppBuildCards } from '../runs/RunAppBuilds';
 import { RUN_STATE } from '../runs/status';
 import { CompareLink } from './compare/CompareLink';
 import { ReportJiraSource } from './jira/ReportJiraSource';
@@ -164,6 +165,15 @@ export function ReportHeader({ report }: { report: RunReport }) {
             </div>
           )}
         </Fact>
+
+        {/* The mobile builds installed for the run; nothing for a run without one. */}
+        {run.appBuilds !== undefined && run.appBuilds.length > 0 ? (
+          <Fact label={t('appBuilds.run.title')} testId="report-app-builds" wide>
+            <div className="flex min-w-0 flex-col gap-2">
+              <RunAppBuildCards builds={run.appBuilds} />
+            </div>
+          </Fact>
+        ) : null}
 
         <Fact label={t('report.header.environment')} testId="report-environment">
           <span>{environment.name}</span>{' '}

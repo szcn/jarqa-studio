@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { GraphTaskId, Id, Timestamp } from './common.ts';
+import { GraphTaskId, Id, JiraIssueKey, Timestamp } from './common.ts';
 import { DraftId, PreferenceKey, PreferenceScope } from './api.ts';
 import {
   GraphCounts,
@@ -27,11 +27,11 @@ import {
   StepStatus,
   TestResult,
 } from './execution.ts';
-import { JiraIssueKey } from './jira.ts';
 import { KnowledgeSyncStatus } from './knowledge.ts';
 import { KnowledgeActivity } from './knowledge-gateway.ts';
 import { ToolErrorCode } from './agent.ts';
 import { AccountAcquireCode } from './account.ts';
+import { AppAcquireCode, AppBuildState } from './app-build.ts';
 import { ProviderKind } from './provider.ts';
 import { NarrativeStatus } from './report.ts';
 
@@ -325,6 +325,20 @@ export const ExecutionEvent = z.discriminatedUnion('type', [
       conversationId: Id.nullable(),
       state: z.enum(['running', 'finished', 'interrupted']),
       code: AccountAcquireCode.nullable(),
+    }),
+  ),
+  /**
+   * Mobil Bitrise: `app.acquire` başladı (`running`) ya da bitti. Yük yalnız kimlik, durum ve kod
+   * taşır; build, cihaz ve iş bilgisini istemci REST'ten okur.
+   */
+  event(
+    'app.build.changed',
+    z.object({
+      appBuildId: Id,
+      agentRunId: Id.nullable(),
+      conversationId: Id.nullable(),
+      state: AppBuildState,
+      code: AppAcquireCode.nullable(),
     }),
   ),
 

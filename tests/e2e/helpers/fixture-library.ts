@@ -250,6 +250,33 @@ export const ACCOUNT_AGENT = agent({
   body: 'Kasada uygun hesap yoksa account.acquire ile edin; parolayı yalnız kasa başvurusuyla kullan.',
 });
 
+/**
+ * Mobile Bitrise (`mobileAgent`, STUDIO_E2E_MOBILE_AGENT=1): the one fixture agent that lists
+ * `app.acquire`, with the tools a `[[run-login:…]]` beside it calls.
+ */
+export const MOBILE_AGENT_ID = 'mobile-tester';
+export const MOBILE_AGENT = agent({
+  id: MOBILE_AGENT_ID,
+  title: 'Mobile Tester',
+  description: "Jira işinin mobil test build'ini kurar ve onu test eder.",
+  role: 'Mobil uygulama yürütücüsü',
+  tools: [
+    'user.ask',
+    'run.start',
+    'run.case',
+    'run.finish',
+    'browser.open',
+    'browser.observe',
+    'browser.act',
+    'browser.assert',
+    'app.acquire',
+  ],
+  capabilities: ['ui_testing'],
+  tasks: ['ui_test'],
+  skills: [],
+  body: "Testten önce app.acquire ile işin build'ini kur; hangi build olduğu belirsizse kullanıcıya sor.",
+});
+
 /** FAZ 8 §12 (paket F): the independent reviewer (`DEFAULT_REVIEWER_ID`), only with `faz8`. */
 export const REVIEWER_ID = 'qa-reviewer';
 export const REVIEWER_AGENT = agent({
@@ -282,13 +309,19 @@ function withFaz8(agents: Record<string, string>): Record<string, string> {
 }
 
 export function writeFixtureLibrary(
-  options: { knowledgeAgent?: boolean; faz8?: boolean; accountAgent?: boolean } = {},
+  options: {
+    knowledgeAgent?: boolean;
+    faz8?: boolean;
+    accountAgent?: boolean;
+    mobileAgent?: boolean;
+  } = {},
 ): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'studio-e2e-library-'));
   const base = {
     ...FIXTURE_AGENTS,
     ...(options.knowledgeAgent ? { [KNOWLEDGE_AGENT_ID]: KNOWLEDGE_AGENT } : {}),
     ...(options.accountAgent ? { [ACCOUNT_AGENT_ID]: ACCOUNT_AGENT } : {}),
+    ...(options.mobileAgent ? { [MOBILE_AGENT_ID]: MOBILE_AGENT } : {}),
   };
   const agents = options.faz8 ? withFaz8(base) : base;
   for (const [id, markdown] of Object.entries(agents)) {

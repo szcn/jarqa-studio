@@ -1,0 +1,21 @@
+{
+  "apps": [
+    {
+      "slug": "a1b2c3d4e5f60718",
+      "title": "shop-android",
+      "platform": "android",
+      "packages": ["com.example.shop.test"],
+      "workflows": ["deploy-to-bitrise"],
+      "branchTemplates": ["feature/{KEY}", "fix/{KEY}", "bugfix/{KEY}"]
+    },
+    {
+      "slug": "b2c3d4e5f6071829",
+      "title": "shop-ios-dev",
+      "platform": "ios",
+      "packages": ["com.example.shop.ios"],
+      "workflows": [],
+      "branchTemplates": ["feature/{KEY}", "fix/{KEY}", "bugfix/{KEY}"]
+    }
+  ],
+  "automaticCommentAuthors": ["557058:00000000-0000-4000-8000-000000000000"]
+}

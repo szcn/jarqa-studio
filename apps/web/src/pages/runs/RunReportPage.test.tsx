@@ -6,7 +6,7 @@ import {
   Outlet,
   RouterProvider,
 } from '@tanstack/react-router';
-import { SNAPSHOT_CAPTURE_FAILED_NOTE } from '@studio/contracts';
+import { appBuildWarningText, SNAPSHOT_CAPTURE_FAILED_NOTE } from '@studio/contracts';
 import type { BrandOrganisation, RunNarrative, RunReport } from '@studio/contracts';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -22,6 +22,7 @@ import { useConnection } from '../../connection/monitor';
 import { ToastProvider, TooltipProvider } from '../../ds';
 import { t } from '../../i18n';
 import { notFound, online, READ_FAILURES, refusal, resetRunTests } from '../../runs/testing';
+import { appBuildInfo, runAppBuild } from '../../test/appBuilds';
 import {
   defectCase,
   defectReportExample,
@@ -359,6 +360,42 @@ describe('/runs/$runId/report — verdict, counts, metrics, warnings', () => {
         parts: `${t('report.verdict.truncatedPart.steps')}, ${t('report.verdict.truncatedPart.evidence')}`,
       }),
     );
+  });
+});
+
+describe('/runs/$runId/report — the application that was tested', () => {
+  it('names every build installed for the run, from the report itself', async () => {
+    const warning = { code: 'yorumdakinden_yeni' as const, buildNumbers: [11409] };
+    const { report } = serve(
+      runReport('run-1', {
+        run: {
+          appBuilds: [
+            runAppBuild({ warnings: [warning] }),
+            runAppBuild({ appBuildId: 'app-build-2', build: appBuildInfo({ buildNumber: 11940 }) }),
+          ],
+        },
+      }),
+    );
+    await mount();
+    const row = await screen.findByTestId('report-app-builds');
+    // One label, although the run's own page puts a heading over the same cards.
+    expect(row.textContent!.split(t('appBuilds.run.title'))).toHaveLength(2);
+    const [first, second] = within(row).getAllByTestId('run-app-build');
+    for (const text of ['ornek-android #11937', '6.1.8 (579)', 'com.ornek.test', 'ORN-42'])
+      expect(first!.textContent).toContain(text);
+    expect(first!.textContent).toContain(appBuildWarningText(warning));
+    expect(second!.textContent).toContain('ornek-android #11940');
+    expect(report).toHaveBeenCalledTimes(1);
+  });
+
+  it('has no such row for a run without a mobile build', async () => {
+    for (const appBuilds of [undefined, []]) {
+      serve(runReport('run-1', { run: { appBuilds } }));
+      await mount();
+      expect(await screen.findByTestId('report-environment')).toBeTruthy();
+      expect(screen.queryByTestId('report-app-builds')).toBeNull();
+      cleanup();
+    }
   });
 });
 

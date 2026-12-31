@@ -24,6 +24,11 @@ export type Timestamp = z.infer<typeof Timestamp>;
 export const GraphTaskId = z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/);
 export type GraphTaskId = z.infer<typeof GraphTaskId>;
 
+/** Jira kayıt anahtarı: `PROJE-123`. Burada durur ki koşu ve mobil build sözleşmeleri döngüsüz başvurabilsin. */
+export const JIRA_ISSUE_KEY_PATTERN = /^[A-Z][A-Z0-9_]+-[1-9]\d{0,9}$/;
+export const JiraIssueKey = z.string().max(40).regex(JIRA_ISSUE_KEY_PATTERN);
+export type JiraIssueKey = z.infer<typeof JiraIssueKey>;
+
 /** Semver benzeri sürüm (1.0.0). */
 export const Version = z.string().regex(/^\d+\.\d+\.\d+$/);
 

@@ -42,6 +42,7 @@ export type OwnedScope =
   | 'defectDraft'
   | 'approval'
   | 'acquisition'
+  | 'appBuild'
   | 'draft';
 
 /** The stand-in id of Studio's own MCP server (K-371): it shows what a signed link names. */
@@ -218,9 +219,10 @@ export class Ownership {
         ? 'shared'
         : (this.ownerOf('conversation', row.cid) ?? { owner: null });
     }
-    if (scope === 'acquisition') {
+    if (scope === 'acquisition' || scope === 'appBuild') {
+      const table = scope === 'acquisition' ? 'account_acquisitions' : 'app_builds';
       const row = this.#row<{ cid: string | null; rid: string | null }>(
-        'SELECT conversation_id AS cid, agent_run_id AS rid FROM account_acquisitions WHERE id = ?',
+        `SELECT conversation_id AS cid, agent_run_id AS rid FROM ${table} WHERE id = ?`,
         id,
       );
       if (row === undefined) return undefined;
@@ -414,6 +416,11 @@ export const ROUTE_SCOPES: Record<string, string> = {
   'POST /api/agents/:id/status': 'shared',
   'POST /api/agents/preview': 'shared',
   'POST /api/agents/validate': 'shared',
+  'GET /api/app-builds': 'list',
+  'POST /api/app-builds/resolve': 'shared',
+  'POST /api/app-builds/test': 'shared',
+  'DELETE /api/app-builds/token': 'shared',
+  'PUT /api/app-builds/token': 'shared',
   'POST /api/compositions': 'shared',
   'GET /api/compositions/:id': 'composition',
   'POST /api/compositions/:id/cancel': 'composition',

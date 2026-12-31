@@ -5,6 +5,7 @@ import { deviceBridgeApi } from '../../api/deviceBridge';
 import { queryClient } from '../../api/queries';
 import { t, type MessageKey } from '../../i18n';
 import { accountCodeText } from '../parts/AccountAcquireOutcome';
+import { appAcquireCodeText } from '../parts/AppAcquireOutcome';
 
 /**
  * Machine-readable reasons a tool call failed with (`ToolCallRecord.code`, the `code` of
@@ -38,9 +39,9 @@ const NAMES_COMPUTER: ReadonlySet<string> = new Set([
 ]);
 
 export function toolErrorText(code: string): string {
-  // K-333: an account acquisition's refusal code has its own words.
-  const account = accountCodeText(code);
-  if (account !== null) return account;
+  // K-333: an account acquisition's refusal code has its own words, and so has `app.acquire`'s.
+  const own = accountCodeText(code) ?? appAcquireCodeText(code);
+  if (own !== null) return own;
   // Düzeltme 8: a hand-over the device bridge refused says the bridge's own sentence.
   const bridge = parseDeviceWaitCode(code);
   if (bridge !== null) return deviceBridgeText(bridge.code);
@@ -51,7 +52,8 @@ export function toolErrorText(code: string): string {
 /**
  * Why a failed tool call of a reply failed, when the tool said: read from the reply's agent
  * run, whose `toolCalls` carry the code (the message part does not). Nothing is shown for a
- * call without a code, or while the run has not been read.
+ * call without a code, or while the run has not been read; nor for an `app.acquire` call whose
+ * card (`AppAcquireOutcome`) says the same sentence right under the line.
  */
 export function ToolFailureReason({
   runId,
@@ -61,7 +63,8 @@ export function ToolFailureReason({
   toolUseId: string;
 }) {
   const { data: run } = useAgentRun(runId);
-  const code = run?.toolCalls.find((call) => call.id === toolUseId)?.code;
+  const call = run?.toolCalls.find((entry) => entry.id === toolUseId);
+  const code = call?.code;
   // K-394: the bridge's sentence names the person's computer, and only Studio knows the name.
   // While the bridge still says the same thing its own sentence is shown (the one the model
   // and MCP got); otherwise the same words without a name.
@@ -76,7 +79,7 @@ export function ToolFailureReason({
     },
     queryClient,
   );
-  if (code === undefined) return null;
+  if (code === undefined || call?.outcome?.kind === 'app_build') return null;
   return (
     <span
       className="basis-full pb-2 pl-5 break-words whitespace-normal text-failure"

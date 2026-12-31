@@ -20,7 +20,14 @@ import { onCleanup, tempDir } from './helpers.ts';
  * only the model is scripted. The server listens on 8908 (8907 is the FAZ 5 file's, and test
  * files run in parallel); the target application takes a free port.
  */
-const SERVER = 'http://127.0.0.1:8908';
+/**
+ * The port is fixed so that a failure names it; `STUDIO_TEST_FAZ6_PORT` moves it when two working copies run
+ * their unit tests on one machine at the same time (both would listen on 8908).
+ */
+const PORT = /^\d{4,5}$/.test(process.env.STUDIO_TEST_FAZ6_PORT ?? '')
+  ? process.env.STUDIO_TEST_FAZ6_PORT!
+  : '8908';
+const SERVER = `http://127.0.0.1:${PORT}`;
 let TARGET = '';
 
 interface Started {
@@ -90,7 +97,7 @@ async function boot(): Promise<void> {
   TARGET = /http:\/\/127\.0\.0\.1:\d+/.exec(target.output())![0];
   start('tests/e2e/helpers/test-server.ts', {
     STUDIO_HOST: '127.0.0.1',
-    STUDIO_PORT: '8908',
+    STUDIO_PORT: PORT,
     STUDIO_DATA_DIR: tempDir(),
     STUDIO_LOG_LEVEL: 'warn',
     // K-330: this suite asserts the guards (server verdict, write gates).

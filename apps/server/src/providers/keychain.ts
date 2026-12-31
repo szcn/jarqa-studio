@@ -6,6 +6,7 @@ const SECURITY = '/usr/bin/security';
 /** The only characters an Anthropic API key uses; also what makes the stdin command safe. */
 export const API_KEY_PATTERN = /^[A-Za-z0-9_-]{20,500}$/;
 
+/** `code` is null when the command could not be started or was killed: nothing is known then. */
 function security(
   args: string[],
   stdin?: string,
@@ -13,9 +14,15 @@ function security(
   return new Promise((resolve) => {
     const child = spawn(SECURITY, args, { stdio: ['pipe', 'pipe', 'ignore'] });
     let stdout = '';
-    child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString()));
     child.on('error', () => resolve({ code: null, stdout: '' }));
     child.on('close', (code) => resolve({ code, stdout }));
+    // Not started: the error follows on the next tick. With no file handle left (EMFILE) the child
+    // has no streams either, so nothing below may be touched.
+    if (child.pid === undefined) return;
+    child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString()));
+    // `security` can exit before it has read its input: the write then fails (EPIPE) on this
+    // stream, and an unheard stream error ends the server. The exit code tells the outcome.
+    child.stdin.on('error', () => undefined);
     child.stdin.end(stdin ?? '');
   });
 }
@@ -78,8 +85,19 @@ export class MacKeychainStore implements CredentialStore {
       throw new Error('keychain write failed');
   }
 
+  /**
+   * Removing an entry that is not there is not an error. Fails when the command did not run: the
+   * entry is still there then, and `has()` cannot tell (it says "no" for the same reason).
+   */
   async delete(): Promise<void> {
     if (!this.available) return;
-    await security(['delete-generic-password', '-s', this.#service, '-a', this.#account]);
+    const { code } = await security([
+      'delete-generic-password',
+      '-s',
+      this.#service,
+      '-a',
+      this.#account,
+    ]);
+    if (code === null) throw new Error('keychain delete failed');
   }
 }

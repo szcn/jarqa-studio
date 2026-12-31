@@ -25,6 +25,7 @@ import {
   fault,
   htmlFacts,
   metricsOf,
+  openRecord,
   openReport,
   reportPage,
   rerunAndWait,
@@ -454,6 +455,7 @@ test('F6-2d cancelled: a live run has no report yet; stopped, its report says "Ä
   await waitForRunState(studio.url, run.id, isTerminal);
   // The page follows the run's events: the report appears without a reload.
   await expect(reportPage(page)).toHaveAttribute('data-final', 'true', { timeout: 20_000 });
+  await openRecord(page);
   const report = await serverReport(studio.url, run.id);
   expect(report.technical.state).toBe('cancelled');
   expect(report.verdict.overall).toBe('cancelled');
@@ -742,6 +744,7 @@ test('F6-5 with the model unreachable the old report opens complete, the narrati
     again = await startBackend({ port: SINGLE_PORT, dataDir: studio.dataDir, env: {} });
     expect((await serverNarrative(again.url, run.id)).status).toBe('none');
     await page.reload();
+    // The record is found as it was left: open (K-386).
     await expect(page.getByTestId('report-narrative')).toHaveAttribute('data-status', 'none');
   } finally {
     await again?.stop();

@@ -8,6 +8,7 @@
  */
 import { z } from 'zod';
 
+import { RunAppBuild } from './app-build.ts';
 import { GraphTaskId, Id, Json, Timestamp, WorkOwner } from './common.ts';
 import { DefinitionName } from './definition.ts';
 import { Verdict } from './status.ts';
@@ -781,6 +782,11 @@ export const TestRun = z.object({
    * bilgisi kapalıysa, konuşmasız koşuda ve eski kayıtlarda yok.
    */
   knowledge: RunKnowledge.nullable().optional(),
+  /**
+   * Mobil Bitrise (eklemeli): bu koşuda `app.acquire` ile kurulan build'ler. Web koşusunda, aracın
+   * çağrılmadığı koşuda ve eski kayıtlarda yok.
+   */
+  appBuilds: z.array(RunAppBuild).max(20).optional(),
   /** K-385 (eklemeli): denenen uygulamanın sürümleri; bilinmiyorsa alan yoktur. */
   appVersions: z.array(AppVersion).max(TestPlatform.options.length).optional(),
   /** K-390 (eklemeli): koşunun cihazları, platform başına bir; cihaz yoksa alan yoktur. */

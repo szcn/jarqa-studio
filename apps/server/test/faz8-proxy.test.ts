@@ -291,7 +291,7 @@ describe('K-316 erişilebilirlik yoklaması', () => {
     await expect(httpProbe(proxied, signal, proxy)).resolves.toBe(true);
     expect(socks.seen.map((t) => t.host)).toEqual(['portal.proxy.invalid']);
     // `.invalid` cannot be reached directly.
-    await expect(httpProbe(proxied, signal, null)).resolves.toBe(false);
+    await expect(httpProbe(proxied, signal, null)).resolves.toMatchObject({ reachable: false });
     await expect(httpProbe(target.origin, signal)).resolves.toBe(true);
   });
 });

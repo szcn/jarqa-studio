@@ -404,6 +404,8 @@ test('security: /api responses carry the boot id and sequence watermark; documen
       await page.getByTestId(`nav-${id}`).click();
       await expect(page.getByTestId(`nav-${id}`)).toHaveAttribute('aria-current', 'page');
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      // Leaving cuts a read nobody waits for, and this one asks the keychain: it takes longer.
+      if (id === 'connections') await expect(page.getByTestId('bitrise-disabled')).toBeVisible();
     }
     at('settings select');
     await page.waitForTimeout(300);

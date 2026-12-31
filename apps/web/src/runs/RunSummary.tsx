@@ -22,6 +22,7 @@ import {
   RunStateLabel,
   VerdictSourceLabel,
 } from './parts';
+import { RunAppBuilds } from './RunAppBuilds';
 import { TEST_RESULT } from './status';
 
 export type OpenPanel = (kind: WorkspacePanelKind, target: WorkspacePanel['target']) => void;
@@ -86,6 +87,7 @@ export function RunSummary({ run, openPanel }: { run: TestRun; openPanel: OpenPa
       </dl>
       <p className="text-xs text-pretty text-fg-muted">{t('run.summary.lifecycleNote')}</p>
       <AgentVerdictNote run={run} partialPass={partialPass} />
+      <RunAppBuilds run={run} />
 
       {server === null ? null : (
         <dl

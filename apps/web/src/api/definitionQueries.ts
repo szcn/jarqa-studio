@@ -269,6 +269,7 @@ export function applyAgentDetail(detail: AgentDetail, client: QueryClient = quer
  * - `agent.changed`: that agent, the agent lists, and the skill lists
  * - `agent.run.*`: the run, its agent's and its conversation's runs, the conversation workspace
  * - `tool.*` of a run outside a conversation: the run (its `toolCalls`)
+ * - `app.build.changed`: the run whose `app.acquire` call it is (the call's `outcome`)
  * - `workspace.draft.updated`: the draft and its conversation workspace
  * - `question.asked` / `question.answered`: the question and its conversation workspace
  * - `composition.updated`: that composition and its skill draft (FAZ 8)
@@ -311,6 +312,10 @@ export function staleKeysForEvent(event: ExecutionEvent): QueryKey[] {
     case 'tool.failed':
     case 'tool.denied':
       return event.payload.runId === null ? [] : [definitionKeys.run(event.payload.runId)];
+    case 'app.build.changed':
+      return event.payload.agentRunId === null
+        ? []
+        : [definitionKeys.run(event.payload.agentRunId)];
     case 'workspace.draft.updated':
       return [
         definitionKeys.draft(event.payload.draftId),

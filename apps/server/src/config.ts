@@ -245,7 +245,49 @@ export interface Config {
      */
     requireEnvMatch?: boolean;
   };
+  /**
+   * Mobile test builds from Bitrise (`app.acquire`, `docs/APP-BUILDS.md`). Optional
+   * so hand-built configs (tests) need not name it; read it through `appBuildsOf`.
+   */
+  appBuilds?: AppBuildsConfig;
 }
+
+/** Read at startup only; the UI and the API cannot set any of it. The token is not configuration. */
+export interface AppBuildsConfig {
+  /** `STUDIO_MOBILE_BUILDS_FILE`: the apps and packages that may be installed; null = tool off. */
+  file: string | null;
+  /**
+   * `STUDIO_BITRISE_TEST_MODE=1`: the Bitrise API and the download address may be
+   * `http://127.0.0.1:<port>` (local mock). Off by default.
+   */
+  testMode: boolean;
+  /** `STUDIO_BITRISE_API_BASE`: `https://api.bitrise.io`, or the mock in test mode. */
+  apiBase: string;
+  /** `STUDIO_APP_BUILDS_MAX_BYTES`: ceiling of the APK cache (default 5 GB). */
+  cacheMaxBytes: number;
+  /** `STUDIO_APP_BUILDS_MAX_AGE_DAYS`: cached files older than this are removed (default 14). */
+  cacheMaxAgeMs: number;
+}
+
+/** The mobile build settings of a config, with the cache directory (`<dataDir>/app-builds`). */
+export function appBuildsOf(
+  config: Pick<Config, 'appBuilds' | 'dataDir'>,
+): AppBuildsConfig & { cacheDir: string } {
+  return {
+    ...(config.appBuilds ?? {
+      file: null,
+      testMode: false,
+      apiBase: BITRISE_API_BASE,
+      cacheMaxBytes: DEFAULT_APP_BUILDS_MAX_BYTES,
+      cacheMaxAgeMs: DEFAULT_APP_BUILDS_MAX_AGE_DAYS * DAY_MS,
+    }),
+    cacheDir: path.join(config.dataDir, 'app-builds'),
+  };
+}
+const BITRISE_API_BASE = 'https://api.bitrise.io';
+const DEFAULT_APP_BUILDS_MAX_BYTES = 5 * 1024 * 1024 * 1024;
+const DEFAULT_APP_BUILDS_MAX_AGE_DAYS = 14;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** K-330: the guards a config means (omitted in a hand-built config = `on`). */
 export function guardsOf(config: Pick<Config, 'guards'>): 'off' | 'on' {
@@ -593,6 +635,22 @@ const EnvSchema = z.object({
   STUDIO_ACCOUNT_LOCK_DIR: z.string().trim().min(1).max(1000).optional(),
   STUDIO_ACCOUNT_RAW_READ: flag,
   STUDIO_ACCOUNT_REQUIRE_ENV_MATCH: flag,
+  /* Mobile builds (Bitrise) */
+  STUDIO_MOBILE_BUILDS_FILE: z.string().trim().min(1).max(1000).optional(),
+  STUDIO_BITRISE_TEST_MODE: flag,
+  STUDIO_BITRISE_API_BASE: z.string().trim().max(100).default(BITRISE_API_BASE),
+  // At least 200 MB: one test APK is about 106 MB.
+  STUDIO_APP_BUILDS_MAX_BYTES: z.coerce
+    .number()
+    .int()
+    .min(200 * 1024 * 1024)
+    .default(DEFAULT_APP_BUILDS_MAX_BYTES),
+  STUDIO_APP_BUILDS_MAX_AGE_DAYS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(365)
+    .default(DEFAULT_APP_BUILDS_MAX_AGE_DAYS),
   STUDIO_JIRA_TEST_MODE: flag,
   STUDIO_JIRA_WRITE: flag,
   STUDIO_JIRA_GATEWAY_BASE: z.string().trim().max(100).default('https://api.atlassian.com'),
@@ -946,6 +1004,14 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     );
   }
 
+  const bitriseBase = e.STUDIO_BITRISE_API_BASE;
+  const loopbackBitrise = /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(bitriseBase);
+  if (bitriseBase !== BITRISE_API_BASE && !(loopbackBitrise && e.STUDIO_BITRISE_TEST_MODE))
+    throw new ConfigError(
+      `Invalid STUDIO_BITRISE_API_BASE "${bitriseBase}": expected ${BITRISE_API_BASE}, or ` +
+        `http://127.0.0.1:<port> together with STUDIO_BITRISE_TEST_MODE=1 (local mock only).`,
+    );
+
   // K-376: in a pod the key may come from the cluster's secret. It leaves the environment here,
   // so nothing this process starts (an agent, a skill script, an MCP child) inherits it.
   const pod = e.STUDIO_DEPLOYMENT === 'pod';
@@ -1079,6 +1145,16 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     jiraTestMode: e.STUDIO_JIRA_TEST_MODE,
     ...(e.STUDIO_JIRA_WRITE ? { jiraWrite: true } : {}),
     jiraGatewayBase: gateway,
+    appBuilds: {
+      file:
+        e.STUDIO_MOBILE_BUILDS_FILE === undefined
+          ? null
+          : path.resolve(REPO_ROOT, e.STUDIO_MOBILE_BUILDS_FILE),
+      testMode: e.STUDIO_BITRISE_TEST_MODE,
+      apiBase: bitriseBase,
+      cacheMaxBytes: e.STUDIO_APP_BUILDS_MAX_BYTES,
+      cacheMaxAgeMs: e.STUDIO_APP_BUILDS_MAX_AGE_DAYS * DAY_MS,
+    },
     knowledge: {
       enabled: e.STUDIO_KNOWLEDGE_ENABLED,
       url: knowledgeUrl,

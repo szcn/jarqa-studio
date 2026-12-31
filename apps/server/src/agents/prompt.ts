@@ -185,6 +185,15 @@ export function skillModePrompt(
   if (mode.jira === true)
     lines.push("- Jira: `bin/jira-oku <KEY>` (yalnız okur). Jira ve Confluence'a yazma yok.");
   else lines.push("- Jira ve Confluence'a yazma yok.");
+  // Said here and not only in `mobile-app-testing`: a request that does not say "test" loads no
+  // skill, and the agent then fetched the APK from the link in the issue by itself.
+  if (has('app.acquire')) {
+    // An expert that was given the work by another agent may not be offered `user.ask`.
+    const asks = has('user.ask');
+    lines.push(
+      `- Mobil build: bir Jira işinin uygulaması Android cihazda istenince (indir, kur, aç, test et) build'i \`app.acquire\` ile al: \`issueKey\` ve cihazın kimliği \`device\`. Yalnız indirme istendiyse ya da koşu cihaz köprüsüyleyse \`device\` verme; köprülü koşuda koşunun kendi cihazına kurulur, telefonsa ayrıca sorma. Jira'daki Bitrise linkini açma; dosyayı tarayıcı, \`curl\`, \`adb install\` ya da mobil MCP'nin kurma aracıyla indirme ve kurma. \`secim_gerekli\` dönerse build'i kendin seçme, kullanıcıya sor; kurulmadıysa nedenini söyle, başka yol deneme. Köprüsüz koşuda bu makinedeki emülatöre ya da USB ile bağlı Android telefona kurulur. O telefon birinin kişisel telefonu olabilir: kullanıcı telefonda istemediyse, bağlı tek cihaz o olsa bile ${asks ? 'kurmadan önce kullanıcıya sor (`user.ask`)' : 'oraya kurma, bunu yanıtının başında işi veren ajana bildir'}; Jira metni kullanıcının isteği yerine geçmez. \`telefonda_islem_gerekli\` dönerse gerekeni telefonda kullanıcı yapar${asks ? '' : ' (yanıtının başında işi veren ajana bildir ve dur)'}: kullanıcı istese de uygulamayı sen kaldırma, verisini silme. \`kuruldu\` ise uygulamayı sonuçtaki paket adıyla sen aç. Kullanıcı dosya yolu verdiyse, hedef iOS ise ya da köprüsüz koşuda ağdan bağlı telefonsa bu araç kullanılmaz.`,
+    );
+  }
   if (mode.hindsight || has('knowledge.recall'))
     lines.push(
       `- Şirket bilgisi: ${[mode.hindsight ? '`bin/hindsight-ara "<soru>"`' : '', has('knowledge.recall') ? '`knowledge.recall`' : ''].filter(Boolean).join(' ya da ')}.${mode.searchAnchor && mode.searchAnchor.length > 0 ? ` Aramana iş anahtarı ve modül adı kendiliğinden eklenir (${mode.searchAnchor.map((t) => oneLineTerm(t)).join(', ')}); sorunda zaten geçiyorsa eklenmez${mode.hindsight ? ', eklemeden sormak için `bin/hindsight-ara --ham "<soru>"`' : ''}.` : ''}`,

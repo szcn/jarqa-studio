@@ -26,8 +26,8 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { ADB_DEVICE, AdbSerials, findAdb } from '../app-builds/adb.ts';
 import type { RunDevice } from '@studio/contracts';
 import { devicePlatform } from '../execution/surfaces.ts';
 
@@ -120,28 +120,12 @@ export interface SkillFramesOptions {
   now?: () => number;
 }
 
-/** A device identifier as `adb -s` takes it (a serial, `emulator-5554`, `host:port`). */
-const DEVICE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 /** An iOS simulator's UDID. */
 const SIMULATOR = /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/;
 const RUN_ID = /^[A-Za-z0-9-]{1,80}$/;
 const MAX_FRAME_BYTES = 8_000_000;
 const KEEP_MS = 24 * 60 * 60 * 1000;
 const MAX_TRACKED = 500;
-
-export function findAdb(env: NodeJS.ProcessEnv = process.env): string | null {
-  const candidates = [
-    env.STUDIO_ADB_PATH,
-    ...(env.ANDROID_HOME ? [path.join(env.ANDROID_HOME, 'platform-tools', 'adb')] : []),
-    ...(env.ANDROID_SDK_ROOT ? [path.join(env.ANDROID_SDK_ROOT, 'platform-tools', 'adb')] : []),
-    path.join(os.homedir(), 'Library', 'Android', 'sdk', 'platform-tools', 'adb'),
-    path.join(os.homedir(), 'Android', 'Sdk', 'platform-tools', 'adb'),
-    ...(env.PATH ?? '').split(path.delimiter).map((dir) => (dir ? path.join(dir, 'adb') : '')),
-  ];
-  for (const candidate of candidates)
-    if (candidate && path.isAbsolute(candidate) && existsSync(candidate)) return candidate;
-  return null;
-}
 
 const isPng = (body: Buffer): boolean =>
   body.length > 8 && body.subarray(0, 8).toString('hex') === '89504e470d0a1a0a';
@@ -165,6 +149,7 @@ interface Shown {
 export class SkillFrames {
   readonly #dir: string;
   readonly #adb: string | null;
+  readonly #serials: AdbSerials;
   readonly #capture: (device: string) => Promise<Buffer | null>;
   readonly #remote: SkillFramesOptions['remote'];
   readonly #shrink: NonNullable<SkillFramesOptions['shrink']>;
@@ -173,8 +158,6 @@ export class SkillFrames {
   readonly #runs = new Map<string, Tracked>();
   readonly #shown = new Map<string, Shown>();
   readonly #pending = new Map<string, Promise<SkillFrame | null>>();
-  /** Device name → `adb` serial, looked up again after half a minute. */
-  readonly #serials = new Map<string, { serial: string | null; at: number }>();
 
   constructor(options: SkillFramesOptions) {
     this.#dir = options.dir;
@@ -186,6 +169,7 @@ export class SkillFrames {
     this.#shrink = options.shrink ?? ((png) => this.#sips(png));
     this.#ttl = options.androidTtlMs ?? 1000;
     this.#now = options.now ?? Date.now;
+    this.#serials = new AdbSerials(this.#adb, this.#now);
   }
 
   #ensure(): void {
@@ -249,7 +233,8 @@ export class SkillFrames {
     device?: string | undefined;
   }): void {
     const web = /^playwright(-mobil)?:/.test(input.tool);
-    const device = input.device !== undefined && DEVICE.test(input.device) ? input.device : null;
+    const device =
+      input.device !== undefined && ADB_DEVICE.test(input.device) ? input.device : null;
     if (!web && device === null) return;
     const tracked = this.#track(input.agentRunId, input.rootRunId);
     if (web) tracked.last = 'web';
@@ -397,59 +382,9 @@ export class SkillFrames {
     );
   }
 
-  #adbText(args: string[]): Promise<string | null> {
-    const adb = this.#adb;
-    if (adb === null) return Promise.resolve(null);
-    return new Promise((resolve) => {
-      execFile(
-        adb,
-        args,
-        { encoding: 'utf8', timeout: 4000, maxBuffer: 200_000 },
-        (error, stdout) => resolve(error ? null : stdout),
-      );
-    });
-  }
-
-  /** K-385: `#serial` for the app version reader; null when the device is not connected. */
+  /** K-385: the device's serial for the app version reader; null when it is not connected. */
   serialOf(device: string): Promise<string | null> {
-    return DEVICE.test(device) ? this.#serial(device) : Promise.resolve(null);
-  }
-
-  /**
-   * The `adb` serial of a device as the run's mobile tools name it: the serial itself, or (the
-   * `mobile` connection names an emulator by its AVD) the running emulator with that AVD name.
-   */
-  async #serial(device: string): Promise<string | null> {
-    const known = this.#serials.get(device);
-    if (known !== undefined && this.#now() - known.at < 30_000) return known.serial;
-    const listed = await this.#adbText(['devices']);
-    if (listed === null) return null;
-    const serials = listed
-      .split('\n')
-      .slice(1)
-      .map((line) => line.trim().split(/\s+/))
-      .filter((parts) => parts[1] === 'device' && DEVICE.test(parts[0] ?? ''))
-      .map((parts) => parts[0]!);
-    let serial: string | null = serials.includes(device) ? device : null;
-    const plain = (name: string): string => name.trim().replace(/[ _]/g, '_').toLowerCase();
-    if (serial === null)
-      for (const candidate of serials.filter((id) => id.startsWith('emulator-'))) {
-        const avd = await this.#adbText([
-          '-s',
-          candidate,
-          'shell',
-          'getprop',
-          'ro.boot.qemu.avd_name',
-        ]);
-        if (avd !== null && plain(avd) !== '' && plain(avd) === plain(device)) {
-          serial = candidate;
-          break;
-        }
-      }
-    this.#serials.set(device, { serial, at: this.#now() });
-    while (this.#serials.size > MAX_TRACKED)
-      this.#serials.delete(this.#serials.keys().next().value!);
-    return serial;
+    return ADB_DEVICE.test(device) ? this.#serials.serialOf(device) : Promise.resolve(null);
   }
 
   /**
@@ -493,8 +428,8 @@ export class SkillFrames {
 
   async #screencap(device: string): Promise<Buffer | null> {
     const adb = this.#adb;
-    if (adb === null || !DEVICE.test(device)) return null;
-    const serial = await this.#serial(device);
+    if (adb === null || !ADB_DEVICE.test(device)) return null;
+    const serial = await this.#serials.serialOf(device);
     if (serial === null) return null;
     return new Promise((resolve) => {
       execFile(

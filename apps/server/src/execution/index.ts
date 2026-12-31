@@ -1,7 +1,7 @@
 import { readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import type BetterSqlite3 from 'better-sqlite3';
-import type { Evidence, RunKnowledge, RunLimits } from '@studio/contracts';
+import type { Evidence, RunAppBuild, RunKnowledge, RunLimits } from '@studio/contracts';
 import { DEFAULT_EXECUTION_CONFIG, guardsOf } from '../config.ts';
 import type { Config } from '../config.ts';
 import { NotFoundError } from '../errors.ts';
@@ -65,6 +65,8 @@ export interface ExecutionOptions {
   secretStore?: SecretStore;
   /** K-359: the knowledge settings in force for a conversation; written on its runs' records. */
   knowledgeOf?(conversationId: string): RunKnowledge | null;
+  /** The mobile builds an agent run has installed so far; written on the test run it starts. */
+  appBuildsOf?(agentRunId: string): RunAppBuild[];
   /** K-385: the version of an app installed on a device; null when it cannot be read. */
   appVersion?(target: { device: string; app: string }): Promise<string | null>;
 }
@@ -200,6 +202,7 @@ export function createExecution(options: ExecutionOptions): Execution {
     http: options.http,
     dataDir: options.dataDir,
     ...(options.knowledgeOf ? { knowledgeOf: options.knowledgeOf } : {}),
+    ...(options.appBuildsOf ? { appBuildsOf: options.appBuildsOf } : {}),
     ...(options.appVersion ? { appVersion: options.appVersion } : {}),
     probe: options.probe ?? httpProbe,
     cancelAgentRun: options.cancelAgentRun,

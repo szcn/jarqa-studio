@@ -722,7 +722,7 @@ describe('K-379: the door', () => {
       ).toEqual([]);
     }
     expect(readFileSync(path.join(install, 'jarqa-kopru.ps1'), 'utf8')).toContain(
-      "$VERSION = 'windows/2'",
+      "$VERSION = 'windows/3'",
     );
     // In the repository the three are LF, without a BOM (the setup adds it on the person's disk),
     // and git is told to keep them so on every checkout.
@@ -2140,9 +2140,10 @@ describe('K-391: the test app on the run’s device', () => {
       kind: 'app',
       args: [APP.id, APP_SHA, 'android', 'com.example.app'],
     });
-    expect(await installing).toEqual({ status: 'installed' });
+    // An older bridge does not say whether the device had the app before.
+    expect(await installing).toEqual({ status: 'installed', kept: null, device: 'Pixel 8' });
     // The same app on the same device: not asked again.
-    expect(await w.bridge.hub.installApp('run-1', APP)).toEqual({ status: 'installed' });
+    expect(await w.bridge.hub.installApp('run-1', APP)).toMatchObject({ status: 'installed' });
     // The wrong platform never reaches the computer.
     expect(await w.bridge.hub.installApp('run-1', { ...APP, platform: 'ios' })).toMatchObject({
       status: 'failed',
@@ -2178,6 +2179,74 @@ describe('K-391: the test app on the run’s device', () => {
       expect(await failing).toMatchObject({ status: 'failed', message: sentence });
       w.bridge.hub.release(runId);
     }
+  });
+
+  const ready = async (w: Awaited<ReturnType<typeof world>>, runId: string) => {
+    const session = await w.connect(AYSE);
+    w.bridge.hub.bind({
+      runId,
+      userId: await w.userId(AYSE),
+      platform: 'android',
+      allowedOrigins: () => [],
+    });
+    const prepared = w.bridge.hub.prepare(runId);
+    expect((await w.serve(session, () => ({ body: w.prepared }))).kind).toBe('prepare');
+    await prepared;
+    return session;
+  };
+
+  it('K-413: a stopped run closes its file at once, and its job is not handed out again', async () => {
+    const w = await world({ timeouts: { app: 60_000 } });
+    const session = await ready(w, 'run-1');
+    const installing = w.bridge.hub.installApp('run-1', { ...APP, file: '/olmayan/build.apk' });
+    // The bridge takes the job and says nothing more.
+    expect((await w.serve(session, () => null)).kind).toBe('app');
+    const own = w.bridge.hub.bySession(session)!;
+    const offer = w.bridge.hub.offered(own, APP.id)!;
+    expect(offer).toMatchObject({ path: '/olmayan/build.apk', ended: { aborted: false } });
+    w.bridge.hub.release('run-1');
+    expect(await installing).toMatchObject({ status: 'failed' });
+    expect(offer.ended.aborted).toBe(true);
+    expect(w.bridge.hub.offered(own, APP.id)).toBeNull();
+    // It asks for work again: the goodbye of the run, not its installation.
+    expect((await w.serve(session, () => ({}))).kind).toBe('release');
+    expect((await w.serve(session, () => null)).status).toBe(204);
+  });
+
+  it('K-413: a computer that went away while it installed for a stopped run holds the next one no longer than a lost one', async () => {
+    const w = await world({ timeouts: { app: 60_000, return: 150, returnTick: 20 } });
+    const session = await ready(w, 'run-1');
+    void w.bridge.hub.installApp('run-1', APP);
+    expect((await w.serve(session, () => null)).kind).toBe('app');
+    w.bridge.hub.release('run-1');
+    w.bridge.hub.bind({
+      runId: 'run-2',
+      userId: await w.userId(AYSE),
+      platform: 'android',
+      allowedOrigins: () => [],
+    });
+    await w.bridge.hub.prepare('run-2');
+    expect(w.bridge.hub.runInfo('run-2')).toMatchObject({ device: null });
+    expect(w.bridge.hub.runInfo('run-2')!.blocked).not.toBeNull();
+  });
+
+  it('K-413: an installation asked for during a switch goes by the device the switch ends with', async () => {
+    const w = await world();
+    const session = await ready(w, 'run-1');
+    const moving = w.bridge.hub.use('run-1', 'ios');
+    let installing: Promise<unknown> | null = null;
+    const iphone = { ...READY.devices[0], id: 'SIM-1', platform: 'ios', kind: 'simulator' };
+    const switched = await w.serve(session, () => {
+      installing = w.bridge.hub.installApp('run-1', APP);
+      return {
+        body: JSON.stringify({ status: 'ready', device: iphone, android: 'ready', ios: 'ready' }),
+      };
+    });
+    expect(switched).toMatchObject({ kind: 'prepare', args: ['ios', '', ''] });
+    expect(await moving).toMatchObject({ ok: true });
+    expect(await installing).toMatchObject({ status: 'failed', reason: 'other' });
+    // An Android package never reached the iPhone.
+    expect((await w.serve(session, () => null)).status).toBe(204);
   });
 
   const uploaded = async (w: Awaited<ReturnType<typeof world>>, fileName: string) => {
