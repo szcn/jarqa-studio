@@ -4,6 +4,7 @@ import type BetterSqlite3 from 'better-sqlite3';
 import type { Evidence, RunAppBuild, RunKnowledge, RunLimits } from '@studio/contracts';
 import { DEFAULT_EXECUTION_CONFIG, guardsOf } from '../config.ts';
 import type { Config } from '../config.ts';
+import type { Roles } from '../identity/roles.ts';
 import { NotFoundError } from '../errors.ts';
 import type { EventBus } from '../events/bus.ts';
 import type { Logger } from '../logger.ts';
@@ -72,6 +73,8 @@ export interface ExecutionOptions {
   appBuildsOf?(agentRunId: string): RunAppBuild[];
   /** K-385: the version of an app installed on a device; null when it cannot be read. */
   appVersion?(target: { device: string; app: string }): Promise<string | null>;
+  /** K-429: the installation's roles; absent = none. */
+  roles?: Roles | undefined;
 }
 
 /**
@@ -229,6 +232,7 @@ export function createExecution(options: ExecutionOptions): Execution {
       ...options.limits,
     },
     guards: () => guardsOf(options.config),
+    roles: options.roles,
     ...(secrets ? { environmentSecrets: secrets } : {}),
   });
   // #508: the names of the environments' vaults, read once, so a skill-mode executor that starts

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { DEVICE_BRIDGE_MODEL_NOTE, DEVICE_BRIDGE_TEXT, deviceBridgeText } from '../src/index.ts';
+import {
+  DEVICE_BRIDGE_IPHONE_NOTE,
+  DEVICE_BRIDGE_MODEL_NOTE,
+  DEVICE_BRIDGE_REAL_IPHONE_MODEL_NOTE,
+  DEVICE_BRIDGE_REAL_IPHONE_NOTE,
+  DEVICE_BRIDGE_TEXT,
+  deviceBridgeText,
+} from '../src/index.ts';
 
 /**
  * K-394: "no device" names the computer the device was looked for on. "Bu bilgisayarda" was read
@@ -50,5 +57,29 @@ describe('device bridge sentences name the person’s computer (K-394)', () => {
   it('the note for the model says whose computer it is', () => {
     expect(DEVICE_BRIDGE_MODEL_NOTE).toContain('kişinin kendi bilgisayarıdır');
     expect(DEVICE_BRIDGE_MODEL_NOTE).toContain("Studio'nun çalıştığı makine değildir");
+  });
+});
+
+/** K-431: a real iPhone cannot be driven yet; the test runs on the simulator and says so. */
+describe('a real iPhone was asked for (K-431)', () => {
+  it('the sentence for the person', () => {
+    expect(DEVICE_BRIDGE_REAL_IPHONE_NOTE).toBe(
+      "Gerçek iPhone'da test henüz yapılamıyor; bunun yerine iPhone simülatörü kullanıldı.",
+    );
+    expect(DEVICE_BRIDGE_REAL_IPHONE_NOTE).not.toBe(DEVICE_BRIDGE_IPHONE_NOTE);
+  });
+
+  it('the note for the model: the sentence first, on the simulator, not on Android', () => {
+    expect(DEVICE_BRIDGE_REAL_IPHONE_MODEL_NOTE).toContain(
+      'İLK cümlesi aynen şu olsun: "' + DEVICE_BRIDGE_REAL_IPHONE_NOTE + '"',
+    );
+    expect(DEVICE_BRIDGE_REAL_IPHONE_MODEL_NOTE).toContain('Testi simülatörde sürdür');
+    expect(DEVICE_BRIDGE_REAL_IPHONE_MODEL_NOTE).toContain('Android cihaza geçme');
+    expect(DEVICE_BRIDGE_REAL_IPHONE_MODEL_NOTE).not.toMatch(/[{}\n]/);
+  });
+
+  it('the iPhone sentences do not offer an Android phone as the way out of "no phone"', () => {
+    expect(DEVICE_BRIDGE_TEXT.no_ios).not.toContain('Android');
+    expect(DEVICE_BRIDGE_TEXT.no_phone).toContain('Android telefon');
   });
 });

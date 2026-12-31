@@ -4,6 +4,7 @@ import { API_PREFIX, Id } from '@studio/contracts';
 import type { AgentRun, AgentRunListResponse } from '@studio/contracts';
 import type { StudioContext } from '../context.ts';
 import { NotFoundError, parseOrThrow } from '../errors.ts';
+import { byAdministrator } from '../identity/ownership.ts';
 
 const BASE = `${API_PREFIX}/agent-runs`;
 const RunParams = z.object({ id: Id });
@@ -33,6 +34,7 @@ export function registerAgentRunRoutes(app: FastifyInstance, ctx: StudioContext)
   /** Idempotent: a run that already ended is returned as it is. */
   app.post(`${BASE}/:id/cancel`, async (request): Promise<AgentRun> => {
     const { id } = parseOrThrow(RunParams, request.params, 'params');
-    return runtime.cancel(id);
+    // K-429: an administrator may cancel somebody else's run; the reason then says so.
+    return runtime.cancel(id, byAdministrator(request, 'agentRun', id) ? 'administrator' : 'owner');
   });
 }

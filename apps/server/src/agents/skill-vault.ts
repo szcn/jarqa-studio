@@ -12,7 +12,11 @@
  */
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { isPublicEntry, PUBLIC_ENTRY_SUFFIX } from '../execution/environment-secrets.ts';
+import {
+  byAccountOrder,
+  isPublicEntry,
+  PUBLIC_ENTRY_SUFFIX,
+} from '../execution/environment-secrets.ts';
 import type { JiraToolPort } from '../jira/tools.ts';
 import type { SkillSessionControl, ToolSpec } from '../providers/types.ts';
 import type { SecretsPipe } from './skill-workspace.ts';
@@ -82,6 +86,14 @@ export async function requestIssueText(
   return [issue.summary, issue.description, ...issue.components, ...issue.labels].join('\n');
 }
 
+/**
+ * K-428: what an agent does when the vault's account is refused at sign-in. In the first trial on
+ * a real issue one expert went on with the next account and another one asked the person, with
+ * the same vault in front of both.
+ */
+export const REJECTED_ACCOUNT_RULE =
+  'Hesap girişte reddedilirse kasadaki aynı role uyan sıradaki hesapla sürdür (en çok iki hesap daha dene) ve reddedileni adıyla yaz; bunun için soru sorma. Yalnız uygun hesap kalmadıysa sor.';
+
 /** K-331: the accounts of a vault (user names are not secret, K-327; passwords by name only). */
 export function vaultAccounts(entries: ReadonlyArray<readonly [string, string]>): {
   accounts: SkillAccount[];
@@ -98,7 +110,7 @@ export function vaultAccounts(entries: ReadonlyArray<readonly [string, string]>)
     paired.add(name);
     accounts.push({ name: base, user: value, password });
   }
-  accounts.sort((a, b) => a.name.localeCompare(b.name));
+  accounts.sort((a, b) => byAccountOrder(a.name, b.name));
   const others = [...names].filter((name) => !paired.has(name)).sort();
   return { accounts, others };
 }
@@ -142,7 +154,7 @@ export function writeAccountsFile(
     lines.push(
       'Hedef ortam iletiden ya da iş kaydından belirlenemedi; tarayıcıya kasa verilmedi.',
       `Kayıtlı ortamlar: ${registered.map((e) => `${e.name} (${e.baseUrl})`).join(', ') || 'yok'}.`,
-      'Giriş gerekiyorsa hangi ortam olduğunu kullanıcıya sor; sonra `run.start` ile o ortamın adresinden koşu aç: Studio tarayıcıları o ortamın kasasıyla yeniden başlatır.',
+      'İşin konusuna uyan ortamı sen seç ve `run.start` ile onun adresinden koşu aç: Studio tarayıcıları o ortamın kasasıyla yeniden başlatır ve hesap adlarını araç sonucunda yazar.',
       '',
     );
   writeFileSync(path.join(workspace, 'hesaplar.md'), lines.join('\n'), {

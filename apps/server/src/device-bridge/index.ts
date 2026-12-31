@@ -15,6 +15,8 @@ import type {
 } from '@studio/contracts';
 import {
   DEVICE_BRIDGE_IPHONE_NOTE,
+  DEVICE_BRIDGE_REAL_IPHONE_MODEL_NOTE,
+  DEVICE_BRIDGE_REAL_IPHONE_NOTE,
   deviceBridgeText,
   newestPerPackage,
   pickApp,
@@ -390,9 +392,16 @@ export class DeviceBridge {
       mask: (text) => text.split(token).join(MASK),
       // Known only once the device is chosen and the app is on it: read after `launch`.
       promptAfterLaunch: () => {
+        // K-431: a real device was asked for and the run is on the iPhone simulator: the model
+        // is told, and told to say so first.
+        const real =
+          hub.runInfo(runId)?.realOnSimulator === true
+            ? ['', '## Cihaz notu (cihaz köprüsü)', '- ' + DEVICE_BRIDGE_REAL_IPHONE_MODEL_NOTE]
+            : [];
         const done = apps.get(runId)?.done;
-        if (done === undefined || done.size === 0) return '';
+        if (done === undefined || done.size === 0) return real.join('\n');
         const lines = [
+          ...real,
           '',
           '## Test uygulaması (cihaz köprüsü)',
           ...[...done].map(([platform, note]) => appLine(platform, note)),
@@ -503,7 +512,8 @@ export class DeviceBridge {
     /** Düzeltme 8: the test app to put on that device (name, package or id); empty: the rule. */
     appRef = '',
   ): Promise<
-    | { ok: true; device: DeviceBridgeDevice; app: string | null }
+    /** `note` (K-431): what the model must know about the device it was given; null: nothing. */
+    | { ok: true; device: DeviceBridgeDevice; app: string | null; note: string | null }
     | { ok: false; code: DeviceBridgeNoticeCode; message: string; unknownApp?: true }
   > {
     let asked: BridgeTestApp | null = null;
@@ -536,7 +546,14 @@ export class DeviceBridge {
     // goes back to the device it had: that platform's tests are blocked, the run is not.
     const note = await this.#ensureApp(runId, platform, asked);
     if (note.outcome?.status !== 'failed')
-      return { ...got, app: this.#apps.has(runId) ? appLine(platform, note) : null };
+      return {
+        ...got,
+        app: this.#apps.has(runId) ? appLine(platform, note) : null,
+        note:
+          this.hub.runInfo(runId)?.realOnSimulator === true
+            ? DEVICE_BRIDGE_REAL_IPHONE_MODEL_NOTE
+            : null,
+      };
     if (before !== null && before.id !== got.device.id)
       await this.hub.use(runId, before.platform, before.id);
     return { ok: false, code: 'app_failed', message: note.outcome.message };
@@ -678,6 +695,8 @@ export class DeviceBridge {
     const info = this.hub.runInfo(runId);
     if (info === null) return null;
     if (info.blocked !== null) return info.blocked.message;
+    // K-431: "a real iPhone cannot be tested yet" says more than "the plugged one was skipped".
+    if (info.realOnSimulator) return DEVICE_BRIDGE_REAL_IPHONE_NOTE;
     return info.iphoneNote ? DEVICE_BRIDGE_IPHONE_NOTE : null;
   }
 

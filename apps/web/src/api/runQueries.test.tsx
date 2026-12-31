@@ -1,5 +1,5 @@
 import type { ExecutionEvent } from '@studio/contracts';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initialConnectionState } from '../connection/machine';
@@ -34,6 +34,8 @@ import {
   useTestRuns,
   isRetryableRead,
   runReadRetry,
+  runReportKey,
+  RUN_REPORT_WINDOW_MS,
   RUN_SYNC_WINDOW_MS,
 } from './runQueries';
 import { testRunsApi } from './testRuns';
@@ -459,7 +461,10 @@ describe('startRunSync', () => {
             payload: { runId, stepId: `s${index}`, caseId: null, index, status: 'succeeded' },
           }),
         );
-      const keysOf = () => invalidate.mock.calls.map(([filters]) => filters?.queryKey);
+      // The report has its own pace (the next test).
+      const calls = () =>
+        invalidate.mock.calls.filter(([filters]) => filters?.queryKey?.[4] !== 'report');
+      const keysOf = () => calls().map(([filters]) => filters?.queryKey);
 
       step(0);
       // The first event is not held back. A step names three keys: the step lists, the run's
@@ -471,23 +476,91 @@ describe('startRunSync', () => {
       ];
       expect(keysOf()).toEqual(keys('r1'));
       for (let index = 1; index <= 20; index += 1) step(index);
-      expect(invalidate).toHaveBeenCalledTimes(3);
+      expect(calls()).toHaveLength(3);
       // Another run has its own window.
       step(0, 'r2');
-      expect(invalidate).toHaveBeenCalledTimes(6);
+      expect(calls()).toHaveLength(6);
 
       vi.advanceTimersByTime(RUN_SYNC_WINDOW_MS);
       // Twenty events became one more read of each key of r1; r2 was not named again.
       expect(keysOf().slice(6)).toEqual(keys('r1'));
       vi.advanceTimersByTime(RUN_SYNC_WINDOW_MS * 4);
-      expect(invalidate).toHaveBeenCalledTimes(9);
+      expect(calls()).toHaveLength(9);
 
       // Stopped inside a window: the pending read is dropped with it.
       step(21);
       step(22);
       stop();
       vi.advanceTimersByTime(RUN_SYNC_WINDOW_MS * 4);
-      expect(invalidate).toHaveBeenCalledTimes(12);
+      expect(calls()).toHaveLength(12);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('K-430: a working run’s report is read at its own, slower pace and never cut off; the end of the run does not wait', async () => {
+    vi.useFakeTimers();
+    try {
+      const client = new QueryClient();
+      const { monitor, emit } = fakeMonitor();
+      const answers: (() => void)[] = [];
+      const signals: AbortSignal[] = [];
+      const observer = new QueryObserver(client, {
+        queryKey: runReportKey('r1'),
+        queryFn: ({ signal }) => {
+          signals.push(signal);
+          return new Promise<string>((resolve) => answers.push(() => resolve('rapor')));
+        },
+      });
+      const unsubscribe = observer.subscribe(() => undefined);
+      const settle = async () => {
+        answers.at(-1)!();
+        await vi.advanceTimersByTimeAsync(0);
+      };
+      await settle();
+      expect(signals).toHaveLength(1);
+      const stop = startRunSync(monitor, client);
+      const step = () =>
+        emit(
+          runEvent({
+            type: 'run.step.updated',
+            payload: { runId: 'r1', stepId: 's', caseId: null, index: 0, status: 'succeeded' },
+          }),
+        );
+
+      step();
+      expect(signals).toHaveLength(2);
+      // Events keep coming while the read is on its way: it is let finish.
+      for (let turn = 0; turn < 6; turn += 1) {
+        await vi.advanceTimersByTimeAsync(RUN_SYNC_WINDOW_MS);
+        step();
+      }
+      expect(signals).toHaveLength(2);
+      expect(signals[1]!.aborted).toBe(false);
+      await settle();
+      await vi.advanceTimersByTimeAsync(RUN_REPORT_WINDOW_MS);
+      expect(signals).toHaveLength(3);
+      await settle();
+
+      // The run ends inside the window: read at once.
+      step();
+      const before = signals.length;
+      emit(
+        runEvent({
+          type: 'run.state',
+          payload: {
+            runId: 'r1',
+            conversationId: null,
+            state: 'completed',
+            pausePending: false,
+            result: 'passed',
+          },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(signals.length).toBeGreaterThan(before);
+      stop();
+      unsubscribe();
     } finally {
       vi.useRealTimers();
     }

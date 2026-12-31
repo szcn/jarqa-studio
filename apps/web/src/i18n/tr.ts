@@ -102,10 +102,28 @@ export const tr = {
     visibleBrowserNote:
       'Tarayıcı bu kurulumda görünmez (headless) çalışır; koşuyu canlı izleyemezsin ama ekran görüntüsü, DOM ve ağ kanıtı her zamanki gibi toplanır.',
   },
+  // K-429: ortak kurulumda roller (yalnız kurulum rolleri açınca görünür).
+  roles: {
+    admin: 'Yönetici',
+    tester: 'Test mühendisi',
+    label: 'Rol:',
+    forbidden: 'Bu işlem yalnız yöneticiye açık.',
+    adminOnlyPage: 'Bu sayfa yalnız yöneticiye açık.',
+    sharedNote: 'Değişikliği yönetici yapar.',
+    saveNote: 'Kaydetmeyi yönetici yapar.',
+    unregisteredAddress: 'Bu adres kayıtlı değil; yöneticiden eklemesini iste.',
+    environmentsDescription:
+      'Bir test koşusunun dokunabileceği adresler. Ortamları yönetici ekler; listede olmayan bir adres için yöneticiden eklemesini iste.',
+    agentsDescription:
+      "Ajanlar görevleri kendi yönergesi, atanmış skill'leri ve izinli araçlarıyla yürütür. Ajanları yönetici düzenler.",
+  },
   skillMode: {
     heading: 'Bugün neyi test etmek istiyorsun?',
     subheading: 'Görevini yaz ya da hazır bir başlangıç seç. Yazdıkların taslak olarak saklanır.',
     quickStart: 'Hızlı başlangıç',
+    // K-430: kişinin yanıtı süren sohbetleri; Claude'dan (MCP) başlatılan koşu da burada görünür.
+    workingNow: 'Şu an çalışıyor',
+    watch: 'Canlı izle',
   },
   composer: {
     label: 'Görev',
@@ -3875,10 +3893,13 @@ export const tr = {
     loadError: 'Rapor okunamadı.',
     offlineNoData: 'Studio sunucusuna ulaşılamıyor; rapor okunamıyor.',
     generatedAt: 'rapor {at} anında kayıtlardan türetildi',
+    // K-430: süren koşunun raporu o ana kadarki kayıtlardan kurulur ve olaylarla yenilenir.
     live: {
-      title: 'Koşu sürüyor; rapor henüz kesinleşmedi',
-      body: 'Rapor, koşu bittiğinde kayıtlı doğrulamalardan oluşur. Süren koşuyu çalışma alanında izleyebilirsin.',
-      open: 'Çalışma alanında aç',
+      title: 'Koşu sürüyor',
+      progress: '{done} / {total} test bitti.',
+      body: 'Bu rapor kendini yeniler: biten testler eklendikçe burada görünür.',
+      open: 'Canlı ekranı izle',
+      panel: 'Koşu sürüyor. Raporu açarsan biten testler eklendikçe kendini yeniler.',
     },
     // Raporun en üstündeki ince başlık: solda JARQA, sağda kurumun logosu (`STUDIO_BRAND_LOGO`).
     brand: {
@@ -3902,6 +3923,7 @@ export const tr = {
       testCount: '{count} test',
       shownCount: '{shown} / {count} test',
       none: 'Bu koşuda test yok.',
+      noneLive: 'Henüz kaydedilen test yok; ajan çalışıyor.',
       noMatch: 'Bu seçime uyan test yok.',
       clear: 'Süzgeçleri kaldır',
       all: 'Tümü',
@@ -3923,6 +3945,7 @@ export const tr = {
         skipped: 'Atlandı',
         cancelled: 'İptal',
         open: 'Kapanmadı',
+        openLive: 'Henüz bitmedi',
       },
       platform: {
         web: 'Web',
@@ -4669,6 +4692,14 @@ export const tr = {
         loadError: 'Okunan kayıt şu an gösterilemiyor.',
         missing: 'Bu okuma artık yok.',
       },
+      /* K-428: kayıtta kriter yokken ajanın çıkardıkları, sohbetteki odak kartında. */
+      derivedCriteria: {
+        none: 'Kayıtta kabul kriteri yok; ajan {count} kriter çıkardı',
+        added: 'Ajan {count} kriter ekledi',
+        note: 'Testler bunlara dayanır. Yanlış ya da eksikse yaz, ajan ona göre sürdürür.',
+        assumption: 'varsayım',
+        more: '{count} kriter daha Jira panelinde.',
+      },
       /* FAZ 7.2 (#192): kuralın bulduğu açık sorular sohbetteki odak kartında yanıtlanır. */
       ruleQuestions: {
         title: 'Kayıttan türeyen açık sorular ({count})',
@@ -4926,6 +4957,12 @@ export const tr = {
           none: 'Adı verilen ortam kayıtlı ortamların hiçbiriyle eşleşmedi.',
           not_requested: 'Bu okumada ortam adı verilmedi.',
         },
+        /* K-428: ad verilmeden ya da ad birden çok ortama uyarken neye göre seçildiği. */
+        basis: {
+          named: 'Adı verilen ortam kayıtlı bir ortamla eşleşti: {name}',
+          issue: 'Kayıtta bu ortamın adresi geçiyor: {name}',
+          only: 'Üretim dışında uyan tek kayıtlı ortam: {name}',
+        },
         requested: 'İstenen ad:',
         candidates: 'Kayıtlı ortamlar',
         matched: 'eşleşti',
@@ -4954,18 +4991,18 @@ export const tr = {
         rationale: 'gerekçe',
         explicitTitle: 'Kayıtta açık yazılan kriterler',
         explicitNote: 'Jira kaydının kendisinden çıkarıldı; metin kayıttaki gibidir.',
-        aiTitle: 'AI önerisi kriterler',
-        aiNote: 'Ajanın önerisidir; kayıtta yazmıyor.',
+        aiTitle: 'Ajanın çıkardığı kriterler',
+        aiNote: 'Kayıtta yazmıyor; ajan kaydın metninden ve bağlı kaynaklardan çıkardı.',
         assumptionTitle: 'Varsayımlar',
         assumptionNote: 'Doğrulanmamış kabullerdir; kayıtta yazmıyor.',
         kind: {
           explicit: 'kayıtta',
-          ai_suggested: 'AI önerisi',
+          ai_suggested: 'ajan çıkarımı',
           assumption: 'varsayım',
         },
         none: {
           explicit: 'Kayıtta açık yazılmış kabul kriteri bulunamadı.',
-          ai_suggested: 'Ajan bu kayıt için kriter önermedi.',
+          ai_suggested: 'Ajan bu kayıt için kriter çıkarmadı.',
           assumption: 'Kaydedilmiş varsayım yok.',
         },
       },
@@ -5392,7 +5429,7 @@ export const tr = {
       },
       kind: {
         explicit: 'Açık kriter',
-        ai_suggested: 'AI önerisi',
+        ai_suggested: 'Ajan çıkarımı',
         assumption: 'Varsayım',
       },
       criteriaTitle: 'Jira kriterleri ({key})',

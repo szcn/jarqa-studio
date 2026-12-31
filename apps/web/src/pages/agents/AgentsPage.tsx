@@ -45,6 +45,8 @@ import {
   type MenuEntry,
   type SelectOption,
 } from '../../ds';
+import { SharedReadOnlyNote } from '../../deploy/RoleNotes';
+import { useMayWriteShared } from '../../deploy/useDeploymentFacts';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { PageFrame } from '../PageFrame';
@@ -73,7 +75,16 @@ function LastRun({ agentId }: { agentId: string }) {
   );
 }
 
-function AgentRow({ agent, isDefault }: { agent: AgentSummary; isDefault: boolean }) {
+function AgentRow({
+  agent,
+  isDefault,
+  mayWrite,
+}: {
+  agent: AgentSummary;
+  isDefault: boolean;
+  /** K-429: false for a Test mühendisi: the row opens the agent and offers nothing else. */
+  mayWrite: boolean;
+}) {
   const navigate = useNavigate();
   const [mode, setMode] = useState<'duplicate' | 'delete' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -107,15 +118,16 @@ function AgentRow({ agent, isDefault }: { agent: AgentSummary; isDefault: boolea
 
   const items: MenuEntry[] = [
     { id: 'open', label: t('agents.actions.open'), icon: <FolderOpen />, onSelect: open },
-    {
+  ];
+  if (mayWrite)
+    items.push({
       id: 'duplicate',
       label: t('agents.actions.duplicate'),
       icon: <Copy />,
       onSelect: () => setMode('duplicate'),
-    },
-  ];
+    });
   // A built-in agent is read-only: it is changed through a copy.
-  if (!builtin) {
+  if (!builtin && mayWrite) {
     items.push({ separator: true, id: 'sep-status' });
     if (agent.status !== 'enabled')
       items.push({
@@ -208,7 +220,7 @@ function AgentRow({ agent, isDefault }: { agent: AgentSummary; isDefault: boolea
           }
         />
       </div>
-      {mode === 'duplicate' ? (
+      {mayWrite && mode === 'duplicate' ? (
         <DuplicateAgentForm
           sourceId={agent.id}
           sourceName={agent.name}
@@ -218,7 +230,7 @@ function AgentRow({ agent, isDefault }: { agent: AgentSummary; isDefault: boolea
           }
         />
       ) : null}
-      {mode === 'delete' ? (
+      {mayWrite && mode === 'delete' ? (
         <InlineConfirm
           testId="agent-delete-confirm"
           danger
@@ -240,7 +252,10 @@ export default function AgentsPage() {
   const navigate = useNavigate();
   const online = useConnection(isOnline);
   const [filter, setFilter] = useState<StatusFilter>('active');
-  const [creating, setCreating] = useState(false);
+  // K-429: a Test mühendisi reads the library; creating and changing are an administrator's.
+  const mayWrite = useMayWriteShared();
+  const [wantsCreate, setCreating] = useState(false);
+  const creating = mayWrite && wantsCreate;
   const agents = useAgents(filter === 'active' ? {} : { status: filter });
 
   const options: SelectOption<StatusFilter>[] = FILTERS.map((value) => ({
@@ -249,7 +264,10 @@ export default function AgentsPage() {
   }));
 
   return (
-    <PageFrame title={t('agents.title')} description={t('agents.list.description')}>
+    <PageFrame
+      title={t('agents.title')}
+      description={t(mayWrite ? 'agents.list.description' : 'roles.agentsDescription')}
+    >
       <div className="flex flex-col gap-4" data-testid="agents-page">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -264,15 +282,19 @@ export default function AgentsPage() {
               data-testid="agents-filter"
             />
           </div>
-          <Button
-            variant="primary"
-            icon={<Plus className="size-4" aria-hidden="true" />}
-            disabled={creating}
-            onClick={() => setCreating(true)}
-            data-testid="agent-create-open"
-          >
-            {t('agents.create.open')}
-          </Button>
+          {mayWrite ? (
+            <Button
+              variant="primary"
+              icon={<Plus className="size-4" aria-hidden="true" />}
+              disabled={creating}
+              onClick={() => setCreating(true)}
+              data-testid="agent-create-open"
+            >
+              {t('agents.create.open')}
+            </Button>
+          ) : (
+            <SharedReadOnlyNote />
+          )}
         </div>
 
         {creating ? (
@@ -330,6 +352,7 @@ export default function AgentsPage() {
                   key={agent.id}
                   agent={agent}
                   isDefault={agent.id === agents.data.defaultAgentId}
+                  mayWrite={mayWrite}
                 />
               ))}
             </ul>

@@ -110,6 +110,9 @@ function SettingsPageContent() {
   // FAZ 10: a pod requires each person's own Claude token; the local install has no personal
   // account (the three endpoints answer 404), so the section is shown only when it is required.
   const facts = deployment.query.data;
+  // K-429: a Test mühendisi keeps what is their own (Claude account, MCP key, their computer's
+  // devices, view preferences); what the installation shares is not offered.
+  const mayWriteShared = facts?.capabilities.sharedWrite !== false;
   const claudeAccount =
     facts?.provider.tokenRequired && facts.provider.account ? facts.provider.account : null;
   // K-330: the guards state used to sit in the top bar; it now lives here only, below the
@@ -133,8 +136,9 @@ function SettingsPageContent() {
       <TestAppSettings />
       {/* K-375: an administrator's keys; hides itself for anybody else. */}
       {facts?.identity.user?.admin === true ? <AdminKeySettings /> : null}
-      {/* K-372: hides itself unless the server can connect a device over the network. */}
-      <AndroidDeviceSettings />
+      {/* K-372: hides itself unless the server can connect a device over the network.
+          K-429: the shared device is an administrator's to connect and disconnect. */}
+      {mayWriteShared ? <AndroidDeviceSettings /> : null}
 
       <Panel flush title={t('settings.appearance')}>
         <SettingRow
@@ -156,30 +160,33 @@ function SettingsPageContent() {
         />
       </Panel>
 
-      <Panel flush title={t('settings.workspace')}>
-        <SettingRow
-          title={t('settings.resetLayoutTitle')}
-          description={
-            !online
-              ? t('settings.resetLayoutOffline')
-              : layoutReset.nothing
-                ? t('settings.layoutIsDefault')
-                : layoutReset.conversations !== null && layoutReset.conversations > 0
-                  ? t('settings.resetLayoutBodyCount', { count: layoutReset.conversations })
-                  : t('settings.resetLayoutBody')
-          }
-          control={
-            <Button
-              disabled={!online || layoutReset.nothing}
-              loading={layoutReset.busy}
-              data-testid="setting-reset-layout"
-              onClick={() => void layoutReset.reset()}
-            >
-              {t('settings.resetLayoutAction')}
-            </Button>
-          }
-        />
-      </Panel>
+      {/* K-429: the reset deletes everybody's stored layouts: an administrator's. */}
+      {mayWriteShared ? (
+        <Panel flush title={t('settings.workspace')}>
+          <SettingRow
+            title={t('settings.resetLayoutTitle')}
+            description={
+              !online
+                ? t('settings.resetLayoutOffline')
+                : layoutReset.nothing
+                  ? t('settings.layoutIsDefault')
+                  : layoutReset.conversations !== null && layoutReset.conversations > 0
+                    ? t('settings.resetLayoutBodyCount', { count: layoutReset.conversations })
+                    : t('settings.resetLayoutBody')
+            }
+            control={
+              <Button
+                disabled={!online || layoutReset.nothing}
+                loading={layoutReset.busy}
+                data-testid="setting-reset-layout"
+                onClick={() => void layoutReset.reset()}
+              >
+                {t('settings.resetLayoutAction')}
+              </Button>
+            }
+          />
+        </Panel>
+      ) : null}
 
       <Panel flush title={t('settings.draft')}>
         <SettingRow

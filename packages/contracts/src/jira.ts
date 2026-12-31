@@ -562,7 +562,7 @@ export type JiraIssue = z.infer<typeof JiraIssue>;
 /**
  * Kriterin kaynağı:
  *  - `explicit`: kayıttan (eşlenmiş kabul kriteri alanı ya da açıklamadaki kabul kriterleri bölümü).
- *  - `ai_suggested`: ajanın önerisi; kayıtta yazmıyor.
+ *  - `ai_suggested`: ajanın kaydın kaynaklarından çıkardığı kriter; kayıtta yazmıyor.
  *  - `assumption`: doğrulanmamış kabul.
  */
 export const JiraCriterionKind = z.enum(['explicit', 'ai_suggested', 'assumption']);
@@ -573,13 +573,13 @@ export const JiraCriterion = z.object({
   id: JiraCriterionId,
   issueKey: JiraIssueKey,
   kind: JiraCriterionKind,
-  /** `description`, `customfield_NNNNN` ya da ajan önerisinde `agent`. */
+  /** `description`, `customfield_NNNNN` ya da ajan çıkarımında `agent`. */
   sourceField: z.string().max(80),
   /** Kullanıcıya gösterilen kaynak adı (ör. "Kabul Kriterleri (customfield_10050)"). */
   sourceLabel: z.string().max(160),
   text: z.string().max(2000),
   order: z.number().int().nonnegative(),
-  /** Ajan önerisi ve varsayımda gerekçe; açık kriterde null. */
+  /** Ajan çıkarımı ve varsayımda gerekçe; açık kriterde null. */
   rationale: z.string().max(1000).nullable(),
 });
 export type JiraCriterion = z.infer<typeof JiraCriterion>;
@@ -615,10 +615,18 @@ export const JiraOpenQuestion = z.object({
 });
 export type JiraOpenQuestion = z.infer<typeof JiraOpenQuestion>;
 
-/** Kullanıcının adını verdiği ortamın kayıtlı ortamlarla eşleşmesi. Adres asla kayıttan türetilmez. */
+/**
+ * Testin koşulacağı KAYITLI ortam. Adres asla kayıttan türetilmez: kayıt metni en çok, kullanıcının
+ * önceden kaydettiği ortamlardan birini gösterir; üretim ortamı kendiliğinden seçilmez.
+ */
 export const JiraEnvironmentMatch = z.object({
   status: z.enum(['resolved', 'ambiguous', 'none', 'not_requested']),
   requested: z.string().max(80).nullable(),
+  /**
+   * K-428 (eklemeli). `resolved` ise neye göre: `named` kullanıcının verdiği ad; `issue` kayıtta bu
+   * ortamın adresi (ya da canlı karşılığı) geçiyor; `only` üretim dışındaki tek kayıtlı ortam.
+   */
+  basis: z.enum(['named', 'issue', 'only']).optional(),
   environmentId: Id.nullable(),
   candidates: z.array(
     z.object({

@@ -77,14 +77,16 @@ export function accountToolModule(service: () => AccountAcquisitionService | nul
                 code: 'environment_unresolved',
               };
             }
+            const caller = {
+              useKey: useKeyOf(context),
+              agentRunId: context.runId,
+              rootRunId: context.rootRunId,
+              conversationId: context.conversationId,
+              signal: context.signal,
+            };
             const result = await current.acquire(
               { ...rest, environmentId: resolved.environment.id },
-              {
-                useKey: useKeyOf(context),
-                agentRunId: context.runId,
-                conversationId: context.conversationId,
-                signal: context.signal,
-              },
+              caller,
             );
             const outcome: ToolCallOutcome = {
               kind: 'account_acquisition',
@@ -96,7 +98,8 @@ export function accountToolModule(service: () => AccountAcquisitionService | nul
               resetsUsed: result.resetsUsed,
               resetsMax: result.resetsMax,
             };
-            const text = resultText(result);
+            // K-429: a Test mühendisi's account is in the run, not in the vault; the text says so.
+            const text = resultText(result, current.runOnly(caller));
             return result.code === 'edinildi'
               ? { text, outcome }
               : { text, isError: true, code: result.code, outcome };

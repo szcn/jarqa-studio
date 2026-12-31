@@ -222,6 +222,8 @@ export function initialIssues(): Map<string, MockIssue> {
       description: doc(p('Profil sayfasının görünümü yenilenecek. Ayrıntı sonra eklenecek.')),
       wiki: 'Profil sayfasının görünümü yenilenecek. Ayrıntı sonra eklenecek.',
     },
+    // Nothing to derive a criterion from: one word, no description, attachment, subtask or link.
+    { ...base('BARE-1', 'Rapor'), description: null },
     {
       ...base('DEMO-3', 'Sepet indirimi'),
       description: doc(

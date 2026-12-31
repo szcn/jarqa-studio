@@ -10,6 +10,13 @@ import { Id, Timestamp } from './common.ts';
 export const DeploymentMode = z.enum(['local', 'pod']);
 export type DeploymentMode = z.infer<typeof DeploymentMode>;
 
+/** K-429: ortak kurulumdaki roller. `admin`: yönetici; `tester`: Test mühendisi. */
+export const StudioRole = z.enum(['admin', 'tester']);
+export type StudioRole = z.infer<typeof StudioRole>;
+
+/** K-429: rolden gelen 403'ün (`role_forbidden`) metni. */
+export const ROLE_FORBIDDEN_MESSAGE = 'Bu işlem yalnız yöneticiye açık.';
+
 /** Giriş yapan kişi (pod). `name` gösterim adıdır; kimliğin kendisi (e-posta vb.) yanıtlarda yer almaz. */
 export const StudioUser = z.object({
   id: Id,
@@ -19,6 +26,12 @@ export const StudioUser = z.object({
    * değiştirir. Eklemeli: yoksa `false`.
    */
   admin: z.boolean().optional(),
+  /**
+   * K-429 (ortak kurulum): kişinin rolü. Yalnız kurulum rolleri açtığında (`STUDIO_DEFAULT_ROLE`)
+   * dolar; yoksa roller kapalıdır ve herkes bugünkü gibi davranır. `tester` (Test mühendisi):
+   * kendi sohbetinde test koşar, kurulumun ortak ayarlarını değiştirmez. `admin` alanı kalır.
+   */
+  role: StudioRole.optional(),
 });
 export type StudioUser = z.infer<typeof StudioUser>;
 
@@ -212,6 +225,12 @@ export const DeploymentFacts = z.object({
      * olmayan kişi); koşuları kasayı kullanır. Eklemeli: yoksa `true`.
      */
     vaultWrite: z.boolean().optional(),
+    /**
+     * K-429: `false`: bu kişi kurulumun ortak ayarlarını (ortam, bağlantı, ajan / skill kaydı,
+     * bilgi kaynağı, ortak cihaz ...) değiştiremez: Test mühendisi. Ekran bu durumda ortak ayarları
+     * salt okunur gösterir. Eklemeli: yoksa `true`.
+     */
+    sharedWrite: z.boolean().optional(),
   }),
 });
 export type DeploymentFacts = z.infer<typeof DeploymentFacts>;

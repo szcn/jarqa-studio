@@ -34,6 +34,8 @@ import {
   toast,
   type MenuEntry,
 } from '../ds';
+import { SharedReadOnlyNote } from '../deploy/RoleNotes';
+import { useMayWriteShared } from '../deploy/useDeploymentFacts';
 import { t } from '../i18n';
 import { formatDateTime } from '../lib/format';
 import { DuplicateAgentForm } from './AgentForms';
@@ -105,7 +107,11 @@ export function AgentEditor({ detail }: { detail: AgentDetail }) {
   const stale = dirty && detail.agent.revision !== base.agent.revision;
 
   const agent = base.agent;
-  const readOnly = agent.source === 'builtin';
+  // K-429: a Test mühendisi reads an agent (and tries it); nothing that would change the library
+  // is drawn. A built-in agent stays read-only for everybody, as before.
+  const mayWrite = useMayWriteShared();
+  const builtin = agent.source === 'builtin';
+  const readOnly = builtin || !mayWrite;
   const problems = fieldProblems(draft);
   const sendable = Object.keys(problems).length === 0;
   const preview = useAgentPreview(dirty && sendable ? draft : null, base.markdown);
@@ -195,14 +201,16 @@ export function AgentEditor({ detail }: { detail: AgentDetail }) {
       await navigate({ to: '/agents' });
     });
 
-  const items: MenuEntry[] = [
-    {
-      id: 'duplicate',
-      label: t('agents.actions.duplicate'),
-      icon: <Copy />,
-      onSelect: () => setMode('duplicate'),
-    },
-  ];
+  const items: MenuEntry[] = mayWrite
+    ? [
+        {
+          id: 'duplicate',
+          label: t('agents.actions.duplicate'),
+          icon: <Copy />,
+          onSelect: () => setMode('duplicate'),
+        },
+      ]
+    : [];
   if (!readOnly) {
     items.push({ separator: true, id: 'sep-status' });
     if (agent.status !== 'enabled')
@@ -272,7 +280,7 @@ export function AgentEditor({ detail }: { detail: AgentDetail }) {
                 {draft.name.trim() === '' ? agent.name : draft.name}
               </h2>
               <span className="font-mono text-xs text-fg-muted">{agent.id}</span>
-              {readOnly ? <Badge>{t('agents.builtin')}</Badge> : null}
+              {builtin ? <Badge>{t('agents.builtin')}</Badge> : null}
             </div>
             <p className="text-sm text-fg-body">{draft.role}</p>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
@@ -294,7 +302,7 @@ export function AgentEditor({ detail }: { detail: AgentDetail }) {
             >
               {t('agents.editor.validate')}
             </Button>
-            {readOnly ? (
+            {!mayWrite ? null : builtin ? (
               <Button
                 variant="primary"
                 icon={<Copy className="size-3.5" aria-hidden="true" />}
@@ -327,25 +335,31 @@ export function AgentEditor({ detail }: { detail: AgentDetail }) {
                 </Button>
               </>
             )}
-            <Menu
-              items={items}
-              trigger={
-                <IconButton
-                  label={t('agents.actions.menu', { name: agent.name })}
-                  variant="outline"
-                  loading={working}
-                  data-testid="agent-actions"
-                >
-                  <Ellipsis className="size-4" aria-hidden="true" />
-                </IconButton>
-              }
-            />
+            {items.length === 0 ? null : (
+              <Menu
+                items={items}
+                trigger={
+                  <IconButton
+                    label={t('agents.actions.menu', { name: agent.name })}
+                    variant="outline"
+                    loading={working}
+                    data-testid="agent-actions"
+                  >
+                    <Ellipsis className="size-4" aria-hidden="true" />
+                  </IconButton>
+                }
+              />
+            )}
           </div>
         </div>
 
-        {readOnly ? <Notice testId="agent-readonly">{t('agents.editor.readOnly')}</Notice> : null}
+        {!mayWrite ? (
+          <SharedReadOnlyNote />
+        ) : builtin ? (
+          <Notice testId="agent-readonly">{t('agents.editor.readOnly')}</Notice>
+        ) : null}
 
-        {mode === 'duplicate' ? (
+        {mayWrite && mode === 'duplicate' ? (
           <DuplicateAgentForm
             sourceId={agent.id}
             sourceName={agent.name}
@@ -356,7 +370,7 @@ export function AgentEditor({ detail }: { detail: AgentDetail }) {
             }}
           />
         ) : null}
-        {mode === 'delete' ? (
+        {mayWrite && mode === 'delete' ? (
           <InlineConfirm
             testId="agent-delete-confirm"
             danger
@@ -488,7 +502,7 @@ export function AgentEditor({ detail }: { detail: AgentDetail }) {
           <TasksTab {...tabProps} />
         </TabPanel>
         <TabPanel value="skills">
-          <SkillsTab detail={base} readOnly={readOnly} onAssigned={adopt} />
+          <SkillsTab detail={base} readOnly={readOnly} copyHint={mayWrite} onAssigned={adopt} />
         </TabPanel>
         <TabPanel value="tools">
           <ToolsTab {...tabProps} />

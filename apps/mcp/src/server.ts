@@ -65,6 +65,8 @@ const app = createApp({
   // K-371: yol öneki varsa dış adres öneki İÇERİR (ör. https://studio.ornek.com/mcp).
   publicBase: process.env.PUBLIC_BASE ?? `http://${HOST}:${PORT}${BASE_PATH}`,
   basePath: BASE_PATH,
+  // K-430: "Studio’da izle" bağlantısının tabanı. Yol önekiyle (aynı alan adı) kurulan MCP'de gerekmez.
+  studioPublicUrl: process.env.STUDIO_PUBLIC_URL || undefined,
   linkTtlSec: Math.round(days('REPORT_LINK_TTL_DAYS', 30) * 86_400),
   mediaTtlSec: 86_400,
   codeLinkTtlSec: Number(process.env.STUDIO_MCP_CODE_LINK_TTL_SEC) || undefined,

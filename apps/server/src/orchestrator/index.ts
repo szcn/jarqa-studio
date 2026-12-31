@@ -86,7 +86,9 @@ export function createGraphSystem(options: GraphSystemOptions): GraphSystem {
           }
         }
       : undefined,
-    checkEnvironment: execution ? (url) => execution.tools.checkEnvironment(url) : undefined,
+    checkEnvironment: execution
+      ? (url, work) => execution.tools.checkEnvironment(url, work)
+      : undefined,
     composition: options.composition,
     pinComposition: options.pinComposition,
     knowledge: options.knowledge,

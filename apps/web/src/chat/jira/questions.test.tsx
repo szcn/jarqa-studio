@@ -10,8 +10,9 @@ import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { answerCounts, answersOf, QuestionAnswer } from '../../jira/QuestionAnswer';
 import { resetChat, seedConversation, userMessage } from '../../test/chat';
-import { jiraIssue, jiraRead } from '../../test/jira';
+import { jiraCriterion, jiraIssue, jiraRead } from '../../test/jira';
 import { useChat } from '../store';
+import { JiraDerivedCriteria } from './JiraDerivedCriteria';
 import { JiraQuestionsNotice, JiraRuleQuestions } from './JiraQuestions';
 
 const answer = (
@@ -193,6 +194,69 @@ describe('JiraQuestionsNotice with a superseded answer (#190, K-180)', () => {
     expect(notice.textContent).not.toContain(t('jira.questions.chat.allAnswered'));
     expect(within(notice).getByTestId('jira-chat-answer-superseded')).toBeTruthy();
     expect(within(notice).getByTestId('jira-chat-answer-input')).toBeTruthy();
+  });
+});
+
+describe('JiraDerivedCriteria (K-428)', () => {
+  const derived = (count: number, explicit = 0) => {
+    const criterion = (index: number, kind: 'explicit' | 'ai_suggested' | 'assumption') =>
+      jiraCriterion(index + 1, {
+        kind,
+        text: kind === 'explicit' ? 'Kayıttaki kriter' : `Çıkarım <b>${index}</b>`,
+        rationale: kind === 'explicit' ? null : 'Açıklamanın ilk cümlesi',
+      });
+    const read = jiraRead('jr-1', {
+      conversationId: 'c1',
+      criteria: Array.from({ length: explicit }, (_, i) => criterion(i + 50, 'explicit')),
+    });
+    queryClient.setQueryData(
+      jiraKeys.conversation('c1'),
+      ConversationJiraContext.parse({
+        conversationId: 'c1',
+        focus: {
+          connectionId: 'jc-1',
+          issueKey: read.issueKey,
+          readId: 'jr-1',
+          setAt: read.readAt,
+        },
+        read,
+        proposals: Array.from({ length: count }, (_, i) =>
+          criterion(i, i === 1 ? 'assumption' : 'ai_suggested'),
+        ),
+        questions: [],
+        runs: [],
+        analysis: null,
+      }),
+    );
+  };
+
+  it('shows what the agent derived at once, as plain text, with nothing to approve', () => {
+    derived(3);
+    render(<JiraDerivedCriteria conversationId="c1" />);
+    const block = screen.getByTestId('jira-derived-criteria') as HTMLDetailsElement;
+    expect(block.open).toBe(true);
+    expect(block.textContent).toContain(t('jira.chat.derivedCriteria.none', { count: 3 }));
+    const items = within(block).getAllByRole('listitem');
+    expect(items).toHaveLength(3);
+    expect(items[0]!.textContent).toBe('Çıkarım <b>0</b>');
+    expect(items[1]!.textContent).toContain(t('jira.chat.derivedCriteria.assumption'));
+    expect(within(block).queryByRole('button')).toBeNull();
+  });
+
+  it('counts the ones it does not show and never repeats the criteria of the issue', () => {
+    derived(10, 2);
+    render(<JiraDerivedCriteria conversationId="c1" />);
+    const block = screen.getByTestId('jira-derived-criteria');
+    expect(block.textContent).toContain(t('jira.chat.derivedCriteria.added', { count: 10 }));
+    expect(within(block).getAllByRole('listitem')).toHaveLength(8);
+    expect(block.textContent).toContain(t('jira.chat.derivedCriteria.more', { count: 2 }));
+    expect(block.textContent).not.toContain('Kayıttaki kriter');
+  });
+
+  it('is absent when the agent derived nothing', () => {
+    derived(0, 2);
+    const { container } = render(<JiraDerivedCriteria conversationId="c1" />);
+    expect(container.innerHTML).toBe('');
   });
 });
 

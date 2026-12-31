@@ -90,6 +90,11 @@ spec:
             # yalnız kendi işini değiştirir. Verilmezse yönetici yoktur.
             # - name: STUDIO_ADMINS
             #   value: ad.soyad@sirket.example
+            # K-429: roller. Verilirse STUDIO_ADMINS'tekiler yönetici, giriş yapan başka herkes Test
+            # mühendisi olur (test koşar, ortak ayarları değiştirmez). STUDIO_ADMINS boşken verilirse
+            # sunucu açılmaz. Verilmezse roller kapalıdır. Harf büyüklüğü fark etmez (Tester = tester).
+            # - name: STUDIO_DEFAULT_ROLE
+            #   value: tester
             # K-379: cihaz köprüsü (mobil test kişinin kendi bilgisayarındaki cihazda). Ayrı ayarı yok:
             # STUDIO_MCP_KEYS_FILE verilmişse açıktır ve yalnız skill kipinde (STUDIO_GUARDS=off)
             # çalışır; korumalar açıkken mobil test başlamaz. Giriş vekili varsa /api/device-bridge/

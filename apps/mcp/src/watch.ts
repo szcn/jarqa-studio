@@ -48,6 +48,8 @@ export interface WatchPageInput {
   statusUrl: string;
   answerUrl: string;
   reportUrl: string;
+  /** K-430: koşunun Studio'daki sohbeti (canlı ekran sağ panelde); bilinmiyorsa düğme çizilmez. */
+  studioUrl?: string | null;
   /** Kare yenileme aralığı (ms). */
   intervalMs: number;
   /** Başlığın sağındaki kurum logosu (Studio'dan; yoksa sağ boş kalır). */
@@ -75,6 +77,7 @@ h1{margin:0;font-size:clamp(24px,3.6vw,30px);font-weight:900;letter-spacing:-.02
 .pill.ok{--fg:var(--passed);--bgc:var(--passed-soft)}.pill.bad{--fg:var(--failed);--bgc:var(--failed-soft)}.pill.wait{--fg:var(--pending);--bgc:var(--pending-soft)}
 @keyframes pulse{0%{box-shadow:0 0 0 0 var(--pulse-ring)}70%{box-shadow:0 0 0 8px var(--pulse-clear)}100%{box-shadow:0 0 0 0 var(--pulse-clear)}}
 @media (prefers-reduced-motion:reduce){.pill.run i{animation:none}}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 16px;border-radius:12px;font:inherit;font-weight:800;font-size:14px;white-space:nowrap;text-decoration:none;color:var(--text-primary);border:1px solid var(--border-default);background:var(--bg-panel);cursor:pointer}
 .btn:hover:not(:disabled){background:var(--bg-hover)}.btn.primary{background:var(--y-go);border-color:var(--y-go);color:var(--y-on-go)}.btn.primary:hover:not(:disabled){background:var(--y-go);filter:brightness(.92)}
 .btn:disabled,input:disabled{opacity:.55;cursor:default}.btn:focus-visible,input:focus-visible{outline:2px solid var(--failed);outline-offset:2px}
@@ -324,7 +327,11 @@ ${brandHeaderHtml(input.brand)}
     <h1>${esc(input.title)}</h1>
     <div class="meta"><span id="state" class="pill"><i></i><span id="statetext">—</span></span><span id="env" hidden></span><span id="time"></span><span id="agent" hidden></span></div>
   </div>
-  <a class="btn" href="${esc(input.reportUrl)}">Raporu aç</a>
+  <div class="acts">${
+    input.studioUrl
+      ? `<a class="btn" href="${esc(input.studioUrl)}" target="_blank" rel="noopener noreferrer">Studio’da izle</a>`
+      : ''
+  }<a class="btn" href="${esc(input.reportUrl)}">Raporu aç</a></div>
 </div>
 <section class="band" id="band" hidden aria-live="polite">
   <b>Test sizden yanıt bekliyor</b>

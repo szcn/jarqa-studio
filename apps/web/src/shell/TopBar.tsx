@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { Menu as MenuIcon, PanelLeft, PanelRight, Settings, UserRound } from 'lucide-react';
+import type { StudioRole } from '@studio/contracts';
 import type { Ref } from 'react';
 import { IconButton, Tooltip } from '../ds';
 import { t } from '../i18n';
@@ -18,7 +19,12 @@ export interface TopBarProps {
   /** B71-12: whether the mobile menu (drawer `MOBILE_MENU_ID`) is open. */
   mobileMenuOpen?: boolean;
   /** FAZ 10: the signed-in person in a pod; null in the local install (no identity). */
-  user?: { name: string; admin?: boolean | undefined } | null;
+  user?: {
+    name: string;
+    admin?: boolean | undefined;
+    /** K-429: present only when the installation has roles. */
+    role?: StudioRole | undefined;
+  } | null;
   /** Present only on pages that have a workspace (Skill Mode). */
   workspace: {
     visible: boolean;
@@ -108,14 +114,31 @@ export function TopBar({
       <div className="flex shrink-0 items-center gap-1.5 pr-2">
         {user ? (
           <span
-            className="hidden max-w-40 items-center gap-1.5 truncate text-sm text-fg-secondary sm:flex"
+            className={cx(
+              'items-center gap-1.5 truncate text-sm text-fg-secondary sm:flex',
+              // K-429: the role's label is longer than "Yönetici"; the name keeps some room. On a
+              // narrow screen the name stays hidden as before and the role alone is shown.
+              user.role === undefined ? 'hidden max-w-40' : 'flex max-w-64',
+            )}
             data-testid="topbar-user"
             title={user.name}
           >
-            <UserRound className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
-            <span className="sr-only">{t('topbar.signedInAs')} </span>
-            <span className="truncate">{user.name}</span>
-            {user.admin === true ? (
+            <span className="hidden min-w-0 items-center gap-1.5 sm:flex">
+              <UserRound className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+              <span className="sr-only">{t('topbar.signedInAs')} </span>
+              <span className="truncate">{user.name}</span>
+            </span>
+            {user.role !== undefined ? (
+              // K-429: with roles on everybody carries a label; without, only an administrator.
+              <span
+                className="shrink-0 rounded-sm border border-line px-1 text-xs text-fg-muted"
+                data-testid="topbar-role"
+                data-role={user.role}
+              >
+                <span className="sr-only">{t('roles.label')} </span>
+                {t(`roles.${user.role}`)}
+              </span>
+            ) : user.admin === true ? (
               <span
                 className="shrink-0 rounded-sm border border-line px-1 text-xs text-fg-muted"
                 data-testid="topbar-admin"

@@ -64,6 +64,19 @@ async function showing(page: Page, part: Locator): Promise<void> {
   await settle(page);
 }
 
+/**
+ * Opens a select and takes an option. A list stays in the page while it closes (and hidden after
+ * that): opened right after another one, the option was looked up in the list on its way out, and
+ * the click waited for it for ever. So: no list before, no list after.
+ */
+async function choose(page: Page, select: Locator, name: RegExp): Promise<void> {
+  const list = page.getByRole('listbox');
+  await expect(list).toHaveCount(0);
+  await select.click();
+  await list.getByRole('option', { name }).click();
+  await expect(list).toHaveCount(0);
+}
+
 const card = (page: Page, key: string): Locator =>
   page.locator(`[data-testid="jira-card"][data-key="${key}"]`);
 const panel = (page: Page, key: string): Locator =>
@@ -311,14 +324,12 @@ test.describe('1440x900', () => {
 
     await part('extra-load').click();
     for (const field of [NOTE_FIELD, IMPACT_FIELD]) {
-      await part('extra-select').click();
-      await page.getByRole('option', { name: new RegExp(field) }).click();
+      await choose(page, part('extra-select'), new RegExp(field));
       await part('extra-add').click();
       await expect(part('extra-item').filter({ hasText: field })).toHaveCount(1);
     }
     // A criteria field that is not text: the warning before it is added.
-    await part('fields-select').click();
-    await page.getByRole('option', { name: /Sprint/ }).click();
+    await choose(page, part('fields-select'), /Sprint/);
     await expect(part('fields-type-warning')).toBeVisible();
     await showing(page, part('fields'));
     await page.screenshot({ path: shot('jira-card-extra-fields') });

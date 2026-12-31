@@ -13,6 +13,7 @@ import type { EventBus } from './events/bus.ts';
 import type { Execution } from './execution/index.ts';
 import type { IdentityStore } from './identity/store.ts';
 import type { Ownership } from './identity/ownership.ts';
+import type { Roles } from './identity/roles.ts';
 import type { Jira } from './jira/index.ts';
 import type { Knowledge } from './knowledge/index.ts';
 import type { Reports } from './reports/index.ts';
@@ -50,6 +51,8 @@ export interface StudioContext {
   readonly identity: IdentityStore;
   /** K-373: whose a conversation (and what comes of it) is; enforced on a shared installation. */
   readonly ownership: Ownership;
+  /** K-429: the installation's roles (off unless `STUDIO_DEFAULT_ROLE` is set). */
+  readonly roles: Roles;
   readonly engine: ConversationEngine;
   /** Skill library: `<libraryDir>/skills` (builtin, read-only) + `<dataDir>/skills` (user). */
   readonly skills: SkillService;

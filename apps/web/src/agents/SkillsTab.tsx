@@ -19,10 +19,13 @@ const sameSet = (a: readonly string[], b: readonly string[]) =>
 export function SkillsTab({
   detail,
   readOnly,
+  copyHint = true,
   onAssigned,
 }: {
   detail: AgentDetail;
   readOnly: boolean;
+  /** K-429: false for a Test mühendisi: "assign to a copy" is not theirs to do, so it is not said. */
+  copyHint?: boolean;
   /** The agent as saved with the new assignment. */
   onAssigned(detail: AgentDetail): void;
 }) {
@@ -67,7 +70,7 @@ export function SkillsTab({
         title={t('agents.skills.title')}
         description={t('agents.skills.body', { count: assigned.length })}
       >
-        {readOnly ? (
+        {readOnly && copyHint ? (
           <Notice testId="agent-skills-readonly">{t('agents.skills.readOnly')}</Notice>
         ) : null}
         {missing.size > 0 ? (

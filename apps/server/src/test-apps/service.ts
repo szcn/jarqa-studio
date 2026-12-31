@@ -194,6 +194,11 @@ export class TestAppService {
     return this.#store.get(id) === null ? null : this.#store.fileOf(id);
   }
 
+  /** K-429: who uploaded it (null: nobody known); undefined: no such app. */
+  uploaderOf(id: string): string | null | undefined {
+    return this.#store.uploaderOf(id);
+  }
+
   /** Deletes row and file. Null: unknown. */
   remove(id: string): Promise<TestApp | null> {
     return this.#store.remove(id);

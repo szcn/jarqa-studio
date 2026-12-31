@@ -158,6 +158,17 @@ export const DEVICE_BRIDGE_BLIP_TEXT = 'Bağlantı bir an koptu. Ekranı yeniden
 /** Engel değil, bilgi: takılı iPhone atlandı. */
 export const DEVICE_BRIDGE_IPHONE_NOTE =
   'Takılı iPhone test için hazırlanmamış. Test iPhone simülatöründe sürüyor.';
+/**
+ * K-431: gerçek iPhone istendi (ya da "telefonumda" denip yalnız iPhone takılıydı); gerçek iPhone
+ * henüz sürülemediği için test simülatörde koşar. Engel değil, bilgi: kişi yanıtın başında okur.
+ */
+export const DEVICE_BRIDGE_REAL_IPHONE_NOTE =
+  "Gerçek iPhone'da test henüz yapılamıyor; bunun yerine iPhone simülatörü kullanıldı.";
+/** K-431: aynı bilginin modele giden hali (sistem istemi ve device.use yanıtı). */
+export const DEVICE_BRIDGE_REAL_IPHONE_MODEL_NOTE =
+  'İstek gerçek cihazdı; gerçek iPhone henüz sürülemiyor, bu yüzden Studio testi iPhone simülatörüne verdi. Testi simülatörde sürdür: gerçek iPhone yok diye Android cihaza geçme, kişiden cihaz isteme, bu yüzden engelli (blocked) yazma. Son yanıtının İLK cümlesi aynen şu olsun: "' +
+  DEVICE_BRIDGE_REAL_IPHONE_NOTE +
+  '"';
 /** Ayarlar'daki bölümde gösterilen tek cümle. */
 export const DEVICE_BRIDGE_SCREEN_NOTE = 'Test sürerken bağlı telefonun ekranı rapora girer.';
 

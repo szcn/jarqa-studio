@@ -3,6 +3,8 @@ import { Bot, ListChecks, PanelRightOpen, Split, SquarePen, type LucideIcon } fr
 import { useState } from 'react';
 import { ApiClientError } from '../../api/client';
 import { useWorkspaceDraft } from '../../api/definitionQueries';
+import { SaveByAdminNote } from '../../deploy/RoleNotes';
+import { useMayWriteShared } from '../../deploy/useDeploymentFacts';
 import { Button, Skeleton, StatusIndicator, type Tone } from '../../ds';
 import { t } from '../../i18n';
 import { openDraftPanel } from '../../workspace/draftsStore';
@@ -41,6 +43,8 @@ export interface DraftRefCardProps {
 export function DraftRefCard({ draftId, kind, iteration }: DraftRefCardProps) {
   const { data: draft, isError, error } = useWorkspaceDraft(draftId);
   const [limit, setLimit] = useState(false);
+  // K-429: a skill or agent draft of a Test mühendisi stays a draft until an administrator saves it.
+  const maySave = useMayWriteShared();
   const Icon = KIND_ICON[kind];
   const errors = draft?.issues.filter((issue) => issue.severity === 'error').length ?? 0;
   const warnings = draft?.issues.filter((issue) => issue.severity === 'warning').length ?? 0;
@@ -127,6 +131,9 @@ export function DraftRefCard({ draftId, kind, iteration }: DraftRefCardProps) {
             </span>
           ) : null}
         </div>
+      ) : null}
+      {!maySave && draft?.status === 'draft' && (kind === 'skill' || kind === 'agent') ? (
+        <SaveByAdminNote />
       ) : null}
       {draft && iteration !== undefined && draft.iteration > iteration ? (
         <p className="text-xs text-fg-muted">

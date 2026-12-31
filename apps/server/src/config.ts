@@ -102,6 +102,13 @@ export interface Config {
    */
   admins?: string[];
   /**
+   * K-429 (`STUDIO_DEFAULT_ROLE`, pod only; the only value is `tester`): switches the roles on.
+   * The people of `admins` are administrators; everybody else who signs in is a Test mühendisi
+   * (runs tests in their own conversations, changes nothing the installation shares). Needs
+   * `STUDIO_ADMINS`. Unset = no roles: everybody as before.
+   */
+  defaultRole?: 'tester';
+  /**
    * K-376 (`STUDIO_KNOWLEDGE_API_KEY`, pod only): the knowledge service's key from the cluster's
    * secret; it comes before the vault entry. Taken out of the environment once read and kept as
    * a NON-ENUMERABLE property: a dump or a copy of the configuration does not carry it. Locally
@@ -594,6 +601,8 @@ const EnvSchema = z.object({
   STUDIO_BRAND_NAME: z.string().trim().max(BRAND_NAME_MAX_CHARS).optional(),
   STUDIO_ADB_ALLOWED_NETS: z.string().trim().max(2000).optional(),
   STUDIO_ADMINS: z.string().trim().max(8000).optional(),
+  // K-429: read as text and checked below, so a wrong value gets a message of its own.
+  STUDIO_DEFAULT_ROLE: z.string().trim().max(40).optional(),
   STUDIO_PUBLIC_URL: z.string().trim().max(500).optional(),
   STUDIO_MCP_PUBLIC_URL: z
     .string()
@@ -1038,6 +1047,27 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     if (bad !== undefined)
       throw new ConfigError('STUDIO_ADMINS: geçersiz kimlik (boşluksuz, en çok 254 karakter)');
   }
+  // K-429: a typo must not quietly leave the roles off, and roles without an administrator
+  // would leave nobody to change the installation. Empty = not given.
+  // Capitals are read as small letters: "Tester" in a secret is no reason to stay down.
+  const defaultRole =
+    e.STUDIO_DEFAULT_ROLE !== undefined && e.STUDIO_DEFAULT_ROLE !== ''
+      ? e.STUDIO_DEFAULT_ROLE.toLowerCase()
+      : undefined;
+  if (defaultRole !== undefined) {
+    if (defaultRole !== 'tester')
+      throw new ConfigError(
+        'STUDIO_DEFAULT_ROLE: tek geçerli değer "tester" (Test mühendisi); verilmezse roller kapalıdır',
+      );
+    if (e.STUDIO_DEPLOYMENT !== 'pod')
+      throw new ConfigError(
+        'STUDIO_DEFAULT_ROLE yalnız ortak kurulumda (STUDIO_DEPLOYMENT=pod) geçerlidir',
+      );
+    if (admins === undefined || admins.length === 0)
+      throw new ConfigError(
+        'STUDIO_DEFAULT_ROLE=tester için STUDIO_ADMINS gerekir: en az bir yönetici olmadan kurulumun ortak ayarlarını kimse değiştiremez',
+      );
+  }
   if (e.STUDIO_ALLOW_REMOTE && isWildcardHost(e.STUDIO_HOST) && allowedHosts.length === 0) {
     throw new ConfigError(
       `STUDIO_HOST="${e.STUDIO_HOST}" listens on every interface: set STUDIO_ALLOWED_HOSTS to the ` +
@@ -1126,6 +1156,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     ...(brandName ? { brandName } : {}),
     ...(adbAllowedNets !== undefined ? { adbAllowedNets } : {}),
     ...(admins !== undefined && admins.length > 0 ? { admins } : {}),
+    ...(defaultRole !== undefined ? { defaultRole: 'tester' as const } : {}),
     ...(e.STUDIO_DEPLOYMENT === 'pod'
       ? {
           deployment: 'pod' as const,

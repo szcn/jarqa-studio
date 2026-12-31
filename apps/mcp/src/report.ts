@@ -1605,12 +1605,31 @@ export async function buildRunIndex(
       return renderErrorPage(404, 'Koşu bulunamadı', `${id} işi için kayıtlı bir koşu yok.`, brand);
     if (runs.length === 1) {
       const only = String(runs[0].id ?? '');
+      // K-430: süren koşuda bekleme sayfası söz verdiği yere, canlı ekrana gider; biteninkinde rapora.
       if (ID_RE.test(only))
-        return { status: 302, html: '', nonce: '', redirect: opts.links.run(only) };
+        return {
+          status: 302,
+          html: '',
+          nonce: '',
+          redirect: LIVE_STATES.has(String(runs[0].state))
+            ? opts.links.watch(only)
+            : opts.links.run(only),
+        };
     }
     return renderRunIndex(kind, id, runs, truncated, opts);
   });
 }
+
+/** Studio'nun koşu durumlarından bitmemiş olanlar. */
+const LIVE_STATES = new Set([
+  'created',
+  'planning',
+  'preparing',
+  'running',
+  'waiting_for_input',
+  'paused',
+  'verifying',
+]);
 
 /** Bekleme sayfası kendini bu aralıkla yeniler ve en çok bu kadar bekler. */
 export const WAIT_REFRESH_SEC = 3;

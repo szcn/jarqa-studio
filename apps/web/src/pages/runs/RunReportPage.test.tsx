@@ -7,7 +7,7 @@ import {
   RouterProvider,
 } from '@tanstack/react-router';
 import { appBuildWarningText, SNAPSHOT_CAPTURE_FAILED_NOTE } from '@studio/contracts';
-import type { BrandOrganisation, RunNarrative, RunReport } from '@studio/contracts';
+import type { BrandOrganisation, ReportCase, RunNarrative, RunReport } from '@studio/contracts';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1211,25 +1211,81 @@ describe('/runs/$runId/report — narrative and page states', () => {
     );
   });
 
-  it('does not show a report for a run the server says is not final; it links to the workspace', async () => {
+  const inProgress = (cases?: ReportCase[]) =>
+    runReport('run-1', {
+      technical: { state: 'running', final: false, endedNormally: false, label: 'Çalışıyor' },
+      verdict: {
+        overall: 'in_progress',
+        label: 'Sürüyor',
+        result: null,
+        reasons: [{ code: 'run_in_progress', message: 'Koşu henüz bitmedi.' }],
+      },
+      ...(cases === undefined ? {} : { cases }),
+    });
+
+  // K-430: this page used to show only "the run is going" until the run ended.
+  it('K-430: shows what is known of a run that is still going, says so, and offers nothing only a finished report has', async () => {
     const reads = serve(
-      runReport('run-1', {
-        technical: { state: 'running', final: false, endedNormally: false, label: 'Çalışıyor' },
-        verdict: {
-          overall: 'in_progress',
-          label: 'Sürüyor',
+      inProgress([
+        reportCase('case-1', { title: 'Giriş yapılır' }),
+        reportCase('case-2', {
+          index: 1,
+          title: 'Çıkış yapılır',
+          state: 'running',
           result: null,
-          reasons: [{ code: 'run_in_progress', message: 'Koşu henüz bitmedi.' }],
-        },
-      }),
+          category: 'open',
+          durationMs: null,
+        }),
+      ]),
     );
-    await mount('run-1', { record: false });
-    expect(await screen.findByTestId('report-live')).toBeTruthy();
-    expect(screen.queryByTestId('report-overview')).toBeNull();
+    const { user } = await mount('run-1', { record: false });
+    expect((await screen.findByTestId('report-live')).textContent).toContain('Koşu sürüyor');
+    expect(screen.getByTestId('report-live-progress').textContent?.trim()).toBe(
+      '1 / 2 test bitti.',
+    );
     expect(screen.getByTestId('report-live-open').getAttribute('href')).toBe('/runs/run-1');
-    expect(screen.queryByTestId('report-verdict')).toBeNull();
-    expect(screen.queryByTestId('report-narrative')).toBeNull();
+    expect(screen.getAllByTestId('report-title')).toHaveLength(1);
+    // The unfinished test is not "left open": the run has not ended.
+    expect(screen.getByTestId('report-row-case-2').textContent).toContain('Henüz bitmedi');
+    expect(screen.getByTestId('report-tests').textContent).not.toContain('Kapanmadı');
+    await user.click(within(screen.getByTestId('report-row-case-1')).getByRole('button'));
+    expect(screen.getByTestId('report-row-body')).toBeTruthy();
+    for (const id of [
+      'report-row-record',
+      'report-download',
+      'report-record-toggle',
+      'report-verdict',
+      'report-narrative',
+    ])
+      expect(screen.queryByTestId(id)).toBeNull();
     expect(reads.narrative).not.toHaveBeenCalled();
+  });
+
+  it('K-430: before the first test is recorded the live report says the agent is at work', async () => {
+    serve(inProgress([]));
+    await mount('run-1', { record: false });
+    expect((await screen.findByTestId('report-tests-none')).textContent).toBe(
+      'Henüz kaydedilen test yok; ajan çalışıyor.',
+    );
+    expect(screen.queryByTestId('report-live-progress')).toBeNull();
+  });
+
+  it('K-430: a test opened while the run goes stays open when the report is read again', async () => {
+    const reads = serve(inProgress([reportCase('case-1', { title: 'Giriş yapılır' })]));
+    const { user } = await mount('run-1', { record: false });
+    await user.click(within(await screen.findByTestId('report-row-case-1')).getByRole('button'));
+    reads.report.mockResolvedValue(
+      inProgress([
+        reportCase('case-1', { title: 'Giriş yapılır' }),
+        reportCase('case-2', { index: 1, title: 'Çıkış yapılır' }),
+      ]),
+    );
+    await screen.findByTestId('report-row-case-2');
+    expect(screen.getAllByTestId('report-row-body')).toHaveLength(1);
+    reads.report.mockResolvedValue(runReport('run-1', { cases: [reportCase('case-1')] }));
+    await screen.findByTestId('report-record-toggle');
+    expect(screen.queryByTestId('report-live')).toBeNull();
+    expect(screen.getAllByTestId('report-row-body')).toHaveLength(1);
   });
 
   it('K-395: with the event channel down the page asks again and turns into the report when the run ends', async () => {

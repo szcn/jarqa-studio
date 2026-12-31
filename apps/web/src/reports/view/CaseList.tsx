@@ -16,6 +16,7 @@ import {
   isNarrowed,
   matchesFilter,
   platformLabel,
+  statusLabel,
   typeLabel,
   type CaseFilter,
 } from './model';
@@ -83,9 +84,10 @@ export function CaseList({
   report: RunReport;
   filter: CaseFilter;
   onFilter(filter: CaseFilter): void;
-  onOpenRecord(caseId: string): void;
+  onOpenRecord?: ((caseId: string) => void) | undefined;
 }) {
   const { cases, evidence } = report;
+  const { final } = report.technical;
   const groups = groupByPlatform(cases);
   const single = groups.length === 1;
   const narrowed = isNarrowed(filter);
@@ -129,7 +131,7 @@ export function CaseList({
 
   const statuses = countReportStatuses(cases).map((item) => ({
     value: item.status,
-    label: t(CASE_STATUS[item.status].labelKey),
+    label: statusLabel(item.status, final),
     count: item.count,
   }));
   const platforms = groups.map((group) => ({
@@ -195,7 +197,7 @@ export function CaseList({
       </h2>
       {cases.length === 0 ? (
         <p className="text-sm text-fg-muted" data-testid="report-tests-none">
-          {t('report.view.none')}
+          {t(final ? 'report.view.none' : 'report.view.noneLive')}
         </p>
       ) : (
         <>
@@ -298,6 +300,7 @@ export function CaseList({
                             key={item.id}
                             item={item}
                             evidence={evidence}
+                            final={final}
                             open={rowOpen.has(item.id)}
                             onToggle={() => toggleRow(item.id)}
                             onOpenRecord={onOpenRecord}

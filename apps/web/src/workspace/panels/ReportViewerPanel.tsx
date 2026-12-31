@@ -115,7 +115,7 @@ export function ReportView({ report }: { report: RunReport }) {
         </>
       ) : (
         <p className="text-sm text-fg-secondary" data-testid="report-viewer-live">
-          {t('report.live.body')}
+          {t('report.live.panel')}
         </p>
       )}
     </article>

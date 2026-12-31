@@ -118,6 +118,8 @@ export interface KnowledgeScreenProps extends SourceActions {
   onTabChange?: (tab: KnowledgeTab) => void;
   /** Banks are attached by configuration: an empty source list is not "no knowledge". */
   attachedBanks?: boolean;
+  /** K-429: one line above the sections (a Test mühendisi reads, an administrator changes). */
+  note?: ReactNode;
   /** The health and profile card, on top of the overview; ready only. */
   healthCard?: ReactNode;
   /** The overview's panels (totals, last sync, run in progress) when there are sources. */
@@ -148,6 +150,7 @@ export function KnowledgeScreen({
   tab: controlledTab,
   onTabChange,
   attachedBanks,
+  note,
   healthCard,
   overview,
   children,
@@ -183,6 +186,7 @@ export function KnowledgeScreen({
                 {t('knowledge.hindsight.downNote')}
               </Notice>
             ) : null}
+            {note}
             <Tabs
               value={tab}
               onValueChange={(value) => setTab(knowledgeTabOf(value))}

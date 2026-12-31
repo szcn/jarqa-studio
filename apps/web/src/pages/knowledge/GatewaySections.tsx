@@ -184,8 +184,11 @@ export function KnowledgeExplorerSection({
  */
 export function KnowledgeGatewaySettingsSection({
   sources,
+  readOnly = false,
 }: {
   sources: readonly KnowledgeSource[];
+  /** K-429: the settings are read; nothing that would save them is drawn. */
+  readOnly?: boolean;
 }) {
   const online = useConnection(isOnline);
   const settings = useKnowledgeSettings(true);
@@ -272,6 +275,7 @@ export function KnowledgeGatewaySettingsSection({
           sources={sources}
           bankIds={banks.data?.items.map((bank) => bank.bank)}
           disabled={!online}
+          readOnly={readOnly}
         />
       )}
       {mode !== null && savedMode !== null ? (
@@ -290,6 +294,7 @@ export function KnowledgeGatewaySettingsSection({
         busySkill={busySkill}
         actionError={skillError}
         disabled={!online}
+        readOnly={readOnly}
       />
     </>
   );

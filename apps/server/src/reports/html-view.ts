@@ -201,20 +201,32 @@ interface Filter {
   keyOf(item: ReportCase): string;
 }
 
-const countText = (counts: readonly { status: ReportCaseStatus; count: number }[]): string =>
+type StatusLabels = Readonly<Record<ReportCaseStatus, string>>;
+
+/** K-430: while the run is still going, a test without a result is unfinished, not left open. */
+const LIVE_STATUS_LABEL: StatusLabels = { ...STATUS_LABEL, open: T.openLive };
+
+const countText = (
+  counts: readonly { status: ReportCaseStatus; count: number }[],
+  labels: StatusLabels,
+): string =>
   counts
-    .map((item) => `${item.count} ${STATUS_LABEL[item.status].toLocaleLowerCase('tr-TR')}`)
+    .map((item) => `${item.count} ${labels[item.status].toLocaleLowerCase('tr-TR')}`)
     .join(', ');
 
 const platformLabel = (group: Pick<ReportPlatformGroup<ReportCase>, 'platform'>): string =>
   group.platform === null ? T.platformUnknown : PLATFORM_LABEL[group.platform];
 
-const barHtml = (label: string, group: ReportPlatformGroup<ReportCase>): string =>
-  `<div class="bar" role="img" aria-label="${esc(`${label}: ${countText(group.counts)}`)}">${group.counts
+const barHtml = (
+  label: string,
+  group: ReportPlatformGroup<ReportCase>,
+  labels: StatusLabels,
+): string =>
+  `<div class="bar" role="img" aria-label="${esc(`${label}: ${countText(group.counts, labels)}`)}">${group.counts
     .map(
       (item) =>
         `<span class="${item.status}" style="flex:${item.count}" title="${esc(
-          `${STATUS_LABEL[item.status]} ${item.count} / ${group.cases.length}`,
+          `${labels[item.status]} ${item.count} / ${group.cases.length}`,
         )}"></span>`,
     )
     .join('')}</div>`;
@@ -279,6 +291,7 @@ function caseHtml(
   report: RunReport,
   images: EmbeddedImages,
   type: string,
+  labels: StatusLabels,
 ): string {
   const status = reportCaseStatus(item);
   const line = reportCaseLine(item);
@@ -298,7 +311,7 @@ function caseHtml(
     .join('')}${line === '' ? '' : `<span class="line">${prose(line)}</span>`}</span>${
     status === 'passed'
       ? `<span class="vh">${esc(STATUS_LABEL.passed)}</span><span class="sure">${item.durationMs === null ? '' : esc(formatDuration(item.durationMs))}</span>`
-      : `<span class="st ${status}">${esc(STATUS_LABEL[status])}</span>`
+      : `<span class="st ${status}">${esc(labels[status])}</span>`
   }</summary>
 <div class="body${steps.length === 0 || boxes.length === 0 ? ' tek' : ''}">${
     steps.length === 0
@@ -316,6 +329,7 @@ ${filmHtml(reportScreenshots(report.evidence, item.id), images, phone)}${
 function filtersOf(
   cases: readonly ReportCase[],
   groups: readonly ReportPlatformGroup<ReportCase>[],
+  labels: StatusLabels,
 ): { status: Filter; platform: Filter; type: Filter } {
   const own = new Map(
     reportTestTypes(cases)
@@ -325,7 +339,7 @@ function filtersOf(
   );
   const typeOf = (item: ReportCase): string =>
     item.testType === undefined ? NONE : own.has(item.testType) ? item.testType : OTHER;
-  const labels = new Map([...own, [OTHER, T.typeOther], [NONE, T.typeUnknown]]);
+  const typeLabels = new Map([...own, [OTHER, T.typeOther], [NONE, T.typeUnknown]]);
   return {
     status: {
       name: 's',
@@ -333,7 +347,7 @@ function filtersOf(
       attribute: 'data-status',
       options: countReportStatuses(cases).map((item) => ({
         key: item.status,
-        label: STATUS_LABEL[item.status],
+        label: labels[item.status],
         count: item.count,
       })),
       keyOf: reportCaseStatus,
@@ -353,7 +367,7 @@ function filtersOf(
       name: 't',
       label: T.testType,
       attribute: 'data-type',
-      options: [...labels]
+      options: [...typeLabels]
         .map(([key, label]) => ({
           key,
           label,
@@ -460,8 +474,10 @@ export interface ReportView {
 
 export function renderReportView(report: RunReport, images: EmbeddedImages): ReportView {
   const { run, snapshot, cases } = report;
+  const live = !report.technical.final;
+  const labels = live ? LIVE_STATUS_LABEL : STATUS_LABEL;
   const groups = groupByPlatform(cases);
-  const { status, platform, type } = filtersOf(cases, groups);
+  const { status, platform, type } = filtersOf(cases, groups, labels);
   // A choice between one value is none.
   const filters = [status, platform, type].filter((filter) => filter.options.length > 1);
   const single = groups.length === 1;
@@ -518,7 +534,7 @@ ${
     : `<div class="bars${single && groups[0]!.platform === null ? ' tek' : ''}">${groups
         .map(
           (group) =>
-            `<div>${single && group.platform === null ? '' : `<span>${esc(platformLabel(group))}</span>`}${barHtml(platformLabel(group), group)}</div>`,
+            `<div>${single && group.platform === null ? '' : `<span>${esc(platformLabel(group))}</span>`}${barHtml(platformLabel(group), group, labels)}</div>`,
         )
         .join('')}</div>
 <div class="leg">${status.options
@@ -545,7 +561,7 @@ ${
 <h2>${esc(T.tests)}</h2>
 ${
   cases.length === 0
-    ? `<p class="muted">${esc(T.noTests)}</p>`
+    ? `<p class="muted">${esc(live ? T.noTestsLive : T.noTests)}</p>`
     : `<div class="suz">${pills.slice(0, -1).join('')}<div>${pills.at(-1) ?? ''}${openAll}</div></div>
 <div class="kart liste">${groups
         .map((group) => {
@@ -555,7 +571,7 @@ ${
               ? ` <span>${esc(`${failed} ${STATUS_LABEL.failed.toLocaleLowerCase('tr-TR')}`)}</span>`
               : ''
           }</h3><span class="muted">${esc(T.testCount(group.cases.length))}</span></summary>
-<div class="rows">${group.cases.map((item) => caseHtml(item, report, images, type.keyOf(item))).join('\n')}</div></details>`;
+<div class="rows">${group.cases.map((item) => caseHtml(item, report, images, type.keyOf(item), labels)).join('\n')}</div></details>`;
         })
         .join('\n')}<p class="bos">${esc(T.noMatch)}</p></div>`
 }

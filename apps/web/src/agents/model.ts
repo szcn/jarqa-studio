@@ -217,6 +217,8 @@ export function describeFailure(error: unknown): WriteFailure {
     };
   if (error.kind === 'api' && error.code === 'not_found')
     return { conflict, message: t('agents.errors.notFound'), detail: detail([]) };
+  // K-429: the role's refusal is the message itself, not "unexpected".
+  if (error.isRoleForbidden) return { conflict, message: error.message, detail: detail([]) };
   if (error.isProviderUnavailable)
     return {
       conflict,

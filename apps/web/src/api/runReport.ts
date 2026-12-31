@@ -6,7 +6,7 @@ import { isNotFound } from '../runs/model';
 import { createApiClient, type ApiClientOptions, type ReadOptions } from './client';
 import { queryClient } from './queries';
 import { seg, write } from './request';
-import { isRetryableRead, runKeys, runNarrativeKey, runReadRetry } from './runQueries';
+import { isRetryableRead, runNarrativeKey, runReadRetry, runReportKey } from './runQueries';
 
 /**
  * The report screen's reads: `GET /api/test-runs/:id/report` (`RunReport`) and the narrative
@@ -74,7 +74,7 @@ export const runReportApi = createRunReportApi();
  * are derived from the same records.
  */
 export const reportKeys = {
-  report: (runId: string) => [...runKeys.summary(runId), 'report'] as const,
+  report: runReportKey,
   narrative: runNarrativeKey,
 };
 

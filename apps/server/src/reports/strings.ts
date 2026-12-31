@@ -202,6 +202,8 @@ export const T = {
   testCount: (n: number): string => `${n} test`,
   allTests: 'Bütün testler',
   noTests: 'Bu koşuda test yok.',
+  noTestsLive: 'Henüz kaydedilen test yok; ajan çalışıyor.',
+  openLive: 'Henüz bitmedi',
   noMatch: 'Bu seçime uyan test yok.',
   /** K-396: the one line at the top when the test browser kept several scenarios from running. */
   browserUnavailable: (n: number): string =>

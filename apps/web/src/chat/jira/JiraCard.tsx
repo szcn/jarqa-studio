@@ -21,6 +21,7 @@ import { RiskLevel } from '../../workspace/panels/jira/analysis';
 import { analysisFor, contextFor, descriptionText } from '../../workspace/panels/jira/model';
 import { partCardClass } from '../parts/DraftRefPart';
 import { jiraFailureView } from './failure';
+import { JiraDerivedCriteria } from './JiraDerivedCriteria';
 import { JiraRuleQuestions } from './JiraQuestions';
 import { openJiraPanel } from './panel';
 import { claimJiraFocus, useJiraChat, type JiraAttempt, type JiraFocusNotice } from './store';
@@ -252,9 +253,12 @@ function ReadBody({
           heading={false}
         />
       ) : null}
-      {/* #192: the rule's open questions of the focus issue are answered here too. */}
+      {/* K-428: what the agent derived; #192: the rule's open questions are answered here too. */}
       {focus && !cleared && read.conversationId !== null ? (
-        <JiraRuleQuestions conversationId={read.conversationId} />
+        <>
+          <JiraDerivedCriteria conversationId={read.conversationId} />
+          <JiraRuleQuestions conversationId={read.conversationId} />
+        </>
       ) : null}
       {localOnly ? (
         <p className="text-xs text-fg-secondary" role="note" data-testid="jira-card-local-only">

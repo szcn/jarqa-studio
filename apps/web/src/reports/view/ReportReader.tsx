@@ -21,19 +21,19 @@ import { cx } from '../../lib/cx';
 import { formatDateTime, formatDuration } from '../../lib/format';
 import { CaseList } from './CaseList';
 import { CopySummary } from './CopySummary';
-import { CASE_STATUS, EVERY_CASE, platformLabel, type CaseFilter } from './model';
+import { CASE_STATUS, EVERY_CASE, platformLabel, statusLabel, type CaseFilter } from './model';
 import { Shots } from './Shots';
 
-const statusWord = (status: ReportCaseStatus) =>
-  t(CASE_STATUS[status].labelKey).toLocaleLowerCase('tr-TR');
+const statusWord = (status: ReportCaseStatus, final: boolean) =>
+  statusLabel(status, final).toLocaleLowerCase('tr-TR');
 
 /** One platform's results as a bar; read out as "Web: 5 geçti, 2 başarısız". */
-function Bar({ group }: { group: ReportPlatformGroup<ReportCase> }) {
+function Bar({ group, final }: { group: ReportPlatformGroup<ReportCase>; final: boolean }) {
   return (
     <div
       role="img"
       aria-label={`${platformLabel(group.platform)}: ${group.counts
-        .map((item) => `${item.count} ${statusWord(item.status)}`)
+        .map((item) => `${item.count} ${statusWord(item.status, final)}`)
         .join(', ')}`}
       className="flex h-3 min-w-0 flex-1 gap-px overflow-hidden rounded-full bg-raised"
       data-testid={`report-bar-${group.platform ?? 'none'}`}
@@ -43,7 +43,7 @@ function Bar({ group }: { group: ReportPlatformGroup<ReportCase> }) {
           key={item.status}
           className={cx('min-w-1', CASE_STATUS[item.status].fill)}
           style={{ flexGrow: item.count }}
-          title={`${t(CASE_STATUS[item.status].labelKey)} ${item.count} / ${group.cases.length}`}
+          title={`${statusLabel(item.status, final)} ${item.count} / ${group.cases.length}`}
         />
       ))}
     </div>
@@ -62,17 +62,21 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 /**
  * The reader's part of the report, in the order of the exported file: how the run went per
  * platform, what was tested where, then the tests themselves. The counts are of the report's own
- * tests; the verdict and its reasons are the server's.
+ * tests; the verdict and its reasons are the server's. K-430: the report of a run that is still
+ * going is the same page with what is known so far; what only a finished report can give (the
+ * file, the failure summary, the record) is not offered yet.
  */
 export function ReportReader({
   report,
   onOpenRecord,
 }: {
   report: RunReport;
-  onOpenRecord(caseId: string): void;
+  /** Not given while the run is going: there is no complete record to open yet. */
+  onOpenRecord?: ((caseId: string) => void) | undefined;
 }) {
   const [filter, setFilter] = useState<CaseFilter>(EVERY_CASE);
   const { run, snapshot, verdict, cases } = report;
+  const { final } = report.technical;
   // K-390 (item 12): "Kısmen geçti" is the run's one name; no other result is put beside it.
   const partialPass = reportPartialPass(report);
   const byAgent = partialPass ? null : agentResultBeside(verdict);
@@ -124,20 +128,22 @@ export function ReportReader({
                 : ` · ${t('report.view.agentResult', { result: t(CASE_STATUS[byAgent].labelKey) })}`}
             </p>
           </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            {report.failureSummaryText !== undefined && cases.some(inFailureSummary) ? (
-              <CopySummary text={report.failureSummaryText} />
-            ) : null}
-            <a
-              href={reportExportUrl(run.id, 'html', { download: true })}
-              download
-              className={buttonClass('secondary')}
-              data-testid="report-download"
-            >
-              <Download className="size-3.5" aria-hidden="true" />
-              {t('report.view.download')}
-            </a>
-          </div>
+          {final ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {report.failureSummaryText !== undefined && cases.some(inFailureSummary) ? (
+                <CopySummary text={report.failureSummaryText} />
+              ) : null}
+              <a
+                href={reportExportUrl(run.id, 'html', { download: true })}
+                download
+                className={buttonClass('secondary')}
+                data-testid="report-download"
+              >
+                <Download className="size-3.5" aria-hidden="true" />
+                {t('report.view.download')}
+              </a>
+            </div>
+          ) : null}
         </div>
 
         {groups.length > 0 ? (
@@ -154,7 +160,7 @@ export function ReportReader({
                       {platformLabel(group.platform)}
                     </span>
                   )}
-                  <Bar group={group} />
+                  <Bar group={group} final={final} />
                 </li>
               ))}
             </ul>
@@ -177,7 +183,7 @@ export function ReportReader({
                   />
                   <span>
                     <span className="font-semibold text-fg tabular-nums">{count}</span>{' '}
-                    {statusWord(status)}
+                    {statusWord(status, final)}
                   </span>
                 </button>
               ))}

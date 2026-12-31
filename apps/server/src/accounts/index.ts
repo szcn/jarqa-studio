@@ -9,6 +9,7 @@ import type { Config } from '../config.ts';
 import type { EventBus } from '../events/bus.ts';
 import type { EnvironmentSecrets } from '../execution/environment-secrets.ts';
 import type { EnvironmentService } from '../execution/environments.ts';
+import type { Roles } from '../identity/roles.ts';
 import type { Logger } from '../logger.ts';
 import type { McpService } from '../mcp/service.ts';
 import { loadDefinitionFile } from './definitions.ts';
@@ -18,6 +19,7 @@ import type { ReaderProblem, TestDbReader } from './reader.ts';
 import { httpResetPoster } from './reset-http.ts';
 import type { ResetPoster } from './reset-http.ts';
 import { AccountAcquisitionService } from './service.ts';
+import type { WorkVault } from './service.ts';
 import { AccountAcquisitionStore } from './store.ts';
 
 export { accountToolModule } from './tool.ts';
@@ -42,6 +44,9 @@ export function createAccountAcquisition(options: {
   mcp: McpService;
   processEnv: () => Record<string, string>;
   onSealed: (environmentId: string, values: ReadonlyMap<string, string>) => void;
+  /** K-429: roles and the runs' own vaults; absent = every account is sealed as before. */
+  roles?: Roles | undefined;
+  workVault?: WorkVault | undefined;
   overrides?: AccountAcquisitionOverrides | undefined;
 }): AccountAcquisitionService {
   const settings = options.config.accountAcquisition ?? {};
@@ -84,6 +89,8 @@ export function createAccountAcquisition(options: {
     publish: (event) => options.bus.publish(event),
     logger: options.logger,
     onSealed: options.onSealed,
+    roles: options.roles,
+    workVault: options.workVault,
     ...(overrides.password ? { password: overrides.password } : {}),
   });
 }

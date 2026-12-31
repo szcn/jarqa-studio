@@ -56,6 +56,16 @@ describe('buildSystemPrompt', () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
+  it('K-428: with the guards off the lead hands over as it is and shows what it derived', () => {
+    const { prompt } = build({ guardsOff: true });
+    const mode = prompt.slice(prompt.indexOf('# Skill kipi'));
+    expect(mode).toContain('kullanıcının İLETİSİNİ AYNEN');
+    expect(mode).toContain('`agent.run` ile AYNI turda, ondan önce `jira.criteria.propose`');
+    expect(mode).toContain('Ortam, hesap ve kapsam SORULMAZ');
+    expect(mode).not.toContain('ortam seçimi');
+    expect(build().prompt).not.toContain('# Skill kipi');
+  });
+
   it('states the honesty rules in the platform frame', () => {
     const { prompt } = build();
     expect(prompt).toContain('Yürütülmemiş bir test için "geçti"');
@@ -212,7 +222,8 @@ describe('buildSystemPrompt', () => {
       '# Yürütme protokolü',
     )[1]!;
     expect(leading).toContain('**Yürütmeyi devretme.**');
-    expect(leading).toContain('devretmeden ÖNCE sen topla');
+    // K-428: the lead settles the environment and the account; it no longer collects them by asking.
+    expect(leading).toContain('ortamı ve hesabı devretmeden ÖNCE sen seç');
     expect(leading).not.toContain('`browser.');
     expect(leading).not.toContain('`run.case`');
   });

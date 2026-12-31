@@ -83,6 +83,7 @@ import { analyzeIssue } from './analysis.ts';
 import { PersonMasker } from './pii.ts';
 import { adfToText, fieldToText, sanitizeJiraText, wikiToText } from './text.ts';
 import { descriptionToMarkdown, textToMarkdown } from './markdown.ts';
+import { allowsExternalModel } from './policy.ts';
 import { contentChanged, contentHashOf, toSourceDocument } from './source.ts';
 
 export interface JiraServiceOptions {
@@ -97,6 +98,8 @@ export interface JiraServiceOptions {
   bus: EventBus;
   logger: Logger;
   environments: () => Environment[];
+  /** K-428: the names in an environment's vault, never a value. Absent: no vault here. */
+  vaultNames?: ((environmentId: string) => Promise<readonly string[]>) | undefined;
   runs: { getRun(id: string): TestRun | undefined };
   /** The run's report (FAZ 6), for criterion → scenario → assertion → evidence. */
   report?: ((runId: string) => Promise<RunReport | undefined>) | undefined;
@@ -1155,13 +1158,18 @@ export class JiraService {
     );
     const { issue, fields, people } = this.#issueOf(row, raw, target.key, epicLinkField);
     const { criteria, mappedNames } = this.#criteriaOf(row, issue, fields, people);
-    const environment = matchEnvironment(request.environment ?? null, this.#o.environments());
+    const environment = matchEnvironment(
+      request.environment ?? null,
+      this.#o.environments(),
+      [issue.summary, issue.description, ...criteria.map((c) => c.text)].join('\n'),
+    );
     const questions = serverQuestions({
-      summary: issue.summary,
-      description: issue.description,
+      issue,
       criteria,
       environment,
       mappedFieldNames: mappedNames,
+      vaultNames: await this.vaultNames(environment.environmentId),
+      withheld: !allowsExternalModel(this.contentPolicy(row.id)),
     });
     // K-118: only Jira-sourced semantic fields, versioned; a read with another hash version is
     // compared by Jira's `updated` stamp instead (`source.ts`).
@@ -1998,6 +2006,33 @@ export class JiraService {
         ...stored.filter((p) => p.kind === 'question').map((p) => p.item as JiraOpenQuestion),
       ],
     });
+  }
+
+  /** K-428: the criteria the agent derived in this conversation for the issue that was read. */
+  derivedCriteria(
+    conversationId: string | null,
+    read: Pick<JiraIssueRead, 'connectionId' | 'issueKey'>,
+  ): JiraCriterion[] {
+    if (conversationId === null) return [];
+    return this.#o.store
+      .listProposals(conversationId, read.connectionId, read.issueKey)
+      .filter((p) => p.kind !== 'question')
+      .map((p) => p.item as JiraCriterion);
+  }
+
+  /**
+   * K-428: the names in an environment's vault, so the account is chosen and not asked. Null
+   * without an environment or a vault, and when the vault does not answer: not knowing is no
+   * reason to ask the user.
+   */
+  async vaultNames(environmentId: string | null): Promise<readonly string[] | null> {
+    if (environmentId === null || this.#o.vaultNames === undefined) return null;
+    try {
+      return await this.#o.vaultNames(environmentId);
+    } catch (err) {
+      this.#o.logger.warn({ err, environmentId }, 'environment vault names could not be read');
+      return null;
+    }
   }
 
   /**

@@ -53,6 +53,7 @@ import type { AgentService } from '../agents/catalog.ts';
 import { AskWaiters, answeredText } from '../agents/ask-wait.ts';
 import { PausableTimer } from '../agents/clock-holds.ts';
 import { defuse } from '../agents/target-text.ts';
+import { REJECTED_ACCOUNT_RULE } from '../agents/skill-vault.ts';
 import type { QuestionsStore } from '../agents/drafts-store.ts';
 import { NULL_SINK } from '../agents/ports.ts';
 import type { KnowledgeQueryBudget, SkillPort, ToolRunContext, ToolSink } from '../agents/ports.ts';
@@ -71,6 +72,7 @@ import {
 } from './criteria.ts';
 import type { EventBus } from '../events/bus.ts';
 import type { GraphKnowledgePort } from '../knowledge/flow.ts';
+import { ENVIRONMENT_ADMIN_ONLY, ExecutionRefusal } from '../execution/engine-api.ts';
 import type { RunGraphBinding, VaultTarget } from '../execution/engine-api.ts';
 import { scopesOverlap } from '../execution/data-scope.ts';
 import type { Logger } from '../logger.ts';
@@ -146,7 +148,12 @@ export interface GraphSchedulerOptions {
   planning?: GraphPlanningPort | undefined;
   composition?: CatalogDeps['composition'];
   /** Whether an address may be asked about as a test environment (`environment` questions). */
-  checkEnvironment?: ((baseUrl: string) => Promise<void>) | undefined;
+  checkEnvironment?:
+    | ((
+        baseUrl: string,
+        work?: { conversationId: string | null; wantsWrites?: boolean },
+      ) => Promise<void>)
+    | undefined;
   /** How long a task waits before trying again when the runtime has no free run slot. */
   slotRetryMs?: number;
   /** A run's full output (the stored summary is cut at `OUTPUT_SUMMARY_MAX`). */
@@ -1253,7 +1260,7 @@ export class GraphScheduler implements GraphQuestionPort {
     lines.push(...requiredCheckInput(task));
     if (task.dataScope !== null)
       lines.push(
-        `Veri kapsamı: ortam ${task.dataScope.environmentId}, hesap ${task.dataScope.account ?? 'belirtilmedi'}, erişim ${task.dataScope.access === 'write' ? 'yazma' : 'yalnız okuma'}.`,
+        `Veri kapsamı: ortam ${task.dataScope.environmentId}, hesap ${task.dataScope.account ?? 'belirtilmedi'}, erişim ${task.dataScope.access === 'write' ? 'yazma' : 'yalnız okuma'}.${task.dataScope.account !== null ? ` ${REJECTED_ACCOUNT_RULE}` : ''}`,
       );
     if (task.allowedContext.knowledgeAreas.length > 0)
       lines.push(
@@ -1742,8 +1749,14 @@ export class GraphScheduler implements GraphQuestionPort {
         if (!this.#checkEnvironment)
           return fail('Ortam onayı sorusu yürütme motoru olmadan sorulamaz; soru sorulmadı.');
         try {
-          await this.#checkEnvironment(item.environment.baseUrl);
+          // K-429: nor is a Test mühendisi asked what only an administrator can allow.
+          await this.#checkEnvironment(item.environment.baseUrl, {
+            conversationId: graph.conversationId,
+            wantsWrites: item.environment.wantsWrites === true,
+          });
         } catch (err) {
+          if (err instanceof ExecutionRefusal && err.code === ENVIRONMENT_ADMIN_ONLY)
+            return fail(`Soru sorulmadı: ${err.message} Eksik ortamı çıktında yaz.`);
           return fail(
             `Soru sorulmadı: bu adres test ortamı olamaz${err instanceof AppError ? ` (${err.message})` : ''}.`,
           );

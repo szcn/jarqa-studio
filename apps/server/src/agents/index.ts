@@ -6,6 +6,7 @@ import type { EventBus } from '../events/bus.ts';
 import type { RunTools } from '../execution/engine-api.ts';
 import type { JiraToolPort } from '../jira/tools.ts';
 import type { Logger } from '../logger.ts';
+import type { Roles } from '../identity/roles.ts';
 import type { CapacityGate } from '../capacity.ts';
 import { ensurePrivateDir } from '../paths.ts';
 import type { ProviderRegistry } from '../providers/registry.ts';
@@ -63,6 +64,8 @@ export interface AgentSystemOptions {
   clocks?: ClockHolds | undefined;
   /** K-330 (`STUDIO_GUARDS`): absent = guards on. */
   skillMode?: SkillModeSettings | undefined;
+  /** K-429: the installation's roles; absent = none. */
+  roles?: Roles | undefined;
 }
 
 /** Everything of the agent side, wired. One per app instance. */
@@ -135,6 +138,7 @@ export function createAgentSystem(options: AgentSystemOptions): AgentSystem {
     skills: skillPort,
     agents: service,
     bus,
+    roles: options.roles,
   });
   draftPins = drafts;
   const runtime = new AgentRuntime({

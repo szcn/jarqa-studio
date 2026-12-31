@@ -712,6 +712,11 @@ describe('graph scheduler', () => {
     expect(overlap('w2', 'r1')).toBe(false);
     expect(r.timeline.indexOf('start:w2')).toBeGreaterThan(r.timeline.indexOf('end:w1'));
     expect(graph.edges).toContainEqual({ from: 'w1', to: 'w2', kind: 'data_scope' });
+    // K-428: the task reads its account together with what to do when it is refused.
+    expect(r.inputs.get('w1')!.join('\n')).toMatch(
+      /hesap USER, erişim yazma\. Hesap girişte reddedilirse kasadaki aynı role uyan sıradaki/,
+    );
+    expect(r.inputs.get('x1')!.join('\n')).not.toContain('girişte reddedilirse');
     const waits = ofType(r.events, 'graph.task.updated').map(
       (e) => `${e.payload.taskId}:${e.payload.waitingOn}`,
     );

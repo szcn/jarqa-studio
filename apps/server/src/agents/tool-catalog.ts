@@ -211,9 +211,9 @@ export const CORE_TOOL_INFO: Partial<Record<StudioTool, ToolEntry>> = {
     mutating: false,
   },
   'jira.criteria.propose': {
-    title: 'Kriter önerisi / varsayım',
+    title: 'Kriter çıkarımı / varsayım',
     description:
-      "Ajanın önerdiği kriterleri, varsayımları ve açık soruları kayıttaki açık kriterlerden AYRI saklar. Jira'ya yazmaz.",
+      "Ajanın çıkardığı kriterleri, varsayımları ve açık soruları kayıttaki açık kriterlerden AYRI saklar. Jira'ya yazmaz.",
     mutating: false,
   },
 };

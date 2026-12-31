@@ -52,6 +52,7 @@ import {
 } from './registration.js';
 import { MCP_APP_MIME, QUESTION_CARD_HTML, QUESTION_CARD_URI } from './question-card.js';
 import { describeStep } from './step-text.js';
+import { renderLiveReport } from './live-report.js';
 import { renderWatchPage, watchHeaders } from './watch.js';
 import {
   preparationOf,
@@ -79,6 +80,8 @@ export interface AppConfig {
   templatesDir?: string | undefined;
   /** "Kod gir" bağlantısının geçerlilik süresi (saniye); verilmezse 15 dakika. */
   codeLinkTtlSec?: number | undefined;
+  /** K-430: süren koşunun raporu durumu kaç ms'de bir sorar (varsayılan 3000; testler kısaltır). */
+  liveReportPollMs?: number | undefined;
   /** K-415: `get_run_status` beklerken Studio'ya kaç ms'de bir bakar (varsayılan 3000; testler kısaltır). */
   statusWaitStepMs?: number | undefined;
   /**
@@ -111,6 +114,47 @@ export interface AppConfig {
    * yolun altında sunulabilir. `publicBase` öneki İÇERİR. Boş = önek yok (eskisi gibi).
    */
   basePath?: string | undefined;
+  /**
+   * K-430 (`STUDIO_PUBLIC_URL`): Studio'nun kişinin tarayıcısından açılan adresi; "Studio’da izle"
+   * bağlantısı bununla kurulur. Verilmezse `studioAddress` bulabiliyorsa kendisi bulur.
+   */
+  studioPublicUrl?: string | undefined;
+}
+
+/**
+ * K-430: Studio'nun kişiye verilecek adresi. Sırayla: açıkça verilen; MCP, Studio'nun alan adında
+ * bir yolun altındaysa (K-371) o alan adı; ikisi de yalnız bu makinedeyse Studio'nun kendisi. Hiçbiri
+ * değilse null: yanlış adres vermektense bağlantı hiç verilmez.
+ */
+export function studioAddress(
+  cfg: Pick<AppConfig, 'studioBase' | 'publicBase' | 'basePath' | 'studioPublicUrl'>,
+): string | null {
+  const bare = (raw: string): URL | null => {
+    try {
+      const url = new URL(raw);
+      return /^https?:$/.test(url.protocol) && url.username === '' && url.password === ''
+        ? url
+        : null;
+    } catch {
+      return null;
+    }
+  };
+  const text = (url: URL): string => `${url.origin}${url.pathname}`.replace(/\/+$/, '');
+  const given = cfg.studioPublicUrl?.trim();
+  if (given) {
+    const url = bare(given);
+    return url === null ? null : text(url);
+  }
+  const own = bare(cfg.publicBase);
+  if (own === null) return null;
+  const prefix = normalBasePath(cfg.basePath);
+  if (prefix !== '') {
+    const at = text(own);
+    return at.endsWith(prefix) ? at.slice(0, -prefix.length) : null;
+  }
+  const studio = bare(cfg.studioBase);
+  const here = (url: URL): boolean => ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
+  return studio !== null && here(own) && here(studio) ? text(studio) : null;
 }
 
 /** Studio'nun aynı alan adındaki kendi yolları: önek bunlarla başlayamaz. */
@@ -155,7 +199,7 @@ export const STATUS_WAIT_MAX_SEC = 120;
 const STATUS_WAIT_STEP_MS = 3000;
 
 const REPORT_NOTE =
-  'Kullanıcıya TEK bağlantı öner: koşu sürerken watchUrl (ekranı canlı gösteren sayfa; koşu başlar başlamaz göster, koşu bitince rapora kendisi geçer), koşu bitince reportUrl (ekran görüntüleri ve bulgularla HTML rapor). reportUrl koşu sürerken açılırsa canlı sayfaya yönlenir. Bağlantı yalnız bu koşuyu açar ve sürelidir. conversationReportUrl / jiraReportUrl o konuşmanın ya da Jira işinin koşularını listeler (tek koşu varsa doğrudan raporunu açar); yalnız kullanıcı birden çok koşuyu isterse ver.';
+  'Kullanıcıya TEK bağlantı öner: koşu sürerken watchUrl (ekranı canlı gösteren sayfa; koşu başlar başlamaz göster, koşu bitince rapora kendisi geçer), koşu bitince reportUrl (ekran görüntüleri ve bulgularla HTML rapor). reportUrl koşu sürerken açılırsa o ana kadarki raporu gösterir ve kendini yeniler. studioUrl doluysa ve koşu sürüyorsa watchUrl’in yanına "Studio’da izle" diye ekle: koşunun Studio’daki sohbeti, canlı ekran sağ panelde açılır (kişi Studio’ya kendi hesabıyla girer). Bağlantı yalnız bu koşuyu açar ve sürelidir. conversationReportUrl / jiraReportUrl o konuşmanın ya da Jira işinin koşularını listeler (tek koşu varsa doğrudan raporunu açar); yalnız kullanıcı birden çok koşuyu isterse ver.';
 
 /** K-385: testin rapor alanları; kayıtta olmayan alan dönüşte de yoktur. */
 const REPORT_FIELDS = [
@@ -1035,6 +1079,12 @@ export function createApp(cfg: AppConfig): express.Express {
   const ttl = { pageSec: cfg.linkTtlSec, mediaSec: cfg.mediaTtlSec };
   const absLinks = makeLinks(signer, PUBLIC_BASE, ttl);
   const relLinks = makeLinks(signer, BASE_PATH, ttl);
+  const STUDIO_PUBLIC = studioAddress(cfg);
+  /** K-430: koşunun Studio'daki sohbeti; adres bilinmiyorsa ya da koşu bir sohbette değilse null. */
+  const studioChatUrl = (conversationId: unknown): string | null =>
+    STUDIO_PUBLIC !== null && typeof conversationId === 'string' && ID_RE.test(conversationId)
+      ? `${STUDIO_PUBLIC}/c/${enc(conversationId)}`
+      : null;
   const mask = makeMasker(cfg.identitySecret ? [TOKEN, cfg.identitySecret] : [TOKEN]);
 
   const jiraOf = (run: Json): string | null =>
@@ -1059,6 +1109,8 @@ export function createApp(cfg: AppConfig): express.Express {
           : null,
     };
     if (runId) out.watchUrl = absLinks.watch(runId);
+    const studio = studioChatUrl(conversationId);
+    if (studio !== null) out.studioUrl = studio;
     if (conversationId) out.conversationReportUrl = absLinks.conversation(conversationId);
     // K-360: Jira'nın birleşik raporu o işin BÜTÜN koşularını (başkalarınınkini de) gösterir;
     // kayıtlı kullanıcıya yalnız kendi koşusunun ve konuşmasının raporu verilir.
@@ -2393,33 +2445,55 @@ export function createApp(cfg: AppConfig): express.Express {
    */
   const readerPage = async (
     runId: string,
-  ): Promise<{ html: Buffer; csp: string } | 'running' | null> => {
+  ): Promise<
+    { html: Buffer; csp: string } | { live: string; nonce: string } | 'running' | null
+  > => {
     const get = (path: string, ms: number) =>
       fetch(`${STUDIO_BASE}/api/test-runs/${enc(runId)}${path}`, {
         headers: serviceHeader(),
         signal: AbortSignal.timeout(ms),
       });
+    const file = () => get('/report.html', Math.max(STUDIO_TIMEOUT_MS, 120_000));
+    const isPage = (up: globalThis.Response): boolean =>
+      up.ok && /^text\/html\b/i.test(up.headers.get('content-type') ?? '');
     try {
       const summary = await get('/summary', STUDIO_TIMEOUT_MS);
       if (!summary.ok) {
         await summary.body?.cancel();
         return null;
       }
-      // K-395: süren koşunun raporu yoktur; bağlantı canlı izleme sayfasına gider. "Sürüyor"
-      // demek için canlı sayfanın baktığı şeye (koşunun durumu) bakılır: ikisi ayrı düşerse
-      // sayfalar birbirine yollamaz, eski sayfa açılır.
-      const s = (await summary.json()) as { final?: unknown; run?: { state?: unknown } };
-      if (s.final !== true)
-        return typeof s.run?.state === 'string' && !RUN_STATE_FINAL.has(s.run.state)
-          ? 'running'
-          : null;
+      // K-395: "Sürüyor" demek için canlı sayfanın baktığı şeye (koşunun durumu) bakılır: ikisi
+      // ayrı düşerse sayfalar birbirine yollamaz, eski sayfa açılır.
+      const s = (await summary.json()) as {
+        final?: unknown;
+        run?: { state?: unknown; conversationId?: unknown };
+      };
+      if (s.final !== true) {
+        if (typeof s.run?.state !== 'string' || RUN_STATE_FINAL.has(s.run.state)) return null;
+        // K-430: süren koşunun raporu o ana kadarki kayıtlardan kurulur ve kendini yeniler.
+        const up = await file();
+        if (!isPage(up)) {
+          await up.body?.cancel();
+          return 'running';
+        }
+        const live = renderLiveReport({
+          html: await up.text(),
+          reportUrl: relLinks.run(runId),
+          statusUrl: `${relLinks.watch(runId)}&s=1`,
+          watchUrl: relLinks.watch(runId),
+          studioUrl: studioChatUrl(s.run.conversationId),
+          mediaUrl: (id) => relLinks.media(id),
+          pollMs: cfg.liveReportPollMs,
+        });
+        return live === null ? 'running' : { live: live.html, nonce: live.nonce };
+      }
       const [up, evidence] = await Promise.all([
-        get('/report.html', Math.max(STUDIO_TIMEOUT_MS, 120_000)),
+        file(),
         get('/evidence', STUDIO_TIMEOUT_MS)
           .then(async (r) => (r.ok ? ((await r.json()) as { items?: unknown }) : {}))
           .catch((): { items?: unknown } => ({})),
       ]);
-      if (!up.ok || !/^text\/html\b/i.test(up.headers.get('content-type') ?? '')) {
+      if (!isPage(up)) {
         await up.body?.cancel();
         return null;
       }
@@ -2471,8 +2545,10 @@ export function createApp(cfg: AppConfig): express.Express {
     const legacy = req.query.by === 'conversation' && opts.access === 'master';
     if (!legacy && req.query.gorunum !== 'kayit' && ID_RE.test(String(req.params.runId))) {
       const reader = await readerPage(String(req.params.runId));
-      // K-395: koşu sürüyorsa aynı adres canlı izleme sayfasına yönlenir; koşu bitince yeni
-      // raporu gösterir (canlı sayfa bitişi görünce buraya kendisi döner).
+      // K-430: koşu sürerken ara rapor açılır ve kendini yeniler; koşu bitince aynı adres kesin
+      // raporu gösterir. Studio ara raporu veremezse canlı izleme sayfasına yönlenir (K-395).
+      if (reader !== null && reader !== 'running' && 'live' in reader)
+        return void res.status(200).set(watchHeaders(reader.nonce)).send(reader.live);
       if (reader === 'running')
         return void res
           .status(302)
@@ -2569,7 +2645,8 @@ export function createApp(cfg: AppConfig): express.Express {
   const cacheBytes = () => [...videoCache.values()].reduce((a, v) => a + v.buf.length, 0);
 
   // Canlı izleme: sayfa (w) ve son kare (f). Kare Studio'dan olduğu gibi geçirilir.
-  const RUN_STATE_FINAL = new Set(['completed', 'cancelled', 'failed', 'interrupted']);
+  // `error`: altyapı arızası (sunucu yeniden başladı, tarayıcı çöktü); o koşu da bitmiştir.
+  const RUN_STATE_FINAL = new Set(['completed', 'cancelled', 'failed', 'error', 'interrupted']);
   app.get('/w/:runId', async (req, res) => {
     const runId = String(req.params.runId);
     const { status, data } = ID_RE.test(runId)
@@ -2739,6 +2816,7 @@ export function createApp(cfg: AppConfig): express.Express {
       statusUrl: self,
       answerUrl,
       reportUrl: relLinks.run(runId),
+      studioUrl: studioChatUrl(run.conversationId),
       intervalMs: 1000,
       brand: brand.current(),
     });

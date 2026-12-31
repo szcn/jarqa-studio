@@ -116,6 +116,9 @@ const REFUSAL_NEXT: Record<string, string> = {
     "Bu adres HİÇBİR ZAMAN test edilemez (Studio'nun kendi adresi ya da http(s) olmayan bir adres). Onay SORMA (`user.ask` ile `kind: 'environment'` bu adres için reddedilir), yeniden deneme; kullanıcıya bu adresin test edilemeyeceğini ve nedenini bildir.",
   environment_unknown:
     "Bu adres kayıtlı ve onaylı bir test ortamına ait değil; ajan kendi başına ortam ekleyemez. `user.ask` ile `kind: 'environment'` türünde onay sor (`baseUrl`: bu adres, `wantsWrites`: testler veri değiştirecekse true), yanıtı bekle, onay gelince `run.start`'ı yeniden çağır. `user.ask` sana sunulmuyorsa ortam onayı gerektiğini yanıtında açıkça bildir.",
+  // K-429: a Test mühendisi's conversation. No approval can change it; an administrator does.
+  environment_admin_only:
+    'Onay SORMA (`user.ask` ile `kind: \'environment\'` bu kişi için reddedilir) ve yeniden deneme. Kişiye açıkça söyle: bu adres kayıtlı bir test ortamı değil (ya da yazma izni kapalı) ve bunu yalnız bir yönetici Ortamlar ekranından değiştirebilir; yöneticiden istemesi gerekir. Hiçbir test yürütülmedi: hiçbirine "geçti" ya da "kaldı" deme.',
   environment_unreachable:
     'Ortam yanıt vermiyor. Hiçbir test yürütülmedi: hiçbirine "geçti" ya da "kaldı" deme. Durumu kullanıcıya bildir; adres ya da ortam düzeltilmeden yeniden deneme.',
   browser_session_forbidden:

@@ -24,6 +24,7 @@ import {
   type UpdateConversationRequest,
 } from '@studio/contracts';
 import { z } from 'zod';
+import { t } from '../i18n';
 
 /**
  * Why a request failed:
@@ -93,6 +94,11 @@ export class ApiClientError extends Error {
   /** 409 `conversation_busy`: the conversation already has a reply in progress. */
   get isConversationBusy(): boolean {
     return this.kind === 'api' && this.code === 'conversation_busy';
+  }
+
+  /** K-429, 403 `role_forbidden`: the person's role does not do this (an administrator does). */
+  get isRoleForbidden(): boolean {
+    return this.kind === 'api' && this.serverCode === 'role_forbidden';
   }
 
   /** 503 `provider_unavailable`: no connected provider; `message` carries the real reason. */
@@ -224,7 +230,10 @@ export function createApiClient(options: ApiClientOptions = {}) {
     if (parsed.success) {
       const { code, message, requestId, details } = parsed.data.error;
       const known = ErrorCode.safeParse(code);
-      return new ApiClientError('api', message, {
+      // K-429: a role's refusal reads the same wherever it surfaces. Keyed on the CODE: the
+      // server's sentence may carry a hint after it, and every surface shows `message`.
+      const text = code === 'role_forbidden' ? t('roles.forbidden') : message;
+      return new ApiClientError('api', text, {
         status: response.status,
         code: known.success ? known.data : 'unknown',
         serverCode: code,

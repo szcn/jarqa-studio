@@ -233,10 +233,15 @@ export function registerSecurity(
   // K-427: where administrators are named, everybody else only uses an environment's vault.
   const notAdmin = (actor: Actor): Actor =>
     admins.size > 0 ? { ...actor, vaultReadOnly: true } : actor;
+  // K-429: with roles on, everybody carries one: the web's administrators `admin`, everybody
+  // else (and everybody the MCP server names) `tester`. Off: the actor is as it was.
+  const roles = ctx.roles;
   const orAdmin = (actor: Actor): Actor =>
-    admins.size > 0 && admins.has((identity?.identityOf(actor.id) ?? '').toLowerCase())
-      ? { ...actor, admin: true }
-      : notAdmin(actor);
+    roles.assign(
+      admins.size > 0 && admins.has((identity?.identityOf(actor.id) ?? '').toLowerCase())
+        ? { ...actor, admin: true }
+        : notAdmin(actor),
+    );
 
   // K-375: an administrator's key opens its own prefixes and is read nowhere else. The door takes the
   // key and nothing in its place: a signed-in browser is not let in (no cookie, no header), so
@@ -352,7 +357,8 @@ export function registerSecurity(
           ? delegateActor(request, config.delegateSecret, identity, ctx.ownership)
           : new IdentityRequiredError();
         if (actor instanceof Error) return done(actor);
-        const person = notAdmin(actor);
+        // K-429: at most a Test mühendisi, with a key that carries the `user` role or without.
+        const person = roles.assign(notAdmin(actor));
         request.actor = person;
         return runAs(person, done);
       }
@@ -405,6 +411,16 @@ export function registerSecurity(
         request,
         { id: actor.id, all: actor.admin === true },
         actor.restricted === true,
+        // K-429: the role decides what changes; one line per refusal and per shared write.
+        {
+          role: actor.role,
+          audit: (event, route) =>
+            roles.record(
+              event,
+              { userId: actor.id, route, targetId: targetOf(request) },
+              request.log,
+            ),
+        },
       );
       if (refusal !== null) return done(refusal);
       done();
@@ -423,6 +439,19 @@ export function registerSecurity(
       runAs(actor, done);
     });
   }
+}
+
+/**
+ * K-429: the id of what a request is about, for the audit line: the route's own id (a skill's or
+ * an agent's name is its id). Never a second parameter: the name of a vault entry stays out.
+ */
+function targetOf(request: FastifyRequest): string | null {
+  const params = (request.params ?? {}) as Record<string, unknown>;
+  for (const name of ['id', 'name', 'computerId', 'kind', 'scope']) {
+    const value = params[name];
+    if (typeof value === 'string' && value !== '') return value.slice(0, 200);
+  }
+  return null;
 }
 
 /** K-358: does the request carry (either of) the headers with which the MCP server names a person? */

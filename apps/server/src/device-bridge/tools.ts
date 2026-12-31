@@ -86,7 +86,9 @@ export function deviceBridgeToolModule(bridge: () => DeviceBridge | null): ToolM
                 '), kimliği ' +
                 device.id +
                 '. Mobil araçlar bundan sonra bu cihazı sürer.' +
-                (got.app ? '\n' + got.app : ''),
+                (got.app ? '\n' + got.app : '') +
+                // K-431: a real iPhone was asked for; the run is on the simulator.
+                (got.note ? '\n' + got.note : ''),
             };
           },
         }),

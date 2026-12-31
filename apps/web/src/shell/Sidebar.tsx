@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { ConversationList } from '../chat/ConversationList';
+import { useMayWriteShared } from '../deploy/useDeploymentFacts';
 import { Badge, Tooltip } from '../ds';
 import { t } from '../i18n';
 import { cx } from '../lib/cx';
@@ -87,6 +88,11 @@ export interface SidebarProps {
 
 /** Primary navigation. The same component renders in the desktop rail and the mobile drawer. */
 export function Sidebar({ collapsed, onNavigate }: SidebarProps) {
+  // K-429: a Test mühendisi has no Connections page (every write there is an administrator's).
+  const mayWriteShared = useMayWriteShared();
+  const system = mayWriteShared
+    ? systemGroup
+    : { ...systemGroup, items: systemGroup.items.filter((item) => item.id !== 'connections') };
   return (
     <nav
       aria-label={t('nav.label')}
@@ -115,7 +121,7 @@ export function Sidebar({ collapsed, onNavigate }: SidebarProps) {
             <Group group={devGroup} collapsed={collapsed} onNavigate={onNavigate} />
           </div>
         ) : null}
-        <Group group={systemGroup} collapsed={collapsed} onNavigate={onNavigate} />
+        <Group group={system} collapsed={collapsed} onNavigate={onNavigate} />
       </div>
     </nav>
   );

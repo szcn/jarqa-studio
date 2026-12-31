@@ -55,6 +55,11 @@ export const ErrorCode = z.enum([
   'too_many_requests',
   /** Adres test ortamı olamaz (Studio'nun kendi adresi, yasak şema); `message` nedeni taşır. */
   'environment_forbidden',
+  /**
+   * K-429 (ortak kurulum, `STUDIO_DEFAULT_ROLE=tester`): işlem kişinin rolüne kapalı; yalnız
+   * yönetici yapar. 403; `message`: `ROLE_FORBIDDEN_MESSAGE`.
+   */
+  'role_forbidden',
   /* FAZ 7: Jira (`JiraErrorCode`, `docs/JIRA.md`) */
   'jira_not_configured',
   'jira_site_not_allowed',

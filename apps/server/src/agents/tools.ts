@@ -5,6 +5,7 @@ import {
   DeviceBridgeNoticeCode,
   DEVICE_BRIDGE_MODEL_NOTE,
   deviceWaitCode,
+  ROLE_FORBIDDEN_MESSAGE,
   ScenarioState,
   TaskType,
   TestPlan,
@@ -943,6 +944,11 @@ export function buildTools(
                   return fail(
                     'Soru sorulmadı: `approvesSave` sorusu `user.ask` çağrısının TEK sorusu olmalı. Başka soruların varsa onları ayrı bir `user.ask` ile sor.',
                   );
+                // K-429: a Test mühendisi's draft is saved by an administrator; no approval is asked.
+                if (deps.drafts.agentSaveClosed(conversationId))
+                  return fail(
+                    `Soru sorulmadı: ${ROLE_FORBIDDEN_MESSAGE} Bu kişi skill ya da ajan kaydedemez; taslak sohbette duruyor, kaydı bir yönetici yapar. Kayıt onayı sorma ve kaydetmeyi deneme; kişiye bunu bildir.`,
+                  );
                 const { kind: draftKind, name: draftName } = q.approvesSave;
                 const draft = deps.drafts.find(conversationId, draftKind, draftName);
                 if (!draft || draft.status !== 'draft')
@@ -986,7 +992,11 @@ export function buildTools(
                     );
                   // Nobody is asked to approve an address the approval itself would refuse.
                   try {
-                    await execution!.checkEnvironment(q.baseUrl);
+                    // K-429: nor for one only an administrator may register or open to writes.
+                    await execution!.checkEnvironment(q.baseUrl, {
+                      conversationId,
+                      wantsWrites: q.wantsWrites === true,
+                    });
                   } catch (err) {
                     if (!(err instanceof ExecutionRefusal)) throw err;
                     return fail(`Soru sorulmadı. ${refusalText(err)}`);

@@ -6,8 +6,15 @@ import {
   descriptionSection,
   findConflicts,
   matchEnvironment,
+  serverQuestions,
   splitCriteria,
 } from '../src/jira/criteria.ts';
+import { accountNames } from '../src/execution/environment-secrets.ts';
+import {
+  environmentsNamedIn,
+  namesSomeHost,
+  ownNameWords,
+} from '../src/execution/environment-names.ts';
 import { normalizeSite, parseIssueRefs } from '../src/jira/site.ts';
 import type { KnownSite } from '../src/jira/site.ts';
 import {
@@ -219,6 +226,174 @@ describe('Kabul kriterleri', () => {
     expect(matchEnvironment('staging', [...envs, env('e3', 'Web staging', 'staging')]).status).toBe(
       'ambiguous',
     );
+  });
+
+  describe('K-428: bilinen sorulmaz', () => {
+    const env = (
+      id: string,
+      name: string,
+      baseUrl: string,
+      kind: Environment['kind'] = 'test',
+    ): Environment => ({
+      id,
+      name,
+      kind,
+      baseUrl,
+      extraOrigins: [],
+      allowWrites: true,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    });
+    const shop = env('shop', 'pazar test', 'https://test.pazar.example');
+    const admin = env(
+      'admin',
+      'test-admin-ui.pazar.example',
+      'https://test-admin-ui.pazar.example',
+    );
+    const crm = env('crm', 'test-crm.pazar.example', 'https://test-crm.pazar.example');
+    const live = env('live', 'Canlı', 'https://www.pazar.example', 'production');
+    const all = [shop, admin, crm, live];
+    const chosen = (requested: string | null, text = '', list = all) => {
+      const match = matchEnvironment(requested, list, text);
+      return [match.status, match.environmentId, match.basis ?? null];
+    };
+
+    it('ortam: verilen ad, kayıttaki adres ya da tek kayıtlı ortam; üretim kendiliğinden seçilmez', () => {
+      // The name, as people say it.
+      expect(chosen('pazar test ortamı')).toEqual(['resolved', 'shop', 'named']);
+      expect(chosen('pazar')).toEqual(['resolved', 'shop', 'named']);
+      expect(chosen('admin paneli')).toEqual(['resolved', 'admin', 'named']);
+      expect(chosen("crm'de")).toEqual(['resolved', 'crm', 'named']);
+      expect(chosen('test-admin-ui.pazar.example')).toEqual(['resolved', 'admin', 'named']);
+      expect(chosen('https://test.pazar.example/ilan/1')).toEqual(['resolved', 'shop', 'named']);
+      // The issue names one registered address, or its live form.
+      expect(chosen(null, 'https://test-crm.pazar.example/x ekranı boş')).toEqual([
+        'resolved',
+        'crm',
+        'issue',
+      ]);
+      expect(chosen(null, 'admin-ui.pazar.example içinde liste boş')).toEqual([
+        'resolved',
+        'admin',
+        'issue',
+      ]);
+      // "test ortamı" fits three; the issue decides among them.
+      expect(chosen('test ortamı', 'admin-ui.pazar.example listesi')).toEqual([
+        'resolved',
+        'admin',
+        'issue',
+      ]);
+      // The only one that is not production.
+      expect(chosen(null, '', [shop, live])).toEqual(['resolved', 'shop', 'only']);
+      expect(chosen(null, 'https://www.pazar.example/ilan', [shop, live])).toEqual([
+        'resolved',
+        'shop',
+        'issue',
+      ]);
+      // Production only when the user names it; an address nobody registered chooses nothing.
+      expect(chosen('Canlı')).toEqual(['resolved', 'live', 'named']);
+      expect(chosen(null, 'https://www.pazar.example', [live])).toEqual([
+        'not_requested',
+        null,
+        null,
+      ]);
+      expect(chosen(null, 'https://kotu.example.test ve https://test.kotu.example')).toEqual([
+        'not_requested',
+        null,
+        null,
+      ]);
+      // Two addresses in the issue: the agent chooses, with the list in hand.
+      const two = matchEnvironment(
+        null,
+        all,
+        'test-crm.pazar.example, test-admin-ui.pazar.example',
+      );
+      expect(two.status).toBe('not_requested');
+      expect(two.candidates).toHaveLength(4);
+      expect(matchEnvironment('test ortamı', all)).toMatchObject({ status: 'ambiguous' });
+      expect(matchEnvironment('ödeme', all)).toMatchObject({ status: 'none', requested: 'ödeme' });
+    });
+
+    it('ortam adındaki sıradan sözcük ortamı göstermez', () => {
+      expect(ownNameWords([shop, admin, crm])).toEqual([[], ['admin'], ['crm']]);
+      // "com" is in every address: it named each environment that is called by its host.
+      const host = env('host', 'test-panel.magaza.com', 'https://test-panel.magaza.com');
+      expect(environmentsNamedIn('https://baska-site.com adresini aç', [host])).toEqual([]);
+      expect(environmentsNamedIn('panel ekranını aç', [host])).toEqual([host]);
+      expect(environmentsNamedIn('Canlı ve admin', all)).toEqual([admin]);
+      for (const text of ['https://10.0.0.5/x', 'baska.example adresi', 'www.site.com.tr'])
+        expect(namesSomeHost(text), text).toBe(true);
+      for (const text of ['Formu test et.', 'ali@example.test ile gir', 'sürüm 2.13.1', 'K-428'])
+        expect(namesSomeHost(text), text).toBe(false);
+    });
+
+    const issue = (over: Partial<Parameters<typeof serverQuestions>[0]['issue']> = {}) => ({
+      summary: 'Yönetici hesabıyla giriş sonrası liste boş',
+      description: '',
+      counts: { subtasks: 0, links: 0, attachments: 0 },
+      parent: null,
+      customFields: [],
+      ...over,
+    });
+    const kinds = (over: Partial<Parameters<typeof serverQuestions>[0]> = {}) =>
+      serverQuestions({
+        issue: issue(),
+        criteria: [],
+        environment: matchEnvironment('pazar', all),
+        mappedFieldNames: [],
+        vaultNames: ['uye_user', 'uye'],
+        withheld: false,
+        ...over,
+      }).map((question) => question.kind);
+    const vague = buildCriteria('DEMO-7', [
+      { sourceField: 'description', sourceLabel: 'A', text: '- Liste hızlı açılmalı' },
+    ]);
+
+    it('kriter: çıkarılacak bir şey varsa soru yok; yalnız boş kayıtta sorulur', () => {
+      expect(kinds()).toEqual([]);
+      expect(kinds({ issue: issue({ summary: 'Rapor' }) })).toEqual(['expected_behaviour']);
+      const derivable: Partial<Parameters<typeof issue>[0]>[] = [
+        { description: 'Rapor ekranı boş geliyor' },
+        { counts: { subtasks: 0, links: 0, attachments: 1 } },
+        { counts: { subtasks: 2, links: 0, attachments: 0 } },
+        { counts: { subtasks: 0, links: 1, attachments: 0 } },
+      ];
+      for (const part of derivable)
+        expect(
+          kinds({ issue: issue({ summary: 'Rapor', ...part }) }),
+          JSON.stringify(part),
+        ).toEqual([]);
+      expect(kinds({ issue: issue({ summary: 'Rapor' }), criteria: vague })).toEqual([]);
+    });
+
+    it('hesap: yalnız seçilen ortamın kasası boşsa sorulur; ölçülemeyen kriter sorulmaz', () => {
+      expect(kinds({ vaultNames: [] })).toEqual(['account']);
+      // The vault did not answer, or no environment is chosen yet: not a reason to ask.
+      expect(kinds({ vaultNames: null })).toEqual([]);
+      expect(
+        kinds({ vaultNames: [], issue: issue({ summary: 'Liste sırası yanlış geliyor' }) }),
+      ).toEqual([]);
+      expect(kinds({ criteria: vague })).toEqual([]);
+      expect(accountNames(['uye', 'uye_user', 'sms_kodu', 'admin_user'])).toEqual(['admin', 'uye']);
+    });
+
+    it('ortam: seçilebilecek kayıtlı ortam varsa soru yok; ad kayıtlı değilse ya da yalnız üretim varsa sorulur', () => {
+      expect(kinds({ environment: matchEnvironment(null, all) })).toEqual([]);
+      expect(kinds({ environment: matchEnvironment('test ortamı', all) })).toEqual([]);
+      expect(kinds({ environment: matchEnvironment('ödeme', all) })).toEqual(['environment']);
+      expect(kinds({ environment: matchEnvironment(null, [live]) })).toEqual(['environment']);
+      expect(kinds({ environment: matchEnvironment(null, []) })).toEqual(['environment']);
+    });
+
+    it('local_only: ajan kaydı görmediği için eksikler soru olarak kalır', () => {
+      const withheld = { withheld: true, environment: matchEnvironment(null, all) };
+      expect(kinds(withheld)).toEqual(['environment', 'expected_behaviour']);
+      expect(kinds({ ...withheld, criteria: vague, vaultNames: [] })).toEqual([
+        'environment',
+        'account',
+        'ambiguity',
+      ]);
+    });
   });
 
   it('p yardımcısı ADF paragrafı üretir', () => {

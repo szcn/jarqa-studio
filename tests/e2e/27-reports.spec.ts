@@ -439,16 +439,19 @@ test('F6-2c technical error: a request that never answers is a technical failure
   await expectListShowsVerdict(page, studio.url, report);
 });
 
-test('F6-2d cancelled: a live run has no report yet; stopped, its report says "İptal edildi" and gives no verdict about the product', async ({
+test('F6-2d cancelled: a live run has an interim report and no verdict yet; stopped, its report says "İptal edildi" and gives no verdict about the product', async ({
   page,
   studio,
 }) => {
   await createEnvironment(studio.url);
   const run = await startRun(studio.url, 'run-slow', (item) => item.state === 'running');
-  // While it works the report address says so and leads to the run screen.
+  // While it works the report address says so and leads to the run screen. K-430: under that line
+  // stands what is known so far; the record and the downloads come with the end of the run.
   await gotoConnected(page, `/runs/${run.id}/report`);
   await expect(page.getByTestId('report-live')).toBeVisible();
-  await expect(page.getByTestId('report-decision')).toHaveCount(0);
+  await expect(page.getByTestId('report-overview')).toBeVisible();
+  await expect(page.getByTestId('report-record-toggle')).toHaveCount(0);
+  await expect(page.getByTestId('report-download')).toHaveCount(0);
   await expect(page.getByTestId('report-live-open')).toHaveAttribute('href', `/runs/${run.id}`);
 
   expect(await stopRun(studio.url, run.id)).toBe(200);

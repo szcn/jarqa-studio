@@ -39,6 +39,10 @@ export const CASE_STATUS: Record<
   open: { labelKey: 'report.view.status.open', fill: 'bg-line-strong', text: 'text-fg-secondary' },
 };
 
+/** K-430: while the run is still going, a test without a result is unfinished, not left open. */
+export const statusLabel = (status: ReportCaseStatus, final: boolean): string =>
+  t(status === 'open' && !final ? 'report.view.status.openLive' : CASE_STATUS[status].labelKey);
+
 export const platformLabel = (platform: TestPlatform | null): string =>
   t(platform === null ? 'report.view.platform.unknown' : `report.view.platform.${platform}`);
 

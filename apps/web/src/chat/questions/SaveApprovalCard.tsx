@@ -5,6 +5,8 @@ import { InlineConfirm } from '../../agents/parts';
 import { ApiClientError } from '../../api/client';
 import { useWorkspaceDraft } from '../../api/definitionQueries';
 import { createAnswerKeys, questionsApi, type QuestionAnswer } from '../../api/questions';
+import { SaveByAdminNote } from '../../deploy/RoleNotes';
+import { useMayWriteShared } from '../../deploy/useDeploymentFacts';
 import { Badge, Button } from '../../ds';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
@@ -217,6 +219,9 @@ export function SaveApprovalCard({ question }: QuestionCardProps) {
   // A ref, not the state: two clicks in one tick both see the old `busy`.
   const lock = useRef(false);
   const keys = useRef(createAnswerKeys());
+  // K-429: a Test mühendisi saves nothing to the library, so they are not asked to approve a
+  // save (the server does not put the question to them; one left open can only be declined).
+  const maySave = useMayWriteShared();
   if (found === null) return null;
   const { item, approval } = found;
   const draft = draftQuery.data;
@@ -351,20 +356,23 @@ export function SaveApprovalCard({ question }: QuestionCardProps) {
               {t('questions.busy')}
             </p>
           ) : null}
+          {maySave ? null : <SaveByAdminNote />}
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={blocked !== null || busy !== null || confirming}
-              onClick={() => {
-                setError(null);
-                setConfirming(true);
-              }}
-              data-testid="save-approval-approve"
-              className="pointer-coarse:h-10"
-            >
-              {t('questions.saveApproval.approve')}
-            </Button>
+            {maySave ? (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={blocked !== null || busy !== null || confirming}
+                onClick={() => {
+                  setError(null);
+                  setConfirming(true);
+                }}
+                data-testid="save-approval-approve"
+                className="pointer-coarse:h-10"
+              >
+                {t('questions.saveApproval.approve')}
+              </Button>
+            ) : null}
             <Button
               size="sm"
               loading={busy === 'decline'}
@@ -398,7 +406,7 @@ export function SaveApprovalCard({ question }: QuestionCardProps) {
               {t('questions.saveApproval.openDraft')}
             </Button>
           </div>
-          {confirming ? (
+          {maySave && confirming ? (
             <InlineConfirm
               testId="save-approval-confirm"
               busy={busy === 'approve'}

@@ -27,6 +27,8 @@ import {
   providerRemedyInfo,
   providerStateInfo,
 } from '../connection/providerState';
+import { AdminOnlyPage } from '../deploy/RoleNotes';
+import { useMayWriteShared } from '../deploy/useDeploymentFacts';
 import { Badge, Button, ErrorState, Input, Panel, Skeleton, StatusIndicator } from '../ds';
 import { t, type MessageKey } from '../i18n';
 import { formatDateTime, formatDuration, formatNumber, formatTime } from '../lib/format';
@@ -846,6 +848,10 @@ function ConnectionsPageContent() {
 }
 
 export default function ConnectionsPage() {
+  // K-429: every write here is an administrator's; a Test mühendisi who opens the address by
+  // hand is told so (the page is not in their navigation).
+  const mayWriteShared = useMayWriteShared();
+  if (!mayWriteShared) return <AdminOnlyPage title={t('connections.title')} />;
   return (
     <ServerFactsProvider>
       <ConnectionsPageContent />

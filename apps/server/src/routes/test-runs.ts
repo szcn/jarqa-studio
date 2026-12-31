@@ -42,7 +42,7 @@ import { cutTextSlice, sliceWindow } from '../execution/evidence-slice.ts';
 import { RerunGate } from '../execution/rerun-gate.ts';
 import { summarizeRun } from '../execution/summary.ts';
 import { InvalidCursorError } from '../reports/index.ts';
-import { withOwner } from '../identity/ownership.ts';
+import { byAdministrator, withOwner } from '../identity/ownership.ts';
 
 const BASE = `${API_PREFIX}/test-runs`;
 const EVIDENCE = `${API_PREFIX}/evidence`;
@@ -216,9 +216,13 @@ export function registerTestRunRoutes(app: FastifyInstance, ctx: StudioContext):
     run: runs.resume(idOf(request.params)),
   }));
 
-  app.post(`${BASE}/:id/stop`, async (request): Promise<RunControlResponse> => ({
-    run: await runs.stop(idOf(request.params)),
-  }));
+  // K-429: an administrator may stop somebody else's run; the reason then says so.
+  app.post(`${BASE}/:id/stop`, async (request): Promise<RunControlResponse> => {
+    const id = idOf(request.params);
+    return {
+      run: await runs.stop(id, byAdministrator(request, 'run', id) ? 'administrator' : 'owner'),
+    };
+  });
 
   /** The user withdraws the failure of a wrongly built test; allowed after the run ended too. */
   app.post(`${BASE}/:id/cases/:caseId/retract`, async (request): Promise<RetractCaseResponse> => {

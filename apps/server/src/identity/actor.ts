@@ -5,7 +5,7 @@
  * Locally there is no actor.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { AdminKeyScope } from '@studio/contracts';
+import type { AdminKeyScope, StudioRole } from '@studio/contracts';
 
 export interface Actor {
   id: string;
@@ -26,6 +26,13 @@ export interface Actor {
    */
   vaultReadOnly?: boolean;
   /**
+   * K-429 (`STUDIO_DEFAULT_ROLE=tester`): the person's role; absent while the installation has
+   * no roles. `admin`: one of `STUDIO_ADMINS`, through the web sign-in. `tester` (Test
+   * mühendisi): everybody else, and everybody who comes through the MCP server: runs tests in
+   * their own conversations and changes nothing the installation shares.
+   */
+  role?: StudioRole;
+  /**
    * K-375: not a signed-in person but an administrator's KEY, on a narrow door outside the
    * sign-in. It reaches the routes of its scope and nothing else; it is never `admin`. A
    * `runs:read` key (K-398) sees the runs an administrator sees, on its own routes only.
@@ -40,10 +47,19 @@ export const currentActor = (): Actor | null => storage.getStore() ?? null;
 /**
  * K-427 (#460): may this person write to an environment's vault? Locally nobody is named and the
  * machine is its owner's. An MCP user (K-360) never may; in a shared installation that names
- * administrators only they may.
+ * administrators only they may. K-429: a Test mühendisi never may.
  */
 export const mayWriteVault = (actor: Actor | null): boolean =>
-  actor === null || (actor.restricted !== true && actor.vaultReadOnly !== true);
+  actor === null ||
+  (actor.restricted !== true && actor.vaultReadOnly !== true && actor.role !== 'tester');
+
+/**
+ * K-429: may this person change what the installation shares (environments, connections, saved
+ * agents and skills, knowledge sources ...)? Everybody but a Test mühendisi; without roles
+ * everybody, as before.
+ */
+export const mayWriteShared = (actor: Actor | null): boolean =>
+  actor === null || actor.role !== 'tester';
 
 /** Runs `next` (and everything it starts) on behalf of `actor`. */
 export const runAs = <T>(actor: Actor, next: () => T): T => storage.run(actor, next);

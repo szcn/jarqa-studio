@@ -341,6 +341,13 @@ export function useEnvironmentSecretNames(environmentId: string) {
  * makes the summary stale makes the narrative (its `stale` flag) stale as well.
  */
 export const runNarrativeKey = (runId: string) => [...runKeys.summary(runId), 'narrative'] as const;
+/** The key of a run's report read; below the summary for the same reason (`startRunSync`). */
+export const runReportKey = (runId: string) => [...runKeys.summary(runId), 'report'] as const;
+
+const isSummaryKey = (key: QueryKey): boolean =>
+  key.length === 4 && key[0] === 'runs' && key[1] === 'run' && key[3] === 'summary';
+const isReportKey = (key: QueryKey): boolean =>
+  key.length === 5 && key[0] === 'runs' && key[1] === 'run' && key[4] === 'report';
 
 export function staleRunKeysForEvent(event: ExecutionEvent): QueryKey[] {
   switch (event.type) {
@@ -403,6 +410,11 @@ type RunMonitor = Pick<ConnectionMonitor, 'onEvent' | 'onSyncNeeded' | 'onBootCh
  * it meanwhile becomes ONE more read at the end of the window.
  */
 export const RUN_SYNC_WINDOW_MS = 250;
+/**
+ * K-430: the same window for a run's report. It is the whole run in one large read, so while the
+ * run works it is read at most this often. The end of the run (`run.state`) does not wait.
+ */
+export const RUN_REPORT_WINDOW_MS = 2000;
 
 /**
  * The one subscription that keeps FAZ 4 queries fresh. Everything is invalidated when events
@@ -431,15 +443,28 @@ export function startRunSync(monitor: RunMonitor, client: QueryClient = queryCli
       open.again = true;
       return;
     }
-    void client.invalidateQueries({ queryKey });
+    // A key that sits below a run's summary only by its address (the report) has its own pace. A
+    // read of it that is on its way is let finish: cut off by every event, it would never arrive.
+    const report = isReportKey(queryKey);
+    void client.invalidateQueries(
+      {
+        queryKey,
+        ...(isSummaryKey(queryKey) ? { predicate: (query) => !isReportKey(query.queryKey) } : {}),
+      },
+      report ? { cancelRefetch: false } : {},
+    );
     windows.set(id, { queryKey, again: false });
-    const timer = setTimeout(() => {
-      timers.delete(timer);
-      const closed = windows.get(id);
-      windows.delete(id);
-      if (closed?.again) invalidate(queryKey);
-    }, RUN_SYNC_WINDOW_MS);
+    const timer = setTimeout(
+      () => {
+        timers.delete(timer);
+        const closed = windows.get(id);
+        windows.delete(id);
+        if (closed?.again) invalidate(queryKey);
+      },
+      report ? RUN_REPORT_WINDOW_MS : RUN_SYNC_WINDOW_MS,
+    );
     timers.add(timer);
+    if (isSummaryKey(queryKey)) invalidate(runReportKey(String(queryKey[2])));
   };
 
   const rereadFailed = () =>

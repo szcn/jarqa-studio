@@ -10,6 +10,9 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  DEVICE_BRIDGE_IPHONE_NOTE,
+  DEVICE_BRIDGE_REAL_IPHONE_MODEL_NOTE,
+  DEVICE_BRIDGE_REAL_IPHONE_NOTE,
   DeviceBridgeView,
   deviceBridgeText,
   parseDeviceWaitCode,
@@ -2881,5 +2884,408 @@ describe('K-391: the test app on the run’s device', () => {
       // The tap never reached the computer.
       w.bridge.hub.release(runId);
     }
+  });
+});
+
+/**
+ * K-431: a real iPhone cannot be driven yet, so an iPhone test runs on the simulator even when a
+ * real device was asked for. The person is told; nobody is answered with Android's sentence.
+ */
+describe('K-431: a real iPhone was asked for', () => {
+  const SIM = {
+    id: 'A1B2C3D4-0000-4000-8000-000000000431',
+    platform: 'ios',
+    kind: 'simulator',
+    name: 'iPhone 17',
+    osVersion: '26.1',
+    online: true,
+  };
+  const PHONE = {
+    id: 'R5CX431',
+    platform: 'android',
+    kind: 'phone',
+    name: 'Galaxy S24',
+    osVersion: '15',
+    online: true,
+  };
+  const EMULATOR = READY.devices[0]!;
+  const MAC = { android: 'ready', ios: 'ready', starting: null, iphonePlugged: true, devices: [] };
+  const got = (device: object, iphonePlugged = false) => ({
+    status: 'ready',
+    device,
+    android: 'ready',
+    ios: 'ready',
+    iphonePlugged,
+  });
+  const none = (status: string, iphonePlugged = false) => ({
+    status,
+    device: null,
+    failed: null,
+    android: 'no_device',
+    ios: 'ready',
+    iphonePlugged,
+  });
+  /** The id of the run the next request starts (the hub is told it when the run is bound). */
+  const boundRun = (w: Awaited<ReturnType<typeof world>>): (() => string) => {
+    const hub = w.bridge.hub;
+    const bind = hub.bind.bind(hub);
+    let runId = '';
+    hub.bind = (input) => {
+      runId = input.runId;
+      return bind(input);
+    };
+    return () => runId;
+  };
+  const NO_PHONE = /^Takılı ve izinli Android telefon yok/;
+  const NO_IOS = /^Ayse MacBook üzerinde iPhone simülatörü yok\./;
+
+  /** Platform x kind: what the bridge is asked, what is accepted, what the person is told. */
+  const rows: {
+    name: string;
+    platform: 'ios' | 'android' | 'any';
+    kind: 'real' | 'virtual' | '';
+    answer: (args: string[]) => object;
+    asked: string[][];
+    device: string | null;
+    note: string | RegExp | null;
+  }[] = [
+    {
+      name: 'ios + real: the simulator is accepted, with the note',
+      platform: 'ios',
+      kind: 'real',
+      answer: () => got(SIM),
+      asked: [['ios', 'real', '']],
+      device: SIM.id,
+      note: DEVICE_BRIDGE_REAL_IPHONE_NOTE,
+    },
+    {
+      name: 'ios + real, an iPhone plugged: the same note, not the "plugged" one',
+      platform: 'ios',
+      kind: 'real',
+      answer: () => got(SIM, true),
+      asked: [['ios', 'real', '']],
+      device: SIM.id,
+      note: DEVICE_BRIDGE_REAL_IPHONE_NOTE,
+    },
+    {
+      name: 'ios + real, no simulator: the iPhone sentence',
+      platform: 'ios',
+      kind: 'real',
+      answer: () => ({ ...none('no_simulator', true), ios: 'no_simulator' }),
+      asked: [['ios', 'real', '']],
+      device: null,
+      note: NO_IOS,
+    },
+    {
+      name: 'ios + real, a bridge that says "no phone": still the iPhone sentence',
+      platform: 'ios',
+      kind: 'real',
+      answer: () => none('no_phone'),
+      asked: [['ios', 'real', '']],
+      device: null,
+      note: NO_IOS,
+    },
+    {
+      name: 'ios + real, an Android device came back: the iPhone sentence',
+      platform: 'ios',
+      kind: 'real',
+      answer: () => got(PHONE),
+      asked: [['ios', 'real', '']],
+      device: null,
+      note: NO_IOS,
+    },
+    {
+      name: 'any + real, no Android phone, an iPhone plugged: the iPhone simulator, with the note',
+      platform: 'any',
+      kind: 'real',
+      answer: (args) => (args[0] === 'ios' ? got(SIM, true) : none('no_phone', true)),
+      asked: [
+        ['any', 'real', ''],
+        ['ios', 'real', ''],
+      ],
+      device: SIM.id,
+      note: DEVICE_BRIDGE_REAL_IPHONE_NOTE,
+    },
+    {
+      name: 'any + real, iPhone plugged but no simulator: the iPhone sentence',
+      platform: 'any',
+      kind: 'real',
+      answer: (args) =>
+        args[0] === 'ios' ? { ...none('no_xcode', true), ios: 'no_xcode' } : none('no_phone', true),
+      asked: [
+        ['any', 'real', ''],
+        ['ios', 'real', ''],
+      ],
+      device: null,
+      note: NO_IOS,
+    },
+    {
+      name: 'any + real, an Android phone plugged (and an iPhone): the phone, as before',
+      platform: 'any',
+      kind: 'real',
+      answer: () => got(PHONE, true),
+      asked: [['any', 'real', '']],
+      device: PHONE.id,
+      note: null,
+    },
+    {
+      name: 'any + real, no phone and no iPhone plugged: Android sentence, as before',
+      platform: 'any',
+      kind: 'real',
+      answer: () => none('no_phone'),
+      asked: [['any', 'real', '']],
+      device: null,
+      note: NO_PHONE,
+    },
+    {
+      name: 'android + real, no phone, an iPhone plugged: Android sentence, no second question',
+      platform: 'android',
+      kind: 'real',
+      answer: () => none('no_phone', true),
+      asked: [['android', 'real', '']],
+      device: null,
+      note: NO_PHONE,
+    },
+    {
+      name: 'android + real, an emulator came back: refused, as before',
+      platform: 'android',
+      kind: 'real',
+      answer: () => got(EMULATOR),
+      asked: [['android', 'real', '']],
+      device: null,
+      note: NO_PHONE,
+    },
+    {
+      name: 'any + real, a simulator came back unasked: refused, as before',
+      platform: 'any',
+      kind: 'real',
+      answer: () => got(SIM),
+      asked: [['any', 'real', '']],
+      device: null,
+      note: NO_PHONE,
+    },
+    {
+      name: 'ios + virtual: the simulator, no note',
+      platform: 'ios',
+      kind: 'virtual',
+      answer: () => got(SIM),
+      asked: [['ios', 'virtual', '']],
+      device: SIM.id,
+      note: null,
+    },
+    {
+      name: 'ios, kind not said: the simulator; an iPhone plugged gets the old note',
+      platform: 'ios',
+      kind: '',
+      answer: () => got(SIM, true),
+      asked: [['ios', '', '']],
+      device: SIM.id,
+      note: DEVICE_BRIDGE_IPHONE_NOTE,
+    },
+    {
+      name: 'any, kind not said, no Android device, an iPhone plugged: no second question',
+      platform: 'any',
+      kind: '',
+      answer: () => none('no_device', true),
+      asked: [['any', '', '']],
+      device: null,
+      note: /Android telefon ya da emülatör yok/,
+    },
+    {
+      name: 'android + virtual, a phone came back: refused, as before',
+      platform: 'android',
+      kind: 'virtual',
+      answer: () => got(PHONE),
+      asked: [['android', 'virtual', '']],
+      device: null,
+      note: /Android emülatörü yok/,
+    },
+  ];
+
+  it('platform x kind: what the bridge is asked, what is accepted, what the person reads', async () => {
+    const w = await world();
+    const ayse = await w.userId(AYSE);
+    const session = await w.connect(AYSE, hello(), MAC);
+    let answer: (args: string[]) => object = () => ({});
+    const loop = w.bridgeLoop(
+      session,
+      () => ({ body: '{}' }),
+      (args) => JSON.stringify(answer(args)),
+    );
+    for (const [index, row] of rows.entries()) {
+      const runId = 'r-431-' + index;
+      const from = loop.seen.length;
+      answer = row.answer;
+      w.bridge.hub.bind({
+        runId,
+        userId: ayse,
+        platform: row.platform,
+        kind: row.kind,
+        allowedOrigins: () => [],
+      });
+      await w.bridge.hub.prepare(runId);
+      const info = w.bridge.hub.runInfo(runId)!;
+      expect(
+        loop.seen
+          .slice(from)
+          .filter((job) => job.kind === 'prepare')
+          .map((job) => job.args),
+        row.name,
+      ).toEqual(row.asked);
+      expect(info.device?.id ?? null, row.name).toBe(row.device);
+      expect(info.blocked === null, row.name).toBe(row.device !== null);
+      const note = w.bridge.runNote(runId);
+      if (row.note === null || typeof row.note === 'string') expect(note, row.name).toBe(row.note);
+      else expect(note, row.name).toMatch(row.note);
+      expect(info.realOnSimulator, row.name).toBe(note === DEVICE_BRIDGE_REAL_IPHONE_NOTE);
+      if (row.platform === 'ios') expect(note ?? '', row.name).not.toContain('Android');
+      w.bridge.hub.release(runId);
+      // The bridge let the device go before the next row asks for one.
+      while (!loop.seen.slice(from).some((job) => job.kind === 'release'))
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await loop.stop();
+  });
+
+  it('Windows: an iPhone request needs a Mac, whatever kind was asked for', async () => {
+    const w = await world();
+    const ayse = await w.userId(AYSE);
+    const pc = { ...hello('cccccccc-0431', 'Ayse PC'), bridge: 'windows/3', os: 'windows' };
+    const session = await w.connect(AYSE, pc, {
+      android: 'ready',
+      ios: 'needs_mac',
+      starting: null,
+      iphonePlugged: false,
+      devices: [PHONE],
+    });
+    const bind = (runId: string, platform: 'ios' | 'android' | 'any') =>
+      w.bridge.hub.bind({ runId, userId: ayse, platform, kind: 'real', allowedOrigins: () => [] });
+    expect(() => bind('r-win-ios', 'ios')).toThrow(/^iPhone testi Mac ister\./);
+    // During a run (device.use), a real device asked for: the same sentence, and the run keeps
+    // the phone it had. Even a bridge that answered "no phone" is not passed on as Android's.
+    for (const [index, status] of ['needs_mac', 'no_phone'].entries()) {
+      const runId = 'r-win-' + index;
+      bind(runId, 'android');
+      const loop = w.bridgeLoop(
+        session,
+        () => ({ body: '{}' }),
+        (args) =>
+          JSON.stringify(
+            args[0] === 'ios'
+              ? { status, device: null, android: 'ready', ios: 'needs_mac', iphonePlugged: false }
+              : { status: 'ready', device: PHONE, android: 'ready', ios: 'needs_mac' },
+          ),
+      );
+      const moved = await w.bridge.hub.use(runId, 'ios');
+      expect(moved).toMatchObject({ ok: false, code: 'needs_mac' });
+      expect(moved.ok ? '' : moved.message).toMatch(/^iPhone testi Mac ister\./);
+      expect(w.bridge.hub.runInfo(runId)).toMatchObject({
+        device: { id: PHONE.id },
+        blocked: null,
+        realOnSimulator: false,
+      });
+      w.bridge.hub.release(runId);
+      await loop.stop();
+      expect(loop.seen.filter((job) => job.kind === 'prepare').map((job) => job.args)).toEqual([
+        ['android', 'real', ''],
+        ['ios', 'real', ''],
+        ['android', '', PHONE.id],
+      ]);
+    }
+  });
+
+  it('the model is told at the start of the run: say it first, do not move to Android', async () => {
+    const TEXT = "Mac'e takılı fiziksel iPhone ile ilan ara";
+    expect(platformOf(TEXT)).toBe('ios');
+    expect(deviceKindOf(TEXT)).toBe('real');
+    expect(DEVICE_BRIDGE_REAL_IPHONE_NOTE).toBe(
+      "Gerçek iPhone'da test henüz yapılamıyor; bunun yerine iPhone simülatörü kullanıldı.",
+    );
+    const w = await world();
+    const session = await w.connect(AYSE, hello(), { ...MAC, iphonePlugged: false });
+    const loop = w.bridgeLoop(
+      session,
+      () => ({ body: '{}' }),
+      () => JSON.stringify(got(SIM)),
+    );
+    const runId = boundRun(w);
+    let after = '';
+    let note: string | null = null;
+    const { sent } = await w.ask(AYSE, 'mobile-test-expert', TEXT, async (input) => {
+      await input.profile!.externalMcp!.launch();
+      after = input.profile!.externalMcp!.promptAfterLaunch?.() ?? '';
+      note = w.bridge.runNote(runId());
+    });
+    expect(sent.statusCode, sent.body).toBe(202);
+    expect(note).toBe(DEVICE_BRIDGE_REAL_IPHONE_NOTE);
+    expect(after).toContain(
+      '## Cihaz notu (cihaz köprüsü)\n- ' + DEVICE_BRIDGE_REAL_IPHONE_MODEL_NOTE,
+    );
+    expect(after).toContain('Android cihaza geçme');
+    expect(after).toContain('İLK cümlesi aynen şu olsun: "' + DEVICE_BRIDGE_REAL_IPHONE_NOTE + '"');
+    await loop.stop();
+    expect(loop.seen.filter((job) => job.kind === 'prepare').map((job) => job.args)).toEqual([
+      ['ios', 'real', ''],
+    ]);
+    // An iPhone test that named no kind: nothing is added to the prompt.
+    const session2 = await w.connect(AYSE, hello(), { ...MAC, iphonePlugged: false });
+    const loop2 = w.bridgeLoop(
+      session2,
+      () => ({ body: '{}' }),
+      () => JSON.stringify(got(SIM)),
+    );
+    let plainAfter = 'x';
+    await w.ask(AYSE, 'mobile-test-expert', 'iPhone uygulamasında ilan ara', async (input) => {
+      await input.profile!.externalMcp!.launch();
+      plainAfter = input.profile!.externalMcp!.promptAfterLaunch?.() ?? '';
+    });
+    expect(plainAfter).not.toContain('Cihaz notu');
+    expect(plainAfter).not.toContain('Gerçek iPhone');
+    await loop2.stop();
+  });
+
+  it('device.use, Android phone to iPhone with a real device asked for: the simulator, and the note in the answer', async () => {
+    const TEXT = 'Hem Androidde hem iPhoneda gerçek cihazda ilan ara';
+    expect(platformOf(TEXT)).toBe('android');
+    expect(deviceKindOf(TEXT)).toBe('real');
+    const w = await world();
+    const session = await w.connect(AYSE, hello(), { ...MAC, devices: [PHONE] });
+    const loop = w.bridgeLoop(
+      session,
+      () => ({ body: '{}' }),
+      (args) => JSON.stringify(args[0] === 'ios' ? got(SIM) : got(PHONE)),
+    );
+    const said: { text: string; isError?: boolean }[] = [];
+    const notes: (string | null)[] = [];
+    const runId = boundRun(w);
+    let before = 'x';
+    const { sent } = await w.ask(AYSE, 'mobile-test-expert', TEXT, async (input) => {
+      await input.profile!.externalMcp!.launch();
+      before = input.profile!.externalMcp!.promptAfterLaunch?.() ?? '';
+      const tool = input.profile!.tools.find((spec) => spec.id === 'device.use')!;
+      const use = (platform: string) =>
+        tool.run({ platform }) as Promise<{ text: string; isError?: boolean }>;
+      notes.push(w.bridge.runNote(runId()));
+      said.push(await use('ios'));
+      notes.push(w.bridge.runNote(runId()));
+      said.push(await use('android'));
+      notes.push(w.bridge.runNote(runId()));
+    });
+    expect(sent.statusCode, sent.body).toBe(202);
+    // On the Android phone nothing is said.
+    expect(before).not.toContain('Gerçek iPhone');
+    expect(said[0]!.isError).toBeUndefined();
+    expect(said[0]!.text).toContain('Etkin cihaz: iPhone 17 (iOS 26.1, simülatör)');
+    expect(said[0]!.text).toContain(DEVICE_BRIDGE_REAL_IPHONE_MODEL_NOTE);
+    expect(said[0]!.text).toContain('Android cihaza geçme');
+    expect(said[1]!.text).toContain('Etkin cihaz: Galaxy S24 (Android 15, telefon)');
+    expect(said[1]!.text).not.toContain('Gerçek iPhone');
+    expect(notes).toEqual([null, DEVICE_BRIDGE_REAL_IPHONE_NOTE, null]);
+    await loop.stop();
+    expect(loop.seen.filter((job) => job.kind === 'prepare').map((job) => job.args)).toEqual([
+      ['android', 'real', ''],
+      ['ios', 'real', ''],
+      ['android', 'real', ''],
+    ]);
   });
 });

@@ -312,6 +312,63 @@ describe('Skill Mode: from the landing page to a conversation', () => {
     expect(screen.getByTestId('chat-not-found-new').getAttribute('href')).toBe('/');
   });
 
+  it('K-430: names what is working for this person right now and leads to it; nothing is drawn otherwise', async () => {
+    const at = (minute: number) => `2026-12-31T10:${String(minute).padStart(2, '0')}:00.000Z`;
+    mockChatActions({ openConversation });
+    useChat.setState({
+      conversations: {
+        idle: conversation('idle'),
+        shelved: conversation('shelved', { activeMessageId: 'a', archivedAt: at(9) }),
+        // An administrator's list also has other people's conversations.
+        other: conversation('other', {
+          activeMessageId: 'a',
+          updatedAt: at(8),
+          owner: { id: 'u2', name: 'Başka' },
+        }),
+      },
+    });
+    const { router, user } = await mount('/');
+    await composerInput();
+    expect(screen.queryByTestId('working-now')).toBeNull();
+
+    // A test started from Claude arrives in the store like any other conversation.
+    act(() =>
+      useChat.setState((state) => ({
+        conversations: {
+          ...state.conversations,
+          early: conversation('early', {
+            activeMessageId: 'a',
+            title: 'Araç arama testi',
+            updatedAt: at(1),
+          }),
+          late: conversation('late', { activeMessageId: 'b', title: '  ', updatedAt: at(5) }),
+        },
+      })),
+    );
+    const strip = await screen.findByTestId('working-now');
+    expect(within(strip).getByRole('heading', { level: 2 }).textContent).toBe('Şu an çalışıyor');
+    const rows = within(strip).getAllByTestId('working-now-link');
+    expect(rows.map((row) => row.textContent)).toEqual([
+      `${t('chat.untitled')}Canlı izle`,
+      'Araç arama testiCanlı izle',
+    ]);
+    await user.click(rows[1]!);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/c/early'));
+
+    // The answer has come: the row goes, and with the last one the whole strip.
+    await act(async () => {
+      useChat.setState((state) => ({
+        conversations: {
+          ...state.conversations,
+          early: conversation('early'),
+          late: conversation('late'),
+        },
+      }));
+      await router.navigate({ to: '/' });
+    });
+    await waitFor(() => expect(screen.queryByTestId('working-now')).toBeNull());
+  });
+
   it('keeps a draft per conversation', async () => {
     // Server out of reach: drafts live in this browser, which is all this test is about.
     useConnection.setState(initialConnectionState);

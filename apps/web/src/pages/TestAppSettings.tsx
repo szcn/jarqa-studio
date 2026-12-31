@@ -144,16 +144,19 @@ function AppRow({
             .join(' · ')}
         </span>
       </div>
-      <Button
-        size="sm"
-        variant="danger"
-        disabled={disabled}
-        aria-label={t('settings.testApps.removeNamed', { name })}
-        onClick={onRemove}
-        data-testid="test-app-remove"
-      >
-        {t('settings.testApps.remove')}
-      </Button>
+      {/* K-429: a Test mühendisi deletes only what they uploaded; absent means "as before". */}
+      {app.canDelete === false ? null : (
+        <Button
+          size="sm"
+          variant="danger"
+          disabled={disabled}
+          aria-label={t('settings.testApps.removeNamed', { name })}
+          onClick={onRemove}
+          data-testid="test-app-remove"
+        >
+          {t('settings.testApps.remove')}
+        </Button>
+      )}
     </li>
   );
 }

@@ -14,7 +14,7 @@ import { t } from '../../i18n';
 import { cx } from '../../lib/cx';
 import { formatDuration } from '../../lib/format';
 import { tagLabel } from '../../runs/tags';
-import { CASE_STATUS, typeLabel } from './model';
+import { CASE_STATUS, statusLabel, typeLabel } from './model';
 import { Shots } from './Shots';
 
 /** Names the agent wrote in backticks are shown as code. */
@@ -85,7 +85,7 @@ function Body({
   item: ReportCase;
   status: ReportCaseStatus;
   shots: readonly ReportEvidence[];
-  onOpenRecord(caseId: string): void;
+  onOpenRecord?: ((caseId: string) => void) | undefined;
 }) {
   const boxes = reportCaseBoxes(item);
   const steps = item.steps ?? [];
@@ -150,14 +150,16 @@ function Body({
             {fact}
           </span>
         ))}
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => onOpenRecord(item.id)}
-          data-testid="report-row-record"
-        >
-          {t('report.view.openInRecord')}
-        </Button>
+        {onOpenRecord === undefined ? null : (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => onOpenRecord(item.id)}
+            data-testid="report-row-record"
+          >
+            {t('report.view.openInRecord')}
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -170,15 +172,18 @@ function Body({
 export function CaseRow({
   item,
   evidence,
+  final,
   open,
   onToggle,
   onOpenRecord,
 }: {
   item: ReportCase;
   evidence: readonly ReportEvidence[];
+  /** The run has ended. */
+  final: boolean;
   open: boolean;
   onToggle(): void;
-  onOpenRecord(caseId: string): void;
+  onOpenRecord?: ((caseId: string) => void) | undefined;
 }) {
   const status = reportCaseStatus(item);
   const line = reportCaseLine(item);
@@ -225,7 +230,7 @@ export function CaseRow({
           </span>
         ) : (
           <span className={cx('shrink-0 text-sm font-medium', CASE_STATUS[status].text)}>
-            {t(CASE_STATUS[status].labelKey)}
+            {statusLabel(status, final)}
           </span>
         )}
         <ChevronDown

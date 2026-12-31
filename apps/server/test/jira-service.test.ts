@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AgentQuestion,
   AgentRun,
@@ -296,7 +296,10 @@ describe('Kayıt okuma', () => {
     const byUrl = await read(w, { ref: `${mock.url}/browse/DEMO-1` });
     expect(byUrl.criteria.map((c) => c.id)).toEqual(byKey.criteria.map((c) => c.id));
     expect(byUrl).toMatchObject({ previousReadId: byKey.id, changedSincePrevious: false });
-    expect(byUrl.questions.map((q) => q.kind)).toContain('environment');
+    // K-428: no environment was named and one is registered, so it is that one. This was a
+    // question ("Test hangi kayıtlı ortamda koşulsun?") with a single possible answer.
+    expect(byUrl.environment).toMatchObject({ status: 'resolved', requested: null, basis: 'only' });
+    expect(byUrl.questions.map((q) => q.kind)).toEqual(['account']);
 
     const before = mock.requests.length;
     const res = await post(w, '/api/jira/issues/read', {
@@ -342,9 +345,14 @@ describe('Kayıt okuma', () => {
 
   it('eksik kriter, hata türleri ve kesinti ayrı bildirilir', async () => {
     const { w } = await setup();
-    const missing = await read(w, { ref: 'DEMO-2' });
+    // K-428: missing criteria are the agent's to derive when the issue says anything at all; only
+    // an issue with nothing in it is asked about. Before, every issue without them was.
+    const derivable = await read(w, { ref: 'DEMO-2' });
+    expect(derivable.criteria).toEqual([]);
+    expect(derivable.questions).toEqual([]);
+    const missing = await read(w, { ref: 'BARE-1' });
     expect(missing.criteria).toEqual([]);
-    expect(missing.questions.map((q) => q.kind)).toContain('expected_behaviour');
+    expect(missing.questions.map((q) => q.kind)).toEqual(['expected_behaviour']);
     const cases: Array<[string, number, string]> = [
       ['MISSING-1', 404, 'jira_issue_not_found'],
       ['DENIED-1', 502, 'jira_forbidden'],
@@ -1180,17 +1188,74 @@ describe('Gerçek koşu düzeltmeleri', () => {
     ]);
 
     // No environment named: the registered ones are listed with their addresses, outside the
-    // block, and only they may be chosen.
-    const other = conversation(w);
-    const listed = await buildJiraTools(toolContext(other), service)['jira.issue.get']().run({
-      ref: 'DEMO-1',
+    // block, and only they may be chosen. K-428: by the agent, no longer by the user.
+    await w.app.studio.execution.environments.create({
+      name: 'Panel',
+      baseUrl: 'http://panel.test',
+      extraOrigins: [],
+      kind: 'test',
+      allowWrites: false,
     });
-    const head = listed.text.slice(0, listed.text.indexOf('<jira_data '));
+    const headOf = async (args: Record<string, unknown>) => {
+      const tools = buildJiraTools(toolContext(conversation(w)), service);
+      const { text } = await tools['jira.issue.get']().run({ ref: 'DEMO-1', ...args });
+      return text.slice(0, text.indexOf('<jira_data '));
+    };
+    const head = await headOf({});
     expect(head).toContain('Ortam: belirtilmedi. Kayıtlı ortamlar:');
     expect(head).toMatch(
       /- "Mağaza" · tür test · adres http:\/\/shop\.test · veri değiştirme izni VAR/,
     );
-    expect(head).toContain('Ortamı YALNIZ bu listeden seçtir');
+    expect(head).toContain('Ortamı SEN seç, kullanıcıya SORMA');
+    expect(head).toContain('Kayıttan türetilen açık soru: 0.');
+    // A name nobody registered is the user's to settle.
+    const unknown = await headOf({ environment: 'Ödeme' });
+    expect(unknown).toContain('Ortamı YALNIZ bu listeden seçtir');
+    expect(unknown).toContain('Kayıttan türetilen açık soru: 1 (environment).');
+  });
+
+  it('K-428: kasadaki hesapların ADI ortamın yanında gelir, değeri gelmez; hesap sorulmaz, kasa boşsa sorulur', async () => {
+    const { w } = await setup();
+    const service = w.app.studio.jira.service;
+    const secrets = w.app.studio.execution.secrets!;
+    const [shop] = w.app.studio.execution.environments.list();
+    const textOf = async (args: Record<string, unknown> = {}) => {
+      const tools = buildJiraTools(toolContext(conversation(w)), service);
+      return (await tools['jira.issue.get']().run({ ref: 'DEMO-1', ...args })).text;
+    };
+    const empty = await textOf();
+    expect(empty).toContain('Kayıttan türetilen açık soru: 1 (account).');
+    expect(empty).toContain('- kasadaki test hesabı: YOK.');
+
+    await secrets.set(shop!.id, 'uye_user', 'uye@example.test');
+    await secrets.set(shop!.id, 'uye', 'Kanarya-Parola-1');
+    await secrets.set(shop!.id, 'yonetici_user', 'yonetici@example.test');
+    await secrets.set(shop!.id, 'yonetici', 'Kanarya-Parola-2');
+    const filled = await textOf();
+    expect(filled).toContain('- kasadaki test hesapları (yalnız ad): uye, yonetici.');
+    expect(filled).toContain('Hesabı kullanıcıya SORMA');
+    expect(filled).toContain('Kayıttan türetilen açık soru: 0.');
+    for (const value of ['Kanarya-Parola-1', 'Kanarya-Parola-2', 'uye@example.test'])
+      expect(filled).not.toContain(value);
+
+    // Several environments: the names stand next to each, so the choice can go by them too.
+    await w.app.studio.execution.environments.create({
+      name: 'Panel',
+      baseUrl: 'http://panel.test',
+      extraOrigins: [],
+      kind: 'test',
+      allowWrites: false,
+    });
+    const several = await textOf();
+    expect(several).toMatch(/- "Mağaza" .* · kasadaki hesaplar: uye, yonetici · kimlik /);
+    expect(several).toMatch(/- "Panel" .* · kasadaki hesaplar: yok · kimlik /);
+
+    // A vault that does not answer is no question and no failed read.
+    const names = vi.spyOn(secrets, 'names').mockRejectedValue(new Error('kasa yanıt vermedi'));
+    const silent = await textOf({ environment: 'Mağaza' });
+    expect(silent).toContain('Kayıttan türetilen açık soru: 0.');
+    expect(silent).not.toContain('kasadaki test hesabı');
+    names.mockRestore();
   });
 
   it('#644 korumalar kapalıyken araç koşuyla aynı şeyi söyler: üretim dışında izin VAR, sorma; üretimde ve korumalar açıkken metin aynı', async () => {
@@ -1770,7 +1835,7 @@ describe('FAZ 7.1: açık soruların yanıtı (E-02, K-150), okuma geçmişi (#1
   it('K-180 (#190): yanıtı taşıyan ileti düzenlenince yanıt geçersiz kalır; soru yeniden yanıtlanır', async () => {
     const { w } = await setup();
     const conversationId = conversation(w);
-    const issue = await read(w, { ref: 'DEMO-2', conversationId });
+    const issue = await read(w, { ref: 'BARE-1', conversationId });
     const question = issue.questions[0]!;
     const contextOf = async () =>
       ConversationJiraContext.parse(
@@ -1833,7 +1898,7 @@ describe('FAZ 7.1: açık soruların yanıtı (E-02, K-150), okuma geçmişi (#1
   it('K-180: geçersiz kalan iletinin yanıtı, işaret yazılmadan da okunurken geçersiz görünür', async () => {
     const { w } = await setup();
     const conversationId = conversation(w);
-    const issue = await read(w, { ref: 'DEMO-2', conversationId });
+    const issue = await read(w, { ref: 'BARE-1', conversationId });
     const question = issue.questions[0]!;
     const sent = await post(w, `/api/conversations/${conversationId}/messages`, {
       text: 'Kayıt sayfası',

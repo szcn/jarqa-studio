@@ -24,9 +24,9 @@
  */
 import type BetterSqlite3 from 'better-sqlite3';
 import type { FastifyRequest } from 'fastify';
-import { API_PREFIX } from '@studio/contracts';
-import type { AdminKeyScope, ExecutionEvent } from '@studio/contracts';
-import { ForbiddenError, NotFoundError } from '../errors.ts';
+import { API_PREFIX, conversationOfPreferenceScope, PREFERENCE_KEYS } from '@studio/contracts';
+import type { AdminKeyScope, ExecutionEvent, StudioRole } from '@studio/contracts';
+import { ForbiddenError, NotFoundError, RoleForbiddenError } from '../errors.ts';
 
 export type OwnedScope =
   | 'conversation'
@@ -389,64 +389,72 @@ export function withOwner<T extends { id: string }>(
  * - `eventLog`: `?scope=…&id=…` names what is read.
  * - leading `user`: an ordinary user (K-360) may call it; every other route is the installation
  *   owner's.
+ * - K-429 (roles on, `STUDIO_DEFAULT_ROLE=tester`), on every route that changes something (not a
+ *   GET): `tester`: a Test mühendisi may call it; `admin`: only an administrator. A write route
+ *   with neither is CLOSED to a tester (and a test fails until somebody marks it).
+ *   `tester:preference`: open for the view preferences only (`testerPreferenceRefusal`).
+ *   `adminAny`: an administrator may do this to somebody else's work too (stop a run, save a
+ *   valid draft); every other write to somebody else's work stays refused (K-374).
+ *   `audit`: a write of a tester-open route that changes what the installation shares; it is
+ *   logged like the `admin` routes (`Roles.record`).
  *
  * On a shared installation a `conversationId` in ANY route's query or body must also be the
  * caller's own.
  */
 export const ROUTE_SCOPES: Record<string, string> = {
   'GET /api/account-acquisitions': 'list',
-  'POST /api/account-acquisitions': 'shared',
+  'POST /api/account-acquisitions': 'shared admin',
   'GET /api/account-acquisitions/:id': 'acquisition',
   'GET /api/agent-runs': 'list',
   'GET /api/agent-runs/:id': 'agentRun',
-  'POST /api/agent-runs/:id/cancel': 'agentRun',
+  'POST /api/agent-runs/:id/cancel': 'agentRun tester adminAny',
   'GET /api/agents': 'user shared',
-  'POST /api/agents': 'shared',
-  'DELETE /api/agents/:id': 'shared',
+  'POST /api/agents': 'shared admin',
+  'DELETE /api/agents/:id': 'shared admin',
   'GET /api/agents/:id': 'shared',
-  'PUT /api/agents/:id': 'shared',
+  'PUT /api/agents/:id': 'shared admin',
   'GET /api/agents/:id/diff': 'shared',
-  'POST /api/agents/:id/duplicate': 'shared',
+  'POST /api/agents/:id/duplicate': 'shared admin',
   'GET /api/agents/:id/performance': 'shared',
   'GET /api/agents/:id/revisions/:revision': 'shared',
-  'POST /api/agents/:id/rollback': 'shared',
+  'POST /api/agents/:id/rollback': 'shared admin',
   'GET /api/agents/:id/runs': 'list',
-  'POST /api/agents/:id/runs': 'shared workspaceDraft@b.draftId?',
-  'PUT /api/agents/:id/skills': 'shared',
-  'POST /api/agents/:id/status': 'shared',
-  'POST /api/agents/preview': 'shared',
-  'POST /api/agents/validate': 'shared',
+  'POST /api/agents/:id/runs': 'shared workspaceDraft@b.draftId? tester',
+  'PUT /api/agents/:id/skills': 'shared admin',
+  'POST /api/agents/:id/status': 'shared admin',
+  'POST /api/agents/preview': 'shared tester',
+  'POST /api/agents/validate': 'shared tester',
   'GET /api/app-builds': 'list',
-  'POST /api/app-builds/resolve': 'shared',
-  'POST /api/app-builds/test': 'shared',
-  'DELETE /api/app-builds/token': 'shared',
-  'PUT /api/app-builds/token': 'shared',
-  'POST /api/compositions': 'shared',
+  'POST /api/app-builds/resolve': 'shared tester',
+  'POST /api/app-builds/test': 'shared admin',
+  'DELETE /api/app-builds/token': 'shared admin',
+  'PUT /api/app-builds/token': 'shared admin',
+  'POST /api/compositions': 'shared tester',
   'GET /api/compositions/:id': 'composition',
-  'POST /api/compositions/:id/cancel': 'composition',
-  'POST /api/compositions/:id/conflicts/:conflictId/resolve': 'composition',
-  'POST /api/compositions/:id/customize': 'composition',
+  'POST /api/compositions/:id/cancel': 'composition tester',
+  'POST /api/compositions/:id/conflicts/:conflictId/resolve': 'composition tester',
+  'POST /api/compositions/:id/customize': 'composition tester',
   'GET /api/conversations': 'list',
-  'POST /api/conversations': 'user shared',
-  'DELETE /api/conversations/:id': 'conversation',
+  'POST /api/conversations': 'user shared tester',
+  'DELETE /api/conversations/:id': 'conversation tester',
   'GET /api/conversations/:id': 'user conversation',
-  'PATCH /api/conversations/:id': 'conversation',
-  'PUT /api/conversations/:id/agent': 'conversation',
-  'POST /api/conversations/:id/cancel': 'user conversation',
+  'PATCH /api/conversations/:id': 'conversation tester',
+  'PUT /api/conversations/:id/agent': 'conversation tester',
+  'POST /api/conversations/:id/cancel': 'user conversation tester',
   'GET /api/conversations/:id/compositions': 'conversation',
   'GET /api/conversations/:id/graphs': 'conversation',
   'GET /api/conversations/:id/jira': 'conversation',
-  'DELETE /api/conversations/:id/jira/focus': 'conversation',
+  'DELETE /api/conversations/:id/jira/focus': 'conversation tester',
   'GET /api/conversations/:id/messages': 'conversation',
-  'POST /api/conversations/:id/messages': 'user conversation',
+  'POST /api/conversations/:id/messages': 'user conversation tester',
   'GET /api/conversations/:id/messages/:messageId': 'conversation',
-  'POST /api/conversations/:id/messages/:messageId/edit': 'conversation',
-  'POST /api/conversations/:id/messages/:messageId/retry': 'conversation',
+  'POST /api/conversations/:id/messages/:messageId/edit': 'conversation tester',
+  'POST /api/conversations/:id/messages/:messageId/retry': 'conversation tester',
   'GET /api/conversations/:id/workspace': 'user conversation',
   'GET /api/conversations/:id/workspace-view': 'conversation',
   'GET /api/device-bridge': 'user shared',
   'GET /api/device-bridge/apps/:id': 'door',
-  'DELETE /api/device-bridge/computers/:computerId': 'shared',
+  'DELETE /api/device-bridge/computers/:computerId': 'shared tester',
   'POST /api/device-bridge/exec': 'door',
   'GET /api/device-bridge/install/mac': 'door',
   'GET /api/device-bridge/install/windows': 'door',
@@ -456,26 +464,26 @@ export const ROUTE_SCOPES: Record<string, string> = {
   'DELETE /api/device-bridge/sessions/current': 'door',
   'PUT /api/device-bridge/state': 'door',
   'GET /api/devices/android': 'shared',
-  'POST /api/devices/android/connect': 'shared',
-  'POST /api/devices/android/disconnect': 'shared',
-  'DELETE /api/drafts/:id': 'draft',
+  'POST /api/devices/android/connect': 'shared admin',
+  'POST /api/devices/android/disconnect': 'shared admin',
+  'DELETE /api/drafts/:id': 'draft tester',
   'GET /api/drafts/:id': 'draft',
-  'PUT /api/drafts/:id': 'draft',
+  'PUT /api/drafts/:id': 'draft tester',
   // K-375: the door of an administrator's key; no signed-in person passes it.
   'GET /api/admin/vault/environments': 'adminKey',
   'GET /api/admin/vault/environments/:id/names': 'adminKey',
   'DELETE /api/admin/vault/environments/:id/secrets/:name': 'adminKey',
   'PUT /api/admin/vault/environments/:id/secrets/:name': 'adminKey',
   'GET /api/me/admin-keys': 'shared',
-  'POST /api/me/admin-keys': 'shared',
-  'DELETE /api/me/admin-keys/:id': 'shared',
+  'POST /api/me/admin-keys': 'shared admin',
+  'DELETE /api/me/admin-keys/:id': 'shared admin',
   'GET /api/environments': 'user shared',
-  'POST /api/environments': 'shared',
-  'DELETE /api/environments/:id': 'shared',
-  'PUT /api/environments/:id': 'shared',
+  'POST /api/environments': 'shared admin',
+  'DELETE /api/environments/:id': 'shared admin',
+  'PUT /api/environments/:id': 'shared admin',
   'GET /api/environments/:id/secrets': 'shared',
-  'DELETE /api/environments/:id/secrets/:name': 'shared',
-  'PUT /api/environments/:id/secrets/:name': 'shared',
+  'DELETE /api/environments/:id/secrets/:name': 'shared admin',
+  'PUT /api/environments/:id/secrets/:name': 'shared admin',
   'GET /api/event-log': 'eventLog',
   'GET /api/events': 'list',
   'GET /api/evidence/:id': 'evidence',
@@ -484,164 +492,164 @@ export const ROUTE_SCOPES: Record<string, string> = {
   'GET /api/execution/policy': 'shared',
   'GET /api/graph-policy': 'shared',
   'GET /api/graphs/:id': 'graph',
-  'POST /api/graphs/:id/cancel': 'graph',
+  'POST /api/graphs/:id/cancel': 'graph tester',
   'GET /api/graphs/:id/live': 'graph',
-  'POST /api/graphs/:id/start': 'graph',
-  'PUT /api/graphs/:id/tasks/:taskId/agent': 'graph',
+  'POST /api/graphs/:id/start': 'graph tester',
+  'PUT /api/graphs/:id/tasks/:taskId/agent': 'graph tester',
   'GET /api/health': 'user shared',
   'GET /api/system/capacity': 'user shared',
-  'POST /api/jira/approvals/:id/execute': 'approval',
+  'POST /api/jira/approvals/:id/execute': 'approval tester',
   'GET /api/jira/connections': 'shared',
-  'POST /api/jira/connections': 'shared',
-  'DELETE /api/jira/connections/:id': 'shared',
+  'POST /api/jira/connections': 'shared admin',
+  'DELETE /api/jira/connections/:id': 'shared admin',
   'GET /api/jira/connections/:id': 'shared',
-  'PATCH /api/jira/connections/:id': 'shared',
-  'POST /api/jira/connections/:id/check': 'shared',
-  'PUT /api/jira/connections/:id/credential': 'shared',
+  'PATCH /api/jira/connections/:id': 'shared admin',
+  'POST /api/jira/connections/:id/check': 'shared admin',
+  'PUT /api/jira/connections/:id/credential': 'shared admin',
   'GET /api/jira/connections/:id/fields': 'shared',
   'GET /api/jira/connections/:id/issues/:key/reads': 'list',
   'GET /api/jira/connections/:id/projects': 'shared',
   'GET /api/jira/defect-drafts': 'list run@q.runId?',
-  'POST /api/jira/defect-drafts': 'run@b.runId',
+  'POST /api/jira/defect-drafts': 'run@b.runId tester',
   'GET /api/jira/defect-drafts/:id': 'defectDraft',
-  'PATCH /api/jira/defect-drafts/:id': 'defectDraft',
+  'PATCH /api/jira/defect-drafts/:id': 'defectDraft tester',
   'GET /api/jira/defect-drafts/:id/approvals': 'defectDraft',
-  'POST /api/jira/defect-drafts/:id/approvals': 'defectDraft',
-  'POST /api/jira/defect-drafts/:id/cancel': 'defectDraft',
-  'POST /api/jira/defect-drafts/:id/write-preview': 'defectDraft',
+  'POST /api/jira/defect-drafts/:id/approvals': 'defectDraft tester',
+  'POST /api/jira/defect-drafts/:id/cancel': 'defectDraft tester',
+  'POST /api/jira/defect-drafts/:id/write-preview': 'defectDraft tester',
   'GET /api/jira/issues/:key/regression-candidates': 'list',
-  'POST /api/jira/issues/read': 'shared',
-  'POST /api/jira/issues/related': 'shared',
+  'POST /api/jira/issues/read': 'shared tester',
+  'POST /api/jira/issues/related': 'shared tester',
   'GET /api/jira/reads/:id': 'jiraRead',
   'GET /api/jira/reads/:id/diff': 'jiraRead',
   'GET /api/jira/reads/:id/source': 'jiraRead',
-  'POST /api/jira/resolve': 'shared',
+  'POST /api/jira/resolve': 'shared tester',
   'GET /api/knowledge/conversations/:id': 'conversation',
-  'PUT /api/knowledge/conversations/:id': 'conversation',
+  'PUT /api/knowledge/conversations/:id': 'conversation tester',
   'GET /api/knowledge/documents': 'shared',
   'GET /api/knowledge/documents/content': 'shared',
-  'POST /api/knowledge/documents/delete': 'shared',
-  'POST /api/knowledge/documents/include': 'shared',
-  'POST /api/knowledge/explore': 'shared',
+  'POST /api/knowledge/documents/delete': 'shared admin',
+  'POST /api/knowledge/documents/include': 'shared admin',
+  'POST /api/knowledge/explore': 'shared tester',
   'GET /api/knowledge/gateway/bank-states': 'shared',
   'GET /api/knowledge/gateway/banks': 'shared',
   'GET /api/knowledge/gateway/document': 'shared',
   'GET /api/knowledge/gateway/searches': 'shared',
   'GET /api/knowledge/gateway/status': 'shared',
   'GET /api/knowledge/health': 'shared',
-  'PUT /api/knowledge/profile': 'shared',
-  'POST /api/knowledge/recall': 'shared',
-  'POST /api/knowledge/reflect': 'shared',
+  'PUT /api/knowledge/profile': 'shared admin',
+  'POST /api/knowledge/recall': 'shared tester',
+  'POST /api/knowledge/reflect': 'shared tester',
   'GET /api/knowledge/runs': 'shared',
   'GET /api/knowledge/runs/:id': 'shared',
-  'POST /api/knowledge/runs/:id/cancel': 'shared',
-  'POST /api/knowledge/runs/:id/resume': 'shared',
+  'POST /api/knowledge/runs/:id/cancel': 'shared admin',
+  'POST /api/knowledge/runs/:id/resume': 'shared admin',
   'GET /api/knowledge/settings': 'shared',
-  'PUT /api/knowledge/settings': 'shared',
+  'PUT /api/knowledge/settings': 'shared admin',
   'GET /api/knowledge/skills': 'shared',
-  'PUT /api/knowledge/skills/:name': 'shared',
+  'PUT /api/knowledge/skills/:name': 'shared admin',
   'GET /api/knowledge/sources': 'shared',
-  'POST /api/knowledge/sources': 'shared',
-  'DELETE /api/knowledge/sources/:id': 'shared',
+  'POST /api/knowledge/sources': 'shared admin',
+  'DELETE /api/knowledge/sources/:id': 'shared admin',
   'GET /api/knowledge/sources/:id': 'shared',
-  'PATCH /api/knowledge/sources/:id': 'shared',
-  'POST /api/knowledge/sources/:id/preview': 'shared',
-  'POST /api/knowledge/sources/:id/sync': 'shared',
+  'PATCH /api/knowledge/sources/:id': 'shared admin',
+  'POST /api/knowledge/sources/:id/preview': 'shared admin',
+  'POST /api/knowledge/sources/:id/sync': 'shared admin',
   'GET /api/knowledge/trace/document': 'list',
   'GET /api/knowledge/trace/scenario': 'workspaceDraft@q.draftId',
   'GET /api/knowledge/usage': 'list agentRun@q.agentRunId?',
   'GET /api/mcp-connections': 'shared',
-  'POST /api/mcp-connections': 'shared',
-  'DELETE /api/mcp-connections/:id': 'shared',
+  'POST /api/mcp-connections': 'shared admin',
+  'DELETE /api/mcp-connections/:id': 'shared admin',
   'GET /api/mcp-connections/:id': 'shared',
-  'PUT /api/mcp-connections/:id': 'shared',
-  'DELETE /api/mcp-connections/:id/secrets/:name': 'shared',
-  'PUT /api/mcp-connections/:id/secrets/:name': 'shared',
-  'POST /api/mcp-connections/:id/test': 'shared',
+  'PUT /api/mcp-connections/:id': 'shared admin',
+  'DELETE /api/mcp-connections/:id/secrets/:name': 'shared admin',
+  'PUT /api/mcp-connections/:id/secrets/:name': 'shared admin',
+  'POST /api/mcp-connections/:id/test': 'shared admin',
   'GET /api/me': 'user shared',
-  'DELETE /api/me/claude-account': 'user shared',
+  'DELETE /api/me/claude-account': 'user shared tester',
   'GET /api/me/claude-account': 'shared',
-  'PUT /api/me/claude-account': 'user shared',
-  'DELETE /api/me/mcp-key': 'shared',
+  'PUT /api/me/claude-account': 'user shared tester',
+  'DELETE /api/me/mcp-key': 'shared tester',
   'GET /api/me/mcp-key': 'shared',
-  'POST /api/me/mcp-key': 'shared',
+  'POST /api/me/mcp-key': 'shared tester',
   'GET /api/meta': 'shared',
-  'POST /api/orchestration/select': 'shared',
+  'POST /api/orchestration/select': 'shared tester',
   'GET /api/preferences/:scope': 'shared',
-  'DELETE /api/preferences/:scope/:key': 'shared',
-  'PUT /api/preferences/:scope/:key': 'shared',
+  'DELETE /api/preferences/:scope/:key': 'shared tester:preference',
+  'PUT /api/preferences/:scope/:key': 'shared tester:preference',
   'GET /api/providers': 'shared',
-  'PUT /api/providers/anthropic-api/credential': 'shared',
-  'DELETE /api/providers/anthropic-api/credential': 'shared',
-  'POST /api/providers/:kind/check': 'shared',
-  'POST /api/providers/:kind/test': 'shared',
+  'PUT /api/providers/anthropic-api/credential': 'shared admin',
+  'DELETE /api/providers/anthropic-api/credential': 'shared admin',
+  'POST /api/providers/:kind/check': 'shared tester',
+  'POST /api/providers/:kind/test': 'shared tester',
   'GET /api/questions/:id': 'user question',
-  'POST /api/questions/:id/answer': 'user question',
-  'POST /api/questions/:id/dismiss': 'question',
+  'POST /api/questions/:id/answer': 'user question tester',
+  'POST /api/questions/:id/dismiss': 'question tester',
   'GET /api/ready': 'shared',
   'GET /api/reviews/:id': 'review',
-  'PUT /api/selections/:id/agents/:agentId': 'workspaceDraft',
-  'DELETE /api/skill-sessions': 'shared',
+  'PUT /api/selections/:id/agents/:agentId': 'workspaceDraft tester',
+  'DELETE /api/skill-sessions': 'shared admin',
   'GET /api/skill-sessions': 'shared',
-  'DELETE /api/skill-sessions/:key': 'shared',
+  'DELETE /api/skill-sessions/:key': 'shared admin',
   'GET /api/skills': 'shared',
-  'POST /api/skills': 'shared',
-  'DELETE /api/skills/:name': 'shared',
+  'POST /api/skills': 'shared admin',
+  'DELETE /api/skills/:name': 'shared admin',
   'GET /api/skills/:name': 'shared',
-  'PUT /api/skills/:name': 'shared',
-  'POST /api/skills/:name/archive': 'shared',
+  'PUT /api/skills/:name': 'shared admin',
+  'POST /api/skills/:name/archive': 'shared admin',
   'GET /api/skills/:name/diff': 'shared',
-  'POST /api/skills/:name/duplicate': 'shared',
+  'POST /api/skills/:name/duplicate': 'shared admin',
   'GET /api/skills/:name/export': 'shared',
   'GET /api/skills/:name/file': 'shared',
   'GET /api/skills/:name/revisions/:revision': 'shared',
-  'POST /api/skills/:name/rollback': 'shared',
-  'POST /api/skills/import': 'shared',
-  'POST /api/skills/preview-edit': 'shared',
-  'POST /api/skills/standard-proposals': 'shared',
-  'POST /api/skills/validate': 'shared',
+  'POST /api/skills/:name/rollback': 'shared admin',
+  'POST /api/skills/import': 'shared admin',
+  'POST /api/skills/preview-edit': 'shared tester',
+  'POST /api/skills/standard-proposals': 'shared tester',
+  'POST /api/skills/validate': 'shared tester',
   'GET /api/test-apps': 'user shared',
-  'DELETE /api/test-apps/:id': 'shared',
-  'POST /api/test-apps/uploads': 'shared',
-  'PUT /api/test-apps/uploads/:id/:n': 'shared',
-  'POST /api/test-apps/uploads/:id/complete': 'shared',
+  'DELETE /api/test-apps/:id': 'shared tester',
+  'POST /api/test-apps/uploads': 'shared tester',
+  'PUT /api/test-apps/uploads/:id/:n': 'shared tester',
+  'POST /api/test-apps/uploads/:id/complete': 'shared tester audit',
   'GET /api/test-runs': 'user list conversation@q.conversationId?',
   'GET /api/test-runs/:id': 'user run',
   'GET /api/test-runs/:id/assertions': 'user run',
-  'POST /api/test-runs/:id/cases/:caseId/retract': 'run',
+  'POST /api/test-runs/:id/cases/:caseId/retract': 'run tester',
   'GET /api/test-runs/:id/compare/:other': 'run run@p.other',
   'GET /api/test-runs/:id/evidence': 'user run',
   'GET /api/test-runs/:id/frame': 'run',
   'GET /api/test-runs/:id/instructions': 'run',
-  'POST /api/test-runs/:id/instructions': 'run',
+  'POST /api/test-runs/:id/instructions': 'run tester',
   'GET /api/test-runs/:id/jira': 'run',
-  'POST /api/test-runs/:id/jira/recheck': 'run',
-  'POST /api/test-runs/:id/pause': 'run',
+  'POST /api/test-runs/:id/jira/recheck': 'run tester',
+  'POST /api/test-runs/:id/pause': 'run tester',
   'GET /api/test-runs/:id/report': 'run',
   'GET /api/test-runs/:id/report.html': 'run',
   'GET /api/test-runs/:id/report.json': 'user run',
   'GET /api/test-runs/:id/report/narrative': 'run',
-  'POST /api/test-runs/:id/report/narrative': 'run',
-  'POST /api/test-runs/:id/rerun': 'run',
+  'POST /api/test-runs/:id/report/narrative': 'run tester',
+  'POST /api/test-runs/:id/rerun': 'run tester',
   'GET /api/test-runs/:id/rerun-plan': 'run',
-  'POST /api/test-runs/:id/resume': 'run',
+  'POST /api/test-runs/:id/resume': 'run tester',
   'GET /api/test-runs/:id/reviews': 'run',
-  'POST /api/test-runs/:id/reviews': 'run',
+  'POST /api/test-runs/:id/reviews': 'run tester',
   'GET /api/test-runs/:id/snapshot': 'run',
   'GET /api/test-runs/:id/snapshot/definitions/:kind/:name': 'run',
   'GET /api/test-runs/:id/steps': 'user run',
-  'POST /api/test-runs/:id/stop': 'run',
+  'POST /api/test-runs/:id/stop': 'run tester adminAny',
   'GET /api/test-runs/:id/summary': 'user run',
   'GET /api/test-runs/facets': 'list',
   'GET /api/tools': 'shared',
   'GET /api/workspace-drafts/:id': 'workspaceDraft',
-  'PUT /api/workspace-drafts/:id': 'workspaceDraft',
-  'POST /api/workspace-drafts/:id/discard': 'workspaceDraft',
+  'PUT /api/workspace-drafts/:id': 'workspaceDraft tester',
+  'POST /api/workspace-drafts/:id/discard': 'workspaceDraft tester',
   'GET /api/workspace-drafts/:id/proposals': 'workspaceDraft',
-  'POST /api/workspace-drafts/:id/proposals/:proposalId/decide': 'workspaceDraft',
+  'POST /api/workspace-drafts/:id/proposals/:proposalId/decide': 'workspaceDraft tester',
   'GET /api/workspace-drafts/:id/revisions': 'workspaceDraft',
-  'POST /api/workspace-drafts/:id/save': 'workspaceDraft',
-  'DELETE /api/workspace-layouts': 'shared',
+  'POST /api/workspace-drafts/:id/save': 'workspaceDraft admin adminAny',
+  'DELETE /api/workspace-layouts': 'shared admin',
   'GET /api/workspace-layouts': 'shared',
 };
 
@@ -695,19 +703,43 @@ interface Rule {
   adminKey: AdminKeyScope | null;
   /** K-379: a route outside the sign-in that proves itself (the device bridge's door). */
   door: boolean;
+  /** K-429: what a Test mühendisi may do here; null: nobody marked the route (closed to one). */
+  role: 'tester' | 'admin' | null;
+  /** K-429: open to a Test mühendisi for the view preferences only. */
+  preference: boolean;
+  /** K-429: an administrator may do this to somebody else's work too. */
+  adminAny: boolean;
+  /** K-429: a tester-open write that changes what the installation shares (logged). */
+  audit: boolean;
   checks: Check[];
 }
 
 const FROM = { p: 'params', q: 'query', b: 'body' } as const;
 
 function parseRule(spec: string): Rule {
-  const rule: Rule = { user: false, eventLog: false, adminKey: null, door: false, checks: [] };
+  const rule: Rule = {
+    user: false,
+    eventLog: false,
+    adminKey: null,
+    door: false,
+    role: null,
+    preference: false,
+    adminAny: false,
+    audit: false,
+    checks: [],
+  };
   for (const word of spec.split(' ')) {
     if (word === 'user') rule.user = true;
     else if (word === 'eventLog') rule.eventLog = true;
     else if (word === 'adminKey') rule.adminKey = 'vault:write';
     else if (word === 'adminRead') rule.adminKey = 'runs:read';
     else if (word === 'door') rule.door = true;
+    else if (word === 'tester' || word === 'admin') rule.role = word;
+    else if (word === 'tester:preference') {
+      rule.role = 'tester';
+      rule.preference = true;
+    } else if (word === 'adminAny') rule.adminAny = true;
+    else if (word === 'audit') rule.audit = true;
     else if (word !== 'shared' && word !== 'list') {
       const optional = word.endsWith('?');
       const [scope, where = 'p.id'] = (optional ? word.slice(0, -1) : word).split('@');
@@ -722,26 +754,77 @@ const RULES = new Map(
   Object.entries(ROUTE_SCOPES).map(([route, spec]) => [route, parseRule(spec)]),
 );
 
+/** K-429: a table of rules from specs, for the test of a route nobody marked for a role. */
+export const rulesOf = (scopes: Record<string, string>): ReadonlyMap<string, Rule> =>
+  new Map(Object.entries(scopes).map(([route, spec]) => [route, parseRule(spec)]));
+
 /** Is this route (`METHOD pattern`) in the table? For the test that walks every route. */
 export const isClassifiedRoute = (route: string): boolean => RULES.has(route);
+
+/**
+ * K-429: what the table says about a Test mühendisi on this route: `tester` (open), `admin`
+ * (closed), null (a write nobody marked: closed, and a test fails), `read` (a GET: roles do not
+ * narrow reads), `none` (a key's or the bridge's door: no person's route). Undefined: no such route.
+ */
+export function testerMarkOf(
+  route: string,
+): 'tester' | 'admin' | 'read' | 'none' | null | undefined {
+  const rule = RULES.get(route);
+  if (rule === undefined) return undefined;
+  if (rule.adminKey !== null || rule.door) return 'none';
+  return route.startsWith('GET ') ? 'read' : rule.role;
+}
+
+/** K-429: the caller's role at the gate, and where the gate's audit line goes. */
+export interface RoleCheck {
+  /** Undefined: roles are off (`STUDIO_DEFAULT_ROLE` unset) and nothing of them applies. */
+  role?: StudioRole | undefined;
+  /** A role refusal, or a write to what the installation shares that goes on. */
+  audit?: ((event: 'refused' | 'shared_write', route: string) => void) | undefined;
+}
+
+/**
+ * K-429: the two preference routes for a Test mühendisi. Open: the known view preferences (the
+ * sidebar, the workspace layout) and the preferences of their own conversation. Any other key
+ * could be read by something as a setting of the installation: an administrator's.
+ */
+function testerPreferenceRefusal(
+  ownership: Ownership,
+  request: FastifyRequest,
+  viewer: Viewer,
+): Error | null {
+  const scope = field(request, 'params', 'scope');
+  const key = field(request, 'params', 'key');
+  if (typeof scope !== 'string' || typeof key !== 'string') return new RoleForbiddenError();
+  const conversationId = conversationOfPreferenceScope(scope);
+  if (conversationId !== null)
+    return ownership.owns(viewer.id, 'conversation', conversationId) ? null : new NotFoundError();
+  return Object.values(PREFERENCE_KEYS).some((known) => known.scope === scope && known.key === key)
+    ? null
+    : new RoleForbiddenError();
+}
 
 const field = (request: FastifyRequest, from: Check['from'], name: string): unknown =>
   (request[from] as Record<string, unknown> | null | undefined)?.[name];
 
 /**
  * Null when the request may go on; else the refusal. `restricted`: an ordinary user (K-360),
- * in every mode. Otherwise a signed-in person on a shared installation.
+ * in every mode. Otherwise a signed-in person on a shared installation. `roles` (K-429): the
+ * caller's role when the installation has roles; a Test mühendisi changes only what is marked
+ * `tester`. `rules`: the table; another one only in tests.
  */
 export function routeRefusal(
   ownership: Ownership,
   request: FastifyRequest,
   viewer: Viewer,
   restricted: boolean,
+  roles: RoleCheck = {},
+  rules: ReadonlyMap<string, Rule> = RULES,
 ): Error | null {
   const pattern = request.routeOptions.url;
   const reading = request.method === 'GET' || request.method === 'HEAD';
-  const rule =
-    pattern === undefined ? undefined : RULES.get(`${reading ? 'GET' : request.method} ${pattern}`);
+  const route = `${reading ? 'GET' : request.method} ${pattern ?? ''}`;
+  const rule = pattern === undefined ? undefined : rules.get(route);
   // K-375: the key's door is no person's, whoever they are.
   if (rule !== undefined && rule.adminKey !== null)
     return new ForbiddenError('Bu yol yalnız yönetici anahtarıyla açılır.');
@@ -753,7 +836,52 @@ export function routeRefusal(
         ? 'Bu işlem kayıtlı kullanıcıya kapalı (yalnız kurulum sahibi).'
         : 'Bu işlem bu kurulumda kapalı.',
     );
-  return workRefusal(ownership, request, rule, viewer, restricted);
+  // K-429: closed unless marked, so a route added later is an administrator's until somebody
+  // decides otherwise. Said before anything about the thing the request names.
+  if (roles.role === 'tester' && !reading) {
+    const refused =
+      rule.role !== 'tester'
+        ? new RoleForbiddenError()
+        : rule.preference
+          ? testerPreferenceRefusal(ownership, request, viewer)
+          : null;
+    if (refused instanceof RoleForbiddenError) roles.audit?.('refused', route);
+    if (refused !== null) return refused;
+  }
+  // K-429: an administrator stops somebody else's run and saves somebody else's valid draft.
+  let others = false;
+  const refusal = workRefusal(
+    ownership,
+    request,
+    rule,
+    viewer,
+    restricted,
+    roles.role === 'admin' && rule.adminAny ? () => (others = true) : null,
+  );
+  if (
+    refusal === null &&
+    roles.role !== undefined &&
+    !reading &&
+    (rule.role === 'admin' || rule.audit || others)
+  )
+    roles.audit?.('shared_write', route);
+  return refusal;
+}
+
+/**
+ * K-429: is this request an administrator's, on work that is somebody else's? Only with roles
+ * on, where the gate lets it through for the routes marked `adminAny` (stop a run, cancel an
+ * agent run). A route asks so that what it records does not read as the owner's own act.
+ */
+export function byAdministrator(request: FastifyRequest, scope: OwnedScope, id: string): boolean {
+  const actor = request.actor;
+  const ownership = request.server.ownership;
+  return (
+    ownership.enforced &&
+    actor !== null &&
+    actor.role === 'admin' &&
+    !ownership.owns(actor.id, scope, id)
+  );
 }
 
 /**
@@ -772,7 +900,7 @@ export function adminKeyRefusal(
   if (key.scope === 'vault:write') return null;
   if (rule.eventLog && field(request, 'query', 'scope') === 'conversation')
     return new ForbiddenError('Sohbet olayları yönetici anahtarına kapalı.');
-  return workRefusal(ownership, request, rule, { id: key.userId, all: true }, false);
+  return workRefusal(ownership, request, rule, { id: key.userId, all: true }, false, null);
 }
 
 /** Null when everything the request names is `viewer`'s to see (or to change), else the refusal. */
@@ -782,6 +910,8 @@ function workRefusal(
   rule: Rule,
   viewer: Viewer,
   restricted: boolean,
+  /** K-429: called when an administrator's write to somebody else's work is let through. */
+  adminAny: (() => void) | null,
 ): Error | null {
   const reading = request.method === 'GET' || request.method === 'HEAD';
   // Somebody else's (or nobody's) work looks like it does not exist. K-374: an administrator
@@ -790,9 +920,12 @@ function workRefusal(
     if (typeof id !== 'string') return new NotFoundError();
     if (ownership.owns(viewer.id, scope, id)) return null;
     if (!viewer.all || !ownership.sees(viewer, scope, id)) return new NotFoundError();
-    return reading
-      ? null
-      : new ForbiddenError('Bu başkasının işi: yönetici olarak yalnız görüntüleyebilirsin.');
+    if (reading) return null;
+    if (adminAny !== null) {
+      adminAny();
+      return null;
+    }
+    return new ForbiddenError('Bu başkasının işi: yönetici olarak yalnız görüntüleyebilirsin.');
   };
   for (const check of rule.checks) {
     const id = field(request, check.from, check.field);

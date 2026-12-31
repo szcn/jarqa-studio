@@ -36,6 +36,12 @@ export const TestApp = z.object({
   /** The uploader's display name; null when unknown (a local installation has no sign-in). */
   uploadedBy: z.string().max(200).nullable(),
   uploadedAt: Timestamp,
+  /**
+   * K-429 (roles on): may the person who asked delete this app? Filled only for a Test mühendisi:
+   * `true` for what they uploaded themselves, `false` for anybody else's. Additive: absent
+   * (roles off, an administrator) means "as before: may delete".
+   */
+  canDelete: z.boolean().optional(),
 });
 export type TestApp = z.infer<typeof TestApp>;
 

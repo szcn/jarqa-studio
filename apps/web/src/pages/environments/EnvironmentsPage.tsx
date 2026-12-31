@@ -27,6 +27,8 @@ import {
 } from '../../ds';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
+import { SharedReadOnlyNote } from '../../deploy/RoleNotes';
+import { useMayWriteShared } from '../../deploy/useDeploymentFacts';
 import { ProxyNote } from '../../runs/parts';
 import { PageFrame } from '../PageFrame';
 import { EnvironmentVault } from './EnvironmentVault';
@@ -589,12 +591,15 @@ function RemoveDialog({ environment, onClose }: { environment: Environment; onCl
 function EnvironmentRow({
   environment,
   others,
+  mayWrite,
   onEdit,
   onRemove,
 }: {
   environment: Environment;
   /** K-425 (#657): the other environments, for the vault's "also write to". */
   others: readonly Environment[];
+  /** K-429: false for a Test mühendisi: the row is read, its controls are not drawn. */
+  mayWrite: boolean;
   onEdit(): void;
   onRemove(): void;
 }) {
@@ -649,29 +654,31 @@ function EnvironmentRow({
           {t('environments.updatedAt', { time: formatDateTime(environment.updatedAt) })}
         </p>
       </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <Button
-          size="sm"
-          icon={<Pencil className="size-3.5" aria-hidden="true" />}
-          aria-label={t('environments.editNamed', { name: environment.name })}
-          onClick={onEdit}
-          data-testid="environment-edit"
-          className="pointer-coarse:h-10"
-        >
-          {t('environments.edit')}
-        </Button>
-        <Button
-          size="sm"
-          variant="danger"
-          icon={<Trash2 className="size-3.5" aria-hidden="true" />}
-          aria-label={t('environments.removeNamed', { name: environment.name })}
-          onClick={onRemove}
-          data-testid="environment-remove"
-          className="pointer-coarse:h-10"
-        >
-          {t('environments.remove')}
-        </Button>
-      </div>
+      {mayWrite ? (
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            size="sm"
+            icon={<Pencil className="size-3.5" aria-hidden="true" />}
+            aria-label={t('environments.editNamed', { name: environment.name })}
+            onClick={onEdit}
+            data-testid="environment-edit"
+            className="pointer-coarse:h-10"
+          >
+            {t('environments.edit')}
+          </Button>
+          <Button
+            size="sm"
+            variant="danger"
+            icon={<Trash2 className="size-3.5" aria-hidden="true" />}
+            aria-label={t('environments.removeNamed', { name: environment.name })}
+            onClick={onRemove}
+            data-testid="environment-remove"
+            className="pointer-coarse:h-10"
+          >
+            {t('environments.remove')}
+          </Button>
+        </div>
+      ) : null}
       <EnvironmentVault environment={environment} others={others} />
     </li>
   );
@@ -686,7 +693,10 @@ type Open = { mode: 'add' } | { mode: 'edit' | 'remove'; id: string } | null;
  */
 export default function EnvironmentsPage() {
   const { data, isError, error, refetch, isFetching } = useEnvironments();
-  const [open, setOpen] = useState<Open>(null);
+  // K-429: a Test mühendisi reads the list; adding, editing and deleting are an administrator's.
+  const mayWrite = useMayWriteShared();
+  const [asked, setOpen] = useState<Open>(null);
+  const open = mayWrite ? asked : null;
   const close = () => setOpen(null);
   const target =
     open !== null && open.mode !== 'add'
@@ -694,7 +704,10 @@ export default function EnvironmentsPage() {
       : null;
 
   return (
-    <PageFrame title={t('environments.title')} description={t('environments.description')}>
+    <PageFrame
+      title={t('environments.title')}
+      description={t(mayWrite ? 'environments.description' : 'roles.environmentsDescription')}
+    >
       {data === undefined ? (
         isError ? (
           <ErrorState
@@ -724,16 +737,18 @@ export default function EnvironmentsPage() {
           align="start"
           icon={<Server aria-hidden="true" />}
           title={t('environments.emptyTitle')}
-          description={t('environments.emptyBody')}
+          description={mayWrite ? t('environments.emptyBody') : <SharedReadOnlyNote inline />}
           actions={
-            <Button
-              variant="primary"
-              icon={<Plus className="size-3.5" aria-hidden="true" />}
-              onClick={() => setOpen({ mode: 'add' })}
-              data-testid="environment-add"
-            >
-              {t('environments.add')}
-            </Button>
+            mayWrite ? (
+              <Button
+                variant="primary"
+                icon={<Plus className="size-3.5" aria-hidden="true" />}
+                onClick={() => setOpen({ mode: 'add' })}
+                data-testid="environment-add"
+              >
+                {t('environments.add')}
+              </Button>
+            ) : undefined
           }
         />
       ) : (
@@ -742,14 +757,18 @@ export default function EnvironmentsPage() {
             <p className="text-xs text-fg-muted" data-testid="environments-count">
               {t('environments.count', { count: data.length })}
             </p>
-            <Button
-              variant="primary"
-              icon={<Plus className="size-3.5" aria-hidden="true" />}
-              onClick={() => setOpen({ mode: 'add' })}
-              data-testid="environment-add"
-            >
-              {t('environments.add')}
-            </Button>
+            {mayWrite ? (
+              <Button
+                variant="primary"
+                icon={<Plus className="size-3.5" aria-hidden="true" />}
+                onClick={() => setOpen({ mode: 'add' })}
+                data-testid="environment-add"
+              >
+                {t('environments.add')}
+              </Button>
+            ) : (
+              <SharedReadOnlyNote />
+            )}
           </div>
           <ul
             className="flex min-w-0 flex-col rounded-md border border-line bg-panel"
@@ -760,6 +779,7 @@ export default function EnvironmentsPage() {
                 key={environment.id}
                 environment={environment}
                 others={data.filter((other) => other.id !== environment.id)}
+                mayWrite={mayWrite}
                 onEdit={() => setOpen({ mode: 'edit', id: environment.id })}
                 onRemove={() => setOpen({ mode: 'remove', id: environment.id })}
               />

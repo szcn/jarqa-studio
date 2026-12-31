@@ -24,6 +24,8 @@ import {
 import { queryClient } from '../../api/queries';
 import { readFailureLine } from '../../api/readFailure';
 import { isOnline } from '../../connection/machine';
+import { SharedReadOnlyNote } from '../../deploy/RoleNotes';
+import { useMayWriteShared } from '../../deploy/useDeploymentFacts';
 import { useConnection } from '../../connection/monitor';
 import { Panel, Skeleton, toast } from '../../ds';
 import { t } from '../../i18n';
@@ -102,6 +104,9 @@ export default function KnowledgePage() {
     [navigate],
   );
   const online = useConnection(isOnline);
+  // K-429: a Test mühendisi reads the page and searches; sources, documents, syncs, the profile
+  // and the settings are changed by an administrator, so their controls are not drawn.
+  const mayWrite = useMayWriteShared();
   const health = useKnowledgeHealth();
   const enabled = health.data?.enabled === true;
   const sources = useKnowledgeSources(enabled);
@@ -370,8 +375,12 @@ export default function KnowledgePage() {
               onPreview={(documentId) =>
                 setOpenDocument({ sourceId: selectedSource.id, documentId })
               }
-              onDelete={(documentId) => void documentAction('remove', documentId)}
-              onInclude={(documentId) => void documentAction('include', documentId)}
+              {...(mayWrite
+                ? {
+                    onDelete: (documentId: string) => void documentAction('remove', documentId),
+                    onInclude: (documentId: string) => void documentAction('include', documentId),
+                  }
+                : {})}
               busyId={busyDocument}
               onLoadMore={documents.hasNextPage ? () => void documents.fetchNextPage() : undefined}
               loadingMore={documents.isFetchingNextPage}
@@ -415,15 +424,21 @@ export default function KnowledgePage() {
         tab={tab}
         onTabChange={changeTab}
         onRetry={() => void (health.data === undefined ? health.refetch() : sources.refetch())}
-        onAddSource={() => setAdding(true)}
-        onPreview={(sourceId) => void preview(sourceId)}
+        note={mayWrite ? undefined : <SharedReadOnlyNote />}
         onShowDocuments={showDocuments}
-        onEdit={(sourceId) => {
-          setActionError(null);
-          setEditing(sourceId);
-        }}
-        onEnabledChange={(sourceId, enabled) => void changeEnabled(sourceId, enabled)}
-        onRemove={(sourceId) => void removeSource(sourceId)}
+        {...(mayWrite
+          ? {
+              onAddSource: () => setAdding(true),
+              onPreview: (sourceId: string) => void preview(sourceId),
+              onEdit: (sourceId: string) => {
+                setActionError(null);
+                setEditing(sourceId);
+              },
+              onEnabledChange: (sourceId: string, enabled: boolean) =>
+                void changeEnabled(sourceId, enabled),
+              onRemove: (sourceId: string) => void removeSource(sourceId),
+            }
+          : {})}
         busyId={busySource}
         previewingId={previewing}
         disabled={!online}
@@ -463,13 +478,17 @@ export default function KnowledgePage() {
           <>
             <ProfileCard
               health={health.data ?? null}
-              onDeclare={(declared) => void declare(declared)}
+              {...(mayWrite
+                ? { onDeclare: (declared: 'local' | 'subscription') => void declare(declared) }
+                : {})}
               declaring={declaring}
               declareError={declareError}
               onRecheck={() => void health.refetch()}
               rechecking={health.isFetching}
             />
-            {list === undefined ? null : <KnowledgeGatewaySettingsSection sources={list.items} />}
+            {list === undefined ? null : (
+              <KnowledgeGatewaySettingsSection sources={list.items} readOnly={!mayWrite} />
+            )}
             {list === undefined ? null : <KnowledgeInstallPanel list={list} />}
           </>
         }
@@ -521,14 +540,18 @@ export default function KnowledgePage() {
           <SyncProgressPanel
             run={shownRun}
             sourceName={sourceName}
-            onCancel={(runId) => void runAction('cancel', runId)}
-            onResume={(runId) => void runAction('resume', runId)}
+            {...(mayWrite
+              ? {
+                  onCancel: (runId: string) => void runAction('cancel', runId),
+                  onResume: (runId: string) => void runAction('resume', runId),
+                }
+              : {})}
             busy={runBusy}
             actionError={runError}
           />
         )}
       </KnowledgeScreen>
-      {adding && list !== undefined ? (
+      {mayWrite && adding && list !== undefined ? (
         <AddSourceDialog
           list={list}
           codeExternal={health.data?.codePolicy?.external === true}
@@ -541,7 +564,7 @@ export default function KnowledgePage() {
           }}
         />
       ) : null}
-      {editingSource !== null && list !== undefined ? (
+      {mayWrite && editingSource !== null && list !== undefined ? (
         <EditSourceDialog
           key={editingSource.id}
           source={editingSource}

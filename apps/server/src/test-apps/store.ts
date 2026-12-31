@@ -83,6 +83,14 @@ export class TestAppStore {
     return row === undefined ? null : toApp(row);
   }
 
+  /** K-429: the uploader's user id (null: not recorded); undefined: no such app. */
+  uploaderOf(id: string): string | null | undefined {
+    if (!TEST_APP_ID.test(id)) return undefined;
+    const row = this.#db.prepare('SELECT uploaded_by FROM test_apps WHERE id = ?').get(id) as
+      { uploaded_by: string | null } | undefined;
+    return row === undefined ? undefined : row.uploaded_by;
+  }
+
   /** The newest app of a platform, whatever its package. */
   latestFor(platform: TestAppPlatform): TestApp | null {
     const row = this.#db

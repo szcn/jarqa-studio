@@ -253,6 +253,13 @@ ctx.jira.service.requirementSources(runId): JiraRequirementSource[]
 // { requirementId: 'AC-…', issueKey, kind: 'explicit'|'ai_suggested'|'assumption', sourceField, sourceLabel }
 ```
 
+### Kayıtta kriter yoksa; ortam ve hesap seçimi
+
+- **Kayıtta kabul kriteri yoksa** kullanıcıya sorulmaz. Ajan özet, açıklama, ekler, yorumlar, bağlı kayıtlar ve bilgi bankasından çıkarır, `ai_suggested` olarak saklar ve onay beklemeden koşar. Arayüzde ve raporda `ai_suggested` = "Ajan çıkarımı (kayıtta yok)", `assumption` = "Varsayım". Studio çıkarılanları saklandığı anda sohbetteki kayıt kartında listeler (en çok 8; hepsi Jira panelinde). Skill kipinde uzman onları `bin/jira-oku` çıktısında kimlikleriyle görür.
+- **Açık sorular yalnız kullanıcının yanıtlayabileceği şeyler içindir.** Ortam: istenen ad kayıtlı değilse, birden çok ortama uyuyorsa ya da kayıtta yalnız üretim varsa; ad verilmediyse soru yoktur, ajan adaylardan seçer. Beklenen davranış: yalnız hiçbir çıkarım yapılamıyorsa. Hesap: yalnız seçilen ortamın kasası boşsa ve kayıt bir hesaptan söz ediyorsa. Belirsiz ifade ("hızlı", "uygun") ve çelişki sorulmaz: ilki varsayım olarak saklanır ve ölçülen değer raporda yazılır; ikincisi Jira panelinde iki alıntıyla görünür. `local_only` bağlantıda ajan kayıt metnini görmez; orada eksikler eskisi gibi sorulur.
+- **Ortam** yalnız kayıtlı ortamlardan eşlenir. Sıra (`JiraEnvironmentMatch.basis`): kullanıcının verdiği ad ya da tür (`named`) → kayıtta adresi (ya da canlı karşılığı) geçen tek kayıtlı ortam (`issue`) → üretim dışında kayıtlı tek ortam (`only`). Üretim ortamı yalnız adı verilince seçilir. Test adresi kayıttan ya da anahtardan asla türetilmez.
+- **Hesap:** araç sonucu ortamın kasasındaki hesapların ADINI verir (eşleşen ortamda en çok 25, adaylarda 8; değer hiçbir zaman gitmez). Ajan rolüne ve adına uyanı seçer; eşitse ilkini alır ve kullandığı adı raporda yazar.
+
 ## 4. Modelin gördüğü
 
 ### İçerik politikası

@@ -341,7 +341,32 @@ describe('jira panel', () => {
     expect(matched?.querySelector('a')).toBeNull();
     // A read written before these fields existed: said so, not guessed.
     expect(text(other)).toContain(t('jira.panel.environment.unknown'));
+    // The same for `basis` (K-428): without it the text is the one of a named environment.
+    expect(text(box)).toContain(t('jira.panel.environment.status.resolved', { name: 'Pazar' }));
   });
+
+  it.each(['issue', 'only'] as const)(
+    'K-428: says why an environment nobody named was chosen (%s)',
+    async (basis) => {
+      serveRead(
+        jiraRead('read-1', {
+          environment: {
+            status: 'resolved',
+            requested: null,
+            basis,
+            environmentId: 'env-1',
+            candidates: [
+              { id: 'env-1', name: 'Pazar', kind: 'test', baseUrl: 'http://127.0.0.1:8891' },
+            ],
+          },
+        }),
+      );
+      mount({ readId: 'read-1' });
+      const box = await screen.findByTestId('jira-environment');
+      expect(text(box)).toContain(t(`jira.panel.environment.basis.${basis}`, { name: 'Pazar' }));
+      expect(text(box)).not.toContain(t('jira.panel.environment.requested'));
+    },
+  );
 
   it('announces a later read that differs and shows the server`s diff', async () => {
     const shown = jiraRead('read-1');

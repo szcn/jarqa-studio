@@ -169,6 +169,7 @@ function Record({
 
 function Report({ report, online }: { report: RunReport; online: boolean }) {
   const { run } = report;
+  const { final } = report.technical;
   const lookup = useMemo(() => reportLookup(report), [report]);
   const [recordOpen, setRecordOpen] = useRecordOpen(run.id);
   const [recordAt, setRecordAt] = useState<{ caseId: string } | null>(null);
@@ -188,58 +189,19 @@ function Report({ report, online }: { report: RunReport; online: boolean }) {
       className={frame}
       data-testid="report-page"
       data-run-id={run.id}
-      data-final={report.technical.final ? 'true' : 'false'}
+      data-final={final ? 'true' : 'false'}
       data-kind={run.kind}
       data-verdict={report.verdict.overall}
     >
       <ReportBrandHeader organisation={organisation} />
       <BackLinks runId={run.id} />
-      {report.technical.final ? null : (
-        <header className="flex min-w-0 flex-col gap-1">
-          <p className="kicker">{t('report.kicker')}</p>
-          <h1
-            className="text-xl font-semibold text-pretty break-words text-fg"
-            data-testid="report-title"
-          >
-            {run.title}
-          </h1>
-        </header>
-      )}
       {online ? null : (
         <Notice tone="warning" testId="report-offline">
           {t('run.offline')}
         </Notice>
       )}
 
-      {report.technical.final ? (
-        <ReportLookupContext.Provider value={lookup}>
-          <ReportEvidenceProvider
-            runId={run.id}
-            evidence={report.evidence}
-            cases={report.cases}
-            steps={report.steps}
-            actions={evidenceActions}
-          >
-            <ReportReader
-              report={report}
-              onOpenRecord={(caseId) => {
-                setRecordOpen(true);
-                setRecordAt({ caseId });
-              }}
-            />
-            <Record
-              report={report}
-              online={online}
-              open={recordOpen}
-              onOpenChange={(open) => {
-                setRecordAt(null);
-                setRecordOpen(open);
-              }}
-              at={recordAt}
-            />
-          </ReportEvidenceProvider>
-        </ReportLookupContext.Provider>
-      ) : (
+      {final ? null : (
         <Notice
           testId="report-live"
           title={t('report.live.title')}
@@ -254,9 +216,52 @@ function Report({ report, online }: { report: RunReport; online: boolean }) {
             </Link>
           }
         >
-          <p>{t('report.live.body')}</p>
+          <p>
+            {report.cases.length > 0 ? (
+              <span data-testid="report-live-progress">
+                {t('report.live.progress', {
+                  done: report.cases.filter((item) => item.result !== null).length,
+                  total: report.cases.length,
+                })}{' '}
+              </span>
+            ) : null}
+            {t('report.live.body')}
+          </p>
         </Notice>
       )}
+      <ReportLookupContext.Provider value={lookup}>
+        <ReportEvidenceProvider
+          runId={run.id}
+          evidence={report.evidence}
+          cases={report.cases}
+          steps={report.steps}
+          actions={final ? evidenceActions : undefined}
+        >
+          <ReportReader
+            report={report}
+            onOpenRecord={
+              final
+                ? (caseId) => {
+                    setRecordOpen(true);
+                    setRecordAt({ caseId });
+                  }
+                : undefined
+            }
+          />
+          {final ? (
+            <Record
+              report={report}
+              online={online}
+              open={recordOpen}
+              onOpenChange={(open) => {
+                setRecordAt(null);
+                setRecordOpen(open);
+              }}
+              at={recordAt}
+            />
+          ) : null}
+        </ReportEvidenceProvider>
+      </ReportLookupContext.Provider>
       <p className="text-xs text-fg-muted">
         {t('run.idLabel')}: <span className="font-mono">{run.id}</span>
         {' · '}
@@ -269,11 +274,12 @@ function Report({ report, online }: { report: RunReport; online: boolean }) {
 }
 
 /**
- * `/runs/$runId/report`: the report of a finished run. Everything shown is the server's
- * `RunReport` (`api/runReport.ts`), one read. The reader's part comes first (K-386), the
- * complete record below it. Claude's narrative is a separate box at the end of the record with a
- * read of its own, and the report is complete without it. A run that is still live has no report
- * yet: the page says so and links to its workspace.
+ * `/runs/$runId/report`: the report of a run. Everything shown is the server's `RunReport`
+ * (`api/runReport.ts`), one read. The reader's part comes first (K-386), the complete record
+ * below it. Claude's narrative is a separate box at the end of the record with a read of its own,
+ * and the report is complete without it. K-430: while the run is still going the reader's part
+ * shows what is known so far under a line that says so, and follows the run's events; the record
+ * comes when the run ends.
  */
 export default function RunReportPage() {
   const { runId } = useParams({ strict: false });

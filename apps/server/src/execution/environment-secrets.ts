@@ -29,6 +29,39 @@ export const PUBLIC_ENTRY_SUFFIX = ENVIRONMENT_SECRET_PUBLIC_SUFFIX;
 
 export const isPublicEntry = isPublicEnvironmentSecret;
 
+/** Vault entries of an acquired account (K-333) start with this (the interface labels them). */
+export const ACQUIRED_ENTRY_PREFIX = 'edinilen_';
+
+/**
+ * K-428: the order in which agents read the accounts, and "the first of equals" is taken: by
+ * name, with the acquired ones last. An acquired account's password was reset for one run and
+ * may have been changed since; an account somebody registered is the better first try.
+ */
+export function byAccountOrder(a: string, b: string): number {
+  const acquired =
+    Number(a.startsWith(ACQUIRED_ENTRY_PREFIX)) - Number(b.startsWith(ACQUIRED_ENTRY_PREFIX));
+  return acquired !== 0 ? acquired : a.localeCompare(b);
+}
+
+/**
+ * K-428: said beside a list that holds both kinds. The order alone was not enough: the manager
+ * agent chose `edinilen_uye_…` for a member's flow by its name, and it was refused twice.
+ */
+export function acquiredNote(names: readonly string[]): string {
+  const acquired = names.filter((name) => name.startsWith(ACQUIRED_ENTRY_PREFIX)).length;
+  return acquired > 0 && acquired < names.length
+    ? ` (\`${ACQUIRED_ENTRY_PREFIX}…\` hesaplarının parolası sonradan değişmiş olabilir: role uyan başka hesap varsa önce onu seç)`
+    : '';
+}
+
+/** K-428: the test accounts among vault names; `x_user` (the user name) is the account `x`. */
+export function accountNames(names: readonly string[]): string[] {
+  return names
+    .filter(isPublicEntry)
+    .map((name) => name.slice(0, -PUBLIC_ENTRY_SUFFIX.length))
+    .sort(byAccountOrder);
+}
+
 /** Most secrets one environment holds. */
 export const ENVIRONMENT_SECRETS_MAX = 50;
 

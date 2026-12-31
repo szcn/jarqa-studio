@@ -33,6 +33,12 @@ import type {
 import type { ActResult, HttpExchange, LocatorProblem, PageObservation } from './ports.ts';
 import type { CaseReportFields } from './report-fields.ts';
 
+/**
+ * K-429: yalnız yöneticinin değiştirebileceği ortam durumu (kayıtlı değil, yazma izni kapalı)
+ * için ret kodu. Kendi kodu: ajan, kişinin veremeyeceği bir onayı sormaya yönlendirilmez.
+ */
+export const ENVIRONMENT_ADMIN_ONLY = 'environment_admin_only';
+
 export class ExecutionRefusal extends Error {
   /**
    * `environment_unknown`: adres kayıtlı bir ortama ait değil (ajan onay sormalı).
@@ -388,7 +394,11 @@ export interface RunTools {
    * Bu adres için ortam onayı sorulabilir mi? Hiçbir zaman ortam olamayacak adres
    * (`environment_forbidden`: http(s) değil ya da Studio'nun kendi adresi) için reddeder.
    */
-  checkEnvironment(baseUrl: string): Promise<void>;
+  checkEnvironment(
+    baseUrl: string,
+    /** K-429: kimin işi için sorulacağı; Test mühendisine veremeyeceği onay sorulmaz. */
+    work?: { conversationId: string | null; wantsWrites?: boolean },
+  ): Promise<void>;
 
   waitForInput(runId: string, questionId: string): void;
   resumeAfterInput(
@@ -492,7 +502,8 @@ export interface RunTools {
   /**
    * #508 (K-330b fast path): the vault for a skill-mode executor that starts with no live test
    * run: #514 the environments its request (and the Jira issue it names) targets, by host or by
-   * name, none when nothing matches; plus the conversation's answered secrets. Names now
+   * name, else the only registered one (K-428), none when nothing matches; plus the
+   * conversation's answered secrets. Names now
    * (prompt), values through the promise (pipe only).
    */
   skillEnvironmentVault?(lookup: { conversationId: string | null; text: string }): {

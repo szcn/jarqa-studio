@@ -20,7 +20,10 @@ import {
   ConflictError,
   ForbiddenError,
   NotFoundError,
+  RoleForbiddenError,
 } from '../errors.ts';
+import { currentActor } from '../identity/actor.ts';
+import type { Roles } from '../identity/roles.ts';
 import type { EventBus } from '../events/bus.ts';
 import { patchAgentFile } from './agent-file.ts';
 import type { AgentService } from './catalog.ts';
@@ -55,6 +58,8 @@ export interface DraftServiceOptions {
   skills: SkillPort;
   agents: AgentService;
   bus: EventBus;
+  /** K-429: who may save a draft to the library; absent = no roles. */
+  roles?: Roles | undefined;
 }
 
 interface Checked {
@@ -97,6 +102,7 @@ export class DraftService {
   readonly #skills: SkillPort;
   readonly #agents: AgentService;
   readonly #bus: EventBus;
+  readonly #roles: Roles | undefined;
   readonly #saved = new Set<(draft: WorkspaceDraft) => void>();
   readonly #changed = new Set<(draft: WorkspaceDraft) => void>();
   readonly #decided = new Set<(draft: WorkspaceDraft, proposal: DraftProposal) => void>();
@@ -109,6 +115,7 @@ export class DraftService {
     this.#skills = options.skills;
     this.#agents = options.agents;
     this.#bus = options.bus;
+    this.#roles = options.roles;
   }
 
   get(id: string): WorkspaceDraft {
@@ -625,6 +632,24 @@ export class DraftService {
     const draft = this.get(id);
     if (draft.kind !== 'skill' && draft.kind !== 'agent')
       throw new BadRequestError('Yalnız skill ve ajan taslakları kaydedilebilir');
+    // K-429: a Test mühendisi does not save to the library, by any path (the agent tools
+    // `skill.save` / `agent.save` and the editor's "save" both end here). Said first: nobody is
+    // asked to approve a save that cannot happen. The draft stays as it is. The editor's save is
+    // whoever asks; an agent's is the conversation's person (the turn may outlive the request).
+    const roles = this.#roles;
+    const who = currentActor()?.id ?? null;
+    const route = `${options.origin === 'agent' ? 'tool' : 'service'} ${draft.kind}.save`;
+    if (
+      roles !== undefined &&
+      (options.origin === 'agent'
+        ? roles.limitsWork({ conversationId: draft.conversationId })
+        : roles.limits(currentActor()))
+    ) {
+      roles.record('refused', { userId: who, route, targetId: draft.id });
+      throw new RoleForbiddenError(
+        'Taslak sohbette duruyor; kaydı bir yönetici yapar. Kaydetmeyi yeniden deneme.',
+      );
+    }
     if (draft.status === 'saved') throw new ConflictError('Bu taslak zaten kaydedildi');
     if (draft.status === 'discarded') throw new ConflictError('Bu taslak atılmış');
     const target = options.name ?? draft.name;
@@ -704,6 +729,9 @@ export class DraftService {
     };
     this.#store.put(saved);
     this.#announce(saved);
+    // K-429: the editor's save is logged at the gate; an agent's has no route.
+    if (options.origin === 'agent')
+      roles?.record('shared_write', { userId: who, route, targetId: draft.id });
     for (const g of guarded)
       try {
         g.afterSave?.();
@@ -712,6 +740,14 @@ export class DraftService {
       }
     this.#notify(this.#saved, saved);
     return saved;
+  }
+
+  /**
+   * K-429: is saving to the library closed for this conversation's person (a Test mühendisi)?
+   * Asked before an agent puts the save's approval question: nobody approves what cannot happen.
+   */
+  agentSaveClosed(conversationId: string): boolean {
+    return this.#roles?.limitsWork({ conversationId }) === true;
   }
 
   /** #437 (K-311): adds a check run before every skill or agent save; returns the remover. */

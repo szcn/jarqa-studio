@@ -331,6 +331,31 @@ describe('K-386: the exported file reads from the result to the detail', () => {
     expect(none.verdict).toMatchObject({ overall: 'blocked', label: 'Engelli' });
   });
 
+  it('K-430: while the run goes, a test without a result is "Henüz bitmedi", not "Kapanmadı"', async () => {
+    const w = await skillWorld();
+    const caller = w.caller();
+    const run = await start(w, caller, { title: 'Sepet testleri' });
+    // Nothing recorded yet: the agent is at work, the run is not empty.
+    const empty = text(await htmlOf(w, run.id));
+    expect(empty).toContain('Henüz kaydedilen test yok; ajan çalışıyor.');
+
+    const add = (title: string) =>
+      w.tools.beginCase(run.id, { ...CASE, title, expected: 'Üç ürün gelir.' }, caller);
+    await add('Arama');
+    await w.tools.endCase(run.id, { outcome: 'passed', reason: 'ölçüldü' }, caller);
+    await add('Sıralama');
+    const live = await htmlOf(w, run.id);
+    expect((await reportOf(w, run.id)).technical.final).toBe(false);
+    expect(text(rowOf(live, 'Sıralama').split('</summary>')[0]!)).toMatch(/Henüz bitmedi$/);
+    expect(text(rowOf(live, 'Arama').split('</summary>')[0]!)).toContain(' Geçti ');
+    expect(text(live)).not.toContain('Kapanmadı');
+
+    await w.tools.finish(run.id, { summary: '', verdict: 'partial' }, caller);
+    const done = await htmlOf(w, run.id);
+    expect((await reportOf(w, run.id)).technical.final).toBe(true);
+    expect(text(done)).not.toContain('Henüz bitmedi');
+  });
+
   it('what an agent writes is text, never markup, a selector or an address', async () => {
     const w = await skillWorld();
     const runId = await runOf(w, [

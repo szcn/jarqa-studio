@@ -136,7 +136,7 @@ function testScope(read: JiraIssueRead, context: AnalysisContext): JiraTestScope
       : 'Kayıtta açık kabul kriteri yok.',
   );
   if (proposals.length > 0)
-    fact('criterion', `${proposals.length} ajan önerisi / varsayım (açık kriter değil).`);
+    fact('criterion', `${proposals.length} ajan çıkarımı / varsayım (açık kriter değil).`);
   if (read.issue.components.length > 0)
     fact('component', `Bileşenler: ${read.issue.components.join(', ')}.`);
   if (read.issue.issueType !== null) fact('issue_type', `Tür: ${read.issue.issueType}.`);

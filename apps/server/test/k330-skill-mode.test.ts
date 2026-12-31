@@ -38,12 +38,8 @@ import {
   secretsPipe,
   workspaceSkills,
 } from '../src/agents/skill-workspace.ts';
-import {
-  agentModeRunResult,
-  nameWords,
-  productionForms,
-  verdictResult,
-} from '../src/execution/engine.ts';
+import { agentModeRunResult, verdictResult } from '../src/execution/engine.ts';
+import { nameWords, productionForms } from '../src/execution/environment-names.ts';
 import { externalToolName, profileOptions } from '../src/providers/claude-code.ts';
 import { redactKeepLines } from '../src/providers/redact.ts';
 import type { RuntimeEvent, ToolSpec, TurnInput } from '../src/providers/types.ts';
@@ -1057,7 +1053,7 @@ describe('#508: the K-330b fast path starts Playwright MCP with the environment 
     expect(seen.known).toBe(`fill('${SECRET}')`);
   });
 
-  it('#514: no target named: no vault, the prompt lists the environments to ask about', async () => {
+  it('#514: no target named: no vault, the prompt lists the environments to choose from', async () => {
     const { app, provider, launched } = await setup();
     const seen: { prompt?: string; read?: string; accounts?: string } = {};
     provider.script = async function* (input): AsyncGenerator<RuntimeEvent> {
@@ -1077,6 +1073,10 @@ describe('#508: the K-330b fast path starts Playwright MCP with the environment 
     expect(seen.prompt).toContain('Diğer (`http://other.test`)');
     expect(seen.accounts).toContain('tarayıcıya kasa verilmedi');
     expect(seen.accounts).not.toContain(SECRET);
+    // K-428: the agent chooses by the subject; both texts used to tell it to ask the user.
+    expect(seen.prompt).toContain('işin konusuna uyan kayıtlı ortamı sen seç');
+    expect(seen.accounts).toContain('İşin konusuna uyan ortamı sen seç');
+    expect(seen.accounts).not.toContain('kullanıcıya sor');
 
     const engine = app.studio.execution.tools;
     // Both named: both vaults (the request may target more than one environment).
@@ -1102,6 +1102,41 @@ describe('#508: the K-330b fast path starts Playwright MCP with the environment 
         text: "DİĞER'de formu dene",
       })!.environments.map((e) => e.name),
     ).toEqual(['Diğer']);
+  });
+});
+
+describe('K-428: one registered environment is not a choice', () => {
+  it('its vault is used when the text names no address, never for an address nobody registered', async () => {
+    const { app } = await agentChat({ config: { guards: 'off' } });
+    const execution = app.studio.execution;
+    const only = await execution.environments.create({
+      name: 'Mağaza',
+      baseUrl: 'http://shop.test',
+      extraOrigins: [],
+      kind: 'test',
+      allowWrites: true,
+    });
+    await execution.environments.create({
+      name: 'Canlı mağaza',
+      baseUrl: 'https://magaza.example',
+      extraOrigins: [],
+      kind: 'production',
+      allowWrites: false,
+    });
+    const named = (text: string) =>
+      execution.tools.skillEnvironmentVault!({ conversationId: null, text })?.environmentIds ??
+      null;
+    expect(named('Formu test et')).toEqual([only.id]);
+    expect(named('https://baska.example adresindeki formu test et')).toBeNull();
+    // A second one, and the text decides again (the agent chooses when it does not).
+    await execution.environments.create({
+      name: 'Panel',
+      baseUrl: 'http://panel.test',
+      extraOrigins: [],
+      kind: 'test',
+      allowWrites: true,
+    });
+    expect(named('Formu test et')).toBeNull();
   });
 });
 

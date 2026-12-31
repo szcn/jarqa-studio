@@ -23,6 +23,12 @@ export function readFailureText(error: unknown): ReadFailureText {
   }
   if (error.isUnreachable)
     return { summary: t('common.failure.unreachable'), detail: error.message || null };
+  // K-429: a role's refusal is one sentence everywhere; only the request id is worth adding.
+  if (error.isRoleForbidden)
+    return {
+      summary: t('roles.forbidden'),
+      detail: error.requestId ? t('common.failure.request', { id: error.requestId }) : null,
+    };
   const status = error.status ?? null;
   const lines = [
     error.message,

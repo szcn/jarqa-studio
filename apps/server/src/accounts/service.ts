@@ -39,6 +39,8 @@ import type {
   Environment,
   ExecutionEventInput,
 } from '@studio/contracts';
+import { ACQUIRED_ENTRY_PREFIX } from '../execution/environment-secrets.ts';
+import type { Roles } from '../identity/roles.ts';
 import type { Logger } from '../logger.ts';
 import { allowedDomains, DEFAULT_EMAIL_DOMAINS, domainAllowed } from './domains.ts';
 import { hostOf, resolveTarget } from './definitions.ts';
@@ -53,8 +55,6 @@ import type { AccountAcquisitionStore } from './store.ts';
 export const PASSWORD_CHARS = 16;
 /** Candidates one call tries past the filters (JARQA `CANDIDATES_TRIED_MAX`). */
 export const CANDIDATES_TRIED_MAX = 5;
-/** Vault entries of an acquired account start with this (the interface labels them). */
-export const ACQUIRED_ENTRY_PREFIX = 'edinilen_';
 export const TOKEN_PATTERN =
   /^[0-9A-Fa-f]{8}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{12}$/;
 
@@ -85,11 +85,23 @@ export interface AcquisitionVault {
   delete(environmentId: string, name: string): Promise<boolean>;
 }
 
+/** K-429: where an account that is not sealed is kept: the runs of the work that acquired it. */
+export interface WorkVault {
+  holds(work: AcquisitionWork, environmentId: string): boolean;
+  adopt(work: AcquisitionWork, environmentId: string, values: ReadonlyMap<string, string>): boolean;
+}
+export interface AcquisitionWork {
+  conversationId: string | null;
+  agentRunIds: readonly string[];
+}
+
 export const VAULT_ENTRIES_MAX = 50;
 
 export interface AcquisitionCaller {
   useKey: string;
   agentRunId: string | null;
+  /** K-429: the root of the calling agent chain (the run that opened the test run), if another. */
+  rootRunId?: string | null | undefined;
   conversationId: string | null;
   signal?: AbortSignal | undefined;
 }
@@ -113,6 +125,13 @@ export interface AccountAcquisitionOptions {
   logger: Logger;
   /** The sealed entries reach the live runs against the environment (their in-memory vaults). */
   onSealed?: (environmentId: string, values: ReadonlyMap<string, string>) => void;
+  /**
+   * K-429: the installation's roles; absent = none. The account a Test mühendisi's work acquires
+   * is NOT sealed in the environment's vault: it goes to that work's own run (`workVault`).
+   */
+  roles?: Pick<Roles, 'limitsWork'> | undefined;
+  /** K-429: the in-memory vaults of one work's runs (`ExecutionEngine.adoptWorkSecrets`). */
+  workVault?: WorkVault | undefined;
   password?: () => string;
   now?: () => Date;
 }
@@ -162,6 +181,28 @@ export class AccountAcquisitionService {
 
   get(id: string): AccountAcquisitionRecord | undefined {
     return this.#o.store.get(id);
+  }
+
+  /**
+   * K-429: is this call's account kept out of the vault (a Test mühendisi's work)? Then it lives
+   * in that work's runs only, and the tool says so.
+   */
+  runOnly(caller: AcquisitionCaller): boolean {
+    return (
+      this.#o.roles?.limitsWork({
+        conversationId: caller.conversationId,
+        agentRunId: caller.rootRunId ?? caller.agentRunId,
+      }) === true
+    );
+  }
+
+  #workOf(caller: AcquisitionCaller): AcquisitionWork {
+    return {
+      conversationId: caller.conversationId,
+      agentRunIds: [caller.rootRunId, caller.agentRunId].filter(
+        (id): id is string => typeof id === 'string',
+      ),
+    };
   }
 
   /** The roles and conditions the environment's definition offers (for the tool's text). */
@@ -352,6 +393,13 @@ export class AccountAcquisitionService {
     const { reader } = resolved;
     const vault = this.#o.vault;
     if (!vault || !vault.available) return { code: 'kasa_yazilamadi' };
+    // K-429: an account that is not sealed needs a run (or a conversation) to live in. Checked
+    // before anything is reset, like the vault: a password changed and kept nowhere is lost.
+    if (
+      this.runOnly(caller) &&
+      this.#o.workVault?.holds(this.#workOf(caller), environment.id) !== true
+    )
+      return { code: 'kasa_yazilamadi' };
     const names = await vault.names(environment.id);
     const known = new Set(
       [...(await vault.publicValues(environment.id)).values()].map((name) =>
@@ -448,6 +496,21 @@ export class AccountAcquisitionService {
     });
     if (finished !== 'ok') return { code: 'sifre_yenileme_basarisiz' };
     const userEntry = `${entry}_user`;
+    // K-429: a Test mühendisi writes to no vault. The account goes to the runs of the work that
+    // asked for it (memory only, masked there) and ends with them.
+    if (this.runOnly(caller)) {
+      const kept = this.#o.workVault?.adopt(
+        this.#workOf(caller),
+        environment.id,
+        new Map([
+          [entry, password],
+          [userEntry, username],
+        ]),
+      );
+      return kept === true
+        ? { code: 'edinildi', username, vaultEntry: entry, userEntry }
+        : { code: 'kasa_yazilamadi' };
+    }
     const vault = this.#o.vault!;
     try {
       await vault.set(environment.id, entry, password);
@@ -484,8 +547,16 @@ export class AccountAcquisitionService {
 }
 
 /** The model's text of a result (no value but the user name, K-327). */
-export function resultText(result: AccountAcquireResult): string {
+export function resultText(result: AccountAcquireResult, runOnly = false): string {
   const used = `Bu kullanımda başlatılan sıfırlama: ${result.resetsUsed}/${result.resetsMax}.`;
+  // K-429: nothing was written to the vault; the references work in this work's run only.
+  if (result.code === 'edinildi' && runOnly)
+    return [
+      `Hesap edinildi (edinildi; kayıt ${result.acquisitionId}).`,
+      `Kullanıcı adı: ${result.username} (bu koşuda \`${result.userEntry}\`).`,
+      `Parola ortamın kasasına YAZILMADI (kasaya yalnız yönetici yazar): yalnız bu işin koşusunda, \`{{secret:${result.vaultEntry}}}\` başvurusuyla kullanılır ve koşuyla birlikte biter. Değeri hiçbir yere yazma.`,
+      used,
+    ].join('\n');
   if (result.code === 'edinildi')
     return [
       `Hesap edinildi (edinildi; kayıt ${result.acquisitionId}).`,

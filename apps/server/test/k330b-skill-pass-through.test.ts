@@ -244,7 +244,13 @@ describe('K-330b: the executor in skill mode', () => {
             updated: '2026-12-01T00:00:00Z',
             description: 'Açıklama metni',
           },
+          criteria: [{ id: 'AC-aaaa1111', kind: 'explicit', text: 'Süzgeç  sonucu\ndaraltır' }],
         }),
+      // K-428: what the lead agent derived in this conversation before it handed the work over.
+      derivedCriteria: (_conversation: string, read: { issueKey: string }) =>
+        read.issueKey === 'KLM-7222'
+          ? [{ id: 'AC-bbbb2222', kind: 'ai_suggested', text: 'Boş sonuçta ileti görünür' }]
+          : [],
       related: () =>
         Promise.resolve({
           comments: [
@@ -287,6 +293,11 @@ describe('K-330b: the executor in skill mode', () => {
     await createDone(app, 'Mağazayı test et', { agentId: 'ui-test-expert' });
     expect(printed).toContain('# KLM-7222 · Sentetik iş');
     expect(printed).toContain('Yapılanlar: filtre eklendi');
+    // K-428: with their ids, the derived ones apart: without the ids no test can name a criterion.
+    expect(printed).toContain('Kayıttaki kabul kriterleri:\n- AC-aaaa1111: Süzgeç sonucu daraltır');
+    expect(printed).toContain(
+      'Ajan çıkarımı (kayıtta yazmıyor):\n- AC-bbbb2222: Boş sonuçta ileti görünür',
+    );
     expect(printed).not.toContain('TEST RAPORU');
     expect(printed).toContain('İnsan QA sonuç yorumu çıkarıldı: 1');
     expect(refused).toBe(403);

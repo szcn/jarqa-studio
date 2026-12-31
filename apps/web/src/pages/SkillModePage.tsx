@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { ServerFactsProvider } from '../api/queries';
 import { ChatComposer } from '../chat/ChatComposer';
 import { MessageList } from '../chat/MessageList';
+import { WorkingNow } from '../chat/WorkingNow';
 import { useChat } from '../chat/store';
 import { useDraft } from '../chat/useDraft';
 import type { ComposerHandle } from '../composer/Composer';
@@ -199,6 +200,7 @@ function ChatScreen() {
       </div>
 
       <Fold open={welcome}>
+        {welcome ? <WorkingNow /> : null}
         <section
           aria-labelledby="quick-start-heading"
           className="mx-auto w-full max-w-(--layout-content-w) px-4 pt-6 pb-10 @2xl:px-6"

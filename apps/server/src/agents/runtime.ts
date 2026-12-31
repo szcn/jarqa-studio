@@ -23,6 +23,7 @@ import type {
 } from '../execution/engine-api.ts';
 import { currentActor, mayWriteVault } from '../identity/actor.ts';
 import { REFERENCE, SecretVault, secretRefs } from '../execution/secrets.ts';
+import { criteriaSection } from '../jira/criteria.ts';
 import { allowsExternalModel } from '../jira/policy.ts';
 import { withoutQaResults } from '../jira/qa-results.ts';
 import type { JiraToolPort } from '../jira/tools.ts';
@@ -470,6 +471,8 @@ interface ActiveRun {
   stopReason: StopReason | null;
   /** The run was stopped because the run (or turn) that started it was. */
   stoppedByParent: boolean;
+  /** K-429: stopped by an administrator who is not the owner of the work (roles on). */
+  stoppedByAdministrator?: boolean;
   done: Promise<AgentRun>;
 }
 
@@ -806,6 +809,7 @@ export class AgentRuntime implements AgentTurns {
       '## Açıklama',
       issue.description.trim() !== '' ? issue.description : '(açıklama yok)',
       '',
+      ...criteriaSection(read.criteria, jira.derivedCriteria(owner.conversationId, read)),
       `## Yorumlar (${comments.length})`,
       ...comments.flatMap((comment) => [
         '',
@@ -1856,7 +1860,10 @@ export class AgentRuntime implements AgentTurns {
           outcome.status === 'failed'
             ? outcome.error.message
             : outcome.status === 'cancelled'
-              ? 'Kullanıcı durdurdu'
+              ? // K-429: the owner does not read an administrator's stop as their own.
+                this.#active.get(runId)?.stoppedByAdministrator === true
+                ? 'Bir yönetici durdurdu'
+                : 'Kullanıcı durdurdu'
               : outcome.status === 'interrupted'
                 ? 'Sunucu kapandı'
                 : null,
@@ -2518,8 +2525,11 @@ export class AgentRuntime implements AgentTurns {
     }
   }
 
-  /** Stops a running standalone run. Idempotent: a finished run is returned as it is. */
-  async cancel(runId: string): Promise<AgentRun> {
+  /**
+   * Stops a running standalone run. Idempotent: a finished run is returned as it is. K-429:
+   * `by` is `administrator` when the person who stops it is not the owner of the work.
+   */
+  async cancel(runId: string, by: 'owner' | 'administrator' = 'owner'): Promise<AgentRun> {
     const run = this.#runs.get(runId);
     if (!run) throw new NotFoundError('Çalıştırma bulunamadı');
     const active = this.#active.get(runId);
@@ -2528,6 +2538,7 @@ export class AgentRuntime implements AgentTurns {
         throw new ConflictError('Bu çalıştırma bir sohbet yanıtına ait; yanıtı sohbetten durdurun');
       return run;
     }
+    if (active.stopReason === null && by === 'administrator') active.stoppedByAdministrator = true;
     active.stopReason ??= 'user';
     active.controller.abort(active.stopReason);
     await Promise.race([

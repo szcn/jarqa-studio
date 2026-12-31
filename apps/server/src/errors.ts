@@ -3,6 +3,7 @@ import { STATUS_CODES } from 'node:http';
 import type { Socket } from 'node:net';
 import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
 import type { z } from 'zod';
+import { ROLE_FORBIDDEN_MESSAGE } from '@studio/contracts';
 import type { ApiError, ErrorCode } from '@studio/contracts';
 
 export interface ErrorDetail {
@@ -43,6 +44,21 @@ export class ForbiddenError extends AppError {
   override name = 'ForbiddenError';
   constructor(message = 'Forbidden') {
     super('forbidden', 403, message);
+  }
+}
+
+/**
+ * K-429 (roles on): the action is closed to the person's role; an administrator does it. The
+ * message starts with `ROLE_FORBIDDEN_MESSAGE`; a side door may add what the person can do instead.
+ */
+export class RoleForbiddenError extends AppError {
+  override name = 'RoleForbiddenError';
+  constructor(hint?: string) {
+    super(
+      'role_forbidden',
+      403,
+      hint === undefined ? ROLE_FORBIDDEN_MESSAGE : `${ROLE_FORBIDDEN_MESSAGE} ${hint}`,
+    );
   }
 }
 

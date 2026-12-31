@@ -5,6 +5,7 @@ import { InlineConfirm, Notice } from '../agents/parts';
 import { queryClient } from '../api/queries';
 import { runKeys } from '../api/runQueries';
 import { testRunsApi } from '../api/testRuns';
+import { useStudioRole } from '../deploy/useDeploymentFacts';
 import { Button } from '../ds';
 import { t, type MessageKey } from '../i18n';
 import { describeControlFailure, type ControlFailure } from './model';
@@ -45,6 +46,10 @@ export function RunControls({ run, online }: { run: TestRun; online: boolean }) 
   const [stopping, setStopping] = useState(false);
   const [failure, setFailure] = useState<ControlFailure | null>(null);
   const reasonId = useId();
+  // K-429: with roles on an administrator stops somebody else's run and does nothing else to it
+  // (the server refuses pause and resume there), so only "Durdur" is drawn. Without roles the
+  // controls are as before.
+  const stopOnly = useStudioRole() === 'admin' && run.owner !== undefined;
 
   if (!can.stop) return null;
 
@@ -82,10 +87,11 @@ export function RunControls({ run, online }: { run: TestRun; online: boolean }) 
       role="group"
       aria-label={t('run.controls.label')}
       data-testid="run-controls"
+      data-stop-only={stopOnly ? 'true' : undefined}
       className="flex min-w-0 flex-col gap-2"
     >
       <div className="flex flex-wrap items-center gap-2">
-        {can.resume ? (
+        {can.resume && !stopOnly ? (
           <Button
             icon={<Play className="size-3.5" aria-hidden="true" />}
             loading={busy === 'resume'}
@@ -96,7 +102,7 @@ export function RunControls({ run, online }: { run: TestRun; online: boolean }) 
             {t(pending ? 'run.controls.cancelPause' : 'run.controls.resume')}
           </Button>
         ) : null}
-        {run.state === 'paused' ? null : (
+        {run.state === 'paused' || stopOnly ? null : (
           <Button
             icon={<Pause className="size-3.5" aria-hidden="true" />}
             loading={busy === 'pause'}
@@ -123,7 +129,7 @@ export function RunControls({ run, online }: { run: TestRun; online: boolean }) 
           {t(stopping ? 'run.controls.stopping' : 'run.controls.stop')}
         </Button>
       </div>
-      {pauseReason ? (
+      {pauseReason && !stopOnly ? (
         <p
           id={reasonId}
           className="max-w-[52ch] text-xs text-pretty text-fg-secondary"

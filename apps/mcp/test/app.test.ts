@@ -876,14 +876,18 @@ describe('K-395: ortak kurulumda (Studio kimlik ister) kişiye verilen bağlant�
     }
   });
 
-  it('süren koşunun rapor adresi canlı sayfaya yönlenir; biten koşununki raporu gösterir', async () => {
+  it('K-430: süren koşunun rapor adresi ara raporu gösterir, oradan canlı sayfa açılır; biten koşununki kesin raporu', async () => {
     demand = SHARED_SECRET;
     reader = { final: false, video: false };
     try {
       const running = await open(links.reportUrl);
-      expect(running.status).toBe(302);
-      expect(running.headers.get('location')).toMatch(/^\/w\/run-a\?e=\d+&k=[\w-]+$/);
-      const live = await fetch(`${sharedBase}${running.headers.get('location')}`);
+      expect(running.status).toBe(200);
+      const page = await running.text();
+      expect(page).toContain('okur düzeni');
+      expect(page).toContain('id="canli"');
+      expect(page).not.toContain(SHARED_SECRET);
+      const to = /href="(\/w\/run-a\?[^"]+)"/.exec(page)![1]!.replace(/&amp;/g, '&');
+      const live = await fetch(`${sharedBase}${to}`);
       expect(live.status).toBe(200);
       reader = { final: true, video: false };
       const done = await open(links.reportUrl);
@@ -947,17 +951,20 @@ describe("K-389: Claude'dan açılan rapor Studio'nun okur düzeninde", () => {
     }
   });
 
-  it('K-395: süren koşuda rapor bağlantısı canlı izleme sayfasına yönlenir; Studio raporu veremezse eski sayfa', async () => {
+  // K-430 changed what K-395 did here (a redirect to the live page): the button "Raporu aç" on the
+  // live page led back to the live page. `live-report.test.ts` has the page itself.
+  it('K-430: süren koşuda rapor bağlantısı ara raporu açar; Studio raporu veremezse eski sayfa', async () => {
     const report = (await tool('get_report', { runId: 'run-a' })).reportUrl as string;
     reader = { final: false, video: true };
     try {
-      const hop = await fetch(local(report), { redirect: 'manual' });
-      expect(hop.status).toBe(302);
-      const to = hop.headers.get('location')!;
-      expect(to).toMatch(/^\/w\/run-a\?e=\d+&k=[\w-]+$/);
-      expect(to).not.toContain(TOKEN);
-      expect(hop.headers.get('cache-control')).toBe('no-store');
-      // The live page itself, with the signature it was given.
+      const page = await fetch(local(report), { redirect: 'manual' });
+      expect(page.status).toBe(200);
+      expect(page.headers.get('cache-control')).toBe('no-store');
+      const body = await page.text();
+      expect(body).toContain('okur düzeni');
+      expect(body).not.toContain(TOKEN);
+      // The live page is one link away, with the signature it was given.
+      const to = /href="(\/w\/run-a\?[^"]+)"/.exec(body)![1]!.replace(/&amp;/g, '&');
       const live = await fetch(`${base}${to}`);
       expect(live.status).toBe(200);
       expect(await live.text()).toContain('Canlı izleme');

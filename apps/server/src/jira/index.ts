@@ -77,6 +77,9 @@ export function createJira(options: {
     bus: options.bus,
     logger,
     environments: () => options.execution.environments.list(),
+    ...(options.execution.secrets
+      ? { vaultNames: (id: string) => options.execution.secrets!.names(id) }
+      : {}),
     runs: options.execution.store,
     fetch: overrides.fetch,
     ...(overrides.client ? { client: overrides.client } : {}),

@@ -5,6 +5,7 @@ import { ApiClientError } from '../../api/client';
 import { createAnswerKeys, questionsApi, type EnvironmentAnswer } from '../../api/questions';
 import { queryClient } from '../../api/queries';
 import { runKeys, useEnvironments } from '../../api/runQueries';
+import { useMayWriteShared } from '../../deploy/useDeploymentFacts';
 import { Badge, Button } from '../../ds';
 import { t, type MessageKey } from '../../i18n';
 import { selectSendBlock, useChat } from '../store';
@@ -180,7 +181,14 @@ export function decisionLabel(decision: EnvironmentAnswer, existing: Environment
 export function decisionsFor(
   option: WriteOption,
   existing: Environment | null = null,
+  /**
+   * K-429: false for a Test mühendisi. Their answer registers no environment and opens no write
+   * permission (the server sees to that), so neither is offered: an unregistered address can only
+   * be declined, a registered one continued with as it is.
+   */
+  mayWriteShared = true,
 ): EnvironmentAnswer[] {
+  if (!mayWriteShared) return existing === null ? ['deny'] : ['allow_read_only', 'deny'];
   return option === 'offer' && existing?.allowWrites !== true
     ? ['allow', 'allow_read_only', 'deny']
     : ['allow_read_only', 'deny'];
@@ -258,11 +266,24 @@ export function ExistingEnvironment({
 export function ProxyLaterNote({
   known,
   existing,
+  mayWriteShared = true,
 }: {
   known: boolean;
   existing: Environment | null;
+  /** K-429: false for a Test mühendisi, who registers nothing: they are told whom to ask. */
+  mayWriteShared?: boolean;
 }) {
   if (!known || existing !== null) return null;
+  if (!mayWriteShared)
+    return (
+      <p
+        className="text-sm text-pretty text-fg-body"
+        role="status"
+        data-testid="environment-unregistered"
+      >
+        {t('roles.unregisteredAddress')}
+      </p>
+    );
   return (
     <p className="text-xs text-pretty text-fg-muted" data-testid="environment-proxy-later">
       {t('questions.environment.proxyLater')}
@@ -287,12 +308,16 @@ export function EnvironmentChoice({
 }) {
   const name = useId();
   const { option, known, existing } = useEnvironmentDecisions(item.environment!);
-  const offered = decisionsFor(option, existing);
+  const mayWriteShared = useMayWriteShared();
+  const offered = decisionsFor(option, existing, mayWriteShared);
   const allowOffered = offered.includes('allow');
-  // A write choice made before the address turned out to be production does not stand.
+  const readOffered = offered.includes('allow_read_only');
+  // A write choice made before the address turned out to be production does not stand. K-429:
+  // nor does a choice that is not offered to a Test mühendisi.
   useEffect(() => {
-    if (value === 'allow' && !allowOffered) onChange('allow_read_only');
-  }, [value, allowOffered, onChange]);
+    if (value === 'allow' && !allowOffered) onChange(readOffered ? 'allow_read_only' : 'deny');
+    else if (value === 'allow_read_only' && !readOffered) onChange('deny');
+  }, [value, allowOffered, readOffered, onChange]);
   return (
     <fieldset className="flex min-w-0 flex-col gap-2" disabled={disabled}>
       <legend className="mb-1.5 text-sm font-medium text-fg">
@@ -300,7 +325,7 @@ export function EnvironmentChoice({
       </legend>
       <EnvironmentAddress item={item} option={option} />
       {existing ? <ExistingEnvironment existing={existing} offered={offered} /> : null}
-      <ProxyLaterNote known={known} existing={existing} />
+      <ProxyLaterNote known={known} existing={existing} mayWriteShared={mayWriteShared} />
       <div className="flex flex-col gap-1">
         {offered.map((decision) => (
           <label
@@ -370,7 +395,8 @@ export function EnvironmentApprovalCard({ question }: QuestionCardProps) {
   const sending = useRef(false);
   const keys = useRef(createAnswerKeys());
   const open = question.status === 'open';
-  const offered = decisionsFor(option, existing);
+  const mayWriteShared = useMayWriteShared();
+  const offered = decisionsFor(option, existing, mayWriteShared);
 
   useEffect(() => {
     // Never taken away from where the user is (the composer, say), and never put on a control
@@ -452,7 +478,7 @@ export function EnvironmentApprovalCard({ question }: QuestionCardProps) {
       </div>
       <EnvironmentAddress item={item} option={option} />
       {existing ? <ExistingEnvironment existing={existing} offered={offered} /> : null}
-      <ProxyLaterNote known={known} existing={existing} />
+      <ProxyLaterNote known={known} existing={existing} mayWriteShared={mayWriteShared} />
       {error ? (
         <p className="text-xs text-failure" role="alert" data-testid="question-error">
           {error}
@@ -476,17 +502,19 @@ export function EnvironmentApprovalCard({ question }: QuestionCardProps) {
             {t('questions.environment.allowWrites')}
           </Button>
         ) : null}
-        <Button
-          size="sm"
-          variant="primary"
-          loading={busy === 'allow_read_only'}
-          disabled={disabled}
-          onClick={() => void decide('allow_read_only')}
-          data-testid="environment-allow-read-only"
-          className="pointer-coarse:h-10"
-        >
-          {decisionLabel('allow_read_only', existing)}
-        </Button>
+        {offered.includes('allow_read_only') ? (
+          <Button
+            size="sm"
+            variant="primary"
+            loading={busy === 'allow_read_only'}
+            disabled={disabled}
+            onClick={() => void decide('allow_read_only')}
+            data-testid="environment-allow-read-only"
+            className="pointer-coarse:h-10"
+          >
+            {decisionLabel('allow_read_only', existing)}
+          </Button>
+        ) : null}
         <Button
           size="sm"
           variant="danger"

@@ -65,7 +65,7 @@ describe('K-178: delegated usage by agent', () => {
       {
         agentId: 'ui-test-expert',
         agentName: 'UI Test Expert',
-        agentVersion: '2.5.0',
+        agentVersion: '2.6.1',
         runs: 1,
         unreportedRuns: 0,
         inputTokens: 1,

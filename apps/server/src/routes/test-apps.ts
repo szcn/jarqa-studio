@@ -5,7 +5,13 @@ import { z } from 'zod';
 import { API_PREFIX, CreateTestAppUploadRequest, TEST_APP_NOTICE } from '@studio/contracts';
 import type { CreateTestAppUploadResponse, TestApp, TestAppListResponse } from '@studio/contracts';
 import type { DeviceBridge } from '../device-bridge/index.ts';
-import { AppError, parseOrThrow, UnsupportedMediaTypeError } from '../errors.ts';
+import {
+  AppError,
+  parseOrThrow,
+  RoleForbiddenError,
+  UnsupportedMediaTypeError,
+} from '../errors.ts';
+import type { Roles } from '../identity/roles.ts';
 import type { TestAppService, TestAppUploader } from '../test-apps/service.ts';
 import { TEST_APP_ID } from '../test-apps/store.ts';
 import { bridgeSessionOf, DEVICE_BRIDGE_PREFIX } from './device-bridge.ts';
@@ -27,15 +33,16 @@ const notFound = (): AppError =>
 
 /**
  * K-391: test apps. The list is the installation's: anybody signed in uploads and deletes.
+ * K-429 (roles on): a Test mühendisi uploads, and deletes only what they uploaded.
  * `GET /api/device-bridge/apps/:id` is the device bridge's (K-379): a bridge session and nothing
  * else opens it. It also gives the mobile build a run of that computer's owner found (K-413), to
  * that computer alone and only while it installs it.
  */
 export async function registerTestAppRoutes(
   root: FastifyInstance,
-  options: { service: TestAppService; bridge: DeviceBridge | null },
+  options: { service: TestAppService; bridge: DeviceBridge | null; roles?: Roles },
 ): Promise<void> {
-  const { service, bridge } = options;
+  const { service, bridge, roles } = options;
   const uploader = (request: FastifyRequest): TestAppUploader =>
     request.actor === null
       ? { id: null, name: null }
@@ -76,13 +83,45 @@ export async function registerTestAppRoutes(
       (_request, body, done) => done(null, body),
     );
 
-    app.get(BASE, async (): Promise<TestAppListResponse> => ({ items: service.list() }));
+    app.get(BASE, async (request): Promise<TestAppListResponse> => {
+      const items = service.list();
+      // K-429: a Test mühendisi is told which apps are theirs to delete. Nobody else gets the
+      // field (roles off, an administrator): absent means "as before".
+      if (roles?.limits(request.actor) !== true) return { items };
+      const me = request.actor?.id;
+      return {
+        items: items.map((item) => ({
+          ...item,
+          canDelete: me !== undefined && service.uploaderOf(item.id) === me,
+        })),
+      };
+    });
 
     app.delete(`${BASE}/:id`, async (request, reply) => {
       const { id } = parseOrThrow(Params, request.params, 'params');
+      // K-429: a Test mühendisi deletes only what they uploaded themselves. An unknown id is
+      // "not found" for everybody, as before.
+      if (roles?.limits(request.actor) === true) {
+        const uploader = service.uploaderOf(id);
+        if (uploader === undefined) throw notFound();
+        if (uploader !== request.actor?.id) {
+          roles.record(
+            'refused',
+            { userId: request.actor?.id ?? null, route: `DELETE ${BASE}/:id`, targetId: id },
+            request.log,
+          );
+          throw new RoleForbiddenError('Yalnız kendi yüklediğin test uygulamasını silebilirsin.');
+        }
+      }
       const removed = await service.remove(id);
       if (removed === null) throw notFound();
       audit(request, 'test_app.deleted', removed);
+      // K-429: the role's own line (the gate cannot write it: whose app it is is decided here).
+      roles?.record(
+        'shared_write',
+        { userId: request.actor?.id ?? null, route: `DELETE ${BASE}/:id`, targetId: id },
+        request.log,
+      );
       return reply.code(204).send();
     });
 

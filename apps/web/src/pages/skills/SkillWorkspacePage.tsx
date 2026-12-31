@@ -27,6 +27,8 @@ import {
   toast,
   type MenuEntry,
 } from '../../ds';
+import { SharedReadOnlyNote } from '../../deploy/RoleNotes';
+import { useMayWriteShared } from '../../deploy/useDeploymentFacts';
 import { t } from '../../i18n';
 import { exportSkill, rollbackSkill, setSkillArchived } from '../../skills/actions';
 import { DeleteSkillDialog, DuplicateSkillDialog } from '../../skills/SkillDialogs';
@@ -103,6 +105,9 @@ function SkillEditorPage({ detail }: { detail: SkillDetail }) {
 
   const { skill } = detail;
   const builtin = skill.source === 'builtin';
+  // K-429: a Test mühendisi reads a skill (and checks or exports it); nothing that would change
+  // the library is drawn.
+  const mayWrite = useMayWriteShared();
   const status = skillStatus(skill);
   const working = editor.working;
 
@@ -121,7 +126,7 @@ function SkillEditorPage({ detail }: { detail: SkillDetail }) {
     }
   };
 
-  const menu: MenuEntry[] = [
+  const fullMenu: MenuEntry[] = [
     {
       id: 'duplicate',
       label: t('skills.actions.duplicate'),
@@ -157,6 +162,7 @@ function SkillEditorPage({ detail }: { detail: SkillDetail }) {
       onSelect: () => setDeleting(skill),
     },
   ];
+  const menu = mayWrite ? fullMenu : fullMenu.filter((item) => item.id === 'export');
 
   return (
     <div className={frame} data-testid="skill-workspace-page" data-skill={skill.name}>
@@ -200,7 +206,9 @@ function SkillEditorPage({ detail }: { detail: SkillDetail }) {
         </div>
       </header>
 
-      {builtin ? (
+      {!mayWrite ? (
+        <SharedReadOnlyNote />
+      ) : builtin ? (
         <div
           className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-line bg-panel px-4 py-3"
           data-testid="skill-builtin-note"
@@ -228,9 +236,11 @@ function SkillEditorPage({ detail }: { detail: SkillDetail }) {
           <p className="min-w-0 flex-1 basis-64 text-sm text-pretty text-fg-body">
             {t('skills.page.archivedBody')}
           </p>
-          <Button onClick={() => void setSkillArchived(skill.name, false)}>
-            {t('skills.actions.unarchive')}
-          </Button>
+          {mayWrite ? (
+            <Button onClick={() => void setSkillArchived(skill.name, false)}>
+              {t('skills.actions.unarchive')}
+            </Button>
+          ) : null}
         </div>
       ) : null}
 
@@ -366,7 +376,7 @@ function SkillEditorPage({ detail }: { detail: SkillDetail }) {
         definition={working?.document ?? detail.document}
         issues={working?.issues ?? detail.issues}
         onEditOp={editor.applyOps}
-        readOnly={builtin}
+        readOnly={builtin || !mayWrite}
         saved={{
           skill,
           markdown: detail.markdown,
@@ -387,28 +397,35 @@ function SkillEditorPage({ detail }: { detail: SkillDetail }) {
         onTabChange={setTab}
       />
 
-      <DuplicateSkillDialog
-        skill={duplicating}
-        onOpenChange={(next) => {
-          if (!next) setDuplicating(null);
-        }}
-        onDuplicated={(copy) => {
-          setDuplicating(null);
-          toast({ tone: 'success', title: t('skills.duplicate.done', { name: copy.skill.name }) });
-          void navigate({ to: '/skills/$name', params: { name: copy.skill.name } });
-        }}
-      />
-      <DeleteSkillDialog
-        skill={deleting}
-        onOpenChange={(next) => {
-          if (!next) setDeleting(null);
-        }}
-        onDeleted={(removed) => {
-          setDeleting(null);
-          toast({ tone: 'success', title: t('skills.delete.done', { name: removed }) });
-          void navigate({ to: '/skills' });
-        }}
-      />
+      {mayWrite ? (
+        <>
+          <DuplicateSkillDialog
+            skill={duplicating}
+            onOpenChange={(next) => {
+              if (!next) setDuplicating(null);
+            }}
+            onDuplicated={(copy) => {
+              setDuplicating(null);
+              toast({
+                tone: 'success',
+                title: t('skills.duplicate.done', { name: copy.skill.name }),
+              });
+              void navigate({ to: '/skills/$name', params: { name: copy.skill.name } });
+            }}
+          />
+          <DeleteSkillDialog
+            skill={deleting}
+            onOpenChange={(next) => {
+              if (!next) setDeleting(null);
+            }}
+            onDeleted={(removed) => {
+              setDeleting(null);
+              toast({ tone: 'success', title: t('skills.delete.done', { name: removed }) });
+              void navigate({ to: '/skills' });
+            }}
+          />
+        </>
+      ) : null}
     </div>
   );
 }

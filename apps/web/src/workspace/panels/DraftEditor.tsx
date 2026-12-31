@@ -11,6 +11,9 @@ import { conflictKind, type ConflictKind } from '../../api/conflict';
 import { definitionKeys, useComposition } from '../../api/definitionQueries';
 import { queryClient } from '../../api/queries';
 import { workspaceDraftsApi } from '../../api/workspaceDrafts';
+import { useChat } from '../../chat/store';
+import { SaveByAdminNote } from '../../deploy/RoleNotes';
+import { useMayWriteShared, useStudioRole } from '../../deploy/useDeploymentFacts';
 import { Badge, Button, Input, StatusIndicator } from '../../ds';
 import { t, type MessageKey } from '../../i18n';
 import { cx } from '../../lib/cx';
@@ -186,6 +189,17 @@ function DraftCard({
       ? unresolvedConflicts(composition)
       : { ids: [], mandatoryIds: [] };
   const conflictBlocked = conflicts.mandatoryIds.length > 0;
+
+  // K-429. A Test mühendisi works on a draft and saves nothing to the library. With roles on an
+  // administrator saves somebody else's valid draft too, and changes nothing else of it.
+  const maySave = useMayWriteShared();
+  const role = useStudioRole();
+  const others = useChat(
+    (state) =>
+      role === 'admin' &&
+      typeof draft.conversationId === 'string' &&
+      state.conversations[draft.conversationId]?.owner !== undefined,
+  );
 
   const { issues, valid } = draft;
   const { errors, warnings } = issueCounts(issues);
@@ -453,41 +467,55 @@ function DraftCard({
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant={stale ? 'secondary' : 'primary'}
-                disabled={!canSave}
-                loading={busy === 'save'}
-                aria-describedby={`${panelId}-save-hint`}
-                onClick={() => save(null)}
-              >
-                {t('drafts.actions.save')}
-              </Button>
-              <Button
-                disabled={!canSave}
-                aria-expanded={saveAs !== null}
-                onClick={() => setSaveAs((current) => (current === null ? '' : null))}
-              >
-                {t('drafts.actions.saveAs')}
-              </Button>
-              <Button
-                disabled={busy !== null}
-                loading={busy === 'validate'}
-                onClick={() => void validate()}
-              >
-                {t('drafts.actions.validate')}
-              </Button>
-              <Button
-                variant={stale ? 'danger' : 'ghost'}
-                disabled={busy !== null}
-                onClick={() => setConfirmDiscard(true)}
-              >
-                {t('drafts.actions.discard')}
-              </Button>
+              {maySave ? (
+                <>
+                  <Button
+                    variant={stale ? 'secondary' : 'primary'}
+                    disabled={!canSave}
+                    loading={busy === 'save'}
+                    aria-describedby={`${panelId}-save-hint`}
+                    onClick={() => save(null)}
+                    data-testid="draft-save"
+                  >
+                    {t('drafts.actions.save')}
+                  </Button>
+                  <Button
+                    disabled={!canSave}
+                    aria-expanded={saveAs !== null}
+                    onClick={() => setSaveAs((current) => (current === null ? '' : null))}
+                    data-testid="draft-save-as"
+                  >
+                    {t('drafts.actions.saveAs')}
+                  </Button>
+                </>
+              ) : null}
+              {others ? null : (
+                <>
+                  <Button
+                    disabled={busy !== null}
+                    loading={busy === 'validate'}
+                    onClick={() => void validate()}
+                    data-testid="draft-validate"
+                  >
+                    {t('drafts.actions.validate')}
+                  </Button>
+                  <Button
+                    variant={stale ? 'danger' : 'ghost'}
+                    disabled={busy !== null}
+                    onClick={() => setConfirmDiscard(true)}
+                    data-testid="draft-discard"
+                  >
+                    {t('drafts.actions.discard')}
+                  </Button>
+                </>
+              )}
             </div>
           )}
           {/* W8: a closed save says why in the composition's own "decision waits" colour. */}
+          {maySave ? null : <SaveByAdminNote />}
           <p
             id={`${panelId}-save-hint`}
+            hidden={!maySave}
             data-testid="draft-save-hint"
             data-blocked={conflictBlocked ? 'conflicts' : undefined}
             className={cx('text-xs', conflictBlocked && !stale ? 'text-warning' : 'text-fg-muted')}
@@ -500,7 +528,7 @@ function DraftCard({
                   ? t('drafts.hints.save')
                   : t('drafts.hints.invalid')}
           </p>
-          {saveAs !== null && !confirmDiscard ? (
+          {maySave && saveAs !== null && !confirmDiscard ? (
             <form
               className="flex flex-wrap items-end gap-2"
               onSubmit={(event) => {
@@ -540,7 +568,7 @@ function DraftCard({
 
       {kind === 'skill' ? <SkillDraftContext draft={draft} /> : null}
 
-      {open ? <DraftProposals draft={draft} /> : null}
+      {open && !others ? <DraftProposals draft={draft} /> : null}
       {open && merge !== null ? (
         <StaleMerge draft={draft} merge={merge} onDone={() => setMerge(null)} />
       ) : null}
@@ -549,7 +577,7 @@ function DraftCard({
         markdown={draft.content}
         previous={draft.previousContent}
         iteration={draft.iteration}
-        onApply={open ? applyEdit : undefined}
+        onApply={open && !others ? applyEdit : undefined}
         applyError={applyError}
       />
     </article>

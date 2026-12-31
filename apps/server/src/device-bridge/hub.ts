@@ -184,6 +184,8 @@ interface Binding {
   /** The test app put on the run's device, per app and device: once per run. */
   apps: Map<string, Promise<AppOutcome>>;
   iphoneNote: boolean;
+  /** K-431: a real device was asked for and the run is on the iPhone simulator instead. */
+  realOnSimulator: boolean;
 }
 
 /** What became of a test app on a run's device (`installApp`). */
@@ -821,6 +823,7 @@ export class DeviceBridgeHub {
       apps: new Map(),
       launched: new Set(),
       iphoneNote: false,
+      realOnSimulator: false,
     };
     picked.computer.runId = input.runId;
     this.#tokens.set(sha(token), binding);
@@ -846,8 +849,8 @@ export class DeviceBridgeHub {
     binding: Binding,
     args: [RunPlatform, RunDeviceKind, string],
   ): Promise<
-    | { ok: true; device: DeviceBridgeDevice; iphoneNote: boolean }
-    | { ok: false; code: DeviceBridgeNoticeCode; message: string }
+    | { ok: true; device: DeviceBridgeDevice; iphoneNote: boolean; realOnSimulator: boolean }
+    | { ok: false; code: DeviceBridgeNoticeCode; message: string; iphonePlugged?: boolean }
   > {
     const result = await this.#send(
       binding.computer,
@@ -872,15 +875,34 @@ export class DeviceBridgeHub {
     } catch {
       return block('start_failed');
     }
-    if (parsed.status !== 'ready' || parsed.device === null)
-      return block(
-        parsed.status === 'ready' ? 'start_failed' : deviceBridgeNoticeOf(parsed.status),
-        parsed.failed ?? binding.computer.state?.starting ?? null,
-      );
+    // K-431: an iPhone request is never answered with Android's sentence, whatever the bridge
+    // said: on a Mac "no simulator", elsewhere "needs a Mac".
+    const noIos = (): DeviceBridgeNoticeCode =>
+      binding.computer.os === 'macos' ? 'no_ios' : 'needs_mac';
+    if (parsed.status !== 'ready' || parsed.device === null) {
+      const code = parsed.status === 'ready' ? 'start_failed' : deviceBridgeNoticeOf(parsed.status);
+      return {
+        ...block(
+          args[0] === 'ios' &&
+            (code === 'no_phone' || code === 'no_emulator' || code === 'no_android')
+            ? noIos()
+            : code,
+          parsed.failed ?? binding.computer.state?.starting ?? null,
+        ),
+        iphonePlugged: parsed.iphonePlugged === true,
+      };
+    }
+    if (args[0] === 'ios' && parsed.device.platform !== 'ios') return block(noIos());
     // K-391: the kind asked for is checked here too, whatever the bridge chose: a request for
     // an emulator never runs on a plugged phone, and a request for a phone never on an emulator.
     if (args[1] === 'virtual' && parsed.device.kind === 'phone') return block('no_emulator');
-    if (args[1] === 'real' && parsed.device.kind !== 'phone') return block('no_phone');
+    // K-431: except the iPhone. A real iPhone cannot be driven yet, so the bridge answers an
+    // iPhone request with the simulator even when a real one was asked for; that is accepted,
+    // and the person is told (`realOnSimulator`).
+    const realOnSimulator =
+      args[0] === 'ios' && args[1] === 'real' && parsed.device.kind === 'simulator';
+    if (args[1] === 'real' && parsed.device.kind !== 'phone' && !realOnSimulator)
+      return block('no_phone');
     this.#options.onEvent?.({
       type: 'prepared',
       userId: binding.userId,
@@ -891,6 +913,7 @@ export class DeviceBridgeHub {
       ok: true,
       device: parsed.device,
       iphoneNote: parsed.iphonePlugged === true && parsed.device.kind === 'simulator',
+      realOnSimulator,
     };
   }
 
@@ -900,18 +923,30 @@ export class DeviceBridgeHub {
     if (binding === undefined) return Promise.resolve();
     binding.prepared ??= (async () => {
       // Platform, kind, device id. A device chosen by hand (K-391) is asked for by its id alone.
-      const got = await this.#prepareOnce(
+      let got = await this.#prepareOnce(
         binding,
         binding.deviceId !== ''
           ? ['any', '', binding.deviceId]
           : [binding.platform, binding.kind, ''],
       );
+      // K-431: "on my phone", no platform named, no Android phone, and an iPhone is plugged:
+      // the iPhone was meant. The run goes to the iPhone simulator (asked for as iOS).
+      if (
+        !got.ok &&
+        got.code === 'no_phone' &&
+        got.iphonePlugged === true &&
+        binding.deviceId === '' &&
+        binding.platform === 'any' &&
+        binding.kind === 'real'
+      )
+        got = await this.#prepareOnce(binding, ['ios', 'real', '']);
       if (!got.ok) {
         binding.blocked = { code: got.code, message: got.message };
         return;
       }
       binding.device = got.device;
       binding.iphoneNote = got.iphoneNote;
+      binding.realOnSimulator = got.realOnSimulator;
     })();
     return binding.prepared;
   }
@@ -948,12 +983,15 @@ export class DeviceBridgeHub {
       if (got.ok) {
         binding.device = got.device;
         binding.iphoneNote = got.iphoneNote;
+        binding.realOnSimulator = got.realOnSimulator;
         return { ok: true as const, device: got.device };
       }
       if (previous !== null) {
         const back = await this.#prepareOnce(binding, [previous.platform, '', previous.id]);
-        if (back.ok) binding.device = back.device;
-        else
+        if (back.ok) {
+          binding.device = back.device;
+          binding.realOnSimulator = back.device.platform === 'ios' && binding.realOnSimulator;
+        } else
           binding.blocked = {
             code: back.code === 'disconnected' ? 'disconnected' : 'device_gone',
             message: back.code === 'disconnected' ? back.message : deviceBridgeText('device_gone'),
@@ -974,6 +1012,7 @@ export class DeviceBridgeHub {
     device: DeviceBridgeDevice | null;
     blocked: { code: DeviceBridgeNoticeCode; message: string } | null;
     iphoneNote: boolean;
+    realOnSimulator: boolean;
   } | null {
     const binding = this.#runs.get(runId);
     return binding === undefined
@@ -983,6 +1022,7 @@ export class DeviceBridgeHub {
           device: binding.device,
           blocked: binding.blocked,
           iphoneNote: binding.iphoneNote,
+          realOnSimulator: binding.realOnSimulator,
         };
   }
 

@@ -8,6 +8,36 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Jira: fewer questions. When an issue has no acceptance criteria the agent derives them from
+  the issue and runs without asking; the derived criteria are listed on the issue card in the
+  conversation and are marked as the agent's inference in the report. The agent picks the
+  environment among the registered ones (`JiraEnvironmentMatch.basis`: named, issue, only) and
+  the account by its name in that environment's vault; a value never reaches it. Questions are
+  left for what only the person can answer.
+
+- The report opens while a run is still on its way and refreshes itself. The `/r/<run>` link
+  from the MCP server shows the interim report with a "run in progress" strip (the agent's
+  current step, how many tests have ended); finished tests are added without losing the open
+  tests, the filter or the reading position, and the same page becomes the final report when
+  the run ends. Studio's own report page fills in during the run as well. Tool results carry
+  `studioUrl`, the watch page and the interim report have "Watch in Studio"
+  (`STUDIO_PUBLIC_URL`), and the start page lists the person's own conversations that are
+  working now. A run cut off by the infrastructure now ends its watch page.
+
+- Shared installation: a second role beside the administrator. `STUDIO_DEFAULT_ROLE=tester`
+  switches roles on: the people of `STUDIO_ADMINS` are administrators, everybody else who signs
+  in runs web and mobile tests in their own conversations and changes nothing the installation
+  shares (environments, vaults, connections, saved agents and skills, knowledge sources, the
+  shared device). A refusal is 403 `role_forbidden`. An administrator can stop somebody else's
+  run and save somebody else's valid draft. `GET /api/me` tells the role and
+  `capabilities.sharedWrite`. Without the setting nothing changes. The role is a workflow
+  boundary, not a security boundary: an agent with a shell is not held by it.
+- Screens for that role: a tester does not see the Connections page, reads Environments,
+  Knowledge, Agents and Skills without the write controls, deletes only their own test apps
+  (`TestApp.canDelete`) and is not asked to approve a save. An administrator sees Stop on
+  somebody else's run and Save on their valid draft. The top bar shows the role. Without the
+  setting no screen changes.
+
 - Jira: the credential kind of a Cloud connection is found automatically. When a connection is
   added, its token is changed or it is checked, and the stored kind is rejected, the other kind
   (classic on the site, scoped through the Atlassian gateway) is tried once; if it connects, the
@@ -405,6 +435,19 @@ All notable changes to this project are documented here. The format follows
   re-exported from `knowledge-gateway.ts`).
 
 ### Fixed
+
+- Accounts: when the chosen vault account is rejected at sign-in, the agent no longer asks the
+  person while another suitable account is in the vault; it goes on with the next one (at most
+  two more). Acquired accounts are listed last, and a list holding both kinds says to choose a
+  registered account first.
+- Roles: `STUDIO_DEFAULT_ROLE` is read without regard to capitals, so `Tester` in a secret store
+  no longer keeps the server from starting.
+- Device bridge: asking for a real iPhone no longer ends the test with a sentence about Android
+  phones. The run goes on in the iPhone simulator and the person is told so; an iPhone request
+  is never answered with Android's sentence; "on my phone" with only an iPhone plugged goes to
+  the iPhone simulator. Android requests behave as before.
+- Roles: when an administrator stops somebody else's run, the run's reason says an administrator
+  stopped it instead of reading as if the person had.
 
 - The message box no longer drops a letter when more than fifty keys arrive without a pause (text
   expanders, dictation, browser automation).

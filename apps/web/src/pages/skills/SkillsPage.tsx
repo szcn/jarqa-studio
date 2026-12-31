@@ -30,6 +30,8 @@ import {
   toast,
   type MenuEntry,
 } from '../../ds';
+import { SharedReadOnlyNote } from '../../deploy/RoleNotes';
+import { useMayWriteShared } from '../../deploy/useDeploymentFacts';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { exportSkill, setSkillArchived } from '../../skills/actions';
@@ -69,17 +71,20 @@ export function skillStatus(skill: SkillSummary): {
 
 function SkillRow({
   skill,
+  mayWrite,
   onDuplicate,
   onDelete,
 }: {
   skill: SkillSummary;
+  /** K-429: false for a Test mühendisi: the row opens and exports, nothing else. */
+  mayWrite: boolean;
   onDuplicate(skill: SkillSummary): void;
   onDelete(skill: SkillSummary): void;
 }) {
   const navigate = useNavigate();
   const status = skillStatus(skill);
   const builtin = skill.source === 'builtin';
-  const items: MenuEntry[] = [
+  const all: MenuEntry[] = [
     {
       id: 'open',
       label: t('skills.actions.open'),
@@ -121,6 +126,8 @@ function SkillRow({
       onSelect: () => onDelete(skill),
     },
   ];
+  // K-429: reading and exporting change nothing; the rest is an administrator's.
+  const items = mayWrite ? all : all.filter((item) => item.id === 'open' || item.id === 'export');
 
   return (
     <li
@@ -170,6 +177,8 @@ export default function SkillsPage() {
   const [shelf, setShelf] = useState<Shelf>('active');
   const [source, setSource] = useState<SourceFilter>('all');
   const [query, setQuery] = useState('');
+  // K-429: a Test mühendisi reads the library; nothing that would change it is drawn.
+  const mayWrite = useMayWriteShared();
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
   const [duplicating, setDuplicating] = useState<SkillSummary | null>(null);
@@ -237,23 +246,27 @@ export default function SkillsPage() {
               ]}
             />
           </div>
-          <div className="flex gap-2">
-            <Button
-              icon={<FileUp className="size-3.5" aria-hidden="true" />}
-              onClick={() => setImporting(true)}
-              data-testid="skills-import"
-            >
-              {t('skills.actions.import')}
-            </Button>
-            <Button
-              variant="primary"
-              icon={<Plus className="size-3.5" aria-hidden="true" />}
-              onClick={() => setCreating(true)}
-              data-testid="skills-new"
-            >
-              {t('skills.actions.new')}
-            </Button>
-          </div>
+          {mayWrite ? (
+            <div className="flex gap-2">
+              <Button
+                icon={<FileUp className="size-3.5" aria-hidden="true" />}
+                onClick={() => setImporting(true)}
+                data-testid="skills-import"
+              >
+                {t('skills.actions.import')}
+              </Button>
+              <Button
+                variant="primary"
+                icon={<Plus className="size-3.5" aria-hidden="true" />}
+                onClick={() => setCreating(true)}
+                data-testid="skills-new"
+              >
+                {t('skills.actions.new')}
+              </Button>
+            </div>
+          ) : (
+            <SharedReadOnlyNote className="pb-1.5" />
+          )}
         </div>
 
         {skills.isPending ? (
@@ -310,6 +323,7 @@ export default function SkillsPage() {
                 <SkillRow
                   key={skill.name}
                   skill={skill}
+                  mayWrite={mayWrite}
                   onDuplicate={setDuplicating}
                   onDelete={setDeleting}
                 />
@@ -319,55 +333,62 @@ export default function SkillsPage() {
         )}
       </div>
 
-      <NewSkillDialog
-        open={creating}
-        onOpenChange={setCreating}
-        onCreated={(detail) => {
-          setCreating(false);
-          toast({ tone: 'success', title: t('skills.new.done', { title: detail.skill.title }) });
-          open(detail);
-        }}
-      />
-      <ImportSkillDialog
-        open={importing}
-        onOpenChange={setImporting}
-        onImported={(detail) => {
-          setImporting(false);
-          toast({
-            tone: 'success',
-            title: t('skills.import.done', { title: detail.skill.title }),
-            description: t('skills.import.doneBody', {
-              name: detail.skill.name,
-              n: detail.skill.revision,
-            }),
-          });
-          open(detail);
-        }}
-      />
-      <DuplicateSkillDialog
-        skill={duplicating}
-        onOpenChange={(next) => {
-          if (!next) setDuplicating(null);
-        }}
-        onDuplicated={(detail) => {
-          setDuplicating(null);
-          toast({
-            tone: 'success',
-            title: t('skills.duplicate.done', { name: detail.skill.name }),
-          });
-          open(detail);
-        }}
-      />
-      <DeleteSkillDialog
-        skill={deleting}
-        onOpenChange={(next) => {
-          if (!next) setDeleting(null);
-        }}
-        onDeleted={(name) => {
-          setDeleting(null);
-          toast({ tone: 'success', title: t('skills.delete.done', { name }) });
-        }}
-      />
+      {mayWrite ? (
+        <>
+          <NewSkillDialog
+            open={creating}
+            onOpenChange={setCreating}
+            onCreated={(detail) => {
+              setCreating(false);
+              toast({
+                tone: 'success',
+                title: t('skills.new.done', { title: detail.skill.title }),
+              });
+              open(detail);
+            }}
+          />
+          <ImportSkillDialog
+            open={importing}
+            onOpenChange={setImporting}
+            onImported={(detail) => {
+              setImporting(false);
+              toast({
+                tone: 'success',
+                title: t('skills.import.done', { title: detail.skill.title }),
+                description: t('skills.import.doneBody', {
+                  name: detail.skill.name,
+                  n: detail.skill.revision,
+                }),
+              });
+              open(detail);
+            }}
+          />
+          <DuplicateSkillDialog
+            skill={duplicating}
+            onOpenChange={(next) => {
+              if (!next) setDuplicating(null);
+            }}
+            onDuplicated={(detail) => {
+              setDuplicating(null);
+              toast({
+                tone: 'success',
+                title: t('skills.duplicate.done', { name: detail.skill.name }),
+              });
+              open(detail);
+            }}
+          />
+          <DeleteSkillDialog
+            skill={deleting}
+            onOpenChange={(next) => {
+              if (!next) setDeleting(null);
+            }}
+            onDeleted={(name) => {
+              setDeleting(null);
+              toast({ tone: 'success', title: t('skills.delete.done', { name }) });
+            }}
+          />
+        </>
+      ) : null}
     </PageFrame>
   );
 }

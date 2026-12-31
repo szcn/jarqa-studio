@@ -110,9 +110,12 @@ export function EnvironmentSection({ environment }: { environment: JiraEnvironme
       >
         <p className="text-xs text-fg-muted">{t('jira.panel.environment.note')}</p>
         <p className="text-sm text-fg-body">
-          {t(`jira.panel.environment.status.${environment.status}`, {
-            name: chosen?.name ?? '',
-          })}
+          {t(
+            environment.status === 'resolved' && environment.basis !== undefined
+              ? `jira.panel.environment.basis.${environment.basis}`
+              : `jira.panel.environment.status.${environment.status}`,
+            { name: chosen?.name ?? '' },
+          )}
         </p>
         {environment.requested === null ? null : (
           <p className="text-sm text-fg-secondary">

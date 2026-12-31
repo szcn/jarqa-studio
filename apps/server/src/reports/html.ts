@@ -147,6 +147,8 @@ export function renderReportHtml(
   brand: ReportBrand | null = null,
 ): string {
   const { run, snapshot } = report;
+  // K-430: a test without a result was left open only when the run has ended.
+  const openWord = report.technical.final ? T.open : T.openLive;
   const evidenceById = new Map(report.evidence.map((item) => [item.id, item]));
   const stepsById = new Map(report.steps.map((step) => [step.id, step]));
   const assertionsById = new Map(report.assertions.map((a) => [a.id, a]));
@@ -156,7 +158,7 @@ export function renderReportHtml(
     return found ? `#${found.index + 1} ${found.title}` : (id ?? '—');
   };
   const resultBadge = (c: Pick<ReportCase, 'result'>): string =>
-    badge(c.result, c.result === null ? T.open : RESULT_LABEL[c.result]);
+    badge(c.result, c.result === null ? openWord : RESULT_LABEL[c.result]);
   const out: string[] = [];
   const push = (html: string): void => {
     out.push(html);
@@ -188,7 +190,7 @@ ${verdictSourceHtml(report)}
     ['inconclusive', RESULT_LABEL.inconclusive, c.inconclusive],
     ['error', RESULT_LABEL.error, c.error],
     ['cancelled', RESULT_LABEL.cancelled, c.cancelled],
-    ['open', T.open, c.open],
+    ['open', openWord, c.open],
   ];
   push(
     `<h2>${esc(T.counts)}</h2><div class="scroll"><table id="counts"><thead>${row(
@@ -427,7 +429,7 @@ ${
     push(`<div class="card" data-record="${esc(item.id)}">
 <h3>#${esc(item.index + 1)} ${esc(item.title)} ${resultBadge(item)}</h3>
 ${dl([
-  [T.classification, esc(CATEGORY_LABEL[item.category])],
+  [T.classification, esc(item.category === 'open' ? openWord : CATEGORY_LABEL[item.category])],
   [T.kind, esc(`${item.kind} · ${item.technique}`)],
   [T.expected, esc(item.expected)],
   ...(item.requirement ? [[T.basis, esc(item.requirement)] as [string, string]] : []),

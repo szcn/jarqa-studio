@@ -4,6 +4,7 @@ import { isKnowledgeDisabled } from '../api/knowledge';
 import { saveSkillKnowledgeMode } from '../api/knowledgeContext';
 import { useKnowledgeModuleOn, useKnowledgeSkillSettings } from '../api/knowledgeGateway';
 import { readFailureText, type ReadFailureText } from '../api/readFailure';
+import { useMayWriteShared } from '../deploy/useDeploymentFacts';
 import { t } from '../i18n';
 import { formatDateTime } from '../lib/format';
 import {
@@ -29,6 +30,8 @@ export function SkillKnowledge({ skill }: { skill: string }) {
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<ReadFailureText | null>(null);
   const name = useId();
+  // K-429: the mode is the installation's setting; a Test mühendisi reads it.
+  const mayWrite = useMayWriteShared();
 
   if (!on || isKnowledgeDisabled(settings.error)) return null;
   const row = settings.data?.items.find((item) => item.skill === skill);
@@ -71,6 +74,15 @@ export function SkillKnowledge({ skill }: { skill: string }) {
           {settings.isError
             ? `${t('knowledgeContext.skill.loadError')} ${readFailureText(settings.error).summary}`
             : t('knowledgeContext.skill.loading')}
+        </p>
+      ) : !mayWrite ? (
+        <p className="flex flex-col text-sm" data-testid="skill-knowledge-current">
+          <span className="text-fg">
+            {options.find((option) => option.value === current)?.label}
+          </span>
+          <span className="text-xs text-fg-muted">
+            {options.find((option) => option.value === current)?.body}
+          </span>
         </p>
       ) : (
         <fieldset className="flex flex-col gap-1.5" disabled={saving}>

@@ -138,6 +138,8 @@ export interface PrivacySettingsFormProps {
   /** The permitted banks (any mode: the list of banks is the same); undefined while read. */
   bankIds: readonly string[] | undefined;
   disabled?: boolean;
+  /** K-429: shown, not changed: every field is off and the save row is not drawn. */
+  readOnly?: boolean;
 }
 
 /**
@@ -156,8 +158,10 @@ export function PrivacySettingsForm({
   saveError,
   sources,
   bankIds,
-  disabled,
+  disabled: unavailable,
+  readOnly = false,
 }: PrivacySettingsFormProps) {
+  const disabled = unavailable || readOnly;
   const name = useId();
   const [domainText, setDomainText] = useState(draft.domains.join(', '));
   const domains = parseDomains(domainText);
@@ -310,28 +314,30 @@ export function PrivacySettingsForm({
             {saveError}
           </p>
         ) : null}
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={disabled || !dirty || domainError !== undefined}
-            loading={saving}
-            data-testid="knowledge-settings-save"
-          >
-            {t('knowledge.settings.save')}
-          </Button>
-          <Button
-            variant="ghost"
-            disabled={!dirty || saving}
-            onClick={() => {
-              setDomainText(settings.domains.join(', '));
-              onReset();
-            }}
-            data-testid="knowledge-settings-reset"
-          >
-            {t('knowledge.settings.reset')}
-          </Button>
-        </div>
+        {readOnly ? null : (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={disabled || !dirty || domainError !== undefined}
+              loading={saving}
+              data-testid="knowledge-settings-save"
+            >
+              {t('knowledge.settings.save')}
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={!dirty || saving}
+              onClick={() => {
+                setDomainText(settings.domains.join(', '));
+                onReset();
+              }}
+              data-testid="knowledge-settings-reset"
+            >
+              {t('knowledge.settings.reset')}
+            </Button>
+          </div>
+        )}
       </form>
     </Panel>
   );
@@ -516,6 +522,8 @@ export interface SkillPrivacyPanelProps {
   /** Why the last change was refused. */
   actionError?: string | null;
   disabled?: boolean;
+  /** K-429: each skill's mode as text; no control that would change it. */
+  readOnly?: boolean;
 }
 
 /** K-222: the privacy mode each skill chooses (`null`: none; the default applies). */
@@ -526,6 +534,7 @@ export function SkillPrivacyPanel({
   busySkill,
   actionError,
   disabled,
+  readOnly = false,
 }: SkillPrivacyPanelProps) {
   const rows =
     items === undefined ? undefined : [...items].sort((a, b) => a.skill.localeCompare(b.skill));
@@ -590,15 +599,24 @@ export function SkillPrivacyPanel({
                     {formatDateTime(item.updatedAt)}
                   </time>
                 )}
-                <Select<SkillChoice>
-                  value={item.privacyMode ?? 'none'}
-                  onValueChange={(value) => onChange(item.skill, value === 'none' ? null : value)}
-                  options={options}
-                  aria-label={t('knowledge.settings.skillLabel', { skill: item.skill })}
-                  disabled={disabled || (busySkill !== null && busySkill !== undefined)}
-                  className="ml-auto"
-                  data-testid="knowledge-settings-skill-mode"
-                />
+                {readOnly ? (
+                  <span
+                    className="ml-auto text-sm text-fg-body"
+                    data-testid="knowledge-settings-skill-mode-text"
+                  >
+                    {options.find((option) => option.value === (item.privacyMode ?? 'none'))?.label}
+                  </span>
+                ) : (
+                  <Select<SkillChoice>
+                    value={item.privacyMode ?? 'none'}
+                    onValueChange={(value) => onChange(item.skill, value === 'none' ? null : value)}
+                    options={options}
+                    aria-label={t('knowledge.settings.skillLabel', { skill: item.skill })}
+                    disabled={disabled || (busySkill !== null && busySkill !== undefined)}
+                    className="ml-auto"
+                    data-testid="knowledge-settings-skill-mode"
+                  />
+                )}
               </li>
             ))}
           </ul>

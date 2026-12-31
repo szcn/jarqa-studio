@@ -11,7 +11,7 @@ import type {
 } from '@studio/contracts';
 import type { Config } from '../config.ts';
 import { ForbiddenError, NotFoundError, parseOrThrow } from '../errors.ts';
-import { mayWriteVault, type Actor } from '../identity/actor.ts';
+import { mayWriteShared, mayWriteVault, type Actor } from '../identity/actor.ts';
 import type { ClaudeAccounts } from '../identity/claude-accounts.ts';
 import { adminKeysFile } from '../http/security.ts';
 import { AdminKeys } from '../identity/admin-keys.ts';
@@ -67,7 +67,13 @@ export function registerMeRoutes(
         user:
           actor === null
             ? null
-            : { id: actor.id, name: actor.name, ...(actor.admin === true ? { admin: true } : {}) },
+            : {
+                id: actor.id,
+                name: actor.name,
+                ...(actor.admin === true ? { admin: true } : {}),
+                // K-429: only while the installation has roles.
+                ...(actor.role !== undefined ? { role: actor.role } : {}),
+              },
       },
       provider: {
         tokenRequired: pod || actor !== null,
@@ -80,6 +86,8 @@ export function registerMeRoutes(
         localMobile: !pod,
         localPaths: !pod,
         ...(mayWriteVault(actor) ? {} : { vaultWrite: false }),
+        // K-429: a Test mühendisi changes nothing the installation shares.
+        ...(mayWriteShared(actor) ? {} : { sharedWrite: false }),
       },
     };
   });

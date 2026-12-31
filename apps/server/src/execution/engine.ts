@@ -49,14 +49,22 @@ import type {
   TestResult,
   TestRun,
 } from '@studio/contracts';
-import { AppError, ConflictError, NotFoundError, ValidationError } from '../errors.ts';
+import {
+  AppError,
+  ConflictError,
+  NotFoundError,
+  RoleForbiddenError,
+  ValidationError,
+} from '../errors.ts';
+import { currentActor } from '../identity/actor.ts';
+import type { Roles } from '../identity/roles.ts';
 import type { EventBus } from '../events/bus.ts';
 import type { Logger } from '../logger.ts';
 import type { CapacityGate } from '../capacity.ts';
 import { vaultNameFor } from '../agents/vault-first.ts';
 import { ensurePrivateDir } from '../paths.ts';
 import { redactKeepLines } from '../providers/redact.ts';
-import { ExecutionRefusal } from './engine-api.ts';
+import { ENVIRONMENT_ADMIN_ONLY, ExecutionRefusal } from './engine-api.ts';
 import { judgeMeasurement, measureSourceOf } from './measured.ts';
 import type { MeasureExpect, MeasureSource } from './measured.ts';
 import type {
@@ -77,6 +85,7 @@ import type {
   StepEnvelope,
 } from './engine-api.ts';
 import { DataScopeLocks, DataScopeWaitAborted, graphTaskHolder } from './data-scope.ts';
+import { environmentsNamedIn, namesSomeHost } from './environment-names.ts';
 import type { EnvironmentService, ReachabilityProbe } from './environments.ts';
 import { EvidenceLimitError } from './evidence-store.ts';
 import type { EvidenceStore, NewEvidence } from './evidence-store.ts';
@@ -162,6 +171,14 @@ export const DEFAULT_RUN_LIMITS: RunLimits = {
 const FRAMES_KEPT = 8;
 const RESTART_REASON = 'Sunucu yeniden başladı; tarayıcı oturumu sürdürülemez.';
 
+function adminMustRegister(origin: string): ExecutionRefusal {
+  return new ExecutionRefusal(
+    ENVIRONMENT_ADMIN_ONLY,
+    `${origin} kayıtlı bir test ortamı değil. Bu kurulumda ortamı yalnız yönetici ekler: koşu açılmadı. Kişiye, bir yöneticiden bu adresi Ortamlar ekranına eklemesini istemesini söyle.`,
+    { baseUrl: origin },
+  );
+}
+
 export interface ExecutionEngineOptions {
   store: RunStore;
   evidence: EvidenceStore;
@@ -213,6 +230,12 @@ export interface ExecutionEngineOptions {
    * agent's own verdict is the result (`verdictSource: 'agent'`).
    */
   guards?: (() => 'off' | 'on') | undefined;
+  /**
+   * K-429: the installation's roles; absent = none. A Test mühendisi's work registers no
+   * environment and opens no write permission, and its run starts only against an address an
+   * administrator registered (in both guard modes: `start` is the one way a run opens).
+   */
+  roles?: Pick<Roles, 'limits' | 'limitsWork' | 'record'> | undefined;
   /** K-359: the knowledge settings in force for a conversation; written on its runs' records. */
   knowledgeOf?(conversationId: string): RunKnowledge | null;
   /** The mobile builds an agent run has installed so far; written on the test run it starts. */
@@ -1492,6 +1515,54 @@ export class ExecutionEngine implements RunTools {
     return n;
   }
 
+  /**
+   * K-429: an account acquired for a Test mühendisi's work is not sealed in the vault: it reaches
+   * only the live runs of that work against the environment (their in-memory vaults, which mask
+   * it). With none live, the conversation's next run against the environment gets it (parked, in
+   * memory, like an answered secret). Returns false when there is nowhere to put it.
+   */
+  adoptWorkSecrets(
+    work: { conversationId: string | null; agentRunIds: readonly string[] },
+    environmentId: string,
+    values: ReadonlyMap<string, string>,
+  ): boolean {
+    let given = false;
+    for (const live of this.#live.values()) {
+      if (live.ended || live.environment.id !== environmentId) continue;
+      const theirs =
+        work.conversationId !== null
+          ? live.conversationId === work.conversationId
+          : live.agentRunId !== null && work.agentRunIds.includes(live.agentRunId);
+      if (!theirs) continue;
+      for (const [name, value] of values) live.vault.set(name, value);
+      given = true;
+    }
+    if (given || work.conversationId === null) return given;
+    let origin: ReturnType<typeof httpOriginOf>;
+    try {
+      origin = httpOriginOf(this.#o.environments.get(environmentId).baseUrl);
+    } catch {
+      return false;
+    }
+    this.#park(work.conversationId, origin, new Map(values));
+    return true;
+  }
+
+  /** Does this work have somewhere to keep an acquired account (see `adoptWorkSecrets`)? */
+  holdsWorkSecrets(
+    work: { conversationId: string | null; agentRunIds: readonly string[] },
+    environmentId: string,
+  ): boolean {
+    if (work.conversationId !== null) return true;
+    return [...this.#live.values()].some(
+      (live) =>
+        !live.ended &&
+        live.environment.id === environmentId &&
+        live.agentRunId !== null &&
+        work.agentRunIds.includes(live.agentRunId),
+    );
+  }
+
   /** FAZ 8 (K-258): the caller's run: its graph task's own run, else `active()`. */
   coveredRequirements(runId: string): string[] {
     return coveredRequirementIds(this.#store.listCases(runId));
@@ -2113,7 +2184,22 @@ export class ExecutionEngine implements RunTools {
         );
     };
     assertFree(queues ? 'waited-for' : 'checked');
-    const environment = await this.#o.environments.resolveForRun(input.baseUrl);
+    const environment = await this.#o.environments.resolveForRun(input.baseUrl).catch((err) => {
+      // K-429: a Test mühendisi's run opens only against a registered environment, and the
+      // refusal says who can register it (nobody is sent to an approval they cannot give).
+      if (
+        err instanceof ExecutionRefusal &&
+        err.code === 'environment_unknown' &&
+        this.#o.roles?.limitsWork({
+          conversationId: caller.conversationId,
+          agentRunId: caller.agentRunId,
+        }) === true
+      )
+        throw adminMustRegister(
+          typeof err.details.baseUrl === 'string' ? err.details.baseUrl : input.baseUrl,
+        );
+      throw err;
+    });
     const secrets = await this.#environmentSecrets(environment.id);
     assertFree(queues ? 'waited-for' : 'checked'); // the address check waited (DNS): another start may have come first
     // FAZ 8 (K-258): the task's data scope, and its writer lock before anything is recorded.
@@ -3558,8 +3644,21 @@ export class ExecutionEngine implements RunTools {
 
   /* ------------------------------ user input ------------------------------ */
 
-  async checkEnvironment(baseUrl: string): Promise<void> {
-    await this.#o.environments.assertApprovable(baseUrl);
+  async checkEnvironment(
+    baseUrl: string,
+    work?: { conversationId: string | null; wantsWrites?: boolean },
+  ): Promise<void> {
+    const origin = await this.#o.environments.assertApprovable(baseUrl);
+    // K-429: a Test mühendisi is not asked what their answer could not do.
+    if (work === undefined || this.#o.roles?.limitsWork(work) !== true) return;
+    const existing = this.#o.environments.find(origin);
+    if (!existing) throw adminMustRegister(origin);
+    if (work.wantsWrites === true && !existing.allowWrites && existing.kind !== 'production')
+      throw new ExecutionRefusal(
+        ENVIRONMENT_ADMIN_ONLY,
+        `"${existing.name}" (${existing.baseUrl}) yalnız okumaya izinli ve yazma iznini yalnız yönetici açar. Bu kişi için onay sorulamaz.`,
+        { baseUrl: existing.baseUrl },
+      );
   }
 
   waitForInput(runId: string, questionId: string): void {
@@ -3601,6 +3700,26 @@ export class ExecutionEngine implements RunTools {
       origin ??= httpOriginOf(answer.baseUrl);
       if (answer.value !== 'allow' && answer.value !== 'allow_read_only') continue;
       const before = this.#o.environments.find(answer.baseUrl);
+      // K-429: a Test mühendisi's "allow" neither registers an environment nor opens writes on
+      // one. An answer that would change nothing (the environment is there, as permitted as the
+      // answer asks) goes on; any other is refused as a whole and the question stays open.
+      if (
+        this.#o.roles?.limitsWork({ conversationId }) === true &&
+        (!before ||
+          (answer.value === 'allow' && !before.allowWrites && before.kind !== 'production'))
+      ) {
+        receipt.rollback();
+        this.#o.roles.record('refused', {
+          userId: currentActor()?.id ?? null,
+          route: 'answer environment',
+          targetId: before?.id ?? null,
+        });
+        throw new RoleForbiddenError(
+          before
+            ? `"${before.name}" ortamında veri değiştirme iznini yalnız yönetici açar. "Yalnız okuma" ya da "Reddet" yanıtını verebilirsin.`
+            : `${origin ?? answer.baseUrl} kayıtlı bir test ortamı değil; ortamı bir yöneticinin eklemesi gerekir. Soruyu "Reddet" yanıtıyla kapatabilirsin.`,
+        );
+      }
       const approved = await this.#o.environments.approve(answer.baseUrl, answer.value === 'allow');
       if (!approved) {
         // Nothing of this answer takes effect: an approval that registers nothing is refused
@@ -3833,8 +3952,9 @@ export class ExecutionEngine implements RunTools {
    * user's request and, when it names a Jira issue, that issue's text (never the skill's text).
    * The environments: those whose target host it names (base or extra origin, or its production
    * form: `test-x.example.com` ↔ `x.example.com`, `test.example.com` ↔ `www.example.com`), else
-   * those whose distinctive name word it names ("Portal test" ↔ "portal"); none matches = no
-   * environment (the agent asks). The vault is theirs (K-320) plus the secrets the conversation
+   * those whose distinctive name word it names ("Portal test" ↔ "portal"), else the only registered
+   * one when the text names no address at all (K-428); none matches = no environment (the agent
+   * chooses among the registered ones). The vault is theirs (K-320) plus the secrets the conversation
    * answered before a run existed (parked, kept for the run). Names now, for the prompt; values
    * only through the returned promise (they go to the pipe, nowhere else).
    */
@@ -3852,17 +3972,11 @@ export class ExecutionEngine implements RunTools {
       return null;
     }
     const knownNames = (id: string): string[] => secrets?.knownNames?.(id) ?? [];
-    let chosen = environments.filter((environment) =>
-      targetHosts(environment).some(
-        (host) =>
-          namesHost(lookup.text, host) ||
-          productionForms(host).some((form) => namesHost(lookup.text, form)),
-      ),
-    );
-    if (chosen.length === 0)
-      chosen = environments.filter((environment) =>
-        nameWords(environment.name).some((word) => namesWord(lookup.text, word)),
-      );
+    let chosen = environmentsNamedIn(lookup.text, environments);
+    // K-428: a single registered environment is the one meant, unless the text is about an
+    // address nobody registered (its vault is not for that site).
+    if (chosen.length === 0 && environments.length === 1 && !namesSomeHost(lookup.text))
+      chosen = environments;
     const origins = new Set(chosen.flatMap((environment) => environmentOrigins(environment)));
     const parked = (
       lookup.conversationId === null ? [] : (this.#parked.get(lookup.conversationId) ?? [])
@@ -4365,10 +4479,15 @@ export class ExecutionEngine implements RunTools {
     return this.#run(runId);
   }
 
-  async stop(runId: string): Promise<TestRun> {
+  /**
+   * K-429: `by` says who stopped it. `administrator`: not the run's owner (roles on); the owner
+   * must not read it as their own stop. No name is given.
+   */
+  async stop(runId: string, by: 'owner' | 'administrator' = 'owner'): Promise<TestRun> {
     const live = this.#controllable(runId);
     const agentRunId = live.agentRunId;
-    const reason = 'Kullanıcı koşuyu durdurdu.';
+    const reason =
+      by === 'administrator' ? 'Bir yönetici koşuyu durdurdu.' : 'Kullanıcı koşuyu durdurdu.';
     await this.#close(live, {
       state: 'cancelled',
       reason,
@@ -4532,7 +4651,10 @@ export class ExecutionEngine implements RunTools {
       throw new ConflictError(
         err.code === 'environment_forbidden'
           ? `Koşunun ortamı (${source.environment.baseUrl}) test edilemez: ${err.message}`
-          : `Koşunun ortamı (${source.environment.baseUrl}) artık kayıtlı değil; önce ortamı ekleyin`,
+          : this.#o.roles?.limits(currentActor()) === true
+            ? // K-429
+              `Koşunun ortamı (${source.environment.baseUrl}) artık kayıtlı değil; ortamı bir yöneticinin eklemesi gerekir`
+            : `Koşunun ortamı (${source.environment.baseUrl}) artık kayıtlı değil; önce ortamı ekleyin`,
       );
     }
     assertFree();
@@ -5318,113 +5440,4 @@ export class ExecutionEngine implements RunTools {
     if (!settled && !(await raceTimeout(closing, SHUTDOWN_FORCED_CLOSE_MS)))
       this.#o.logger.error({ live: this.#live.size }, 'runs left open at shutdown');
   }
-}
-
-/** #508: the hosts of an environment's base, extra and sign-in origins. */
-function environmentHosts(
-  environment: Pick<Environment, 'baseUrl' | 'extraOrigins' | 'authOrigins'>,
-): string[] {
-  const hosts = new Set<string>();
-  for (const url of [
-    environment.baseUrl,
-    ...environment.extraOrigins,
-    ...(environment.authOrigins ?? []),
-  ]) {
-    try {
-      hosts.add(new URL(url).hostname.toLowerCase());
-    } catch {
-      // not a URL
-    }
-  }
-  return [...hosts];
-}
-
-/** #514: the hosts an issue about this environment targets (its base and extra origins). */
-function targetHosts(environment: Pick<Environment, 'baseUrl' | 'extraOrigins'>): string[] {
-  return environmentHosts({ ...environment, authOrigins: [] });
-}
-
-/** Labels that mark a non-production host (`test.x.com`, `test-x.x.com`, `x-qa.x.com`). */
-const STAGE_LABEL = 'test|qa|uat|stage|staging|preprod|dev|sandbox';
-
-/**
- * #514: the production host(s) a test host stands for: `test.example.com` → `example.com` and
- * `www.example.com`; `test-crm.example.com` / `crm-test.example.com` → `crm.example.com`. An issue
- * names the live address; the skill (and the tester) maps it to the test one.
- */
-export function productionForms(host: string): string[] {
-  const labels = host.toLowerCase().split('.');
-  if (labels.length < 3) return [];
-  const [first, ...rest] = labels;
-  const tail = rest.join('.');
-  if (new RegExp(`^(${STAGE_LABEL})$`).test(first!)) return [tail, `www.${tail}`];
-  const prefixed = new RegExp(`^(?:${STAGE_LABEL})-(.+)$`).exec(first!);
-  if (prefixed) return [`${prefixed[1]}.${tail}`];
-  const suffixed = new RegExp(`^(.+)-(?:${STAGE_LABEL})$`).exec(first!);
-  if (suffixed) return [`${suffixed[1]}.${tail}`];
-  return [];
-}
-
-/** Words of an environment name that say nothing about which product it is. */
-const GENERIC_NAME_WORDS = new Set([
-  'test',
-  'testi',
-  'ortam',
-  'ortamı',
-  'ortami',
-  'ortamlar',
-  'staging',
-  'stage',
-  'qa',
-  'uat',
-  'dev',
-  'local',
-  'yerel',
-  'prod',
-  'production',
-  'canlı',
-  'canli',
-  'preprod',
-  'sandbox',
-  'env',
-  'environment',
-  'web',
-  'site',
-  'sitesi',
-  'api',
-  'mobil',
-  'mobile',
-  'app',
-  'uygulama',
-  'sunucu',
-  'www',
-  'yeni',
-  'eski',
-  'ana',
-]);
-
-/** #514: the distinctive words of an environment's name ("Portal test" → `portal`). */
-export function nameWords(name: string): string[] {
-  return [
-    ...new Set(
-      name
-        .toLocaleLowerCase('tr')
-        .split(/[^\p{L}\p{N}]+/u)
-        .filter((word) => word.length >= 3 && !GENERIC_NAME_WORDS.has(word)),
-    ),
-  ];
-}
-
-/** #514: `text` holds `word` as a whole word (any case; `Portal'ta`, `x-portal/` count). */
-function namesWord(text: string, word: string): boolean {
-  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'iu').test(
-    text.toLocaleLowerCase('tr'),
-  );
-}
-
-/** #508: `text` names `host` as a whole host (`test.x.com`, not inside `pre-test.x.com`). */
-function namesHost(text: string, host: string): boolean {
-  const escaped = host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![a-z0-9.-])${escaped}(?![a-z0-9-]|\\.[a-z0-9])`, 'i').test(text);
 }

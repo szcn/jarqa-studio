@@ -89,6 +89,7 @@ import { currentActor } from './identity/actor.ts';
 import { ClaudeAccounts } from './identity/claude-accounts.ts';
 import { IdentityStore } from './identity/store.ts';
 import { Ownership } from './identity/ownership.ts';
+import { Roles } from './identity/roles.ts';
 import { registerDeviceRoutes } from './routes/devices.ts';
 import { registerDeviceBridgeRoutes } from './routes/device-bridge.ts';
 import { registerTestAppRoutes } from './routes/test-apps.ts';
@@ -302,6 +303,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       claimUnowned: config.deployment !== 'pod',
     });
     const ownership = new Ownership(database.sqlite, { enforced: config.deployment === 'pod' });
+    // K-429: who may change what the installation shares (off without `STUDIO_DEFAULT_ROLE`).
+    const roles = new Roles({ config, identity, ownership, logger });
     // K-358: personal accounts exist in a pod and, locally, when Studio's MCP server may name
     // the person (`STUDIO_MCP_IDENTITY_SECRET`).
     const personalAccounts = config.deployment === 'pod' || config.delegateSecret !== undefined;
@@ -433,6 +436,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       maxAgentRuns: config.maxAgentRuns,
       capacity,
       clocks,
+      roles,
       // K-330: skill mode (guards off); the environments are read once execution exists.
       skillMode: {
         guards: () => guards,
@@ -485,6 +489,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
     const execution = createExecution({
       capacity,
+      roles,
       sqlite: database.sqlite,
       // K-359: the run record says which knowledge settings the run started with.
       knowledgeOf: (conversationId) => {
@@ -772,6 +777,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       onSealed: (environmentId, values) => {
         execution.runs.adoptEnvironmentSecrets(environmentId, values);
       },
+      // K-429: a Test mühendisi's acquired account goes to their own run, not to the vault.
+      roles,
+      workVault: {
+        holds: (work, environmentId) => execution.runs.holdsWorkSecrets(work, environmentId),
+        adopt: (work, environmentId, values) =>
+          execution.runs.adoptWorkSecrets(work, environmentId, values),
+      },
       overrides: options.accountAcquisition,
     });
     agents.registerToolModule(accountToolModule(() => accounts));
@@ -867,6 +879,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const ctx: StudioContext = {
       identity,
       ownership,
+      roles,
       browserSandbox,
       skillFrames,
       deviceBridge,
@@ -944,7 +957,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       publicUrl: publicOrigin(config),
       preapprove: config.mcpPreapprove === true,
     });
-    await registerTestAppRoutes(app, { service: testApps, bridge: deviceBridge });
+    await registerTestAppRoutes(app, { service: testApps, bridge: deviceBridge, roles });
     registerDeviceRoutes(
       app,
       options.androidDevices ??
