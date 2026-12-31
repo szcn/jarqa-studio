@@ -473,3 +473,74 @@ describe('K-386: screenshots', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
+
+describe('K-396: one environment cause is said once', () => {
+  const LINE = 'Test tarayıcısı açılmadı. Ortam sorunu; 3 senaryo koşulmadı.';
+  const blocked = (id: string, index: number, over: Partial<ReportCase> = {}): ReportCase =>
+    item(id, index, {
+      platform: 'web',
+      result: 'blocked',
+      category: 'blocked',
+      resultReason: 'Tarayıcı başlatılamadı (Chromium: "No usable sandbox").',
+      ...over,
+    });
+  const issue = (caseIds: string[]): RunReport['environmentIssue'] => ({
+    code: 'browser_unavailable',
+    caseIds,
+    text: LINE,
+  });
+
+  it('shows the server’s line above the overview; nothing when there is no issue', () => {
+    const cases = [blocked('b1', 0), blocked('b2', 1), blocked('b3', 2)];
+    const view = show(runReport('run-1', { cases, environmentIssue: issue(['b1', 'b2', 'b3']) }));
+    const notice = screen.getByTestId('report-environment-issue');
+    expect(notice.textContent).toBe(LINE);
+    expect(screen.getAllByText(LINE)).toHaveLength(1);
+    expect(
+      notice.compareDocumentPosition(screen.getByTestId('report-overview')) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    view.unmount();
+
+    show(runReport('run-1', { cases }));
+    expect(screen.queryByTestId('report-environment-issue')).toBeNull();
+    // A report from before the field has none either.
+    expect(runReport('run-1', { cases }).environmentIssue).toBeNull();
+  });
+
+  it('the group made only of those tests starts closed, counts as before, and opens by hand', async () => {
+    const cases = [blocked('b1', 0), blocked('b2', 1), blocked('b3', 2)];
+    const { user } = show(
+      runReport('run-1', { cases, environmentIssue: issue(['b1', 'b2', 'b3']) }),
+    );
+    expect(toggleOf(group('web')).getAttribute('aria-expanded')).toBe('false');
+    expect(shownRows()).toEqual([]);
+    // Nothing is hidden from the counts.
+    expect(screen.getByTestId('report-tests').getAttribute('data-total')).toBe('3');
+    expect(screen.getByTestId('report-tests').getAttribute('data-shown')).toBe('3');
+    expect(screen.getByTestId('report-legend-blocked').getAttribute('data-count')).toBe('3');
+    expect(group('web').textContent).toContain(t('report.view.testCount', { count: 3 }));
+
+    await user.click(toggleOf(group('web')));
+    expect(shownRows()).toEqual(['b1', 'b2', 'b3']);
+    expect(toggleOf(row('b1')).getAttribute('aria-expanded')).toBe('false');
+    await user.click(toggleOf(row('b1')));
+    expect(within(row('b1')).getByTestId('report-row-body')).toBeTruthy();
+  });
+
+  it('"Hepsini aç" opens that group and its tests', async () => {
+    const cases = [blocked('b1', 0), blocked('b2', 1)];
+    const { user } = show(runReport('run-1', { cases, environmentIssue: issue(['b1', 'b2']) }));
+    await user.click(screen.getByTestId('report-open-all'));
+    expect(toggleOf(group('web')).getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getAllByTestId('report-row-body')).toHaveLength(2);
+  });
+
+  it('a group that also holds a test that ran stays open, its tests closed as always', () => {
+    const cases = [item('w1', 0, { platform: 'web' }), blocked('b1', 1), blocked('b2', 2)];
+    show(runReport('run-1', { cases, environmentIssue: issue(['b1', 'b2']) }));
+    expect(toggleOf(group('web')).getAttribute('aria-expanded')).toBe('true');
+    expect(shownRows()).toEqual(['w1', 'b1', 'b2']);
+    expect(screen.queryByTestId('report-row-body')).toBeNull();
+  });
+});

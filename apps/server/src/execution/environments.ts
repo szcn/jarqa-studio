@@ -66,15 +66,27 @@ export class EnvironmentService {
   readonly #bus: EventBus;
   readonly studio: StudioOrigins;
   readonly #listeners = new Set<EnvironmentListener>();
+  readonly #proxies: boolean;
 
-  constructor(options: { store: RunStore; bus: EventBus; studio: StudioOrigins }) {
+  /**
+   * `proxies: false` (K-397, shared installation): an environment's proxy is a tunnel on the
+   * person's own computer (K-316). A server has none: a record brought along from a computer
+   * would send every run into a closed port, so it is read as if it had no proxy.
+   */
+  constructor(options: {
+    store: RunStore;
+    bus: EventBus;
+    studio: StudioOrigins;
+    proxies?: boolean;
+  }) {
+    this.#proxies = options.proxies !== false;
     this.#store = options.store;
     this.#bus = options.bus;
     this.studio = options.studio;
   }
 
   list(): Environment[] {
-    return this.#store.listEnvironments();
+    return this.#store.listEnvironments().map((environment) => this.#usable(environment));
   }
 
   /** C-06: the execution engine narrows or ends the live runs of a changed environment. */
@@ -90,7 +102,11 @@ export class EnvironmentService {
   get(id: string): Environment {
     const environment = this.#store.getEnvironment(id);
     if (!environment) throw new NotFoundError('Ortam bulunamadı');
-    return environment;
+    return this.#usable(environment);
+  }
+
+  #usable(environment: Environment): Environment {
+    return this.#proxies || !environment.proxy ? environment : { ...environment, proxy: null };
   }
 
   /** `http(s)://host[:port]` of a usable environment address; throws a 400 otherwise. */
@@ -112,6 +128,11 @@ export class EnvironmentService {
    */
   #proxy(proxy: EnvironmentProxy | null | undefined): EnvironmentProxy | null {
     if (proxy === undefined || proxy === null) return null;
+    if (!this.#proxies)
+      throw invalid(
+        'body.proxy',
+        'Ortak kurulumda ağ vekili kullanılmaz; Studio ortama kendi ağından ulaşır. "Vekil yok" seçin',
+      );
     const parsed = EnvironmentProxy.safeParse(proxy);
     if (!parsed.success)
       throw invalid(

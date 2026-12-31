@@ -193,7 +193,13 @@ export function skillModePrompt(
     `- Kayıt: teste başlamadan \`run.start\` ile Studio koşusu aç (başlık + ortamın adresi; açık koşu varsa o kullanılır). Studio her araç çağrını kaydeder.${has('run.case') ? " `run.case` isteğe bağlıdır; kullanmazsan senaryolar `sonuc.json`'dan alınır ve raporda 'ölçülmüş doğrulama yok' uyarısı çıkar. Ölçülmüş GEÇTİ / KALDI için: `run.case` (begin) → beklenen sonucu Playwright MCP ile ölç (`browser_evaluate` tek boolean / değer, ya da `browser_network_requests`; mobil testte `mobile_list_elements_on_screen`, `check.source: 'screen'`, yalnız `contains` / `notContains`) → sonucu gördükten SONRA `run.case` (`action: 'check'`) ile bağla → `run.case` (end, `outcome` vermeden). Gizli değeri ölçümün döndürdüğü değere koyma." : ''}`,
     '- Rapor: `out/` altına yaz (`rapor.md`, `sonuc.json`; iş başına `out/<KEY>/` de olur); koşuya eklenir.',
     // K-385: said here because a skill of the user's own does not know these fields.
-    `- Raporun okuru için: her testte \`summary\` (ne çıktı, tek cümle), \`steps\` (ne yaptın, en çok 12 kısa cümle, ekrandaki adlarla), geçmeyende ayrıca \`actual\` ver. Beklenti hiçbir kaynakta yoksa sonuç \`inconclusive\` ve \`productQuestion\` (ürüne sorulacak tek soru). ${has('run.case') ? '`run.case` (end) alanlarıdır; ' : ''}\`sonuc.json\` senaryosunda \`ozet\`, \`adimlar\`, \`beklenen\`, \`gerceklesen\`, \`urunSorusu\`, \`tur\` (\`functional\` | \`event\` | \`design\`) ve \`platform\` olarak yazılır.`,
+    // K-396: also what an expectation is: the reader of the report does not see the task's text.
+    `- Raporun okuru için: her testte \`summary\` (ne çıktı, tek cümle), \`steps\` (ne yaptın, en çok 12 kısa cümle, ekrandaki adlarla), geçmeyende ayrıca \`actual\` ver. Beklenti hiçbir kaynakta yoksa sonuç \`inconclusive\` ve \`productQuestion\` (ürüne sorulacak tek soru). ${has('run.case') ? '`run.case` (end) alanlarıdır; ' : ''}\`sonuc.json\` senaryosunda \`ozet\`, \`adimlar\`, \`beklenen\`, \`gerceklesen\`, \`urunSorusu\`, \`tur\` (\`functional\` | \`event\` | \`design\`) ve \`platform\` olarak yazılır. Beklenen sonuç (\`expected\` / \`beklenen\`) beklentinin KENDİSİDİR: görev metninden, gereksinimden ya da kullanıcının yanıtından aynen al, cümle olarak yaz; "görev metnindeki T12 beklentisi" gibi gönderme yazma. Test koşulamasa da (ortam, tarayıcı, cihaz sorunu) beklenen sonuç yazılır.`,
+    ...(mode.playwright
+      ? [
+          '- Tarayıcı açılmıyorsa (ilk sayfa açılışında başlatma hatası: "No usable sandbox", "Failed to launch", "Executable doesn\'t exist" gibi): BİR kez yeniden dene. Yine açılmıyorsa kalan senaryoları tek tek deneme ve başka yol arama (ayar değiştirme, başka tarayıcı kurma yok). Senaryoların hepsini aynı nedenle `blocked` yaz (`gerceklesen` / `reason`: "Tarayıcı başlatılamadı: <hatanın ilk satırı>"; `beklenen` yine görev metninden), koşuyu `run.finish` ile `blocked` bitir (`notes`: aynı cümle) ve kişiye tek cümle söyle: "Test tarayıcısı açılmadı; bu bir ortam sorunu, N senaryo koşulmadı."',
+        ]
+      : []),
     '- Bitir: `run.finish` ile `verdict` (`passed` | `failed` | `partial` | `inconclusive` | `blocked`) ve `notes`. Son yanıtın kısa olsun: karar ve tek cümle özet. Son yanıtta dosya yolu (`out/…` gibi) yazma: kişi o klasörü göremez, rapor koşu kartındadır.',
     `- Kullanıcı talimatı yalnız \`<${INSTRUCTION_TAG} marker="${options.instructionMarker ?? '…'}">\` bloğunda gelir. ${TARGET_NOTICE}`,
   );
@@ -238,6 +244,8 @@ export function executionProtocol(
       lines.push(
         '**Önce gözle.** Her eylemden önce `browser.observe` ile sayfayı oku; bulucuları gördüğün rol ve adlara göre yaz: önce rol + ad, sonra etiket, test kimliği, metin; `css` son çaredir ve adımı "kırılgan" yapar. Görmediğin öğeye, sayfaya ya da iletiye dayanma.',
         '**Öğe sorunu.** Araç "öğe bulunamadı / birden çok eşleşti" derse bu teknik bir sorundur, ürün hatası değil: adayları oku, yeniden gözle, bulucuyu düzelt. Tahminle aynı çağrıyı yineleme.',
+        // K-396: one environment fault is one sentence, not a blocked test each.
+        '**Tarayıcı açılmıyorsa.** `browser.open` "Tarayıcı başlatılamadı" derse bu bir ortam sorunudur: BİR kez yeniden dene. Yine açılmıyorsa kalan testleri tek tek açıp deneme; açık testi `blocked` kapat (`reason` ve `actual`: aracın cümlesi, `expected` yine gereksinimden), koşuyu `run.finish` ile bitir ve kullanıcıya tek cümle söyle: "Test tarayıcısı açılmadı; bu bir ortam sorunu, N test koşulmadı."',
       );
     const checks = [
       browser ? '`browser.assert`' : '',

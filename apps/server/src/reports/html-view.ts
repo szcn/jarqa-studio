@@ -91,7 +91,9 @@ label{cursor:pointer}
 .ozet>div{position:absolute;right:0;top:calc(100% + 8px);width:min(720px,calc(100vw - 36px));padding:16px 18px 18px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.24)}
 .ozet p{font-size:13px;color:var(--mut);margin-bottom:10px}
 .ozet pre{max-height:min(62vh,640px);overflow:auto;margin:0;padding:14px 16px;border-radius:10px;background:var(--soft);font:13px/1.6 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all;cursor:text}
+.ortam{margin-top:26px;padding:14px 18px;border:1px solid var(--line);border-left:4px solid var(--amb);border-radius:14px;background:var(--ambbg);color:var(--ink);font-size:16px;font-weight:700}
 .hero{padding:clamp(22px,3.4vw,34px);margin-top:26px}
+.ortam+.hero{margin-top:14px}
 .hero h1{font-size:clamp(26px,3.6vw,34px);line-height:1.2;font-weight:900;letter-spacing:-.02em}
 .hero h1+p{margin-top:6px;color:var(--mut)}
 .hero h1+p strong{color:var(--ink)}
@@ -385,6 +387,8 @@ function filterCss(
   filters: readonly Filter[],
   cases: readonly ReportCase[],
   single: boolean,
+  /** K-396: the lone group starts closed; "Hepsini aç" has to open it as well as its tests. */
+  singleClosed: boolean,
 ): string {
   const id = (filter: Filter, key: string): string => `#${filter.name}-${key}`;
   const chosen = (choice: Choice): string =>
@@ -438,7 +442,7 @@ function filterCss(
         ];
   rules.push(
     '@supports selector(::details-content){',
-    ...held([...idsOf(filters), ...(single ? [] : ['#ac'])], '.grp'),
+    ...held([...idsOf(filters), ...(single && !singleClosed ? [] : ['#ac'])], '.grp'),
     ...(single ? held(['#ac'], '.case') : []),
     '}',
     '#ac:focus-visible~main .hepsi{outline:3px solid var(--ok);outline-offset:2px}',
@@ -490,6 +494,12 @@ export function renderReportView(report: RunReport, images: EmbeddedImages): Rep
   const { verdict } = report;
   // K-390 (item 12): "Kısmen geçti" is the run's one name; the stored result is not put beside it.
   const byAgent = reportPartialPass(report) ? null : agentResultBeside(verdict);
+  // K-396: one environment cause is said once, above everything else. A group made only of the
+  // tests it kept from running starts closed (a test is closed anyway); it opens by hand.
+  const issue = report.environmentIssue ?? null;
+  const affected = new Set(issue?.caseIds ?? []);
+  const onlyAffected = (group: ReportPlatformGroup<ReportCase>): boolean =>
+    issue !== null && group.cases.every((item) => affected.has(item.id));
 
   const main = `<div class="ust"><strong>${esc(T.reportShort)}</strong>${
     run.jiraKey ? `<span class="chip">${esc(run.jiraKey)}</span>` : ''
@@ -498,7 +508,7 @@ export function renderReportView(report: RunReport, images: EmbeddedImages): Rep
       ? ''
       : `<details class="ozet"><summary>${esc(T.failureSummary)}</summary><div><p>${esc(T.failureSummaryHint)}</p><pre id="hata-ozeti">${esc(report.failureSummaryText)}</pre></div></details>`
   }</div>
-<div class="kart hero"><h1>${esc(run.title)}</h1>
+${issue === null ? '' : `<p class="ortam" data-environment-issue="${esc(issue.code)}">${esc(issue.text)}</p>\n`}<div class="kart hero"><h1>${esc(run.title)}</h1>
 <p><strong id="verdict" data-verdict="${esc(verdict.overall)}">${esc(verdict.label)}</strong> · ${esc(verdict.reasons.map((reason) => reason.message).join(' '))}${
     byAgent === null ? '' : ` · ${esc(T.agentResult)}: ${esc(RESULT_LABEL[byAgent])}`
   }</p>
@@ -540,7 +550,7 @@ ${
 <div class="kart liste">${groups
         .map((group) => {
           const failed = group.counts.find((item) => item.status === 'failed')?.count ?? 0;
-          return `<details class="grp" data-platform="${esc(group.platform ?? NONE)}"${single ? ' open' : ''}><summary><h3>${esc(single && group.platform === null ? T.allTests : platformLabel(group))}${
+          return `<details class="grp" data-platform="${esc(group.platform ?? NONE)}"${single && !onlyAffected(group) ? ' open' : ''}><summary><h3>${esc(single && group.platform === null ? T.allTests : platformLabel(group))}${
             failed > 0
               ? ` <span>${esc(`${failed} ${STATUS_LABEL.failed.toLocaleLowerCase('tr-TR')}`)}</span>`
               : ''
@@ -556,7 +566,7 @@ ${
 }`;
 
   return {
-    css: `${VIEW_CSS}${filterCss(filters, cases, single)}\n`,
+    css: `${VIEW_CSS}${filterCss(filters, cases, single, single && onlyAffected(groups[0]!))}\n`,
     controls,
     main,
   };

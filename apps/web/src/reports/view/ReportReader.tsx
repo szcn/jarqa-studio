@@ -13,6 +13,7 @@ import {
 } from '@studio/contracts';
 import { Download } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { Notice } from '../../agents/parts';
 import { reportExportUrl } from '../../api/reportExport';
 import { Badge, buttonClass } from '../../ds';
 import { t } from '../../i18n';
@@ -81,6 +82,12 @@ export function ReportReader({
 
   return (
     <>
+      {/* K-396: one environment cause is said once, by the server, above everything else. */}
+      {report.environmentIssue !== null ? (
+        <Notice tone="warning" testId="report-environment-issue">
+          <p className="font-medium text-fg">{report.environmentIssue.text}</p>
+        </Notice>
+      ) : null}
       <section
         aria-labelledby="report-title"
         className="flex min-w-0 flex-col gap-5 rounded-lg border border-line bg-panel p-5 @2xl:p-7"

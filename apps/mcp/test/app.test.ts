@@ -179,6 +179,12 @@ const REPORT = {
     devices: [{ platform: 'ios', name: 'iPhone 17', osVersion: '26.1', kind: 'simulator' }],
   },
   failureSummaryText: SUMMARY_TEXT,
+  // K-396: said once by Studio; the server hands the sentence on.
+  environmentIssue: {
+    code: 'browser_unavailable',
+    caseIds: ['c1', 'c2'],
+    text: 'Test tarayıcısı açılmadı. Ortam sorunu; 2 senaryo koşulmadı.',
+  },
   cases: [
     { id: 'c1', result: 'passed' },
     {
@@ -388,6 +394,7 @@ describe('araç dönüşleri', () => {
   it('K-387 get_report: hata özeti Studio’nun metnidir; testler rapor alanlarını taşır', async () => {
     const d = await tool('get_report', { runId: 'run-a' });
     expect(d.failureSummaryText).toBe(SUMMARY_TEXT);
+    expect(d.environmentIssue).toBe('Test tarayıcısı açılmadı. Ortam sorunu; 2 senaryo koşulmadı.');
     expect(d.appVersions).toEqual(REPORT.run.appVersions);
     expect(d.devices).toEqual(REPORT.run.devices);
     const byId = Object.fromEntries(d.cases.map((c: Json) => [c.id, c]));

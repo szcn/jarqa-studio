@@ -30,7 +30,12 @@ import type {
 import { ExecutionRefusal } from '../execution/engine-api.ts';
 import type { RunCaller, RunTools } from '../execution/engine-api.ts';
 import type { ActResult, LocatorProblem, PageObservation } from '../execution/ports.ts';
-import { parsePlatform, parseTestType } from '../execution/report-fields.ts';
+import {
+  EXPECTATION_PLACEHOLDER_TEXT,
+  isExpectationPlaceholder,
+  parsePlatform,
+  parseTestType,
+} from '../execution/report-fields.ts';
 import { normalizeTags } from '../execution/tags.ts';
 import { redact } from '../providers/redact.ts';
 import type { ToolResult, ToolSpec } from '../providers/types.ts';
@@ -56,6 +61,21 @@ const fail = (text: string, code?: string): ToolResult => ({
   ...(code !== undefined ? { code } : {}),
 });
 const invalid = (text: string): ToolResult => fail(text, 'invalid_input');
+
+/**
+ * K-396: the test runs whose agent was told once that an `expected` was only a pointer. Told
+ * once per run: a second such `expected` opens the test as written (a report field is never a
+ * reason to refuse a test, K-385).
+ */
+const placeholderTold = new Set<string>();
+const PLACEHOLDER_TOLD_MAX = 2000;
+function tellPlaceholderOnce(runId: string): boolean {
+  if (placeholderTold.has(runId)) return false;
+  if (placeholderTold.size >= PLACEHOLDER_TOLD_MAX)
+    placeholderTold.delete(placeholderTold.values().next().value as string);
+  placeholderTold.add(runId);
+  return true;
+}
 
 const RESULT_LABEL: Record<TestResult, string> = {
   passed: 'geçti',
@@ -510,7 +530,15 @@ const SHAPES = {
       .max(1000)
       .optional()
       .describe('begin: beklenen sonucun dayanağı (gereksinim, sözleşme, kullanıcı yanıtı)'),
-    expected: z.string().trim().min(1).max(2000).optional().describe('begin: beklenen sonuç'),
+    expected: z
+      .string()
+      .trim()
+      .min(1)
+      .max(2000)
+      .optional()
+      .describe(
+        'begin: beklenen sonucun kendisi, cümle olarak (görev metnine gönderme değil; test koşulamasa da yazılır)',
+      ),
     scenarioId: z
       .string()
       .trim()
@@ -784,7 +812,7 @@ const DESCRIPTIONS: Record<ExecutionToolId, string> = {
   'run.start':
     'Test koşusu açar: ortamı doğrular (adres kayıtlı ve onaylı bir ortama ait olmalı), tarayıcı ayarını ve tavanları sabitler. Konuşmada aynı anda tek canlı koşu olur; zaten varsa o koşu döner. Ortam onaylı değilse reddedilir ve ne yapılacağı söylenir. `skills` (kayıtlı skill adları listesi) verilirse o skill\'ler YALNIZ BU KOŞU için geçerli olur: ajana kalıcı atama yapılmadan, bu koşuda `agent.run` ile iş verdiğin ve yürütme aracı taşıyan her uzmana tam metniyle verilir ve koşu kaydına yazılır. Bu konuşmada yeni kaydedilmiş bir skill\'i "şu testte kullan" isteği böyle karşılanır. Skill kayıtlı, geçerli ve arşiv dışı olmalıdır (taslak kullanılamaz); zaten açık bir koşuya sonradan skill eklenemez.',
   'run.case':
-    'Koşuda bir testi açar (`action: \'begin\'` + `title`, `kind`, `technique`, `expected`, varsa `requirement`; konuşmada gönderilmiş bir test planı varsa testin yürüttüğü senaryonun `scenarioId` değeri ve doğruladığı gereksinimlerin `requirementIds` listesi: rapordaki gereksinim → senaryo → doğrulama → kanıt izi bunlardan kurulur, planda olmayan kimlik yazma) ya da açık testi kapatır (`action: \'end\'`). Kapanışta sonucu SUNUCU deterministik doğrulamalardan türetir: "geçti" ya da "kaldı" bildiremezsin. Test yürütülemediyse `outcome` (`blocked` | `skipped` | `inconclusive`) ve `reason` ver. Her kapanışta raporun okuru için `summary` (tek cümle) ve `steps` (ne yaptın), geçmeyen testte ayrıca `actual` ver; beklenti hiçbir kaynakta yoksa `inconclusive` + `productQuestion`. Bunlar yalnız okunur, sonucu değiştirmez. `expected` gereksinimden, sözleşmeden ya da kullanıcıdan gelir; testi geçirmek için değiştirilmez. `action: \'retract\'` (+ `caseId`, `reason`): kapanmış ve `failed` çıkmış bir testi, başarısızlığın nedeni ürün değil SENİN yanlış kurduğun beklentiyse geri çeker; sonuç `inconclusive` (sınıf `test_error`) olur, doğrulamalar ve kanıt kayıtta kalır. Gerekçe testte neyin yanlış olduğunu söylemelidir; işine gelmeyen bir başarısızlık geri çekilmez, "geçti" yapılamaz ve bir test en çok bir kez geri çekilir.',
+    'Koşuda bir testi açar (`action: \'begin\'` + `title`, `kind`, `technique`, `expected`, varsa `requirement`; konuşmada gönderilmiş bir test planı varsa testin yürüttüğü senaryonun `scenarioId` değeri ve doğruladığı gereksinimlerin `requirementIds` listesi: rapordaki gereksinim → senaryo → doğrulama → kanıt izi bunlardan kurulur, planda olmayan kimlik yazma) ya da açık testi kapatır (`action: \'end\'`). Kapanışta sonucu SUNUCU deterministik doğrulamalardan türetir: "geçti" ya da "kaldı" bildiremezsin. Test yürütülemediyse `outcome` (`blocked` | `skipped` | `inconclusive`) ve `reason` ver. Her kapanışta raporun okuru için `summary` (tek cümle) ve `steps` (ne yaptın), geçmeyen testte ayrıca `actual` ver; beklenti hiçbir kaynakta yoksa `inconclusive` + `productQuestion`. Bunlar yalnız okunur, sonucu değiştirmez. `expected` gereksinimden, sözleşmeden ya da kullanıcıdan gelir; testi geçirmek için değiştirilmez. Beklentinin KENDİSİNİ yaz ("görev metnindeki T12 beklentisi" gibi gönderme yazma: raporu açan kişi görev metnini görmez); test koşulamayacak olsa da yazılır. `action: \'retract\'` (+ `caseId`, `reason`): kapanmış ve `failed` çıkmış bir testi, başarısızlığın nedeni ürün değil SENİN yanlış kurduğun beklentiyse geri çeker; sonuç `inconclusive` (sınıf `test_error`) olur, doğrulamalar ve kanıt kayıtta kalır. Gerekçe testte neyin yanlış olduğunu söylemelidir; işine gelmeyen bir başarısızlık geri çekilmez, "geçti" yapılamaz ve bir test en çok bir kez geri çekilir.',
   'run.finish':
     'Koşuyu kapatır: açık testleri ve tarayıcıyı kapatır, özeti kaydeder. Sunucunun türettiği koşu sonucunu ve sayıları döndürür; yanıtında yalnız bunları bildirirsin.',
 
@@ -814,7 +842,7 @@ const DESCRIPTIONS: Record<ExecutionToolId, string> = {
 /** K-330 (skill mode): the descriptions of the tools whose shape changes. */
 const SKILL_MODE_DESCRIPTIONS: Record<keyof typeof SKILL_MODE_SHAPES, string> = {
   'run.case':
-    "Studio'nun koşu kaydında bir testi açar (`action: 'begin'` + `title`, `kind`, `technique`, `expected`; plan varsa `scenarioId`, `requirementIds`) ya da açık testi kapatır (`action: 'end'`). Skill kipinde testin sonucu SENİN KARARINDIR: kapanışta `outcome` (`passed` | `failed` | `blocked` | `skipped` | `inconclusive`) ve `reason` (gerekçe ve kanıt) ver. Kayıtta \"ajan kararı\" olarak gösterilir; doğrulaması olmayan `passed` için raporda 'ölçülmüş doğrulama yok' uyarısı çıkar; bu yüzden ölç. ÖLÇÜLEN DOĞRULAMA (`action: 'check'` + `check`): beklenen sonucu Playwright MCP ile ölç (`browser_evaluate` tek bir boolean ya da değer döndürsün; ağ için `browser_network_requests`), sonucu gör, SONRAKİ çağrıda `check` ile bağla (`equals` | `contains` | `notContains`). Sunucu, kaydettiği araç çıktısını beklenenle karşılaştırır ve sayılan doğrulama olarak yazar; senin beyanın değil, ölçümün sayılır. MOBİL TESTTE ölçüm `mobile_list_elements_on_screen` çıktısıdır (`source: 'screen'`, yalnız `contains` | `notContains`): ekranı listele, sonucu gör, sonraki çağrıda `check` ile bağla. Ölçümle doğrulamayı aynı anda (paralel) çağırma. `outcome` vermezsen sonuç doğrulamalardan türetilir (sunucu kararı). RAPOR ALANLARI: her kapanışta `summary` (tek cümle) ve `steps` (ne yaptın, en çok 12 kısa cümle), geçmeyen testte ayrıca `actual` ver; beklenti hiçbir kaynakta yoksa `inconclusive` + `productQuestion`. Raporu açan kişi ve geliştirici bunları okur. `action: 'retract'` (+ `caseId`, `reason`): yanlış kurduğun testi geri çeker; geri çekilen test koşu kararına sayılmaz.",
+    "Studio'nun koşu kaydında bir testi açar (`action: 'begin'` + `title`, `kind`, `technique`, `expected`; plan varsa `scenarioId`, `requirementIds`) ya da açık testi kapatır (`action: 'end'`). Skill kipinde testin sonucu SENİN KARARINDIR: kapanışta `outcome` (`passed` | `failed` | `blocked` | `skipped` | `inconclusive`) ve `reason` (gerekçe ve kanıt) ver. Kayıtta \"ajan kararı\" olarak gösterilir; doğrulaması olmayan `passed` için raporda 'ölçülmüş doğrulama yok' uyarısı çıkar; bu yüzden ölç. ÖLÇÜLEN DOĞRULAMA (`action: 'check'` + `check`): beklenen sonucu Playwright MCP ile ölç (`browser_evaluate` tek bir boolean ya da değer döndürsün; ağ için `browser_network_requests`), sonucu gör, SONRAKİ çağrıda `check` ile bağla (`equals` | `contains` | `notContains`). Sunucu, kaydettiği araç çıktısını beklenenle karşılaştırır ve sayılan doğrulama olarak yazar; senin beyanın değil, ölçümün sayılır. MOBİL TESTTE ölçüm `mobile_list_elements_on_screen` çıktısıdır (`source: 'screen'`, yalnız `contains` | `notContains`): ekranı listele, sonucu gör, sonraki çağrıda `check` ile bağla. Ölçümle doğrulamayı aynı anda (paralel) çağırma. `outcome` vermezsen sonuç doğrulamalardan türetilir (sunucu kararı). RAPOR ALANLARI: her kapanışta `summary` (tek cümle) ve `steps` (ne yaptın, en çok 12 kısa cümle), geçmeyen testte ayrıca `actual` ver; beklenti hiçbir kaynakta yoksa `inconclusive` + `productQuestion`. Raporu açan kişi ve geliştirici bunları okur. `expected` beklentinin KENDİSİDİR, görev metninden aynen ('görev metnindeki T12 beklentisi' gibi gönderme yazma; test koşulamasa da yazılır). `action: 'retract'` (+ `caseId`, `reason`): yanlış kurduğun testi geri çeker; geri çekilen test koşu kararına sayılmaz.",
   'run.finish':
     'Koşuyu kapatır: açık testleri ve tarayıcıyı kapatır, özeti kaydeder. Skill kipinde koşunun kararı SENİNDİR: `verdict` (`passed` | `failed` | `partial` | `inconclusive` | `blocked`), `notes` ve `evidenceRefs` ver. Verilmezse testlerin kararlarından türetilir (geri çekilenler sayılmaz). Kayıtta "ajan kararı" olarak gösterilir.',
 };
@@ -1146,6 +1174,10 @@ export function buildRunTools(
               return invalid(
                 `Girdi geçersiz; test açılmadı. \`action: 'begin'\` için zorunlu alan eksik: ${missing.join(', ')}. \`expected\` beklenen sonuçtur ve gereksinimden, sözleşmeden ya da kullanıcıdan gelmelidir.`,
               );
+            if (isExpectationPlaceholder(input.expected) && tellPlaceholderOnce(runId))
+              return invalid(
+                `Test açılmadı: \`expected\` alanında beklentinin kendisi değil, yerini gösteren bir ifade var ("${clip(input.expected!, 120)}"). ${EXPECTATION_PLACEHOLDER_TEXT} Sonra \`run.case\` (\`action: 'begin'\`) çağrısını yinele. Bu uyarı koşuda bir kez yapılır; aynı türden bir ifadeyle yinelersen test açılır ama beklenen sonuç alanı raporda boş kalır.`,
+              );
             const result = await execution.beginCase(
               runId,
               {
@@ -1153,7 +1185,8 @@ export function buildRunTools(
                 kind: input.kind!,
                 technique: input.technique!,
                 requirement: input.requirement?.trim() ? input.requirement.trim() : null,
-                expected: input.expected!,
+                // Told once already: the test is not refused, the pointer is not kept.
+                expected: isExpectationPlaceholder(input.expected) ? '' : input.expected!,
                 ...(normalizeTags(input.tags).length > 0
                   ? { tags: normalizeTags(input.tags) }
                   : {}),

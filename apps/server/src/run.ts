@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { buildApp as BuildApp, BuildAppOptions } from './app.ts';
 import { ConfigError, loadConfig } from './config.ts';
 import type { Config } from './config.ts';
@@ -9,6 +10,9 @@ import { MigrationError } from './db/migrator.ts';
 import { createLogger } from './logger.ts';
 import { REPO_ROOT, SERVER_VERSION } from './paths.ts';
 import { SHUTDOWN_HARD_EXIT_MS } from './shutdown.ts';
+
+/** K-397: how long the start waits for the browser check at most. */
+const BROWSER_CHECK_WAIT_MS = 5000;
 
 function fail(message: string): never {
   process.stderr.write(`\n[jarqa-studio] ${message}\n\n`);
@@ -140,6 +144,13 @@ export async function runServer(overrides: RunOverrides = {}): Promise<void> {
     logger.fatal({ err: reason }, 'unhandled rejection; shutting down');
     shutdown('unhandledRejection', 1);
   };
+
+  // K-397: known before the first request can start a run (well under a second; Linux only). A
+  // browser that hangs does not hold the start back.
+  await Promise.race([
+    app.studio.browserSandbox.check(),
+    delay(BROWSER_CHECK_WAIT_MS, undefined, { ref: false }),
+  ]);
 
   try {
     await app.listen({ host: config.host, port: config.port });

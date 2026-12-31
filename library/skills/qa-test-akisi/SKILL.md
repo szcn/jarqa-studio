@@ -104,6 +104,7 @@ Bu skill yalnız skill kipinde (Studio'nun `STUDIO_GUARDS=off` yürütücüsü) 
 9. **Veritabanı erişimi yok.** DB kontrolü gereken senaryoda UI/API'den çıkarılabileni yap ve `dbNeeded` listesine not düş.
 10. **Yerel dosya:** yalnız çalışma dizini ve `bin/` yardımcıları. Başka depolara, kullanıcı ayar dizinlerine ve `.env` dosyalarına bakma; bilgi gerekiyorsa şirket bilgisine sor.
 11. **Bağımsız karar.** Test edilen işin insan QA sonucunu ya da kararını hiçbir kaynaktan kullanma. Bilgi bankası bu işin test raporunu ya da "GEÇTİ/KALDI" gibi bir kararını getirirse yok say ve `leakSeen` sayacına ekle. Başka işlerin geçmiş hataları gerileme fikri için serbesttir.
+12. **Tarayıcı açılmıyorsa tek cümle.** İlk sayfa açılışında tarayıcı başlatılamıyorsa ("No usable sandbox", "Failed to launch" gibi) bir kez yeniden dene. Yine açılmıyorsa bu bir ortam sorunudur: kalan senaryoları tek tek deneme, başka tarayıcı kurma, ayar değiştirme. Senaryoların hepsini `koşulamadı` yaz (`gerceklesen`: "Tarayıcı başlatılamadı: <hatanın ilk satırı>"; `beklenen` yine yazılır), kararı `KOŞULAMADI` ver ve kişiye tek cümle söyle: "Test tarayıcısı açılmadı; bu bir ortam sorunu, N senaryo koşulmadı."
 
 ## Kalite kapıları
 
@@ -175,7 +176,7 @@ Sonuç simgeleri: ✅ Geçti · ❌ Kaldı · ⚠️ Bilgi · ⏭️ N/A · 🚫
       "tur": "functional | event | design",
       "ozet": "ne çıktı, tek cümle",
       "adimlar": ["ne yaptın, en çok 12 kısa cümle"],
-      "beklenen": "…",
+      "beklenen": "beklenen sonucun kendisi, görev metninden ya da iş kaydından aynen (gönderme değil)",
       "gerceklesen": "geçmeyende: ekranda ya da yanıtta ne görüldü",
       "urunSorusu": "yalnız ürüne sorulacakta: tek soru",
       "note": "…"
@@ -193,6 +194,8 @@ Sonuç simgeleri: ✅ Geçti · ❌ Kaldı · ⚠️ Bilgi · ⏭️ N/A · 🚫
 ```
 
 Değerlerde parola, kullanıcı adı ya da kişisel veri olmaz. Studio `sonuc.json` kararını koşunun kararı, senaryoları koşunun testleri olarak kaydeder.
+
+`beklenen` her senaryoda yazılır, senaryo koşulamasa da: raporu açan kişi görev metnini görmez, "görev metnindeki F3 beklentisi" gibi bir gönderme ona bir şey söylemez (Studio böyle bir ifadeyi rapora almaz).
 
 **Bitiş denetimi:** `rapor.md` ve `sonuc.json` yazıldı ve senaryo sayıları tutarlı; her yazma geri alındı ya da belirtildi; dosyalarda parola ya da kullanıcı adı yok; tarayıcı kapatıldı; `run.finish` çağrıldı.
 

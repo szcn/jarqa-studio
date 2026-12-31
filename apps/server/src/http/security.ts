@@ -13,7 +13,13 @@ import type { Actor } from '../identity/actor.ts';
 import type { IdentityStore } from '../identity/store.ts';
 import { ADMIN_KEY_PREFIX, AdminKeys } from '../identity/admin-keys.ts';
 import { isDeviceBridgeDoor } from '../routes/device-bridge.ts';
-import { isAdminKeyRoute, routeRefusal, SERVICE_ACTOR_ID } from '../identity/ownership.ts';
+import {
+  ADMIN_READ_PREFIX,
+  adminKeyRefusal,
+  adminReadUrl,
+  routeRefusal,
+  SERVICE_ACTOR_ID,
+} from '../identity/ownership.ts';
 import type { Ownership } from '../identity/ownership.ts';
 
 const SAFE_REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -229,7 +235,7 @@ export function registerSecurity(
       ? { ...actor, admin: true }
       : actor;
 
-  // K-375: an administrator's key opens one prefix and is read nowhere else. The door takes the
+  // K-375: an administrator's key opens its own prefixes and is read nowhere else. The door takes the
   // key and nothing in its place: a signed-in browser is not let in (no cookie, no header), so
   // nothing a page does can reach it. Whose key it is must still be an administrator, now.
   const adminKeys = pod ? new AdminKeys({ file: adminKeysFile(config.dataDir) }) : null;
@@ -267,6 +273,29 @@ export function registerSecurity(
     return new IdentityRequiredError('Geçerli bir yönetici anahtarı gerekiyor');
   };
 
+  /** K-398: evidence that may show what could not be masked (the report leaves it out of an export
+   * too) is opened on the web only. */
+  const sensitiveRefusal = (request: FastifyRequest): Error | null => {
+    if (request.routeOptions.url !== `${ADMIN_READ_PREFIX}/evidence/:id/content`) return null;
+    const { id } = request.params as { id: string };
+    const { sensitive, type } = ctx.execution.evidence.get(id);
+    return sensitive || type === 'trace'
+      ? new ForbiddenError("Hassas işaretli kanıt yönetici anahtarına kapalı; web'de açılır.")
+      : null;
+  };
+  /** The test run a reading key's request is about, for the key's trail. */
+  const runOf = (request: FastifyRequest): { runId: string; name: string } | undefined => {
+    const url = request.routeOptions.url ?? '';
+    const { id } = request.params as { id?: string };
+    if (id === undefined) return undefined;
+    const runId = url.startsWith(`${ADMIN_READ_PREFIX}/test-runs/`)
+      ? id
+      : url.startsWith(`${ADMIN_READ_PREFIX}/evidence/`)
+        ? ctx.execution.evidence.get(id).runId
+        : undefined;
+    return runId === undefined ? undefined : { runId, name: ctx.execution.runs.get(runId).title };
+  };
+
   // K-342 (pod): every API request and event stream is somebody's. The person comes from the
   // sign-in proxy's header; without it (or without the proxy's shared secret, when one is set)
   // nothing but the probes and the static page is served. The rest of the request, and the work
@@ -290,7 +319,7 @@ export function registerSecurity(
       // K-379: the device bridge's door: a person's computer, or the proxy of a run. Each of its
       // routes proves itself (personal MCP key, bridge session, run token); nobody is named.
       if (isDeviceBridgeDoor(route)) return done();
-      if (route.startsWith(`${ADMIN_VAULT_PREFIX}/`)) {
+      if (route.startsWith(`${ADMIN_VAULT_PREFIX}/`) || route.startsWith(`${ADMIN_READ_PREFIX}/`)) {
         const actor = adminKeyActor(request);
         if (actor instanceof Error) return done(actor);
         request.actor = actor;
@@ -342,7 +371,13 @@ export function registerSecurity(
   const routes: string[] = [];
   app.decorate('routePatterns', routes);
   app.addHook('onRoute', (route) => {
-    for (const method of [route.method].flat()) routes.push(`${method} ${route.url}`);
+    for (const method of [route.method].flat()) {
+      routes.push(`${method} ${route.url}`);
+      // K-398 (pod): what a reading key may read answers a second time under the key's own
+      // prefix: the same handler, so the same masking, and nothing to keep in step.
+      const url = pod ? adminReadUrl(method, route.url) : null;
+      if (url !== null) app.route({ method: 'GET', url, handler: route.handler });
+    }
   });
 
   // K-373 (pod): everybody reaches only their own work. Here, after the body is read, because a
@@ -353,12 +388,14 @@ export function registerSecurity(
       const actor = request.actor;
       if (actor === null || actor.id === SERVICE_ACTOR_ID) return done();
       // K-375: a key reaches the routes of its door and nothing else, whatever let it in.
-      if (actor.adminKey !== undefined)
-        return done(
-          isAdminKeyRoute(`${request.method} ${request.routeOptions.url ?? ''}`)
-            ? undefined
-            : new ForbiddenError('Bu işlem yönetici anahtarına kapalı.'),
-        );
+      if (actor.adminKey !== undefined) {
+        const { id, scope } = actor.adminKey;
+        const refused =
+          adminKeyRefusal(ctx.ownership, request, { userId: actor.id, scope }) ??
+          sensitiveRefusal(request);
+        if (refused === null && scope === 'runs:read') adminKeys?.recordRead(id, runOf(request));
+        return done(refused ?? undefined);
+      }
       const refusal = routeRefusal(
         ctx.ownership,
         request,

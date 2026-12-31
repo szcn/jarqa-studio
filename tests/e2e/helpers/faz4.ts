@@ -47,6 +47,7 @@ export type RunMarkerName =
   | 'run-mixed'
   | 'run-long'
   | 'run-planned'
+  | 'run-no-browser'
   | 'run-api'
   | 'run-api-auth'
   | 'run-ask'

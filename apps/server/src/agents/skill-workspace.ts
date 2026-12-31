@@ -348,6 +348,8 @@ export function playwrightMcp(input: {
   mobile?: boolean | undefined;
   /** `Config.skillPlaywrightHeaded`: a visible window instead of headless. */
   headed?: boolean | undefined;
+  /** K-397: false where Chromium cannot build its own sandbox (`browser/sandbox.ts`). */
+  sandbox?: boolean | undefined;
   /**
    * K-351: start with the environment's stored session (when one exists) and keep saving the
    * session to the same file from inside the server's process (`skill-session.ts`).
@@ -370,6 +372,7 @@ export function playwrightMcp(input: {
     args: [
       cli,
       ...(input.headed === true ? [] : ['--headless']),
+      ...(input.sandbox === false ? ['--no-sandbox'] : []),
       '--isolated',
       '--caps',
       'devtools',
@@ -665,7 +668,7 @@ export function secretsPipe(
 let chromiumPath: string | null | undefined;
 
 /** Studio's own Playwright Chromium (already installed for the execution engine). */
-function chromiumExecutable(): string | null {
+export function chromiumExecutable(): string | null {
   if (chromiumPath !== undefined) return chromiumPath;
   try {
     const require = createRequire(import.meta.url);
@@ -869,7 +872,9 @@ function caseOutcome(label: string): SkillResult['cases'][number]['outcome'] | n
   const key = fold(label);
   if (key === 'gecti' || key === 'passed' || key === 'pass') return 'passed';
   if (key === 'kaldi' || key === 'failed' || key === 'fail') return 'failed';
-  if (key === 'kosulamadi' || key === 'blocked') return 'blocked';
+  // K-396: "Engelli" is what the report itself calls it; a scenario written so was dropped.
+  if (key === 'kosulamadi' || key === 'blocked' || key === 'engelli' || key === 'engellendi')
+    return 'blocked';
   // `N/A` and `bilgi` (an observation outside the decision) count for nothing.
   if (key === 'n/a' || key === 'na' || key === 'skipped' || key === 'bilgi') return 'skipped';
   if (key === 'inconclusive' || key === 'sonucsuz' || key === 'urunesorulacak')

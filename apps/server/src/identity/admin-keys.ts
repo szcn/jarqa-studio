@@ -1,13 +1,14 @@
 /**
- * K-375: an administrator's key for the narrow door outside the sign-in (`/api/admin/vault`).
- * A person of `STUDIO_ADMINS` issues it on the web; it is returned once, at issue, and exists
+ * K-375: an administrator's key for the narrow doors outside the sign-in (`/api/admin/vault`
+ * writes a vault; K-398 `/api/admin/read` reads test runs). A person of `STUDIO_ADMINS` issues it on the web; it is returned once, at issue, and exists
  * nowhere else: this file keeps its DIGEST, whose it is, what it may do (one scope), until when,
  * and the last things done with it (names only, never a value). A key always has an end.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { AdminKey, AdminKeyAction, AdminKeyScope } from '@studio/contracts';
+import { AdminKeyScope } from '@studio/contracts';
+import type { AdminKey, AdminKeyAction, AdminKeyVaultAction } from '@studio/contracts';
 import { AppError, ConflictError } from '../errors.ts';
 
 export const ADMIN_KEY_PREFIX = 'jsa_';
@@ -17,6 +18,8 @@ const RECENT_MAX = 20;
 const DAY_MS = 86_400_000;
 /** How long an ended key (revoked or past its date) and its trail are kept. */
 const KEEP_ENDED_MS = 90 * DAY_MS;
+/** A reading key asks many times for one run: its use is noted at most this often. */
+const READ_NOTE_MS = 60_000;
 
 interface Entry {
   id: string;
@@ -39,7 +42,7 @@ const isEntry = (value: unknown): value is Entry => {
     typeof entry.id === 'string' &&
     typeof entry.user === 'string' &&
     typeof entry.sha256 === 'string' &&
-    entry.scope === 'vault:write' &&
+    AdminKeyScope.safeParse(entry.scope).success &&
     typeof entry.createdAt === 'string' &&
     typeof entry.expiresAt === 'string'
   );
@@ -179,13 +182,33 @@ export class AdminKeys {
   }
 
   /** Notes a use of the key; `action`: what it changed (a name, never a value). */
-  record(id: string, action?: Omit<AdminKeyAction, 'at'>): void {
+  record(id: string, action?: Omit<AdminKeyVaultAction, 'at'>): void {
     const entries = this.#read();
     const entry = entries?.find((candidate) => candidate.id === id && this.#live(candidate));
     if (!entries || !entry) return;
     const at = this.#now().toISOString();
     entry.lastUsedAt = at;
     if (action) entry.recent = [{ at, ...action }, ...entry.recent].slice(0, RECENT_MAX);
+    this.#write(entries);
+  }
+
+  /** K-398: notes what a reading key looked at: one line per run, with the last time. */
+  recordRead(id: string, run?: { runId: string; name: string }): void {
+    const entries = this.#read();
+    const entry = entries?.find((candidate) => candidate.id === id && this.#live(candidate));
+    if (!entries || !entry) return;
+    const now = this.#now();
+    const ofRun = (action: AdminKeyAction): boolean =>
+      run !== undefined && action.action === 'read' && action.runId === run.runId;
+    const noted = run === undefined ? entry.lastUsedAt : (entry.recent.find(ofRun)?.at ?? null);
+    if (noted !== null && now.getTime() - Date.parse(noted) < READ_NOTE_MS) return;
+    const at = now.toISOString();
+    entry.lastUsedAt = at;
+    if (run)
+      entry.recent = [
+        { at, action: 'read' as const, runId: run.runId, name: run.name.slice(0, 200) },
+        ...entry.recent.filter((action) => !ofRun(action)),
+      ].slice(0, RECENT_MAX);
     this.#write(entries);
   }
 }

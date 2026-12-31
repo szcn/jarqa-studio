@@ -8,6 +8,25 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Shared installation: a second kind of administrator key that READS test runs from outside the
+  sign-in (Settings → "Yönetici anahtarları" → "test koşularını okuma"; 7, 30 or 90 days,
+  revocable). It opens `GET` under `/api/admin/read` and nothing else: runs, steps, checks,
+  reports (JSON and the single HTML file), evidence files, agent runs and a run's events, of
+  everybody whose runs an administrator sees on the web. Conversations, vaults, settings, the
+  live picture and evidence marked sensitive stay closed. The key's row names the runs that were
+  read. `scripts/run-pull.ts` is the client: it lists runs, or saves one into a folder with its
+  report, pictures and a readable log of what the agents did (`--vekil 127.0.0.1:<port>` goes
+  through a SOCKS5 tunnel on this machine).
+- Report: when the test browser could not be started and two or more scenarios were closed
+  `blocked` for that reason, the report says it once at its top ("Test tarayıcısı açılmadı. Ortam
+  sorunu; N senaryo koşulmadı.") on the report screen, in the exported single file and in the MCP
+  `get_report` result (`environmentIssue`). The scenarios stay below, closed; counts and the
+  verdict are unchanged. `RunReport.environmentIssue` is new in the contract (null when absent).
+- An expected result that only points somewhere ("the expectation in the task for T12", "TBD")
+  is given back to the agent once per run by `run.case`; in the skill's own result file it is
+  left out of the report. A test's result is never refused because of the field. The prompts, the
+  tool description and the `qa-test-akisi` skill say the same, and tell the agent to retry a
+  browser that does not start once and then end the run with one sentence.
 - Report header: a thin line at the top of the report screen and of the exported single file,
   with the JARQA mark on the left and the organisation's logo on the right. `STUDIO_BRAND_LOGO`
   (path of a PNG or SVG file, at most 256 KB, checked once at startup; an SVG with a script, an
@@ -233,6 +252,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Shared installation: an environment's network proxy is not used. It is a SOCKS5 tunnel on a
+  person's own computer (loopback only); on a server nothing listens there, so an environment
+  brought along from a computer sent every run into a closed port. The stored value is ignored
+  when read, and saving a new one is refused with a sentence.
 - MCP server: every link given to a person now leads to the new report. `/r/<run>` redirects
   to the live watch page while the run is on its way and shows the reader report once it has
   ended; the watch page moves to the report by itself when the run ends. `/c/` and `/j/` with
@@ -265,6 +288,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- In a container the skill-mode browser did not start ("No usable sandbox!") and every web test
+  ended as blocked: a container usually has no user namespaces, and the Playwright MCP server asks
+  Chromium for its own sandbox on Linux. Before it listens, the server now starts the installed
+  Chromium once for an empty page (well under a second, Linux only) and passes `--no-sandbox`
+  only where the browser starts no other way; there the container is the fence.
+  `STUDIO_BROWSER_SANDBOX`: `auto` (default), `on`, `off`.
+- A scenario written as `"result": "engelli"` in the skill's result file is read as blocked; it
+  used to be dropped without a word.
 - MCP server, shared installation: the conversation, Jira and old run pages read from Studio
   without the service header and showed "502 Studio yanıt vermedi". They now read like the
   watch page, frames and evidence do.

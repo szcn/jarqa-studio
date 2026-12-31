@@ -194,6 +194,9 @@ export const T = {
   allTests: 'Bütün testler',
   noTests: 'Bu koşuda test yok.',
   noMatch: 'Bu seçime uyan test yok.',
+  /** K-396: the one line at the top when the test browser kept several scenarios from running. */
+  browserUnavailable: (n: number): string =>
+    `Test tarayıcısı açılmadı. Ortam sorunu; ${n} senaryo koşulmadı.`,
   whatWasDone: 'Ne yapıldı',
   whyNotRun: 'Neden koşulmadı',
   questionTitle: 'Ürüne sorulacak',

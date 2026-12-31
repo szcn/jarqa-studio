@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { parseNets } from './devices/nets.ts';
+import type { BrowserSandboxSetting } from './execution/browser/sandbox.ts';
 import { REPO_ROOT } from './paths.ts';
 
 export const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
@@ -168,6 +169,12 @@ export interface Config {
    * watch a run live on this machine). Default: headless.
    */
   skillPlaywrightHeaded?: boolean;
+  /**
+   * K-397 (`STUDIO_BROWSER_SANDBOX`: `auto` default, `on`, `off`): Chromium's own sandbox for the
+   * skill-mode browser. `auto` finds out on Linux whether this machine allows it; in a container
+   * it usually does not and the browser would not start.
+   */
+  browserSandbox?: BrowserSandboxSetting;
   /** K-355: `STUDIO_SKILL_FRAMES=0` turns the live view of skill-mode runs off (default on). */
   skillFrames?: boolean;
   /**
@@ -556,6 +563,7 @@ const EnvSchema = z.object({
   STUDIO_GUARDS: z.enum(['off', 'on']).default('off'),
   STUDIO_SKILL_BLOCKED_ORIGINS: z.string().optional(),
   STUDIO_PLAYWRIGHT_HEADED: flag,
+  STUDIO_BROWSER_SANDBOX: z.enum(['auto', 'on', 'off']).default('auto'),
   STUDIO_SKILL_FRAMES: z.enum(['0', '1']).default('1'),
   STUDIO_SKILL_STORAGE_STATE: flag,
   STUDIO_ASK_WAIT_SECONDS: z.coerce.number().int().min(0).max(3600).default(600),
@@ -1011,6 +1019,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     allowedHosts,
     guards: e.STUDIO_GUARDS,
     ...(e.STUDIO_PLAYWRIGHT_HEADED ? { skillPlaywrightHeaded: true } : {}),
+    browserSandbox: e.STUDIO_BROWSER_SANDBOX,
     ...(e.STUDIO_SKILL_FRAMES === '0' ? { skillFrames: false } : {}),
     ...(e.STUDIO_SKILL_STORAGE_STATE ? { skillStorageState: true } : {}),
     askWaitMs: e.STUDIO_ASK_WAIT_SECONDS * 1000,

@@ -33,6 +33,7 @@ import type { EvidenceContent } from '../execution/evidence-store.ts';
 import type { RunStore } from '../execution/store.ts';
 import { computeOutcome } from './outcome.ts';
 import type { CaseOutcome } from './outcome.ts';
+import { environmentIssueOf } from './environment-issue.ts';
 import { sanitizeBody, sanitizeHeaders, sanitizeUrl } from './sanitize.ts';
 import type { HistoryRow, ReportStore } from './store.ts';
 import { CATEGORY_LABEL, T } from './strings.ts';
@@ -852,6 +853,8 @@ export async function buildReport(deps: ReportDeps, runId: string): Promise<RunR
     sections,
     failures,
     warnings,
+    // K-396: said once at the top of the report; the tests themselves stay where they are.
+    environmentIssue: environmentIssueOf(reportCases),
     limits: {
       embedMaxBytes: EMBED_MAX_BYTES,
       embedTotalMaxBytes: EMBED_TOTAL_MAX_BYTES,

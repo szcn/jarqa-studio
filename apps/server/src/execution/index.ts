@@ -171,7 +171,12 @@ export function createExecution(options: ExecutionOptions): Execution {
     origins: options.config.allowedOrigins,
     lookup: options.lookup,
   });
-  const environments = new EnvironmentService({ store, bus: options.bus, studio });
+  const environments = new EnvironmentService({
+    store,
+    bus: options.bus,
+    studio,
+    proxies: options.config.deployment !== 'pod',
+  });
   const secrets = options.secretStore ? new EnvironmentSecrets(options.secretStore) : null;
   if (secrets)
     // A removed environment takes its vault with it.

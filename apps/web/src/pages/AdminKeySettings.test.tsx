@@ -92,6 +92,35 @@ describe('AdminKeySettings (K-375)', () => {
     expect(screen.getByTestId('admin-key-recent').textContent).toContain('ilan_hesap');
   });
 
+  it('K-398: a key that reads test runs says what it sees; its trail names the runs', async () => {
+    const reading = key({
+      scope: 'runs:read',
+      recent: [
+        {
+          at: '2026-12-31T09:30:00.000Z',
+          action: 'read',
+          runId: '00000000-0000-4000-8000-000000000002',
+          name: 'Yönetim paneli',
+        },
+      ],
+    });
+    vi.spyOn(deploymentApi, 'adminKeys').mockResolvedValue({ available: true, items: [reading] });
+    const post = vi
+      .spyOn(deploymentApi, 'issueAdminKey')
+      .mockResolvedValue({ ...reading, id: 'f6e5d4c3b2a1', key: KEY });
+    const user = mount();
+    expect((await screen.findByTestId('admin-key-recent')).textContent).toContain(
+      '"Yönetim paneli" koşusu okundu',
+    );
+    const note = () => screen.getByTestId('admin-key-scope-note').textContent;
+    expect(note()).toBe(t('settings.adminKey.scopeNote.vault:write'));
+    await user.click(screen.getByTestId('admin-key-scope-runs-read'));
+    expect(note()).toBe(t('settings.adminKey.scopeNote.runs:read'));
+    await user.click(screen.getByTestId('admin-key-days-7'));
+    await user.click(screen.getByTestId('admin-key-issue'));
+    expect(post).toHaveBeenCalledWith({ scope: 'runs:read', days: 7 });
+  });
+
   it('says why when the server refuses (the fourth key)', async () => {
     vi.spyOn(deploymentApi, 'adminKeys').mockResolvedValue({ available: true, items: [] });
     vi.spyOn(deploymentApi, 'issueAdminKey').mockRejectedValue(new Error('x'));

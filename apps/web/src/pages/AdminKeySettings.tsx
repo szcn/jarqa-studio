@@ -1,4 +1,4 @@
-import type { AdminKey } from '@studio/contracts';
+import type { AdminKey, AdminKeyAction, AdminKeyScope } from '@studio/contracts';
 import { useEffect, useState } from 'react';
 import { ApiClientError } from '../api/client';
 import { deploymentApi } from '../api/deployment';
@@ -11,14 +11,26 @@ const reasonOf = (error: unknown): string | undefined =>
 
 const DAYS = [7, 30, 90] as const;
 type Days = (typeof DAYS)[number];
+const SCOPES: readonly AdminKeyScope[] = ['vault:write', 'runs:read'];
+
+/** One line of what a key did: a vault entry's name, or the run that was read. Never a value. */
+const actionText = (action: AdminKeyAction): string =>
+  action.action === 'read'
+    ? t('settings.adminKey.action.read', { time: formatDateTime(action.at), name: action.name })
+    : t(`settings.adminKey.action.${action.action}`, {
+        time: formatDateTime(action.at),
+        environment: action.environmentName,
+        name: action.name,
+      });
 
 /**
- * K-375: "Yönetici anahtarları". An administrator issues a key that writes an environment's
- * vault from outside the sign-in (a script). The key is shown once and kept nowhere; it always
- * has an end. Rendered only where the server says so (a shared installation, an administrator).
+ * K-375: "Yönetici anahtarları". An administrator issues a key for a script outside the sign-in:
+ * it writes an environment's vault or (K-398) reads test runs, never both. The key is shown once
+ * and kept nowhere; it always has an end. Rendered only where the server says so (a shared installation, an administrator).
  */
 export function AdminKeySettings() {
   const [keys, setKeys] = useState<AdminKey[] | null>(null);
+  const [scope, setScope] = useState<AdminKeyScope>('vault:write');
   const [days, setDays] = useState<Days>(90);
   const [fresh, setFresh] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -43,7 +55,7 @@ export function AdminKeySettings() {
     setBusy(true);
     setError(undefined);
     try {
-      const { key, ...made } = await deploymentApi.issueAdminKey({ scope: 'vault:write', days });
+      const { key, ...made } = await deploymentApi.issueAdminKey({ scope, days });
       setKeys([made, ...keys]);
       setFresh(key);
       toast({ tone: 'success', title: t('settings.adminKey.issued') });
@@ -134,11 +146,7 @@ export function AdminKeySettings() {
                         key={action.at + action.name + action.action}
                         className="text-xs text-fg-muted"
                       >
-                        {t(`settings.adminKey.action.${action.action}`, {
-                          time: formatDateTime(action.at),
-                          environment: action.environmentName,
-                          name: action.name,
-                        })}
+                        {actionText(action)}
                       </li>
                     ))}
                   </ul>
@@ -174,32 +182,56 @@ export function AdminKeySettings() {
             </div>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm text-fg-secondary" id="admin-key-days">
-              {t('settings.adminKey.daysLabel')}
-            </span>
-            <div className="flex gap-1" role="group" aria-labelledby="admin-key-days">
-              {DAYS.map((option) => (
-                <Button
-                  key={option}
-                  type="button"
-                  aria-pressed={days === option}
-                  {...(days === option ? { variant: 'primary' as const } : {})}
-                  onClick={() => setDays(option)}
-                  data-testid={'admin-key-days-' + String(option)}
-                >
-                  {t('settings.adminKey.days', { count: option })}
-                </Button>
-              ))}
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm text-fg-secondary" id="admin-key-scope">
+                {t('settings.adminKey.scopeLabel')}
+              </span>
+              <div className="flex flex-wrap gap-1" role="group" aria-labelledby="admin-key-scope">
+                {SCOPES.map((option) => (
+                  <Button
+                    key={option}
+                    type="button"
+                    aria-pressed={scope === option}
+                    {...(scope === option ? { variant: 'primary' as const } : {})}
+                    onClick={() => setScope(option)}
+                    data-testid={'admin-key-scope-' + option.replace(':', '-')}
+                  >
+                    {t(`settings.adminKey.scope.${option}`)}
+                  </Button>
+                ))}
+              </div>
             </div>
-            <Button
-              type="button"
-              loading={busy}
-              onClick={() => void issue()}
-              data-testid="admin-key-issue"
-            >
-              {t('settings.adminKey.issue')}
-            </Button>
+            <p className="text-xs text-pretty text-fg-body" data-testid="admin-key-scope-note">
+              {t(`settings.adminKey.scopeNote.${scope}`)}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm text-fg-secondary" id="admin-key-days">
+                {t('settings.adminKey.daysLabel')}
+              </span>
+              <div className="flex gap-1" role="group" aria-labelledby="admin-key-days">
+                {DAYS.map((option) => (
+                  <Button
+                    key={option}
+                    type="button"
+                    aria-pressed={days === option}
+                    {...(days === option ? { variant: 'primary' as const } : {})}
+                    onClick={() => setDays(option)}
+                    data-testid={'admin-key-days-' + String(option)}
+                  >
+                    {t('settings.adminKey.days', { count: option })}
+                  </Button>
+                ))}
+              </div>
+              <Button
+                type="button"
+                loading={busy}
+                onClick={() => void issue()}
+                data-testid="admin-key-issue"
+              >
+                {t('settings.adminKey.issue')}
+              </Button>
+            </div>
           </div>
         )}
         {error ? (

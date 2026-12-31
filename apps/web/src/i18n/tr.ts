@@ -844,9 +844,16 @@ export const tr = {
     /* K-371: kişinin kendi MCP anahtarı (ortak kurulumda, giriş yapmışken). */
     adminKey: {
       title: 'Yönetici anahtarları',
-      body: "Bir betiğin, şirket girişi olmadan bu Studio'nun ortam kasasına değer yazması için. Anahtar yalnız kasa adlarını listeler, değer yazar ve siler; hiçbir değeri okuyamaz, sohbetlere, koşulara ve ortam ayarlarına erişemez. Üretim ortamının kasasına yazamaz.",
+      body: "Bir betiğin, şirket girişi olmadan bu Studio'ya ulaşması için. Her anahtar tek iş yapar ve bir bitiş tarihi vardır.",
       empty: 'Anahtarın yok.',
-      scope: { 'vault:write': 'ortam kasasına yazma' },
+      scope: { 'vault:write': 'ortam kasasına yazma', 'runs:read': 'test koşularını okuma' },
+      scopeLabel: 'Ne için',
+      scopeNote: {
+        'vault:write':
+          'Kasa adlarını listeler, değer yazar ve siler. Hiçbir değeri okuyamaz; sohbetlere, koşulara ve ortam ayarlarına erişemez. Üretim ortamının kasasına yazamaz.',
+        'runs:read':
+          'Herkesin test koşularını, raporlarını, ekran görüntülerini ve ajan adımlarını yalnız okur. Sohbetleri, kasayı ve ayarları göremez, hiçbir şeyi değiştiremez. Bu anahtarı alan kişi koşuların hepsini görür.',
+      },
       expiresAt: 'Bitiş: {time}',
       lastUsedAt: 'Son kullanım: {time}',
       neverUsed: 'Hiç kullanılmadı',
@@ -856,6 +863,7 @@ export const tr = {
         created: '{time}: {environment} kasasına {name} eklendi',
         updated: '{time}: {environment} kasasında {name} güncellendi',
         deleted: '{time}: {environment} kasasından {name} silindi',
+        read: '{time}: "{name}" koşusu okundu',
       },
       daysLabel: 'Geçerlilik',
       days: '{count} gün',

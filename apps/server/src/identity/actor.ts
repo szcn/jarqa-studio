@@ -5,6 +5,7 @@
  * Locally there is no actor.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { AdminKeyScope } from '@studio/contracts';
 
 export interface Actor {
   id: string;
@@ -20,10 +21,11 @@ export interface Actor {
    */
   admin?: boolean;
   /**
-   * K-375: not a signed-in person but an administrator's KEY, on the narrow door outside the
-   * sign-in. It reaches the routes of its scope and nothing else; it is never `admin`.
+   * K-375: not a signed-in person but an administrator's KEY, on a narrow door outside the
+   * sign-in. It reaches the routes of its scope and nothing else; it is never `admin`. A
+   * `runs:read` key (K-398) sees the runs an administrator sees, on its own routes only.
    */
-  adminKey?: { id: string; scope: 'vault:write' };
+  adminKey?: { id: string; scope: AdminKeyScope };
 }
 
 const storage = new AsyncLocalStorage<Actor>();

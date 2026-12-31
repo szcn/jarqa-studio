@@ -24,7 +24,8 @@
  */
 import type BetterSqlite3 from 'better-sqlite3';
 import type { FastifyRequest } from 'fastify';
-import type { ExecutionEvent } from '@studio/contracts';
+import { API_PREFIX } from '@studio/contracts';
+import type { AdminKeyScope, ExecutionEvent } from '@studio/contracts';
 import { ForbiddenError, NotFoundError } from '../errors.ts';
 
 export type OwnedScope =
@@ -278,7 +279,7 @@ export class Ownership {
   viewer(request: FastifyRequest): Viewer | null {
     const actor = request.actor;
     return this.enforced && actor !== null && actor.id !== SERVICE_ACTOR_ID
-      ? { id: actor.id, all: actor.admin === true }
+      ? { id: actor.id, all: actor.admin === true || actor.adminKey?.scope === 'runs:read' }
       : null;
   }
 
@@ -382,6 +383,7 @@ export function withOwner<T extends { id: string }>(
  * - a scope name: the route's `:id` names such a thing. `scope@p.x`, `scope@q.x`,
  *   `scope@b.x`: the id is the path parameter, query field or body field `x`; a trailing `?`
  *   means the field may be absent.
+ * - `adminKey`, `adminRead`: the door of an administrator's key (K-375, K-398); no person's.
  * - `eventLog`: `?scope=…&id=…` names what is read.
  * - leading `user`: an ordinary user (K-360) may call it; every other route is the installation
  *   owner's.
@@ -634,6 +636,39 @@ export const ROUTE_SCOPES: Record<string, string> = {
   'GET /api/workspace-layouts': 'shared',
 };
 
+/**
+ * K-398: what a `runs:read` key reads. Each of these routes answers a second time under
+ * `/api/admin/read` (the same handler, the same masking; `http/security.ts` registers it), and
+ * only there: test runs with their reports and evidence, the agents' steps, a run's events. No
+ * conversation, no vault, no setting, no live picture, nothing that changes anything.
+ */
+export const ADMIN_READ_PREFIX = `${API_PREFIX}/admin/read`;
+const ADMIN_READ = [
+  '/test-runs',
+  '/test-runs/:id',
+  '/test-runs/:id/assertions',
+  '/test-runs/:id/evidence',
+  '/test-runs/:id/report',
+  '/test-runs/:id/report.html',
+  '/test-runs/:id/report.json',
+  '/test-runs/:id/snapshot',
+  '/test-runs/:id/steps',
+  '/test-runs/:id/summary',
+  '/evidence/:id',
+  '/evidence/:id/content',
+  '/agent-runs',
+  '/agent-runs/:id',
+  '/event-log',
+];
+/** The address under which a `runs:read` key reads this route; null: the key does not read it. */
+export const adminReadUrl = (method: string, url: string): string | null =>
+  method === 'GET' && url.startsWith(`${API_PREFIX}/`) && ADMIN_READ.includes(url.slice(4))
+    ? ADMIN_READ_PREFIX + url.slice(API_PREFIX.length)
+    : null;
+for (const path of ADMIN_READ)
+  ROUTE_SCOPES[`GET ${ADMIN_READ_PREFIX}${path}`] =
+    `adminRead ${ROUTE_SCOPES[`GET ${API_PREFIX}${path}`]!.replace(/^user /, '')}`;
+
 interface Check {
   scope: OwnedScope;
   from: 'params' | 'query' | 'body';
@@ -643,7 +678,8 @@ interface Check {
 interface Rule {
   user: boolean;
   eventLog: boolean;
-  adminKey: boolean;
+  /** The scope an administrator's key needs here; null: a person's route. */
+  adminKey: AdminKeyScope | null;
   /** K-379: a route outside the sign-in that proves itself (the device bridge's door). */
   door: boolean;
   checks: Check[];
@@ -652,11 +688,12 @@ interface Rule {
 const FROM = { p: 'params', q: 'query', b: 'body' } as const;
 
 function parseRule(spec: string): Rule {
-  const rule: Rule = { user: false, eventLog: false, adminKey: false, door: false, checks: [] };
+  const rule: Rule = { user: false, eventLog: false, adminKey: null, door: false, checks: [] };
   for (const word of spec.split(' ')) {
     if (word === 'user') rule.user = true;
     else if (word === 'eventLog') rule.eventLog = true;
-    else if (word === 'adminKey') rule.adminKey = true;
+    else if (word === 'adminKey') rule.adminKey = 'vault:write';
+    else if (word === 'adminRead') rule.adminKey = 'runs:read';
     else if (word === 'door') rule.door = true;
     else if (word !== 'shared' && word !== 'list') {
       const optional = word.endsWith('?');
@@ -674,9 +711,6 @@ const RULES = new Map(
 
 /** Is this route (`METHOD pattern`) in the table? For the test that walks every route. */
 export const isClassifiedRoute = (route: string): boolean => RULES.has(route);
-
-/** K-375: is this route (`METHOD pattern`) one an administrator's key opens? */
-export const isAdminKeyRoute = (route: string): boolean => RULES.get(route)?.adminKey === true;
 
 const field = (request: FastifyRequest, from: Check['from'], name: string): unknown =>
   (request[from] as Record<string, unknown> | null | undefined)?.[name];
@@ -696,7 +730,7 @@ export function routeRefusal(
   const rule =
     pattern === undefined ? undefined : RULES.get(`${reading ? 'GET' : request.method} ${pattern}`);
   // K-375: the key's door is no person's, whoever they are.
-  if (rule?.adminKey === true)
+  if (rule !== undefined && rule.adminKey !== null)
     return new ForbiddenError('Bu yol yalnız yönetici anahtarıyla açılır.');
   // K-379: the bridge's door is a computer's, never a signed-in person's.
   if (rule?.door === true) return new ForbiddenError('Bu yol yalnız cihaz köprüsüne açıktır.');
@@ -706,6 +740,37 @@ export function routeRefusal(
         ? 'Bu işlem kayıtlı kullanıcıya kapalı (yalnız kurulum sahibi).'
         : 'Bu işlem bu kurulumda kapalı.',
     );
+  return workRefusal(ownership, request, rule, viewer, restricted);
+}
+
+/**
+ * K-375, K-398: null when this administrator's key opens the route, else the refusal. A reading
+ * key sees what the administrator would see on the web: everybody's runs, nobody's not. A
+ * conversation's own events are not among them.
+ */
+export function adminKeyRefusal(
+  ownership: Ownership,
+  request: FastifyRequest,
+  key: { userId: string; scope: AdminKeyScope },
+): Error | null {
+  const rule = RULES.get(`${request.method} ${request.routeOptions.url ?? ''}`);
+  if (rule === undefined || rule.adminKey !== key.scope)
+    return new ForbiddenError('Bu işlem yönetici anahtarına kapalı.');
+  if (key.scope === 'vault:write') return null;
+  if (rule.eventLog && field(request, 'query', 'scope') === 'conversation')
+    return new ForbiddenError('Sohbet olayları yönetici anahtarına kapalı.');
+  return workRefusal(ownership, request, rule, { id: key.userId, all: true }, false);
+}
+
+/** Null when everything the request names is `viewer`'s to see (or to change), else the refusal. */
+function workRefusal(
+  ownership: Ownership,
+  request: FastifyRequest,
+  rule: Rule,
+  viewer: Viewer,
+  restricted: boolean,
+): Error | null {
+  const reading = request.method === 'GET' || request.method === 'HEAD';
   // Somebody else's (or nobody's) work looks like it does not exist. K-374: an administrator
   // sees it, and is told so when trying to change it.
   const refusal = (scope: OwnedScope, id: unknown): Error | null => {

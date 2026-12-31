@@ -70,7 +70,9 @@ function Pills<T extends string | null>({
 
 /**
  * The run's tests by platform. Groups start closed when there are several (the bars above say
- * where to look); a filter or a search opens the ones it leaves.
+ * where to look); a filter or a search opens the ones it leaves. K-396: a lone group made only of
+ * the tests one environment cause kept from running starts closed too (the line at the top of the
+ * report says it once); it opens by hand like any other.
  */
 export function CaseList({
   report,
@@ -91,7 +93,10 @@ export function CaseList({
   const [groupOpen, setGroupOpen] = useState<Readonly<Record<string, boolean>>>({});
   const [rowOpen, setRowOpen] = useState<ReadonlySet<string>>(new Set());
   const keyOf = (platform: string | null) => `${narrowed ? 'narrowed' : 'all'}:${platform ?? ''}`;
-  const isOpen = (platform: string | null) => groupOpen[keyOf(platform)] ?? (single || narrowed);
+  const affected = new Set(report.environmentIssue?.caseIds ?? []);
+  const onlyAffected = affected.size > 0 && cases.every((item) => affected.has(item.id));
+  const isOpen = (platform: string | null) =>
+    groupOpen[keyOf(platform)] ?? (narrowed || (single && !onlyAffected));
 
   const shown = groups
     .map((group) => ({ ...group, left: group.cases.filter((item) => matchesFilter(item, filter)) }))

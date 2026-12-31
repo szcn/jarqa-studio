@@ -118,6 +118,39 @@ export function normalizeReportFields(
   };
 }
 
+/* -------------------------------------------------------- K-396: the expectation */
+
+/** Where an expectation is said to be, instead of what it is: a task, a plan, an issue, "above". */
+const POINTER =
+  /\b(?:gorev|istek|talep|jira|plan|senaryo|dokuman|tanim|aciklama|metn|metin|yukari|kayit|kayd|brief|is)[a-z']{0,12}(?:daki|deki|taki|teki)\b/;
+/** What such a sentence ends with: the expectation itself is the thing it names. */
+const POINTS_AT =
+  /\b(?:beklentisi|beklentileri|beklenti|beklenen sonucu?|beklenen davranisi?|kriteri|kriterleri|maddesi)\W*$/;
+/** With "bkz." and the like a tail of two words is still a place ("bkz. görev metni, madde 3"). */
+const BARE =
+  /^(?:tbd|todo|n\/?a|yok|ayni|same|(?:bkz|bakiniz|see (?:the )?(?:task|above|plan|issue|ticket)|as (?:described|stated|written) (?:in|above))\b[^:;,]*(?:[:;,]\s*\S+(?:\s+\S+)?)?|[-–—.?…\s]*)$/;
+const POINTER_EN =
+  /^(?:the )?(?:expectation|expected result|expected behaviou?r|criterion)s? (?:in|from|of) (?:the )?(?:task|request|issue|ticket|plan|brief|description)\b/;
+
+/**
+ * K-396: is this "expected result" only a pointer to where the expectation stands ("Görev
+ * metnindeki T111 beklentisi.") or an empty word ("TBD")? The person who opens the report does not
+ * see the task's text, so such a field tells them nothing. A narrow rule on purpose: a short
+ * sentence that names a source and ends with "beklentisi / kriteri / …", or one of a few bare
+ * words. Anything that states a result is left alone.
+ */
+export function isExpectationPlaceholder(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  const text = foldWord(raw).replace(/\s+/g, ' ');
+  if (text.length > 160) return false;
+  if (BARE.test(text) || POINTER_EN.test(text)) return true;
+  return POINTER.test(text) && POINTS_AT.test(text);
+}
+
+/** What the agent is told, once, when it wrote such a pointer (K-396). */
+export const EXPECTATION_PLACEHOLDER_TEXT =
+  'Beklenen sonucu görev metninden, gereksinimden ya da kullanıcının yanıtından AYNEN al ve cümle olarak yaz (test koşulamayacak olsa da). Raporu açan kişi görev metnini görmez; "görev metnindeki T12 beklentisi" gibi bir gönderme ona bir şey söylemez. Beklenti gerçekten hiçbir kaynakta yoksa bunu yaz; kapanışta sonuç `inconclusive` ve `productQuestion` olur.';
+
 export const parseAppVersion = (
   raw: unknown,
   mask: (text: string) => string = (text) => text,

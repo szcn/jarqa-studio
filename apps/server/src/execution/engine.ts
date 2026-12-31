@@ -129,7 +129,11 @@ import {
   vaultSessionCookies,
 } from './secrets.ts';
 import { isSensitiveHeader } from './http/mask.ts';
-import { normalizeReportFields, parseAppVersion } from './report-fields.ts';
+import {
+  isExpectationPlaceholder,
+  normalizeReportFields,
+  parseAppVersion,
+} from './report-fields.ts';
 import type { CaseReportFields } from './report-fields.ts';
 import { reportFieldColumns } from './store.ts';
 import type { CompareRecord, ReplayableStep, RunStore, StepReplay } from './store.ts';
@@ -3806,7 +3810,11 @@ export class ExecutionEngine implements RunTools {
             scenarioId: null,
             // K-348: the criteria the skill's own result file names for the scenario.
             requirementIds: c.criteria ?? [],
-            expected: mask(c.expected ?? '').slice(0, 2000),
+            // K-396: a pointer ("görev metnindeki T12 beklentisi") is not an expectation; the
+            // agent has ended, so it cannot be asked again here. The field stays empty.
+            expected: isExpectationPlaceholder(c.expected)
+              ? ''
+              : mask(c.expected ?? '').slice(0, 2000),
             state: 'finished',
             result: null,
             resultReason: null,

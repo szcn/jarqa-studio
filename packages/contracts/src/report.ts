@@ -637,6 +637,22 @@ export type ReportWarning = z.infer<typeof ReportWarning>;
 
 /* -------------------------------------------------------------------- rapor */
 
+/**
+ * K-396: tek bir ortam nedeni birden çok senaryonun koşulmasını engellediyse rapor bunu en üstte
+ * BİR KEZ söyler. Sunucu türetir (`apps/server/src/reports/environment-issue.ts`); arayüz ve
+ * indirilen HTML yalnız gösterir. Sayıları ve kararı değiştirmez; `caseIds` raporda durur,
+ * yalnız kapalı başlar.
+ */
+export const ReportEnvironmentIssue = z.object({
+  /** `browser_unavailable`: test tarayıcısı başlatılamadı. */
+  code: z.enum(['browser_unavailable']),
+  /** Etkilenen testler, rapor sırasıyla (en az iki). */
+  caseIds: z.array(Id),
+  /** Raporun en üstündeki tek satır (Türkçe, sunucunun metni). */
+  text: z.string(),
+});
+export type ReportEnvironmentIssue = z.infer<typeof ReportEnvironmentIssue>;
+
 export const RUN_REPORT_SCHEMA_VERSION = 1;
 
 /** K-387: hata özeti metninin üst sınırı; sığmayan testler "raporda" diye sayıyla bildirilir. */
@@ -727,6 +743,11 @@ export const RunReport = z.object({
    */
   failureSummaryText: z.string().max(FAILURE_SUMMARY_MAX).optional(),
   warnings: z.array(ReportWarning),
+  /**
+   * K-396 (eklemeli): birden çok senaryoyu koşturmayan tek ortam nedeni; yoksa null. Alan yoksa
+   * (eski kayıt ya da eski JSON dışa aktarımı) null sayılır.
+   */
+  environmentIssue: ReportEnvironmentIssue.nullable().default(null),
   /** Dışa aktarım sınırları (bayt). */
   limits: z.object({
     embedMaxBytes: Count,

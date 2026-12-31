@@ -27,6 +27,7 @@ import {
   pushVault,
   remoteProblem,
 } from '../apps/server/src/secrets/vault-push.ts';
+import { askHidden } from './ask-hidden.ts';
 
 const USAGE =
   'Kullanım: node scripts/vault-push.ts --url <https://studio> --ortam <ad> ' +
@@ -109,38 +110,11 @@ async function fromLocal(name: string, listPath: string): Promise<Map<string, st
   return new Map(wanted.map((entry) => [entry, values.get(entry)!]));
 }
 
-/** The key, typed without echo. */
-function ask(question: string): Promise<string> {
-  return new Promise((resolve) => {
-    const input = process.stdin;
-    if (!input.isTTY) return resolve('');
-    process.stderr.write(question);
-    input.setRawMode(true);
-    input.resume();
-    let typed = '';
-    const onData = (chunk: Buffer) => {
-      for (const char of chunk.toString('utf8')) {
-        if (char === '\r' || char === '\n' || char === '\x04') {
-          input.setRawMode(false);
-          input.pause();
-          input.off('data', onData);
-          process.stderr.write('\n');
-          return resolve(typed.trim());
-        }
-        if (char === '\x03') process.exit(130);
-        if (char === '\x7f') typed = typed.slice(0, -1);
-        else typed += char;
-      }
-    };
-    input.on('data', onData);
-  });
-}
-
 const entries =
   file !== undefined ? fromFile(file) : await fromLocal(localEnvironment!, namesFile!);
 let key = (process.env.STUDIO_ADMIN_KEY ?? '').trim();
 delete process.env.STUDIO_ADMIN_KEY;
-if (key === '') key = await ask('Yönetici anahtarı: ');
+if (key === '') key = await askHidden('Yönetici anahtarı: ');
 if (!key.startsWith('jsa_')) stop('Yönetici anahtarı yok ya da biçimi yanlış (jsa_ ile başlar)');
 
 process.exit(

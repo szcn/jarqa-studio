@@ -113,6 +113,11 @@ Asıl okur testi isteyen kişi ve geliştiricidir. Testin kaydına onun için bi
 - **Ürüne sorulacak.** Yeni bir sonuç değeri yoktur: sonucu `inconclusive` olan testte `productQuestion` doluysa raporda durumu "Ürüne sorulacak"tır ve soru görünür; boşsa "Belirsiz" kalır. Karar kuralları, sayılar (`counts`) ve ölçütler değişmez.
 - **Eski koşular.** Göç 0030 ve 0031 (cihazlar) sütunları boş ekler (0032 test uygulamaları tablosudur, rapora dokunmaz), kayıt değiştirmez. Eski koşunun raporu yukarıdaki yedeklerle ve platform grubu olmadan ("Bütün testler") açılır.
 
+### Beklenen sonuç ve tek ortam sorunu (K-396)
+
+- **Beklenen sonuç beklentinin kendisidir.** "Görev metnindeki T111 beklentisi" gibi yalnız bir yeri gösteren ifade gönderme sayılır: `run.case` onu koşuda bir kez ajana geri verir; skill'in sonuç dosyasında (`sonuc.json`) rapora alınmaz ve alan boş kalır. Test koşulamasa da beklenen sonuç yazılır.
+- **Tek ortam sorunu tek satırdır.** Tarayıcı açılmadığı için koşulamayan en az iki senaryo varsa raporun en üstünde tek satır durur: "Test tarayıcısı açılmadı. Ortam sorunu; N senaryo koşulmadı." Senaryolar altta, kapalı durur; sayılar ve karar değişmez. Yalnız tarayıcının kendisi açılmadığında yazılır; "tarayıcıda giriş ekranı açılamadı" gibi siteye ulaşılamayan koşuda her senaryo kendi nedenini söyler. Aynı cümle tek dosyalık HTML'de ve MCP `get_report` dönüşünde (`environmentIssue`) vardır.
+
 ## Okuma düzeni: ekran ve tek dosya (K-386)
 
 Rapor ekranı (`apps/web/src/reports/view/`) ve indirilen HTML (`reports/html-view.ts`) aynı düzendedir. Hangi testin hangi durumda, grupta ve kutuda olduğu tek yerdedir: `packages/contracts/src/report-view.ts`.

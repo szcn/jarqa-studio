@@ -77,18 +77,37 @@ export type McpKeyIssued = z.infer<typeof McpKeyIssued>;
  * üretildiği anda bir kez döner. Tek kapsam taşır, bitiş tarihi vardır (süresiz anahtar yok).
  * `vault:write`: `/api/admin/vault` altında ortam kasasına ad listeleme, değer yazma ve silme;
  * değer hiçbir yanıtta dönmez; sohbet / koşu verisine ve ortam ayarına erişmez.
+ * `runs:read` (K-398): `/api/admin/read` altında test koşularını, raporlarını, kanıtlarını, ajan
+ * adımlarını ve koşu olaylarını yalnız OKUR (yöneticinin web'de gördüğü koşular); sohbet, kasa,
+ * ayar, bağlantı ve hassas işaretli kanıt kapalıdır.
  */
-export const AdminKeyScope = z.enum(['vault:write']);
+export const AdminKeyScope = z.enum(['vault:write', 'runs:read']);
 export type AdminKeyScope = z.infer<typeof AdminKeyScope>;
 
 /** Anahtarla yapılan bir kasa işlemi: yalnız ad; değer ya da türevi yer almaz. */
-export const AdminKeyAction = z.object({
+export const AdminKeyVaultAction = z.object({
   at: Timestamp,
   action: z.enum(['created', 'updated', 'deleted']),
   environmentId: Id,
   environmentName: z.string().max(80),
   name: z.string().max(64),
 });
+export type AdminKeyVaultAction = z.infer<typeof AdminKeyVaultAction>;
+
+/** K-398: anahtarla bakılan bir koşu (koşu başına tek satır, son bakış zamanıyla). */
+export const AdminKeyReadAction = z.object({
+  at: Timestamp,
+  action: z.literal('read'),
+  runId: Id,
+  /** Koşunun başlığı. */
+  name: z.string().max(200),
+});
+export type AdminKeyReadAction = z.infer<typeof AdminKeyReadAction>;
+
+export const AdminKeyAction = z.discriminatedUnion('action', [
+  AdminKeyVaultAction,
+  AdminKeyReadAction,
+]);
 export type AdminKeyAction = z.infer<typeof AdminKeyAction>;
 
 export const AdminKey = z.object({

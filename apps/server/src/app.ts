@@ -8,7 +8,11 @@ import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest }
 import type { Environment, EnvironmentProxy, ServerMessage } from '@studio/contracts';
 import { ClockHolds } from './agents/clock-holds.ts';
 import { createAgentSystem } from './agents/index.ts';
-import { playwrightMcp, removeStaleSkillWorkspaces } from './agents/skill-workspace.ts';
+import {
+  chromiumExecutable,
+  playwrightMcp,
+  removeStaleSkillWorkspaces,
+} from './agents/skill-workspace.ts';
 import type { SkillModeSettings } from './agents/skill-workspace.ts';
 import { guardsOf, KNOWLEDGE_KEYCHAIN_ACCOUNT } from './config.ts';
 import type { Config } from './config.ts';
@@ -25,6 +29,7 @@ import { MetadataRepository } from './db/metadata-repo.ts';
 import { PreferencesRepository } from './db/preferences-repo.ts';
 import { clientErrorHandler, errorHandler } from './errors.ts';
 import { EventBus } from './events/bus.ts';
+import { BrowserSandbox } from './execution/browser/sandbox.ts';
 import { createBrowserEngine } from './execution/browser/index.ts';
 import { createHttpEngine } from './execution/http/index.ts';
 import { browserArtifactsRoot, createExecution } from './execution/index.ts';
@@ -368,6 +373,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       dataDir: config.dataDir,
     });
 
+    const browserSandbox = new BrowserSandbox({
+      setting: config.browserSandbox ?? 'auto',
+      executable: chromiumExecutable,
+      logger,
+    });
     let proxiedEnvironments: () => Environment[] = () => [];
     // K-330b: Studio's own origin for the workspace's `bin/jira-oku`, known once listening.
     let listeningOrigin: string | null = null;
@@ -416,6 +426,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
               ...input,
               blockedOrigins: config.skillBlockedOrigins,
               headed: config.skillPlaywrightHeaded === true,
+              sandbox: browserSandbox.usable !== false,
             })),
         studioUrl: () => listeningOrigin ?? `http://127.0.0.1:${config.port}`,
         ...(config.skillStorageState === true ? { sessions: skillSessions } : {}),
@@ -789,6 +800,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const ctx: StudioContext = {
       identity,
       ownership,
+      browserSandbox,
       skillFrames,
       deviceBridge,
       testApps,

@@ -35,6 +35,8 @@ describe('config', () => {
       frameEventsPerSecond: 5,
       // K-330: skill mode is the default; guards come back with STUDIO_GUARDS=on.
       guards: 'off',
+      // K-397: found out at the start (Linux); a container usually has no user namespaces.
+      browserSandbox: 'auto',
       // K-352: a skill-mode question waits ten minutes for its answer inside the call.
       askWaitMs: 600_000,
       externalToolMs: 300_000,

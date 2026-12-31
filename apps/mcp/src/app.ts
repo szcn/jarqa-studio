@@ -1751,7 +1751,7 @@ export function createApp(cfg: AppConfig): express.Express {
       'get_report',
       {
         description:
-          'Bir koşunun raporu: özet (summary), doğrulamalar (assertions) ve kanıt (evidence) listesinin özeti, yapılandırılmış JSON olarak. Dönüşteki reportUrl ekran görüntüleri ve videoyla birlikte tam HTML rapordur; kullanıcıya mutlaka gösterin (jiraReportUrl / conversationReportUrl: o işin ya da konuşmanın koşularının listesi; yalnız istenirse). verdictLabel doluysa (ör. "Kısmen geçti") kullanıcıya sonucu bu adla söyleyin. failureSummaryText kalan testlerin ve ürüne sorulacakların hazır metnidir (ne beklendi, ne oldu, nasıl yinelenir): kullanıcı hata özeti isterse değiştirmeden verin. downloadUrl aynı raporu görselleri içinde tek HTML dosyası olarak indirir. productQuestion dolu olan belirsiz (inconclusive) test hata değildir, ürün sahibine sorulacak sorudur. Koşu bittiyse ve bir Jira işine bağlıysa nextActions döner: soruları kullanıcıya sorun, taslağı gösterin, kullanıcı açıkça onaylamadan Jira\'ya hiçbir şey yazmayın.',
+          'Bir koşunun raporu: özet (summary), doğrulamalar (assertions) ve kanıt (evidence) listesinin özeti, yapılandırılmış JSON olarak. Dönüşteki reportUrl ekran görüntüleri ve videoyla birlikte tam HTML rapordur; kullanıcıya mutlaka gösterin (jiraReportUrl / conversationReportUrl: o işin ya da konuşmanın koşularının listesi; yalnız istenirse). verdictLabel doluysa (ör. "Kısmen geçti") kullanıcıya sonucu bu adla söyleyin. environmentIssue doluysa (ör. "Test tarayıcısı açılmadı. Ortam sorunu; 12 senaryo koşulmadı.") senaryoları tek tek saymadan önce kullanıcıya bu tek cümleyi söyleyin. failureSummaryText kalan testlerin ve ürüne sorulacakların hazır metnidir (ne beklendi, ne oldu, nasıl yinelenir): kullanıcı hata özeti isterse değiştirmeden verin. downloadUrl aynı raporu görselleri içinde tek HTML dosyası olarak indirir. productQuestion dolu olan belirsiz (inconclusive) test hata değildir, ürün sahibine sorulacak sorudur. Koşu bittiyse ve bir Jira işine bağlıysa nextActions döner: soruları kullanıcıya sorun, taslağı gösterin, kullanıcı açıkça onaylamadan Jira\'ya hiçbir şey yazmayın.',
         inputSchema: { runId: z.string().min(1).describe('Koşu kimliği') },
       },
       safe(async ({ runId }) => {
@@ -1815,6 +1815,11 @@ export function createApp(cfg: AppConfig): express.Express {
           durationMs: summary.durationMs ?? run.durationMs ?? null,
           summaryText: run.summary ?? null,
           failureSummaryText: report.failureSummaryText ?? null,
+          // K-396: one environment cause that kept several tests from running, in one sentence.
+          environmentIssue:
+            typeof (report.environmentIssue as Json | null | undefined)?.text === 'string'
+              ? (report.environmentIssue as Json).text
+              : null,
           counts: summary.counts ?? null,
           steps: summary.steps ?? null,
           cases: (summary.cases ?? []).map((c: Json) => ({

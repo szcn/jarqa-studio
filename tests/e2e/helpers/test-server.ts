@@ -111,6 +111,8 @@
  *   [[req:<AC-id>[,<AC-id>…]]]  (FAZ 7) beside a run marker: the run's tests are opened with
  *                             these `requirementIds` (criterion ids of the linked Jira issue),
  *                             so the criterion → test → assertion → evidence trace is real.
+ *   [[run-no-browser:<baseUrl>]] (K-396) run.start → three tests closed `blocked`, each saying
+ *                             that the browser could not be started → run.finish.
  *   [[run-planned:<baseUrl>]]  (FAZ 6) plan.submit with three requirements and two scenarios
  *                             (R1 ← S1 "Geçerli hesapla giriş", R2 ← S2 "Hatalı parolayla
  *                             giriş", R3 "İlan listesi sayfalanır" has NO scenario) → run.start
@@ -898,6 +900,36 @@ async function* runCompensated(input: TurnInput, base: string): Events<void> {
   yield { type: 'text', text: 'Telafi edilen adım sınandı. ' };
 }
 
+/**
+ * `[[run-no-browser]]` (K-396): what a run looks like when the test browser cannot be started.
+ * The agent opens no page: every test is closed `blocked` with the same cause in its own words,
+ * and the expected result is still the task's.
+ */
+const NO_BROWSER = 'Tarayıcı başlatılamadı (Chromium: "No usable sandbox"); sayfa açılamadı.';
+async function* runNoBrowser(input: TurnInput, base: string): Events<void> {
+  yield* must(input, 'run.start', { title: 'Pazar ilan akışı', baseUrl: base });
+  const tests: readonly (readonly [string, string])[] = [
+    ['T1 İlan listesi açılır', 'İlan listesi 20 ilanla açılır.'],
+    ['T2 İlan ayrıntısı açılır', 'İlana basınca ayrıntı sayfası açılır, fiyat görünür.'],
+    ['T3 Giriş yapılır', 'Doğru bilgilerle girişten sonra kullanıcının adı görünür.'],
+  ];
+  for (const [title, expected] of tests) {
+    yield* beginCase(input, title, 'ui', 'positive', expected);
+    yield* must(input, 'run.case', {
+      action: 'end',
+      outcome: 'blocked',
+      reason: NO_BROWSER,
+      actual: NO_BROWSER,
+      summary: 'Tarayıcı açılmadığı için koşulamadı.',
+      testType: 'fonksiyonel',
+    });
+  }
+  yield {
+    type: 'text',
+    text: 'Test tarayıcısı açılmadı; bu bir ortam sorunu, 3 senaryo koşulmadı. ',
+  };
+}
+
 const planScenario = (
   id: string,
   title: string,
@@ -1331,7 +1363,7 @@ async function* runEnvAskAnswered(input: TurnInput): Events<void> {
 }
 
 const RUN_MARKER =
-  /\[\[run-(login-fail-verified|login-fail|login|public-fail|compensated|api-auth|api|ask|slow|hold|unknown-env|env-ask|mixed|long|planned)(?::(https?:\/\/[^\]\s]+))?\]\]/;
+  /\[\[run-(login-fail-verified|login-fail|login|public-fail|compensated|api-auth|api|ask|slow|hold|unknown-env|env-ask|mixed|long|planned|no-browser)(?::(https?:\/\/[^\]\s]+))?\]\]/;
 
 interface RunMarker {
   name:
@@ -1349,7 +1381,8 @@ interface RunMarker {
     | 'env-ask'
     | 'mixed'
     | 'long'
-    | 'planned';
+    | 'planned'
+    | 'no-browser';
   base: string;
   /** The marker is in an earlier user message and this prompt answers its question. */
   answered: boolean;
@@ -1425,6 +1458,7 @@ const NEEDS: Record<RunMarker['name'], string[]> = {
   mixed: ['run.start', 'run.case', 'run.finish', 'http.request', ...BROWSER_TOOLS],
   long: ['run.start', 'run.case', 'run.finish', ...BROWSER_TOOLS],
   planned: ['plan.submit', 'run.start', 'run.case', 'run.finish', ...BROWSER_TOOLS],
+  'no-browser': ['run.start', 'run.case', 'run.finish'],
 };
 
 async function* runAnswer(input: TurnInput, marker: RunMarker): AsyncGenerator<RuntimeEvent> {
@@ -1480,6 +1514,9 @@ async function* runAnswer(input: TurnInput, marker: RunMarker): AsyncGenerator<R
     } else if (marker.name === 'long') {
       started = true;
       yield* runLong(input, base);
+    } else if (marker.name === 'no-browser') {
+      started = true;
+      yield* runNoBrowser(input, base);
     } else if (marker.name === 'planned') {
       started = true;
       yield* runPlanned(input, base);
