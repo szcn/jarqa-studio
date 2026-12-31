@@ -93,10 +93,13 @@ export const DEFAULT_RECALL_PARALLEL = 1;
  * the cache cost nothing). Banks are asked one after another, so one fixed limit starves the
  * banks at the end of the queue as soon as more are attached: `limit` covers two banks, every
  * further bank adds half of it, and the whole never exceeds four times `limit`.
+ * K-394: nor two minutes, unless `limit` itself is longer. With the 30 s the limit used to be
+ * nothing changes (ten banks: 120 s); with today's 2 min a question takes 2 min, not 8.
  */
+export const QUESTION_TIME_MAX_MS = 120_000;
 export function questionTimeLimit(limit: number, banksToAsk: number): number {
   const extra = Math.max(0, banksToAsk - 2);
-  return Math.min(limit * 4, limit + (extra * limit) / 2);
+  return Math.min(limit * 4, limit + (extra * limit) / 2, Math.max(limit, QUESTION_TIME_MAX_MS));
 }
 /** A bank is not started with less time left than this (or half the limit if smaller). */
 export const MIN_BANK_MS = 2_000;
@@ -595,6 +598,7 @@ export class KnowledgeGateway {
       version: health.version,
       profile: profile?.active ?? 'unknown',
       profileVerifiedLocal: profile?.verified === true && profile.active === 'local',
+      ...(health.profileReadable === undefined ? {} : { profileReadable: health.profileReadable }),
       codePolicy: health.codePolicy,
       codeSource: this.#codeSource.mode,
       banks: banks.map(KnowledgeGateway.view),
@@ -999,7 +1003,21 @@ export class KnowledgeGateway {
         return;
       }
       stage(name, 'started', null, null);
-      await Promise.all(banks.map((b) => asked.get(b.bank)));
+      // K-394: a long wait shows how far it is ("4/10 banka"): one line per bank that is done
+      // with (answered, timed out or skipped), until the last one ends the stage.
+      let over = 0;
+      const progress = (): void => {
+        over += 1;
+        if (over >= banks.length || input.signal?.aborted) return;
+        stage(name, 'started', null, {
+          facts: banks.reduce((n, b) => n + (answers.get(b.bank)?.hits.length ?? 0), 0),
+          documents: 0,
+          filtered: 0,
+          banksDone: over,
+          banksTotal: banks.length,
+        });
+      };
+      await Promise.all(banks.map((b) => asked.get(b.bank)?.then(progress)));
       if (input.signal?.aborted) {
         stage(name, 'skipped', 'cancelled', null);
         return;

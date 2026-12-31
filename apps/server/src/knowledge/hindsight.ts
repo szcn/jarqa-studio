@@ -390,6 +390,26 @@ export class HindsightClient {
     };
   }
 
+  /**
+   * How many documents a bank holds, from one keyed `…/documents?limit=1` (its `total`). Unlike
+   * `listDocuments`, a bank that does not exist (404) is told apart from an empty one.
+   */
+  async documentCount(
+    bank: string,
+    signal?: AbortSignal,
+  ): Promise<{ exists: boolean; total: number }> {
+    const { status, json } = await this.#request(
+      'GET',
+      `/v1/default/banks/${seg(bank)}/documents?limit=1`,
+      { signal, accept: [404] },
+    );
+    if (status === 404) return { exists: false, total: 0 };
+    const total = (json as { total?: unknown } | null)?.total;
+    if (typeof total !== 'number' || !Number.isInteger(total) || total < 0)
+      throw new KnowledgeServiceError('knowledge_bad_response', status, false);
+    return { exists: true, total };
+  }
+
   /** FAZ 7.4: the ids of the banks that exist (`GET /v1/default/banks`). */
   async listBanks(signal?: AbortSignal): Promise<string[]> {
     const { json } = await this.#request('GET', '/v1/default/banks?limit=500', { signal });

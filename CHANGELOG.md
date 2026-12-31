@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Knowledge overview: `GET /api/knowledge/gateway/bank-states` asks the knowledge service, with
+  the key, how many documents each attached bank really holds. The page shows "N banka bağlı ·
+  M belge" and a state for each bank (full, empty, missing, key refused, no answer); at most four
+  requests at once, 5 s each, kept for a minute (an answer that reports a problem: 5 s).
+- A warm-up search: once the server listens, one throw-away search of one bank runs in the
+  background, so that the first person's search is not the slow one. It leaves no record, holds
+  nothing up and logs one line (`knowledge warm-up`, duration and outcome).
+  `STUDIO_KNOWLEDGE_WARMUP=0` turns it off.
+- A bank stage that is still on its way says how far it is ("4/10 banka").
 - README (English and Turkish): "Mobile tests on Android and iPhone", with a live run, the report
   and the one-line setup from a real run on a Pixel 8 emulator and an iPhone 17 simulator.
 - Device bridge for Windows (`windows/2`; not yet run on Windows itself):
@@ -212,6 +221,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- A knowledge search gets two minutes: `STUDIO_KNOWLEDGE_RECALL_TIMEOUT_MS` defaults to 120 s
+  (it was 30 s) and one question never takes more than two minutes in all. The context step may
+  take 125 s, and while a run's context is gathered neither the first-answer limit nor the
+  run's own time limit counts.
+- "Kullanılabilir" is shown only after a request that carries the key has succeeded; a refused
+  key says "Anahtar kabul edilmedi". Where the language-model profile cannot be read
+  (`STUDIO_KNOWLEDGE_PROFILE_PROBE=off`, a pod) the page says "Çalışıyor" instead of a warning.
+- The "no device" sentences of the device bridge name the person's computer ("Ayse MacBook
+  üzerinde …", "Bilgisayarında …", "Bağlı bilgisayarlarında …") instead of "Bu bilgisayarda",
+  and the refusal the model gets says whose computer that is. The setup scripts' "no device"
+  line also names the virtual-device way; the bridge version is unchanged.
 - The hand-made choice of a conversation carries `appIds` (at most one per platform) in place
   of `appId`. In the chat, the app list follows the platform of the chosen device.
 - Settings → "Bilgisayarını bağla" opens on the tab of the person's own operating system.
@@ -226,6 +246,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A recall limit above 55 s made the context step throw the whole knowledge block away as a
+  time-out; the search now always ends before the step does, and the banks that answered are
+  kept.
+- Knowledge explorer: a search that timed out no longer says the service could not be reached;
+  documents of attached banks no longer carry the "Studio’nun durum tablosunda yok" badge, and
+  the address and section lines are not drawn when they have no value.
 - Device bridge: the right app, the right version, and commands that survive a short cut.
   - Which test app a bridged run gets is now a rule, not "the newest upload": the one chosen by
     hand; else the one whose name or package the request names (as a word of its own, whatever

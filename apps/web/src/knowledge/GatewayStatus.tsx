@@ -1,10 +1,39 @@
-import type { KnowledgeGatewayStatus } from '@studio/contracts';
+import type { KnowledgeBankStatesResponse, KnowledgeGatewayStatus } from '@studio/contracts';
 import type { ReactNode } from 'react';
 import { readFailureText } from '../api/readFailure';
-import { Badge, Button, Panel, Skeleton, StatusIndicator } from '../ds';
-import { t } from '../i18n';
+import { Badge, Button, Panel, Skeleton, StatusIndicator, type Tone } from '../ds';
+import { t, type MessageKey } from '../i18n';
 import { formatDateTime, formatDuration, formatNumber } from '../lib/format';
-import { errorCodeText, HINDSIGHT_HEALTH, LLM_PROFILE, PRIVACY_MODE } from './labels';
+import { attachedSummary } from './AttachedBanks';
+import { errorCodeText, hindsightHealth, LLM_PROFILE, PRIVACY_MODE } from './labels';
+
+/**
+ * Is knowledge available? `/health` answers without the key, so the status alone cannot say
+ * yes: "Kullanılabilir" needs a keyed request that succeeded (`bankStates.key`). Until that
+ * answer is here the screen says it is checking; a refused key is said as that.
+ */
+export type GatewayAvailability =
+  'off' | 'unavailable' | 'checking' | 'key-rejected' | 'unchecked' | 'available';
+
+export function gatewayAvailability(
+  status: KnowledgeGatewayStatus,
+  bankStates: KnowledgeBankStatesResponse | null | undefined,
+): GatewayAvailability {
+  if (!status.enabled) return 'off';
+  if (!status.available) return 'unavailable';
+  if (bankStates === undefined) return 'checking';
+  if (bankStates === null || bankStates.key === 'unreachable') return 'unchecked';
+  return bankStates.key === 'rejected' ? 'key-rejected' : 'available';
+}
+
+const AVAILABILITY: Record<GatewayAvailability, { labelKey: MessageKey; tone: Tone }> = {
+  off: { labelKey: 'knowledge.overview.knowledgeOff', tone: 'neutral' },
+  unavailable: { labelKey: 'knowledge.overview.unavailable', tone: 'failure' },
+  checking: { labelKey: 'knowledge.overview.keyChecking', tone: 'running' },
+  'key-rejected': { labelKey: 'knowledge.overview.keyRejected', tone: 'failure' },
+  unchecked: { labelKey: 'knowledge.overview.keyUnchecked', tone: 'warning' },
+  available: { labelKey: 'knowledge.overview.available', tone: 'success' },
+};
 
 function Item({ label, testId, children }: { label: string; testId: string; children: ReactNode }) {
   return (
@@ -20,6 +49,11 @@ function Item({ label, testId, children }: { label: string; testId: string; chil
 export interface GatewayStatusPanelProps {
   /** undefined while the first read is on its way. */
   status: KnowledgeGatewayStatus | undefined;
+  /**
+   * The keyed check and the attached banks' real counts (their own read): undefined while on
+   * their way, null when they could not be read.
+   */
+  bankStates?: KnowledgeBankStatesResponse | null;
   /** The read failed (and nothing was read before). */
   error?: unknown;
   onRetry?(): void;
@@ -34,6 +68,7 @@ export interface GatewayStatusPanelProps {
  */
 export function GatewayStatusPanel({
   status,
+  bankStates,
   error,
   onRetry,
   rechecking,
@@ -80,9 +115,11 @@ export function GatewayStatusPanel({
     );
   }
 
-  const health = HINDSIGHT_HEALTH[status.health];
+  const health = hindsightHealth(status.health, status.profileReadable);
   const { sync, limits } = status;
-  const availability = !status.enabled ? 'off' : status.available ? 'available' : 'unavailable';
+  const availability = gatewayAvailability(status, bankStates);
+  const attached = status.banks.filter((bank) => bank.origin === 'attached').length;
+  const profileUnreadable = status.profileReadable === false;
   return (
     <Panel
       title={t('knowledge.overview.gatewayTitle')}
@@ -93,20 +130,9 @@ export function GatewayStatusPanel({
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
           <StatusIndicator
-            tone={
-              availability === 'available'
-                ? 'success'
-                : availability === 'off'
-                  ? 'neutral'
-                  : 'failure'
-            }
-            label={t(
-              availability === 'available'
-                ? 'knowledge.overview.available'
-                : availability === 'off'
-                  ? 'knowledge.overview.knowledgeOff'
-                  : 'knowledge.overview.unavailable',
-            )}
+            tone={AVAILABILITY[availability].tone}
+            label={t(AVAILABILITY[availability].labelKey)}
+            pulse={availability === 'checking'}
             data-testid="knowledge-gateway-availability"
           />
           <StatusIndicator tone={health.tone} label={t(health.labelKey)} />
@@ -134,11 +160,15 @@ export function GatewayStatusPanel({
           <Item label={t('knowledge.overview.localModel')} testId="knowledge-gateway-local">
             <span className="flex flex-wrap items-center gap-1.5">
               {t(LLM_PROFILE[status.profile].labelKey)}
-              <Badge tone={status.profileVerifiedLocal ? 'success' : 'warning'}>
-                {status.profileVerifiedLocal
-                  ? t('knowledge.overview.localVerified')
-                  : t('knowledge.overview.localNotVerified')}
-              </Badge>
+              {profileUnreadable ? (
+                <Badge>{t('knowledge.overview.profileUnreadable')}</Badge>
+              ) : (
+                <Badge tone={status.profileVerifiedLocal ? 'success' : 'warning'}>
+                  {status.profileVerifiedLocal
+                    ? t('knowledge.overview.localVerified')
+                    : t('knowledge.overview.localNotVerified')}
+                </Badge>
+              )}
             </span>
           </Item>
           <Item label={t('knowledge.overview.processing')} testId="knowledge-gateway-processing">
@@ -147,13 +177,22 @@ export function GatewayStatusPanel({
               data-active-runs={sync.activeRuns}
               data-failed={sync.failedSources}
             >
-              <span>
-                {t('knowledge.overview.sourcesValue', {
-                  count: formatNumber(sync.sources),
-                  enabled: formatNumber(sync.enabledSources),
-                })}{' '}
-                · {formatNumber(sync.documents)} {t('knowledge.overview.documentCount')}
-              </span>
+              {attached > 0 ? (
+                <span data-testid="knowledge-gateway-attached" data-attached={attached}>
+                  {attachedSummary(attached, bankStates)}
+                </span>
+              ) : null}
+              {/* With ready-made banks and no source of its own, "0 kaynak · 0 belge" would
+                  read as "no knowledge": the banks' line above is what this install holds. */}
+              {attached > 0 && sync.sources === 0 ? null : (
+                <span data-testid="knowledge-gateway-sources">
+                  {t('knowledge.overview.sourcesValue', {
+                    count: formatNumber(sync.sources),
+                    enabled: formatNumber(sync.enabledSources),
+                  })}{' '}
+                  · {formatNumber(sync.documents)} {t('knowledge.overview.documentCount')}
+                </span>
+              )}
               <span>
                 {t('knowledge.overview.activeRuns')}: {formatNumber(sync.activeRuns)}
               </span>

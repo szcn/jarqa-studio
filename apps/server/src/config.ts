@@ -285,6 +285,12 @@ export interface KnowledgeConfig {
    */
   profileProbe?: 'docker' | 'off';
   /**
+   * `STUDIO_KNOWLEDGE_WARMUP` (`1` default, `0`): K-394, one throw-away search of one bank in the
+   * background after the start, so that the first person's search is not the slow one. Only the
+   * shipped entry point runs it (never a test's app); absent = off.
+   */
+  warmUp?: boolean;
+  /**
    * FAZ 7.3 Git (`STUDIO_KNOWLEDGE_GIT_ROOTS`, comma separated, `~` allowed; default EMPTY): the
    * only directories a `git` source (a local working copy) may lie under. Separate from `roots`:
    * a company code repository is authorised one by one by the owner (K-200). Empty = every git
@@ -335,8 +341,9 @@ export interface KnowledgeConfig {
 /** FAZ 7.4 (K-224, K-227, K-228). */
 export interface KnowledgeGatewayConfig {
   /**
-   * `STUDIO_KNOWLEDGE_RECALL_TIMEOUT_MS` (1 s – 2 min, default 30 s): one question, all its banks
-   * together (a bank not reached in time is skipped; the answered ones are kept).
+   * `STUDIO_KNOWLEDGE_RECALL_TIMEOUT_MS` (1 s – 2 min, default 2 min; K-394, it was 30 s): one
+   * question, all its banks together (a bank not reached in time is skipped; the answered ones
+   * are kept).
    */
   recallTimeoutMs: number;
   /**
@@ -378,8 +385,10 @@ export interface KnowledgeGatewayConfig {
   };
 }
 
+/** The longest `STUDIO_KNOWLEDGE_RECALL_TIMEOUT_MS` may be; also the most one question takes. */
+export const KNOWLEDGE_RECALL_TIMEOUT_MAX_MS = 120_000;
 export const DEFAULT_KNOWLEDGE_GATEWAY: KnowledgeGatewayConfig = {
-  recallTimeoutMs: 30_000,
+  recallTimeoutMs: 120_000,
   recallParallel: 1,
   reflectTimeoutMs: 120_000,
   attachedBanks: [],
@@ -578,6 +587,7 @@ const EnvSchema = z.object({
     .max(30 * 60_000)
     .default(10 * 60_000),
   STUDIO_KNOWLEDGE_PROFILE_PROBE: z.enum(['docker', 'off']).default('docker'),
+  STUDIO_KNOWLEDGE_WARMUP: z.enum(['0', '1']).default('1'),
   STUDIO_KNOWLEDGE_GIT_ROOTS: z.string().max(4000).default(''),
   STUDIO_KNOWLEDGE_CODEGEN_URL: z.string().trim().max(200).default('http://127.0.0.1:11434'),
   STUDIO_KNOWLEDGE_CODEGEN_MODEL: z
@@ -618,8 +628,8 @@ const EnvSchema = z.object({
     .number()
     .int()
     .min(1000)
-    .max(120_000)
-    .default(30_000),
+    .max(KNOWLEDGE_RECALL_TIMEOUT_MAX_MS)
+    .default(120_000),
   STUDIO_KNOWLEDGE_REFLECT_TIMEOUT_MS: z.coerce
     .number()
     .int()
@@ -1047,6 +1057,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       chunkChars: e.STUDIO_KNOWLEDGE_CHUNK_CHARS,
       retainTimeoutMs: e.STUDIO_KNOWLEDGE_RETAIN_TIMEOUT_MS,
       profileProbe: e.STUDIO_KNOWLEDGE_PROFILE_PROBE,
+      warmUp: e.STUDIO_KNOWLEDGE_WARMUP === '1',
       gitRoots:
         e.STUDIO_KNOWLEDGE_GIT_ROOTS.trim() === ''
           ? []

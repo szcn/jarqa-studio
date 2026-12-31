@@ -1,6 +1,7 @@
 import {
   DEFAULT_KNOWLEDGE_SETTINGS,
   type KnowledgeBankListResponse,
+  type KnowledgeBankStatesResponse,
   type KnowledgeCitedDocument,
   type KnowledgeExploreResponse,
   type KnowledgeGatewayDocument,
@@ -55,6 +56,31 @@ export function bankList(
 ): KnowledgeBankListResponse {
   return { privacyMode: 'company_and_code_derived', items, attachedPatterns: [], ...over };
 }
+
+/** The keyed check and the attached banks' real counts (none attached unless given). */
+export function bankStates(
+  over: Partial<KnowledgeBankStatesResponse> = {},
+): KnowledgeBankStatesResponse {
+  const items = over.items ?? [];
+  return {
+    key: 'accepted',
+    items,
+    documents: items.reduce((sum, item) => sum + (item.documents ?? 0), 0),
+    checkedAt: AT,
+    ...over,
+  };
+}
+
+/** A bank attached by configuration (`STUDIO_KNOWLEDGE_ATTACHED_BANKS`): no source of this Studio. */
+export const attachedBank = (bank: string, over: Partial<KnowledgePermittedBank> = {}) =>
+  permittedBank({
+    bank,
+    origin: 'attached',
+    sourceIds: [],
+    kinds: [],
+    documentCount: null,
+    ...over,
+  });
 
 export function gatewayStatus(over: Partial<KnowledgeGatewayStatus> = {}): KnowledgeGatewayStatus {
   return {

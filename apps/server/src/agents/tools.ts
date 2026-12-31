@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   DefinitionName,
   DeviceBridgeNoticeCode,
+  DEVICE_BRIDGE_MODEL_NOTE,
   deviceWaitCode,
   ScenarioState,
   TaskType,
@@ -120,7 +121,7 @@ function guarded(run: (args: Record<string, unknown>) => Promise<ToolResult> | T
           return {
             // Nothing about how to go on: the web waits under the reply by itself, and a chat that
             // came through MCP has its own next step. An instruction made up here contradicts both.
-            text: `${err.message}\nMobil test başlamadı. Bu cümleyi kişiye aynen ilet; kod, platform ya da iç ayrıntı yazma. Başka yönerge ekleme ("tekrar dene yaz", "devam yaz" gibi).`,
+            text: `${err.message}\nMobil test başlamadı. ${DEVICE_BRIDGE_MODEL_NOTE} Bu cümleyi kişiye aynen ilet; kod, platform ya da iç ayrıntı yazma. Başka yönerge ekleme ("tekrar dene yaz", "devam yaz" gibi).`,
             isError: true,
             code: deviceWaitCode({
               code: notice.data,

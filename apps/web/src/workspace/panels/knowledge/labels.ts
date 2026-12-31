@@ -116,6 +116,12 @@ export function stageStatusLabel(activity: Pick<KnowledgeActivity, 'status' | 'c
 export function stageCountsText(counts: NonNullable<KnowledgeActivity['counts']>): string {
   if (counts.terms !== undefined)
     return t('knowledgeContext.panel.terms', { terms: formatNumber(counts.terms) });
+  // K-394: a bank stage still on its way says how far it is.
+  if (counts.banksDone !== undefined && counts.banksTotal !== undefined)
+    return t('knowledgeContext.panel.banksProgress', {
+      done: formatNumber(counts.banksDone),
+      total: formatNumber(counts.banksTotal),
+    });
   return t('knowledgeContext.panel.counts', {
     facts: formatNumber(counts.facts),
     documents: formatNumber(counts.documents),

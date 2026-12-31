@@ -1,11 +1,12 @@
 import path from 'node:path';
 import os from 'node:os';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AgentDefinition, AGENT_TOOLS_MAX, StudioTool } from '@studio/contracts';
 import type { SourceRef, StudioTool as StudioToolId } from '@studio/contracts';
 import {
   CONTEXT_BLOCK_TEXT_MAX,
   CONTEXT_BLOCKS_MAX,
+  CONTEXT_TIMEOUT_MAX_MS,
   ContextContributors,
   contextSection,
   EXTERNAL_MODEL,
@@ -113,6 +114,28 @@ describe('ContextContributors (K-161)', () => {
     // K-127: the site name in the source id and the link never reach the model.
     expect(section).not.toContain('ornek.atlassian.net');
     expect(section).not.toContain(JIRA_REF.revision!);
+  });
+
+  it('K-394: a contribution that takes 98 seconds of a 125 second limit is kept (it was thrown away at 60)', async () => {
+    vi.useFakeTimers();
+    try {
+      const context = new ContextContributors();
+      const after = (ms: number) =>
+        new Promise<ContextBlock[]>((resolve) => setTimeout(() => resolve([block()]), ms));
+      // What the knowledge step asks for with a 2 min recall limit: the limit and 5 s.
+      context.register(contributor('in-time', () => after(98_000), 125_000));
+      // Nobody gets more than the highest, whatever it asks for.
+      context.register(contributor('greedy', () => after(CONTEXT_TIMEOUT_MAX_MS + 1_000), 600_000));
+      expect(CONTEXT_TIMEOUT_MAX_MS).toBe(125_000);
+      const assembling = context.assemble(REQUEST, new AbortController().signal);
+      await vi.advanceTimersByTimeAsync(98_000);
+      await vi.advanceTimersByTimeAsync(CONTEXT_TIMEOUT_MAX_MS);
+      const assembled = await assembling;
+      expect(assembled.blocks.map((b) => b.contributorId)).toEqual(['in-time']);
+      expect(assembled.omitted).toEqual([{ contributorId: 'greedy', reason: 'timeout' }]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('isolates a failing, slow, signal-ignoring or malformed contributor', async () => {
@@ -231,6 +254,55 @@ describe('agent runs and the contribution point (K-161)', () => {
     expect(provider.calls[0]!.profile!.systemPrompt).not.toContain('# Ek bağlam');
     expect(provider.calls[0]!.profile!.systemPrompt).not.toContain('<context_data');
   });
+
+  it('K-394: the time the context takes counts neither as the provider’s silence nor against the turn', async () => {
+    // First event within 60 ms, whole turn within 200 ms; the context alone takes 300 ms.
+    const { app, provider } = await agentChat({
+      engineTimeouts: { firstEventMs: 60, idleMs: 5000, totalMs: 200 },
+    });
+    app.studio.agents.context.register(
+      contributor(
+        'slow-knowledge',
+        () =>
+          new Promise<ContextBlock[]>((resolve) =>
+            setTimeout(() => resolve([block({ text: 'GEÇ-GELEN-BİLGİ' })]), 300),
+          ),
+        2_000,
+      ),
+    );
+    const result = await createDone(app, 'favori kuralını anlat');
+    const run = app.studio.agents.runs.get(result.assistantMessage.agentRunId!);
+    expect(run?.status).toBe('completed');
+    expect(provider.calls[0]!.profile!.systemPrompt).toContain('GEÇ-GELEN-BİLGİ');
+  });
+
+  // The shortest limit a run may have is 10 s (contract), so this one waits that long for real.
+  it('K-394: a standalone run’s own time limit does not run while its context is gathered', async () => {
+    const { app, provider } = await agentChat();
+    app.studio.agents.context.register(
+      contributor(
+        'slow-knowledge',
+        () =>
+          new Promise<ContextBlock[]>((resolve) =>
+            setTimeout(() => resolve([block({ text: 'GEÇ-GELEN-BİLGİ' })]), 10_400),
+          ),
+        12_000,
+      ),
+    );
+    const started = await app.inject({
+      method: 'POST',
+      url: '/api/agents/skill-architect/runs',
+      payload: { input: 'özetle', taskType: 'skill_review', budget: { maxDurationMs: 10_000 } },
+    });
+    expect(started.statusCode, started.body).toBe(202);
+    const id = started.json().id as string;
+    await vi.waitFor(() => expect(app.studio.agents.runs.get(id)?.status).not.toBe('running'), {
+      timeout: 20_000,
+      interval: 100,
+    });
+    expect(app.studio.agents.runs.get(id)).toMatchObject({ status: 'completed' });
+    expect(provider.calls.at(-1)!.profile!.systemPrompt).toContain('GEÇ-GELEN-BİLGİ');
+  }, 30_000);
 
   it('a registered contributor reaches conversation turns and standalone runs', async () => {
     const { app, provider } = await agentChat();
@@ -452,6 +524,7 @@ describe('STUDIO_KNOWLEDGE_* placeholders (K-163)', () => {
       chunkChars: 12_000,
       retainTimeoutMs: 600_000,
       profileProbe: 'docker',
+      warmUp: true,
       gitRoots: [],
       codegen: { url: 'http://127.0.0.1:11434', model: 'gemma3:12b', timeoutMs: 600_000 },
       // K-317 (owner, 21.12): code may go through Claude by default; Claude writes code docs.
@@ -464,7 +537,7 @@ describe('STUDIO_KNOWLEDGE_* placeholders (K-163)', () => {
       },
       // FAZ 7.4 (K-227): the gateway's limits and the K-222 guard switch.
       gateway: {
-        recallTimeoutMs: 30_000,
+        recallTimeoutMs: 120_000,
         recallParallel: 1,
         reflectTimeoutMs: 120_000,
         attachedBanks: [],

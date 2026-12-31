@@ -410,6 +410,9 @@ describe('knowledge gateway hooks', () => {
     expect(recallDeadlineMs(undefined)).toBe(35_000);
     expect(recallDeadlineMs({ recallTimeoutMs: 30_000 })).toBe(130_000);
     expect(recallDeadlineMs({ recallTimeoutMs: 3_000 })).toBe(35_000);
+    // K-394: a question takes two minutes at most, so the client waits no longer than that.
+    expect(recallDeadlineMs({ recallTimeoutMs: 120_000 })).toBe(130_000);
+    expect(recallDeadlineMs({ recallTimeoutMs: 60_000 })).toBe(130_000);
     expect(reflectDeadlineMs({ reflectTimeoutMs: 120_000 })).toBe(130_000);
     expect(knowledgeSlowness(new ApiClientError('timeout', 'x'))).toBe('slow');
     expect(knowledgeSlowness(new ApiClientError('network', 'x'))).toBe('unreachable');

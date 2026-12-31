@@ -943,7 +943,10 @@ export class ConversationEngine {
       expired ??= 'silence';
       stop('timeout');
     };
-    let watchdog: NodeJS.Timeout | undefined = setTimeout(silent, this.#timeouts.firstEventMs);
+    // K-394: the first-event limit starts when the provider is asked, not while Studio gathers
+    // the run's context (a knowledge recall may take two minutes of its own, bounded there).
+    let watchdog: NodeJS.Timeout | undefined;
+    let gathering = false;
     /** Tool calls that started and have not reported their end. */
     const openTools = new Set<string>();
     /** Which limit ended the turn: the provider's silence, the turn's or the agent's own. */
@@ -969,7 +972,7 @@ export class ConversationEngine {
     );
     const unwatch =
       clockKey !== undefined
-        ? this.#clocks?.watch(clockKey, (held) => total.follow(held))
+        ? this.#clocks?.watch(clockKey, (held) => total.follow(held || gathering))
         : undefined;
     const aborted = new Promise<'aborted'>((resolve) =>
       signal.addEventListener('abort', () => resolve('aborted'), { once: true }),
@@ -979,9 +982,21 @@ export class ConversationEngine {
     try {
       // K-161: registered context contributors, inside the turn's limits and cancellation (the
       // first-event watchdog is already running). Without a contributor nothing is awaited.
-      const turnInput = turn.run?.contextualize
-        ? { ...input, profile: await turn.run.contextualize(signal) }
-        : input;
+      // The turn's total limit does not run meanwhile either (the step has its own).
+      gathering = turn.run?.contextualize !== undefined;
+      if (gathering) total.follow(true);
+      let turnInput: TurnInput;
+      try {
+        turnInput = turn.run?.contextualize
+          ? { ...input, profile: await turn.run.contextualize(signal) }
+          : input;
+      } finally {
+        if (gathering) {
+          gathering = false;
+          total.follow(clockKey !== undefined && (this.#clocks?.isHeld(clockKey) ?? false));
+        }
+      }
+      if (!signal.aborted) watchdog = setTimeout(silent, this.#timeouts.firstEventMs);
       // Inside the try: a provider that throws while starting must still end the turn (and
       // unlock the conversation) like any other failure.
       iterator = provider.stream(turnInput)[Symbol.asyncIterator]();

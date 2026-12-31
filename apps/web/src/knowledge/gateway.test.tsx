@@ -6,7 +6,9 @@ import { t } from '../i18n';
 import { gitSource, knowledgeSource, SOURCE_ID } from '../test/knowledge';
 import { activity } from '../test/knowledgeContext';
 import {
+  attachedBank,
   bankList,
+  bankStates,
   citedDocument,
   gatewayDocument,
   gatewayStatus,
@@ -139,15 +141,103 @@ describe('Knowledge Explorer', () => {
     expect(second!.dataset.verification).toBe('unverified');
     expect(within(second!).getByText(t('knowledge.explorer.codeDerived'))).toBeTruthy();
     expect(within(second!).getByTestId('knowledge-explorer-document-unknown')).toBeTruthy();
-    expect(within(second!).getByTestId('knowledge-explorer-source-url').textContent).toBe(
-      t('knowledge.explorer.none'),
-    );
+    // No address, no section: the lines are not drawn at all (never "yok").
+    expect(within(second!).queryByTestId('knowledge-explorer-source-url')).toBeNull();
+    expect(within(second!).queryByTestId('knowledge-explorer-section')).toBeNull();
+    expect(second!.textContent).not.toContain(t('knowledge.explorer.sourceUrl'));
+    expect(second!.textContent).not.toContain(t('knowledge.explorer.section'));
     // A fact with no cited document is shown apart, never as certain.
     const unsupported = screen.getByTestId('knowledge-explorer-unsupported');
     expect(within(unsupported).getAllByTestId('knowledge-explorer-fact')[0]!.dataset.factId).toBe(
       'f-3',
     );
     expect(unsupported.textContent).toContain(t('knowledge.explorer.unsupportedNote'));
+  });
+
+  it('does not warn "not in Studio’s table" for a document of an attached bank', () => {
+    const unknown = citedDocument({ label: 'K1', bank: 'yedek-banka', known: false });
+    const result = recallResponse({
+      facts: [],
+      documents: [unknown, citedDocument({ label: 'K2', bank: 'jqs-kb-favoriler', known: false })],
+    });
+    render(
+      <KnowledgeExplorer
+        {...explorer({ result, banks: [attachedBank('yedek-banka'), ...bankList().items] })}
+      />,
+    );
+    const [attached, own] = screen.getAllByTestId('knowledge-explorer-document');
+    // Loaded from a backup: Studio never wrote this bank, so its table has none of its documents.
+    expect(attached!.dataset.bank).toBe('yedek-banka');
+    expect(within(attached!).queryByTestId('knowledge-explorer-document-unknown')).toBeNull();
+    expect(attached!.textContent).not.toContain(t('knowledge.explorer.unknownDocument'));
+    // A bank Studio synchronised itself: a document missing from the table is still told.
+    expect(within(own!).getByTestId('knowledge-explorer-document-unknown').textContent).toBe(
+      'Studio’nun durum tablosunda yok',
+    );
+  });
+
+  it('tells a time-out and an unreachable service in different words', () => {
+    const timedOut = recallResponse({
+      status: 'unavailable',
+      facts: [],
+      documents: [],
+      banks: [
+        {
+          bank: 'jqs-kb-favoriler',
+          status: 'timeout',
+          code: 'knowledge_unavailable',
+          durationMs: 30_000,
+          hits: 0,
+        },
+      ],
+    });
+    const { rerender } = render(<KnowledgeExplorer {...explorer({ result: timedOut })} />);
+    // The single asked bank ran out of time: the service was up.
+    const slow = screen.getByTestId('knowledge-explorer-slow');
+    expect(slow.dataset.kind).toBe('slow');
+    expect(slow.textContent).toContain('İlk arama uzun sürebilir; yeniden dene');
+    expect(screen.getByTestId('knowledge-explorer').textContent).not.toContain('ulaşılamadı');
+    expect(screen.getByTestId('knowledge-explorer').textContent).not.toContain('ulaşılamıyor');
+    expect(screen.getByTestId('knowledge-explorer-status').textContent).toBe(
+      t('knowledge.explorer.timedOutStatus'),
+    );
+    // Not asked at all because the time was up before its turn: slow too, not unreachable.
+    rerender(
+      <KnowledgeExplorer
+        {...explorer({
+          result: {
+            ...timedOut,
+            banks: [{ ...timedOut.banks[0]!, status: 'skipped', code: null }],
+          },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('knowledge-explorer-slow').dataset.kind).toBe('slow');
+    // The bank failed outright (no connection): only now "Hindsight’a ulaşılamadı".
+    rerender(
+      <KnowledgeExplorer
+        {...explorer({
+          result: { ...timedOut, banks: [{ ...timedOut.banks[0]!, status: 'failed' }] },
+        })}
+      />,
+    );
+    const down = screen.getByTestId('knowledge-explorer-slow');
+    expect(down.dataset.kind).toBe('unreachable');
+    expect(down.textContent).toContain(t('knowledge.explorer.unreachableBody'));
+    expect(down.textContent).not.toContain('İlk arama uzun sürebilir');
+    expect(screen.getByTestId('knowledge-explorer-status').textContent).toContain(
+      'Hindsight’a ulaşılamadı',
+    );
+    // No bank could even be listed: unreachable.
+    rerender(<KnowledgeExplorer {...explorer({ result: { ...timedOut, banks: [] } })} />);
+    expect(screen.getByTestId('knowledge-explorer-slow').dataset.kind).toBe('unreachable');
+    // The client's own deadline on a search: the same time-out words.
+    rerender(
+      <KnowledgeExplorer {...explorer({ searchError: new ApiClientError('timeout', 'x') })} />,
+    );
+    expect(screen.getByTestId('knowledge-explorer-slow').textContent).toContain(
+      'İlk arama uzun sürebilir; yeniden dene',
+    );
   });
 
   it('groups facts under the labels of cited documents and picks the bank with most hits', () => {
@@ -187,7 +277,10 @@ describe('Knowledge Explorer', () => {
     for (const status of ['unavailable', 'denied', 'disabled'] as const) {
       rerender(
         <KnowledgeExplorer
-          {...explorer({ result: recallResponse({ status, facts: [], documents: [] }) })}
+          {...explorer({
+            // No bank was asked (an unreachable service has no bank to list).
+            result: recallResponse({ status, facts: [], documents: [], banks: [] }),
+          })}
         />,
       );
       expect(screen.getByTestId('knowledge-explorer-status').textContent).toBe(
@@ -446,7 +539,7 @@ describe('Knowledge Explorer: a slow recall (real median 20–30 s)', () => {
     );
     const slow = screen.getByTestId('knowledge-explorer-slow');
     expect(slow.dataset.kind).toBe('slow');
-    expect(slow.textContent).toContain('Bilgi şu an yavaş ya da erişilemez');
+    expect(slow.textContent).toContain(t('knowledge.explorer.searchSlowTitle'));
     expect(screen.queryByTestId('knowledge-explorer-error')).toBeNull();
     await user.click(screen.getByTestId('knowledge-explorer-slow-retry'));
     expect(onRetrySearch).toHaveBeenCalledTimes(1);
@@ -764,7 +857,8 @@ describe('knowledge settings (FAZ 7.4)', () => {
 
 describe('gateway status in the overview (FAZ 7.4)', () => {
   it('shows availability, the local model, processing, banks, default mode and limits', () => {
-    render(<GatewayStatusPanel status={gatewayStatus()} />);
+    // "Kullanılabilir" needs the keyed check's answer (B2); see `overviewTruth.test.tsx`.
+    render(<GatewayStatusPanel status={gatewayStatus()} bankStates={bankStates()} />);
     expect(screen.getByTestId('knowledge-gateway').dataset.state).toBe('available');
     expect(screen.getByTestId('knowledge-gateway-local').textContent).toContain(
       t('knowledge.overview.localVerified'),

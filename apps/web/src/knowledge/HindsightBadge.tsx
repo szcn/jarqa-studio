@@ -3,7 +3,7 @@ import { useId, useState } from 'react';
 import { Badge, Button, Panel, StatusIndicator } from '../ds';
 import { t } from '../i18n';
 import { formatDateTime } from '../lib/format';
-import { errorCodeText, HINDSIGHT_HEALTH, LLM_PROFILE, radioLabel } from './labels';
+import { errorCodeText, hindsightHealth, LLM_PROFILE, radioLabel } from './labels';
 
 /**
  * Hindsight's health and the model profile Studio accepts as active, on one line.
@@ -11,8 +11,10 @@ import { errorCodeText, HINDSIGHT_HEALTH, LLM_PROFILE, radioLabel } from './labe
  */
 export function HindsightBadge({ health }: { health: KnowledgeHealth | null }) {
   const status = health?.status ?? 'unknown';
-  const info = HINDSIGHT_HEALTH[status];
+  const info = hindsightHealth(status, health?.profileReadable);
   const profile = health?.profile?.active ?? 'unknown';
+  // Where the profile is never read there is none to name ("Bilinmiyor" would look like a fault).
+  const profileUnreadable = health?.profileReadable === false;
   return (
     <div
       className="flex flex-wrap items-center gap-x-4 gap-y-1.5"
@@ -26,10 +28,12 @@ export function HindsightBadge({ health }: { health: KnowledgeHealth | null }) {
         label={t('knowledge.hindsight.summary', { state: t(info.labelKey) })}
         data-testid="knowledge-hindsight-health"
       />
-      <span className="text-xs text-fg-secondary" data-testid="knowledge-hindsight-profile">
-        {t('knowledge.hindsight.profileLabel')}:{' '}
-        <span className="text-fg">{t(LLM_PROFILE[profile].labelKey)}</span>
-      </span>
+      {profileUnreadable ? null : (
+        <span className="text-xs text-fg-secondary" data-testid="knowledge-hindsight-profile">
+          {t('knowledge.hindsight.profileLabel')}:{' '}
+          <span className="text-fg">{t(LLM_PROFILE[profile].labelKey)}</span>
+        </span>
+      )}
       {health?.version ? (
         <span className="font-mono text-xs text-fg-muted">
           {t('knowledge.hindsight.version', { version: health.version })}
@@ -71,7 +75,9 @@ export function ProfileCard({
   const [choice, setChoice] = useState<Declared | null>(null);
   const chosen: Declared = choice ?? profile?.declared ?? 'local';
   const status = health?.status ?? 'unknown';
-  const info = HINDSIGHT_HEALTH[status];
+  const info = hindsightHealth(status, health?.profileReadable);
+  // A shared installation, or the probe is off: the profile is never read here. Not a warning.
+  const profileUnreadable = health?.profileReadable === false;
   return (
     <Panel
       title={t('knowledge.hindsight.cardTitle')}
@@ -79,6 +85,7 @@ export function ProfileCard({
       data-status={status}
       data-verified={profile?.verified ? 'true' : 'false'}
       data-mismatch={profile?.mismatch ? 'true' : 'false'}
+      data-profile-readable={profileUnreadable ? 'false' : 'true'}
       actions={
         onRecheck ? (
           <Button
@@ -95,7 +102,19 @@ export function ProfileCard({
     >
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-          <StatusIndicator tone={info.tone} label={t(info.labelKey)} />
+          <StatusIndicator
+            tone={info.tone}
+            label={t(info.labelKey)}
+            data-testid="knowledge-health-state"
+          />
+          {profileUnreadable && status !== 'down' ? (
+            <span
+              className="min-w-0 text-xs text-pretty text-fg-secondary"
+              data-testid="knowledge-profile-unreadable"
+            >
+              {t('knowledge.overview.profileUnreadableNote')}
+            </span>
+          ) : null}
           {health?.version ? (
             <span className="font-mono text-xs text-fg-muted">
               {t('knowledge.hindsight.version', { version: health.version })}
@@ -145,15 +164,19 @@ export function ProfileCard({
           <div className="flex flex-col gap-0.5">
             <dt className="text-xs text-fg-muted">{t('knowledge.hindsight.verification')}</dt>
             <dd className="text-sm" data-testid="knowledge-profile-verified">
-              <Badge
-                tone={profile?.verified ? 'success' : profile?.mismatch ? 'failure' : 'warning'}
-              >
-                {profile?.verified
-                  ? t('knowledge.hindsight.verified')
-                  : profile?.mismatch
-                    ? t('knowledge.hindsight.mismatch')
-                    : t('knowledge.hindsight.notVerified')}
-              </Badge>
+              {profileUnreadable ? (
+                <Badge>{t('knowledge.overview.profileUnreadable')}</Badge>
+              ) : (
+                <Badge
+                  tone={profile?.verified ? 'success' : profile?.mismatch ? 'failure' : 'warning'}
+                >
+                  {profile?.verified
+                    ? t('knowledge.hindsight.verified')
+                    : profile?.mismatch
+                      ? t('knowledge.hindsight.mismatch')
+                      : t('knowledge.hindsight.notVerified')}
+                </Badge>
+              )}
             </dd>
           </div>
         </dl>

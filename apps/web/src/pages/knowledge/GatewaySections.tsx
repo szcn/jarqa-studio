@@ -15,6 +15,7 @@ import {
   newKnowledgeQueryId,
   recallDeadlineMs,
   reflectDeadlineMs,
+  useKnowledgeBankStates,
   useKnowledgeBanks,
   useKnowledgeExplore,
   useKnowledgeGatewayDocument,
@@ -30,6 +31,7 @@ import { isOnline } from '../../connection/machine';
 import { useConnection } from '../../connection/monitor';
 import { Panel, Skeleton, toast } from '../../ds';
 import { t } from '../../i18n';
+import { AttachedBanksPanel } from '../../knowledge/AttachedBanks';
 import { KnowledgeExplorer } from '../../knowledge/Explorer';
 import { GatewayStatusPanel } from '../../knowledge/GatewayStatus';
 import { KnowledgeError } from '../../knowledge/KnowledgeScreen';
@@ -44,16 +46,34 @@ import {
  * (so each reads only then). They own their reads and writes; `knowledge/*` draws them.
  */
 
-/** Overview: the gateway's status card. */
+/**
+ * Overview: the gateway's status card and, where banks are attached by configuration, what they
+ * really hold. The status is drawn as soon as it answers; the keyed check and the banks' counts
+ * are their own read (the server asks Hindsight for them) and arrive after it.
+ */
 export function GatewayOverviewSection() {
   const status = useKnowledgeGatewayStatus(true);
+  const reachable = status.data?.enabled === true && status.data.available;
+  const states = useKnowledgeBankStates(reachable);
+  // undefined: on its way; null: could not be read.
+  const bankStates = states.data ?? (states.isError ? null : undefined);
+  const attached = status.data?.banks.filter((bank) => bank.origin === 'attached').length ?? 0;
   return (
-    <GatewayStatusPanel
-      status={status.data}
-      error={status.isError ? status.error : undefined}
-      onRetry={() => void status.refetch()}
-      rechecking={status.isFetching}
-    />
+    <>
+      <GatewayStatusPanel
+        status={status.data}
+        bankStates={bankStates}
+        error={status.isError ? status.error : undefined}
+        onRetry={() => {
+          void status.refetch();
+          if (reachable) void states.refetch();
+        }}
+        rechecking={status.isFetching || states.isFetching}
+      />
+      {reachable && attached > 0 ? (
+        <AttachedBanksPanel count={attached} states={bankStates} />
+      ) : null}
+    </>
   );
 }
 

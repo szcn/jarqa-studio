@@ -425,7 +425,12 @@ describe('the control in the conversation (Düzeltme 8)', () => {
     );
     expect(document.body.textContent).not.toContain('device_wait');
     await pass(3_000);
-    expect(ask).toHaveBeenCalledExactlyOnceWith({ platform: 'android', kind: 'virtual' });
+    // Asked twice, the same question: once by the row (K-394: the sentence with the computer's
+    // name is Studio's) and once by the wait.
+    expect(ask.mock.calls).toEqual([
+      [{ platform: 'android', kind: 'virtual' }],
+      [{ platform: 'android', kind: 'virtual' }],
+    ]);
 
     code = 'ready';
     await pass(3_000);
@@ -450,6 +455,47 @@ describe('the control in the conversation (Düzeltme 8)', () => {
     await pass(3_000);
     expect(ask.mock.calls.length).toBeGreaterThan(before);
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('K-394: the row says the bridge’s own sentence, with the computer’s name, while the bridge still says so', async () => {
+    seedConversation([
+      userMessage('u1', 'Girişi test et'),
+      {
+        ...reply('a1', 'run-1', [refusedCall('no_android', 'android', 'virtual')]),
+        parts: [
+          {
+            type: 'tool_activity' as const,
+            toolUseId: 't1',
+            tool: 'agent.run',
+            summary: 'mobil test',
+            status: 'failed' as const,
+          },
+        ],
+      },
+    ]);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(at(10)));
+    let code: DeviceBridgeView['code'] = 'no_android';
+    vi.spyOn(deviceBridgeApi, 'deviceBridge').mockImplementation(async () => ({
+      ...view(code),
+      message: deviceBridgeText(code, { computer: 'Ayse MacBook' }),
+    }));
+    mockChatActions({ send: async () => SENT });
+    render(
+      <TooltipProvider>
+        <MessageList conversationId="c1" onRetryPending={vi.fn()} onDiscardPending={vi.fn()} />
+      </TooltipProvider>,
+    );
+    await pass(100);
+    expect(screen.getByTestId('tool-error').textContent).toMatch(
+      /^Ayse MacBook üzerinde Android telefon ya da emülatör yok\./,
+    );
+    expect(document.body.textContent).not.toContain('Bu bilgisayarda');
+    // The bridge says something else by now: the refusal's own words, without a name.
+    code = 'unauthorized';
+    await act(() => queryClient.invalidateQueries({ queryKey: ['device-bridge', 'sentence'] }));
+    await pass(100);
+    expect(screen.getByTestId('tool-error').textContent).toBe(deviceBridgeText('no_android'));
   });
 
   it('a reply that needs no wait has no control; neither has the new-conversation screen', async () => {

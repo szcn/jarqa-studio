@@ -270,19 +270,24 @@ export function AskProgress({
 
 /**
  * "Bilgi şu an yavaş ya da erişilemez": the answer did not come in time, or Hindsight could not
- * be asked. Studio goes on; the user may try again.
+ * be asked. Studio goes on; the user may try again. A search that ran out of time (`search`) says
+ * so in its own words and never that the service could not be reached: the service was up.
  */
 export function SlowNotice({
   kind,
+  search = false,
   onRetry,
   testId,
   disabled,
 }: {
   kind: 'slow' | 'unreachable';
+  /** The slow answer was a search (recall), not a synthesis. */
+  search?: boolean;
   onRetry?: (() => void) | undefined;
   testId: string;
   disabled?: boolean | undefined;
 }) {
+  const searchSlow = search && kind === 'slow';
   return (
     <div
       role="alert"
@@ -290,9 +295,17 @@ export function SlowNotice({
       data-testid={testId}
       data-kind={kind}
     >
-      <p className="text-sm font-medium text-fg">{t('knowledge.explorer.slowTitle')}</p>
+      <p className="text-sm font-medium text-fg">
+        {t(searchSlow ? 'knowledge.explorer.searchSlowTitle' : 'knowledge.explorer.slowTitle')}
+      </p>
       <p className="text-xs text-pretty text-fg-secondary">
-        {t(kind === 'slow' ? 'knowledge.explorer.slowBody' : 'knowledge.explorer.unreachableBody')}
+        {t(
+          searchSlow
+            ? 'knowledge.explorer.searchSlowBody'
+            : kind === 'slow'
+              ? 'knowledge.explorer.slowBody'
+              : 'knowledge.explorer.unreachableBody',
+        )}
       </p>
       {onRetry ? (
         <div>
@@ -345,11 +358,17 @@ function FactLine({ fact }: { fact: KnowledgeFact }) {
 /** A cited document: where it is (as text), its version, section and recency, its facts. */
 function CitedDocument({
   document,
+  attached,
   facts,
   onOpen,
   disabled,
 }: {
   document: KnowledgeCitedDocument;
+  /**
+   * The document's bank is an attached one (Studio did not write it, e.g. loaded from a backup):
+   * Studio's state table never has its documents, so "not in the table" is not worth a warning.
+   */
+  attached: boolean;
   facts: KnowledgeFact[];
   onOpen?(ref: KnowledgeGatewayDocumentRef): void;
   disabled?: boolean;
@@ -384,7 +403,7 @@ function CitedDocument({
             {document.codeDerived ? (
               <Badge tone="warning">{t('knowledge.explorer.codeDerived')}</Badge>
             ) : null}
-            {document.known ? null : (
+            {document.known || attached ? null : (
               <span className="inline-flex" data-testid="knowledge-explorer-document-unknown">
                 <Badge tone="warning">{t('knowledge.explorer.unknownDocument')}</Badge>
               </span>
@@ -409,15 +428,19 @@ function CitedDocument({
           <span className="block font-mono text-fg-muted">{document.bank}</span>
         </Field>
         {/* The address is text to read and copy, not a link (same rule as Jira text). */}
-        <Field label={t('knowledge.explorer.sourceUrl')} testId="knowledge-explorer-source-url">
-          {document.sourceUrl ? <span className="font-mono">{document.sourceUrl}</span> : none()}
-        </Field>
+        {document.sourceUrl ? (
+          <Field label={t('knowledge.explorer.sourceUrl')} testId="knowledge-explorer-source-url">
+            <span className="font-mono">{document.sourceUrl}</span>
+          </Field>
+        ) : null}
         <Field label={t('knowledge.explorer.version')} testId="knowledge-explorer-version">
           {document.version ? <span className="font-mono">{document.version}</span> : none()}
         </Field>
-        <Field label={t('knowledge.explorer.section')} testId="knowledge-explorer-section">
-          {document.section ? <JiraText as="span" text={document.section} /> : none()}
-        </Field>
+        {document.section ? (
+          <Field label={t('knowledge.explorer.section')} testId="knowledge-explorer-section">
+            <JiraText as="span" text={document.section} />
+          </Field>
+        ) : null}
         <Field label={t('knowledge.explorer.updatedAt')} testId="knowledge-explorer-updated">
           {document.updatedAt ? (
             <time dateTime={document.updatedAt}>{formatDateTime(document.updatedAt)}</time>
@@ -466,13 +489,31 @@ export function defaultReflectBank(recall: KnowledgeRecallResponse): string | nu
   return answered[0]?.bank ?? recall.applied.banks[0] ?? null;
 }
 
+/**
+ * Why a recall with no answer has none. `slow`: a bank was asked and ran out of time, or the
+ * time ran out before the banks' turn came (the service was up). `unreachable`: no bank could be
+ * asked at all, or a bank failed outright and none timed out.
+ */
+export function recallDown(
+  recall: Pick<KnowledgeRecallResponse, 'status' | 'banks'>,
+): 'slow' | 'unreachable' | null {
+  if (recall.status !== 'unavailable') return null;
+  if (recall.banks.some((bank) => bank.status === 'timeout')) return 'slow';
+  if (recall.banks.length === 0 || recall.banks.some((bank) => bank.status === 'failed'))
+    return 'unreachable';
+  return 'slow';
+}
+
 function RecallResult({
   recall,
+  attachedBanks,
   onOpenDocument,
   onRetry,
   disabled,
 }: {
   recall: KnowledgeRecallResponse;
+  /** The banks Studio did not write itself (origin `attached`). */
+  attachedBanks: ReadonlySet<string>;
   onOpenDocument?(ref: KnowledgeGatewayDocumentRef): void;
   onRetry?: (() => void) | undefined;
   disabled?: boolean;
@@ -484,18 +525,13 @@ function RecallResult({
   );
   const filtered = Object.entries(recall.filtered).filter(([, count]) => (count ?? 0) > 0);
   const found = recall.status === 'ok' || recall.status === 'partial';
-  // Every bank failed: "timeout" if one of them ran out of time, else Hindsight was not reached.
-  const down =
-    recall.status === 'unavailable'
-      ? recall.banks.some((bank) => bank.status === 'timeout')
-        ? ('slow' as const)
-        : ('unreachable' as const)
-      : null;
+  const down = recallDown(recall);
   return (
     <>
       {down === null ? null : (
         <SlowNotice
           kind={down}
+          search
           onRetry={onRetry}
           disabled={disabled}
           testId="knowledge-explorer-slow"
@@ -511,7 +547,7 @@ function RecallResult({
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
             <StatusIndicator
               tone={status.tone}
-              label={t(status.labelKey)}
+              label={t(down === 'slow' ? 'knowledge.explorer.timedOutStatus' : status.labelKey)}
               data-testid="knowledge-explorer-status"
             />
             {found ? (
@@ -586,6 +622,7 @@ function RecallResult({
               <CitedDocument
                 key={document.label}
                 document={document}
+                attached={attachedBanks.has(document.bank)}
                 facts={byLabel.get(document.label) ?? []}
                 onOpen={onOpenDocument}
                 disabled={disabled}
@@ -932,6 +969,9 @@ export function KnowledgeExplorer({
   const trimmed = question.trim();
   const valid = trimmed.length >= QUESTION_MIN && trimmed.length <= QUESTION_MAX;
   const activeBanks = (banks ?? []).filter((bank) => bank.active);
+  const attachedBanks = new Set(
+    (banks ?? []).filter((bank) => bank.origin === 'attached').map((bank) => bank.bank),
+  );
   const enabledSources = sources.filter((source) => source.enabled && source.state === 'active');
 
   function submit(event: FormEvent) {
@@ -1078,6 +1118,7 @@ export function KnowledgeExplorer({
       ) : searchError && knowledgeSlowness(searchError) !== null ? (
         <SlowNotice
           kind={knowledgeSlowness(searchError)!}
+          search
           onRetry={onRetrySearch}
           disabled={disabled}
           testId="knowledge-explorer-slow"
@@ -1115,6 +1156,7 @@ export function KnowledgeExplorer({
         <>
           <RecallResult
             recall={result}
+            attachedBanks={attachedBanks}
             onOpenDocument={onOpenDocument}
             onRetry={onRetrySearch}
             disabled={disabled}

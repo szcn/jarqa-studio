@@ -512,6 +512,7 @@ export const ROUTE_SCOPES: Record<string, string> = {
   'POST /api/knowledge/documents/delete': 'shared',
   'POST /api/knowledge/documents/include': 'shared',
   'POST /api/knowledge/explore': 'shared',
+  'GET /api/knowledge/gateway/bank-states': 'shared',
   'GET /api/knowledge/gateway/banks': 'shared',
   'GET /api/knowledge/gateway/document': 'shared',
   'GET /api/knowledge/gateway/status': 'shared',

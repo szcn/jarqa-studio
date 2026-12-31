@@ -26,6 +26,7 @@ import type {
   StudioTool,
   TaskType,
 } from '@studio/contracts';
+import { KNOWLEDGE_RECALL_TIMEOUT_MAX_MS } from '../config.ts';
 import type { Logger } from '../logger.ts';
 import type { TurnProfile } from '../providers/types.ts';
 import { CONTEXT_TAG, defuse, oneLine } from './target-text.ts';
@@ -33,10 +34,14 @@ import { CONTEXT_TAG, defuse, oneLine } from './target-text.ts';
 /**
  * Default and highest time one contributor may take. FAZ 7.4 (K-220): the highest went from 10 s
  * to 60 s: a company-knowledge recall measured p50 13–15 s, max 22 s (`KNOWLEDGE-INGEST-73.md`).
- * It still counts against the run's first-event limit (2 min).
+ * K-394: the highest is the longest knowledge recall there can be (2 min) and the 5 s its
+ * contributor adds for the resolution. With 60 s here, a recall limit set above 55 s threw the
+ * whole contribution away as a timeout. The time spent here does not count against the run's
+ * first-event limit nor its total (the engine and the runtime start those clocks after it).
  */
 export const CONTEXT_TIMEOUT_MS = 2_000;
-export const CONTEXT_TIMEOUT_MAX_MS = 60_000;
+export const CONTEXT_RESOLVE_MS = 5_000;
+export const CONTEXT_TIMEOUT_MAX_MS = KNOWLEDGE_RECALL_TIMEOUT_MAX_MS + CONTEXT_RESOLVE_MS;
 /** Most blocks one contributor may add to one run; more are left out as invalid. */
 export const CONTEXT_BLOCKS_MAX = 8;
 /** Most characters of one block's text; longer text is cut. */

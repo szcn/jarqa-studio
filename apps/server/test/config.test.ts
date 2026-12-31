@@ -48,6 +48,7 @@ describe('config', () => {
         chunkChars: 12_000,
         retainTimeoutMs: 600_000,
         profileProbe: 'docker',
+        warmUp: true,
         gitRoots: [],
         codegen: { url: 'http://127.0.0.1:11434', model: 'gemma3:12b', timeoutMs: 600_000 },
         // K-317: code may go through Claude; Claude (subscription, sonnet) writes code documents.
@@ -60,7 +61,7 @@ describe('config', () => {
         },
         // FAZ 7.4 (K-227): the gateway's limits and the K-222 guard switch.
         gateway: {
-          recallTimeoutMs: 30_000,
+          recallTimeoutMs: 120_000,
           recallParallel: 1,
           reflectTimeoutMs: 120_000,
           attachedBanks: [],

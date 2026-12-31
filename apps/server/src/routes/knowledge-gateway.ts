@@ -21,6 +21,7 @@ import {
 import type {
   ConversationKnowledge,
   KnowledgeBankListResponse,
+  KnowledgeBankStatesResponse,
   KnowledgeDocumentInfo,
   KnowledgeDocumentTrace,
   KnowledgeExploreResponse,
@@ -285,6 +286,15 @@ export function registerKnowledgeGatewayRoutes(app: FastifyInstance, ctx: Studio
       items: banks.map((b) => KnowledgeGateway.view(b)),
       attachedPatterns: [...(ctx.config.knowledge?.gateway?.attachedBanks ?? [])],
     };
+  });
+
+  /**
+   * The attached banks' real document counts and the key check. Its own route so the status
+   * above never waits for Hindsight's banks; kept for a minute on the server.
+   */
+  app.get(`${KNOWLEDGE}/gateway/bank-states`, async (): Promise<KnowledgeBankStatesResponse> => {
+    gateway();
+    return ctx.knowledge!.bankStates.read();
   });
 
   app.get(`${KNOWLEDGE}/gateway/document`, async (request): Promise<KnowledgeGatewayDocument> => {

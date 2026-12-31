@@ -5491,6 +5491,30 @@ export const tr = {
       limits: 'Sınırlar',
       limitsValue:
         'recall {recall} · yansıtma {reflect} · görev başına {budget} sorgu · önbellek {cache}',
+      /* Anahtar denetimi ve bağlı bankaların gerçek durumu (`GET …/gateway/bank-states`). */
+      keyChecking: 'Anahtar denetleniyor',
+      keyRejected: 'Anahtar kabul edilmedi',
+      keyUnchecked: 'Anahtar denetlenemedi',
+      attachedTitle: 'Hazır bankalar',
+      attachedValue: '{count} banka bağlı · {documents} belge',
+      attachedLoading: '{count} banka bağlı · belge sayısı okunuyor',
+      attachedUnread: '{count} banka bağlı · belge sayısı okunamadı',
+      attachedListLabel: 'Bağlı bankaların durumu',
+      attachedNote: 'Sayılar Hindsight’tan anahtarla okunur ve bir dakika saklanır.',
+      banksEmpty: 'Bankalar boş: bilgi yedeği yüklenmemiş.',
+      bankState: {
+        filled: 'Dolu',
+        empty: 'Boş',
+        missing: 'Yok',
+        auth: 'Anahtar kabul edilmedi',
+        unreachable: 'Yanıt vermedi',
+      },
+      bankDocuments: '{count} belge',
+      /* Profilin okunamadığı kurulum (pod ya da STUDIO_KNOWLEDGE_PROFILE_PROBE=off). */
+      profileUnreadableNote: 'Dil modeli bilgisi bu kurulumda okunmaz; aramayı etkilemez',
+      profileUnreadable: 'Okunmaz',
+      emptyAttached:
+        'Bilgi hazır bankalardan geliyor. İstersen buradan ayrıca kaynak ekleyebilirsin.',
     },
     /* FAZ 7.4: bilgi gezgini (`POST /api/knowledge/explore`, `/reflect`, `GET /gateway/document`). */
     explorer: {
@@ -5530,6 +5554,10 @@ export const tr = {
       slowTitle: 'Bilgi şu an yavaş ya da erişilemez',
       slowBody:
         'Bilgi servisi süre sınırı içinde yanıt vermedi. Studio’nun geri kalanı çalışır; biraz sonra yeniden dene.',
+      searchSlowTitle: 'Arama süre sınırında yanıtlanmadı',
+      searchSlowBody: 'İlk arama uzun sürebilir; yeniden dene',
+      timedOutStatus:
+        'Bilgi kullanılamıyor: arama süre sınırında yanıtlanmadı. Sonuçlar şirket bilgisiyle doğrulanmadı.',
       unreachableBody:
         'Bilgi servisine (Hindsight) şu an ulaşılamıyor. Studio’nun geri kalanı çalışır; sonuçlar şirket bilgisiyle doğrulanmadı.',
       error: 'Arama yapılamadı',
@@ -6257,6 +6285,7 @@ export const tr = {
         'Şirket bilgisine ulaşılamadı. Görev bilgisiz sürer; sonuçlar şirket bilgisiyle doğrulanmadı.',
       counts: 'olgu {facts} · belge {documents} · süzülen {filtered}',
       terms: 'terim {terms}',
+      banksProgress: '{done}/{total} banka',
       uses: '{n} kez · {via} · son {last}',
       showTrace: 'Etkilediği testler',
       focus: 'Belge',

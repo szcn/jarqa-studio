@@ -270,7 +270,7 @@ describe() { # one line for the person; Studio has its own, longer sentences
     ready) print -r -- "$1: $NAMES[PICK] hazır." ;;
     startable) print -r -- "$1: $START[3], test başlayınca kendiliğinden açılır." ;;
     unauthorized) print -r -- "$1: telefon takılı ama izin vermemiş. Telefon ekranındaki soruyu onayla." ;;
-    no_device|no_tools) print -r -- "$1: telefon ya da emülatör yok. Telefonunu kabloyla takıp USB hata ayıklamasını aç." ;;
+    no_device|no_tools) print -r -- "$1: telefon ya da emülatör yok. Telefonunu kabloyla takıp USB hata ayıklamasını aç ya da Android Studio'dan bir sanal cihaz oluştur." ;;
     *) print -r -- "$1: simülatör yok. App Store'dan Xcode'u kurup bir kez açınca kullanılır." ;;
   esac
 }

@@ -289,6 +289,10 @@ describe('K-391: elle seçim', () => {
       });
       expect(d).not.toHaveProperty('reason');
       expect(d.next).toContain(`Kullanıcıya şu cümleyi AYNEN iletin: "${sentence}"`);
+      // K-394: cümledeki bilgisayar kimin, model bilsin.
+      expect(d.next).toContain(
+        "kişinin kendi bilgisayarıdır; Studio'nun çalıştığı makine değildir.",
+      );
     };
     // Kopuk + cihaz adı: "cihaz bulunamadı" değil.
     world.computers = [computer('c-1', 'Ayse MacBook', [], false)];

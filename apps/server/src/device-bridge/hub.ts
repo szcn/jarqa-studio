@@ -727,7 +727,7 @@ export class DeviceBridgeHub {
     );
     const blocked = (
       code: DeviceBridgeNoticeCode,
-      names: { device?: string | null; computer?: string | null } = {},
+      names: Parameters<typeof deviceBridgeText>[1] = {},
     ) => ({ ok: false as const, code, message: deviceBridgeText(code, names) });
     if (mine.length === 0) return blocked('not_connected');
     const connected = mine.filter((computer) => this.#connected(computer));
@@ -750,7 +750,13 @@ export class DeviceBridgeHub {
           : platform === 'android'
             ? best.state.android
             : best.state.android;
-      return blocked(deviceBridgeNoticeOf(state), { device: best.state.starting ?? null });
+      // K-394: the sentence names the computer the device was looked for on; with several
+      // connected and no device on any of them, all of them.
+      return blocked(deviceBridgeNoticeOf(state), {
+        device: best.state.starting ?? null,
+        computer: best.name,
+        computers: free.length,
+      });
     }
     return { ok: true, computer: best };
   }

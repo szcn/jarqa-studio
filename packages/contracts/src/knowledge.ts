@@ -793,6 +793,11 @@ export const KnowledgeHealth = z.object({
   /** Hindsight API sürümü (`/version`). */
   version: z.string().max(40).nullable(),
   profile: KnowledgeProfileStatus.nullable(),
+  /**
+   * Eklemeli: bu kurulumda dil modeli profili okunabiliyor mu. `false`: ortak kurulum (pod) ya da
+   * `STUDIO_KNOWLEDGE_PROFILE_PROBE=off`; `status: 'degraded'` o zaman bir uyarı değildir.
+   */
+  profileReadable: z.boolean().optional(),
   /** K-317; bilgi kapalıyken null. */
   codePolicy: KnowledgeCodePolicy.nullable().default(null),
   /** Ulaşılamadıysa kod. */

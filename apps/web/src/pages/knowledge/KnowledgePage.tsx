@@ -37,6 +37,7 @@ import { MarkdownImportPanel } from '../../knowledge/MarkdownImportPanel';
 import { KnowledgeOverview } from '../../knowledge/Overview';
 import { DocumentSourcePicker, KnowledgeInstallPanel, RunErrors } from '../../knowledge/Sections';
 import { SyncHistory, SyncProgressPanel } from '../../knowledge/SyncProgressPanel';
+import { useKnowledgeGatewayStatus } from '../../api/knowledgeGateway';
 import { knowledgeTabOf, knowledgeTabSearch, type KnowledgeTab } from '../../knowledge/tabs';
 import type { KnowledgeScreenState } from '../../knowledge/types';
 import {
@@ -105,6 +106,12 @@ export default function KnowledgePage() {
   const enabled = health.data?.enabled === true;
   const sources = useKnowledgeSources(enabled);
   const runs = useKnowledgeRuns(enabled);
+  // The status every knowledge screen shares (one query): are banks attached by configuration?
+  // The overview and the explorer read it themselves; here it is asked for only in the sources
+  // section (its empty state needs it) and otherwise taken from what they read.
+  const gatewayStatus = useKnowledgeGatewayStatus(enabled && tab === 'sources');
+  const attachedBanks =
+    gatewayStatus.data?.banks.some((bank) => bank.origin === 'attached') === true;
 
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
@@ -420,6 +427,7 @@ export default function KnowledgePage() {
         busyId={busySource}
         previewingId={previewing}
         disabled={!online}
+        attachedBanks={attachedBanks}
         healthCard={
           <>
             <ProfileCard

@@ -298,7 +298,7 @@ function Describe { # one line for the person; Studio has its own, longer senten
     'ready' { "Android: $($choice.Device.Name) hazır." }
     'startable' { "Android: $($choice.Avd.Replace('_', ' ')), test başlayınca kendiliğinden açılır." }
     'unauthorized' { 'Android: telefon takılı ama izin vermemiş. Telefon ekranındaki soruyu onayla.' }
-    default { 'Android: telefon ya da emülatör yok. Telefonunu kabloyla takıp USB hata ayıklamasını aç.' }
+    default { "Android: telefon ya da emülatör yok. Telefonunu kabloyla takıp USB hata ayıklamasını aç ya da Android Studio'dan bir sanal cihaz oluştur." }
   }
 }
 

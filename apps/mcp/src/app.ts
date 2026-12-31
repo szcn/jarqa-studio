@@ -476,6 +476,13 @@ export function createApp(cfg: AppConfig): express.Express {
     };
   }
 
+  /**
+   * K-394: cümledeki bilgisayarı model Studio'nun çalıştığı makine sanmasın (Studio'nun kendi
+   * ajanına giden notla aynı söz; bu paket sözleşme paketine bağlı değildir).
+   */
+  const DEVICE_BRIDGE_MODEL_NOTE =
+    "Cümledeki bilgisayar kişinin kendi bilgisayarıdır; Studio'nun çalıştığı makine değildir.";
+
   /** K-379: Studio mobil koşuyu başlatmadıysa (409 + `deviceBridge` ayrıntısı) dönülecek sonuç. */
   async function deviceBridgeBlock(sent: { status: number; data: Json }): Promise<Json | null> {
     const details: Json[] = Array.isArray(sent.data.error?.details) ? sent.data.error.details : [];
@@ -492,7 +499,7 @@ export function createApp(cfg: AppConfig): express.Express {
         message,
         link: (view.deviceBridge as Json | undefined)?.link ?? null,
       },
-      next: `Test BAŞLATILMADI. Kullanıcıya şu cümleyi AYNEN iletin: "${message}" Kullanıcı hazır olduğunu söylemeden aynı testi yeniden başlatmayın.`,
+      next: `Test BAŞLATILMADI. Kullanıcıya şu cümleyi AYNEN iletin: "${message}" ${DEVICE_BRIDGE_MODEL_NOTE} Kullanıcı hazır olduğunu söylemeden aynı testi yeniden başlatmayın.`,
     };
   }
 
@@ -581,7 +588,7 @@ export function createApp(cfg: AppConfig): express.Express {
           },
           ...(connected.length > 0 ? { computers: connected } : {}),
           next:
-            `Test BAŞLATILMADI. Kullanıcıya şu cümleyi AYNEN iletin: "${message}" Kullanıcı hazır olduğunu söylemeden aynı testi yeniden başlatmayın.` +
+            `Test BAŞLATILMADI. Kullanıcıya şu cümleyi AYNEN iletin: "${message}" ${DEVICE_BRIDGE_MODEL_NOTE} Kullanıcı hazır olduğunu söylemeden aynı testi yeniden başlatmayın.` +
             (connected.length > 0
               ? ' Kişinin bağlı başka bilgisayarı var (computers); isterse onunla yeniden isteyin.'
               : ''),

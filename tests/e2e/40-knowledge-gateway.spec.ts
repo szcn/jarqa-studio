@@ -225,10 +225,10 @@ test.describe('Bilgi gezgini', () => {
     await expect(stage('jira_records')).toHaveAttribute('data-status', 'skipped');
     // The server's limit (STUDIO_KNOWLEDGE_RECALL_TIMEOUT_MS, 30 s by default) is the scale.
     await expect(page.getByTestId('knowledge-explorer-progress-elapsed')).toHaveText(
-      /^[1-9] \/ 30 sn$/,
+      /^[1-9] \/ 120 sn$/,
       { timeout: 4_000 },
     );
-    await expect(progress).toContainText('30 sn bekler');
+    await expect(progress).toContainText('120 sn bekler');
     await picture(page, 'explorer-loading', page.getByTestId('knowledge-explorer-form-panel'));
 
     expect(recallsAborted()).toBe(0);

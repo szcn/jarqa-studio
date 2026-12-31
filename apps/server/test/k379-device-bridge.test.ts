@@ -1053,6 +1053,38 @@ describe('K-379: a mobile run (skill mode)', () => {
     expect(none.sent.statusCode).toBe(409);
     expect(none.sent.json().error.details[0].message).toBe('no_android');
     expect(none.seen).toBeNull();
+    // K-394: the sentence names the person's computer, on the refusal and on their own screen.
+    const SENTENCE =
+      " Android telefon ya da emülatör yok. USB hata ayıklaması açık bir telefon tak ya da Android Studio'yu kurup bir sanal cihaz oluştur.";
+    expect(none.sent.json().error.message).toBe('Ayse MacBook üzerinde' + SENTENCE);
+    expect((await w.call('GET', BRIDGE + '?platform=android', web(AYSE))).json().message).toBe(
+      'Ayse MacBook üzerinde' + SENTENCE,
+    );
+    expect((await w.call('GET', BRIDGE + '?platform=ios', web(AYSE))).json().message).toBe(
+      "iPhone testi Mac ister. İstersen aynı testi Android'de koşabilirim.",
+    );
+    // A second connected computer, no device there either: all of them, no name. (One key
+    // for both: a new key ends the sessions the old one opened.)
+    const shared = await w.key(AYSE);
+    for (const body of [hello(), hello('aaaaaaaa-0002', 'Ayse iMac')]) {
+      const opened = await w.call('POST', BRIDGE + '/sessions', bearer(shared), body);
+      expect(opened.statusCode, opened.body).toBe(201);
+      const state = { android: 'no_device', ios: 'no_xcode', starting: null, devices: [] };
+      expect(
+        (await w.call('PUT', BRIDGE + '/state', bearer(opened.json().session as string), state))
+          .statusCode,
+      ).toBe(204);
+    }
+    const both = await w.ask(AYSE, 'mobile-test-expert', 'Android uygulamasında ilan ara');
+    expect(both.sent.json().error.message).toBe('Bağlı bilgisayarlarında' + SENTENCE);
+    expect((await w.call('GET', BRIDGE + '?platform=ios', web(AYSE))).json().message).toBe(
+      "Bağlı bilgisayarlarında iPhone simülatörü yok. App Store'dan Xcode'u kur ve bir kez aç. Büyük indirme: toplam yaklaşık 12 GB.",
+    );
+    // Asked about one of them by hand: that one's name.
+    expect(
+      (await w.call('GET', BRIDGE + '?platform=ios&computerId=aaaaaaaa-0002', web(AYSE))).json()
+        .message,
+    ).toMatch(/^Ayse iMac üzerinde iPhone simülatörü yok\./);
   });
 
   it('does not start with guards on: one sentence, on the web too', async () => {
@@ -2422,6 +2454,10 @@ describe('K-391: the test app on the run’s device', () => {
     // Nothing of the inside reaches the model: no code, no field name.
     expect(got!.text).not.toMatch(/deviceBridge|not_connected|virtual/);
     expect(got!.text).toContain('Bu cümleyi kişiye aynen ilet');
+    // K-394: whose computer the sentence speaks of (the model took it for Studio's machine).
+    expect(got!.text).toContain(
+      "Cümledeki bilgisayar kişinin kendi bilgisayarıdır; Studio'nun çalıştığı makine değildir.",
+    );
     // No way to go on is made up: the screen (or the MCP client) has its own.
     expect(got!.text).toContain('Başka yönerge ekleme ("tekrar dene yaz", "devam yaz" gibi).');
     expect(got!.text).not.toContain('kendisi dener');

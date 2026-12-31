@@ -26,6 +26,7 @@ import type {
   SourceRef,
   TaskType,
 } from '@studio/contracts';
+import { CONTEXT_RESOLVE_MS, CONTEXT_TIMEOUT_MAX_MS } from '../agents/context-contributors.ts';
 import type {
   ContextBlock,
   ContextContributor,
@@ -549,7 +550,7 @@ export class KnowledgeFlow implements GraphKnowledgePort {
           await this.#gateway.recall({
             query: recallQuery(graph.goal),
             budget: FAST_BUDGET,
-            timeLimitMs: this.#gateway.limits.recallTimeoutMs,
+            timeLimitMs: this.#contextLimit(),
             areas: asked,
             domains: effective.settings.domains,
             sourceIds: effective.settings.sourceIds,
@@ -892,6 +893,18 @@ export class KnowledgeFlow implements GraphKnowledgePort {
     }
   }
 
+  /**
+   * K-394: the time limit of the recall the context step makes. It leaves the resolution its
+   * 5 s inside the contributor's own time, whatever the setting says: the gateway's limit ends
+   * first and answers with the banks that answered, so the block is never dropped whole.
+   */
+  #contextLimit(): number {
+    return Math.max(
+      1_000,
+      Math.min(this.#gateway.limits.recallTimeoutMs, CONTEXT_TIMEOUT_MAX_MS - CONTEXT_RESOLVE_MS),
+    );
+  }
+
   /** The K-161 contributor: the Skill Mode knowledge step of every knowledge-aware run. */
   contributor(): ContextContributor {
     return {
@@ -899,7 +912,12 @@ export class KnowledgeFlow implements GraphKnowledgePort {
       // #334: the gateway answers within the recall's one time limit (all banks together, the
       // shared queue included; `STUDIO_KNOWLEDGE_RECALL_TIMEOUT_MS`) with what has answered; the
       // 5 s on top are the resolution's, so the block is never dropped for a slow bank.
-      timeoutMs: this.#gateway.limits.recallTimeoutMs + 5_000,
+      // K-394: the contributor's time is never more than the context step allows, and the
+      // recall's own limit (below) always ends first: what answered by then is kept.
+      timeoutMs: Math.min(
+        this.#gateway.limits.recallTimeoutMs + CONTEXT_RESOLVE_MS,
+        CONTEXT_TIMEOUT_MAX_MS,
+      ),
       contribute: (request, signal) => this.contribute(request, signal),
     };
   }
@@ -975,7 +993,7 @@ export class KnowledgeFlow implements GraphKnowledgePort {
       query: recallQuery(request.task),
       // The fast tier: the agent can ask deeper itself (`knowledge.recall` with `depth: "deep"`).
       budget: FAST_BUDGET,
-      timeLimitMs: this.#gateway.limits.recallTimeoutMs,
+      timeLimitMs: this.#contextLimit(),
       areas: effective.settings.areas,
       domains: effective.settings.domains,
       sourceIds: effective.settings.sourceIds,

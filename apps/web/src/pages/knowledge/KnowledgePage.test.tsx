@@ -28,7 +28,9 @@ import {
   SOURCE_ID,
 } from '../../test/knowledge';
 import {
+  attachedBank,
   bankList,
+  bankStates,
   exploreResponse,
   gatewayDocument,
   gatewayStatus,
@@ -59,11 +61,18 @@ const refusal = (message: string) =>
  * these tests act on a source card).
  */
 async function mount(
-  over: { health?: typeof OFF | ReturnType<typeof knowledgeHealth>; path?: string } = {},
+  over: {
+    health?: typeof OFF | ReturnType<typeof knowledgeHealth>;
+    path?: string;
+    sources?: ReturnType<typeof knowledgeList>;
+    gatewayStatus?: ReturnType<typeof gatewayStatus>;
+  } = {},
 ) {
   const spies = {
     health: vi.spyOn(knowledgeApi, 'health').mockResolvedValue(over.health ?? knowledgeHealth()),
-    sources: vi.spyOn(knowledgeApi.sources, 'list').mockResolvedValue(knowledgeList()),
+    sources: vi
+      .spyOn(knowledgeApi.sources, 'list')
+      .mockResolvedValue(over.sources ?? knowledgeList()),
     runs: vi.spyOn(knowledgeApi.runs, 'list').mockResolvedValue({ items: [] }),
     documents: vi
       .spyOn(knowledgeApi.documents, 'list')
@@ -78,7 +87,11 @@ async function mount(
     sync: vi.spyOn(knowledgeApi.sources, 'sync').mockResolvedValue(knowledgeRun()),
     update: vi.spyOn(knowledgeApi.sources, 'update'),
     // FAZ 7.4 gateway (no server yet: every route is a spy).
-    gatewayStatus: vi.spyOn(knowledgeGatewayApi, 'status').mockResolvedValue(gatewayStatus()),
+    gatewayStatus: vi
+      .spyOn(knowledgeGatewayApi, 'status')
+      .mockResolvedValue(over.gatewayStatus ?? gatewayStatus()),
+    // The keyed check and the attached banks' counts: their own read.
+    bankStates: vi.spyOn(knowledgeGatewayApi, 'bankStates').mockResolvedValue(bankStates()),
     banks: vi.spyOn(knowledgeGatewayApi, 'banks').mockResolvedValue(bankList()),
     settings: vi.spyOn(knowledgeGatewayApi.settings, 'get').mockResolvedValue(knowledgeSettings()),
     saveSettings: vi.spyOn(knowledgeGatewayApi.settings, 'update'),
@@ -426,6 +439,161 @@ describe('/knowledge sections in the address (FAZ 7.4 first step)', () => {
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(tabOf(router)).toBe('sources'));
     expect(await screen.findByTestId(`knowledge-source-${SOURCE_ID}`)).toBeTruthy();
+  });
+});
+
+describe('/knowledge overview on a shared installation (attached banks)', () => {
+  const NAMES = ['ext-confluence', 'ext-jira', 'ext-kod-local'];
+  const shared = gatewayStatus({
+    health: 'degraded',
+    profile: 'unknown',
+    profileVerifiedLocal: false,
+    profileReadable: false,
+    banks: NAMES.map((name) => attachedBank(name)),
+    sync: {
+      sources: 0,
+      enabledSources: 0,
+      documents: 0,
+      activeRuns: 0,
+      failedSources: 0,
+      lastSyncAt: null,
+    },
+  });
+  const unreadable = knowledgeHealth({
+    status: 'degraded',
+    profileReadable: false,
+    profile: {
+      active: 'unknown',
+      declared: null,
+      observed: 'unknown',
+      verified: false,
+      mismatch: false,
+      checkedAt: '2026-12-20T08:00:00.000Z',
+    },
+  });
+  const open = () =>
+    mount({
+      path: '/knowledge',
+      health: unreadable,
+      sources: knowledgeList([]),
+      gatewayStatus: shared,
+    });
+
+  it('draws the status without waiting for the banks; the counts arrive on their own', async () => {
+    const answer = bankStates({
+      items: [
+        { bank: 'ext-confluence', state: 'filled', documents: 1200 },
+        { bank: 'ext-jira', state: 'filled', documents: 34 },
+        { bank: 'ext-kod-local', state: 'empty', documents: 0 },
+      ],
+    });
+    // The bank read is held back: the page must already be drawn without it.
+    let release!: (value: typeof answer) => void;
+    const spy = vi.spyOn(knowledgeGatewayApi, 'bankStates');
+    const view = await open();
+    view.bankStates.mockReturnValue(new Promise((resolve) => (release = resolve)));
+    queryClient.removeQueries({ queryKey: knowledgeGatewayKeys.bankStates });
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: knowledgeGatewayKeys.status });
+    });
+    const card = await screen.findByTestId('knowledge-gateway');
+    await waitFor(() => expect(card.dataset.state).toBe('checking'));
+    expect(screen.getByTestId('knowledge-gateway-availability').textContent).toBe(
+      'Anahtar denetleniyor',
+    );
+    expect(screen.getByTestId('knowledge-gateway-attached').textContent).toBe(
+      '3 banka bağlı · belge sayısı okunuyor',
+    );
+    expect(screen.getByTestId('knowledge-attached').dataset.state).toBe('loading');
+    expect(screen.queryByText('Kullanılabilir')).toBeNull();
+    expect(spy).toHaveBeenCalled();
+
+    await act(async () => release(answer));
+    await waitFor(() => expect(card.dataset.state).toBe('available'));
+    expect(screen.getByTestId('knowledge-gateway-availability').textContent).toBe('Kullanılabilir');
+    expect(screen.getByTestId('knowledge-gateway-attached').textContent).toBe(
+      '3 banka bağlı · 1.234 belge',
+    );
+    expect(screen.getByTestId('knowledge-attached-summary').textContent).toBe(
+      '3 banka bağlı · 1.234 belge',
+    );
+    expect(
+      screen.getAllByTestId('knowledge-attached-bank').map((row) => row.dataset.state),
+    ).toEqual(['filled', 'filled', 'empty']);
+    expect(screen.getByTestId('knowledge-panel-overview').textContent).not.toContain('0 kaynak');
+  });
+
+  it('says the profile is not read here, and where the knowledge comes from', async () => {
+    await open();
+    const overview = await screen.findByTestId('knowledge-panel-overview');
+    expect(within(overview).getByTestId('knowledge-health-state').textContent).toBe('Çalışıyor');
+    expect(within(overview).getByTestId('knowledge-profile-unreadable').textContent).toBe(
+      'Dil modeli bilgisi bu kurulumda okunmaz; aramayı etkilemez',
+    );
+    expect(screen.getByTestId('knowledge-hindsight-health').textContent).toBe(
+      'Hindsight: Çalışıyor',
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('knowledge-empty').textContent).toContain(
+        'Bilgi hazır bankalardan geliyor. İstersen buradan ayrıca kaynak ekleyebilirsin.',
+      ),
+    );
+    expect(overview.textContent).not.toContain('doğrulanmadı');
+  });
+
+  it("a refused key and empty banks are said in the owner's words", async () => {
+    const view = await open();
+    view.bankStates.mockResolvedValue(
+      bankStates({
+        key: 'rejected',
+        items: NAMES.map((bank) => ({ bank, state: 'auth' as const, documents: null })),
+      }),
+    );
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: knowledgeGatewayKeys.bankStates });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('knowledge-gateway-availability').textContent).toBe(
+        'Anahtar kabul edilmedi',
+      ),
+    );
+    view.bankStates.mockResolvedValue(
+      bankStates({
+        items: NAMES.map((bank) => ({ bank, state: 'empty' as const, documents: 0 })),
+      }),
+    );
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: knowledgeGatewayKeys.bankStates });
+    });
+    expect((await screen.findByTestId('knowledge-attached-empty')).textContent).toBe(
+      'Bankalar boş: bilgi yedeği yüklenmemiş.',
+    );
+  });
+
+  it('opened straight on the sources section, the empty list says the same', async () => {
+    const view = await mount({
+      path: '/knowledge?tab=sources',
+      health: unreadable,
+      sources: knowledgeList([]),
+      gatewayStatus: shared,
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('knowledge-empty').textContent).toContain(
+        'Bilgi hazır bankalardan geliyor. İstersen buradan ayrıca kaynak ekleyebilirsin.',
+      ),
+    );
+    // The banks' counts belong to the overview: not asked for here.
+    expect(view.bankStates).not.toHaveBeenCalled();
+  });
+
+  it('with the service unreachable the keyed check is not asked', async () => {
+    const view = await mount({
+      path: '/knowledge',
+      gatewayStatus: gatewayStatus({ available: false, health: 'down' }),
+    });
+    const card = await screen.findByTestId('knowledge-gateway');
+    await waitFor(() => expect(card.dataset.state).toBe('unavailable'));
+    expect(view.bankStates).not.toHaveBeenCalled();
   });
 });
 

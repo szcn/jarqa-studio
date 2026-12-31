@@ -187,6 +187,47 @@ export const KnowledgeBankListResponse = z.object({
 });
 export type KnowledgeBankListResponse = z.infer<typeof KnowledgeBankListResponse>;
 
+/**
+ * Bağlı bir bankanın Hindsight'taki gerçek durumu (anahtarlı `…/documents?limit=1` yanıtından):
+ * `filled` belge var, `empty` banka var ama belgesi yok, `missing` banka yok (404), `auth` anahtar
+ * kabul edilmedi (401/403), `unreachable` süresinde yanıt gelmedi ya da bağlantı kurulamadı.
+ */
+export const KnowledgeBankFill = z.enum(['filled', 'empty', 'missing', 'auth', 'unreachable']);
+export type KnowledgeBankFill = z.infer<typeof KnowledgeBankFill>;
+
+/**
+ * Anahtarı taşıyan bir istek başarılı oldu mu: `accepted` evet, `rejected` 401/403 (ya da kayıtlı
+ * anahtar yok), `unreachable` yanıt gelmedi. `/health` ve `/version` anahtarsız gider; bilginin
+ * kullanılabilir olduğunu yalnız bu alan söyler.
+ */
+export const KnowledgeKeyCheck = z.enum(['accepted', 'rejected', 'unreachable']);
+export type KnowledgeKeyCheck = z.infer<typeof KnowledgeKeyCheck>;
+
+export const KnowledgeBankState = z.object({
+  bank: KnowledgeBankId,
+  state: KnowledgeBankFill,
+  /** Hindsight'ın bildirdiği belge sayısı; okunamadıysa (`auth`, `unreachable`) null. */
+  documents: z.number().int().nonnegative().nullable(),
+});
+export type KnowledgeBankState = z.infer<typeof KnowledgeBankState>;
+
+/**
+ * `GET /api/knowledge/gateway/bank-states`: bağlı (`attached`) bankaların gerçek belge sayıları ve
+ * anahtar denetimi. Durum yanıtından (`…/gateway/status`) ayrıdır: o beklemeden yanıtlar, bu
+ * Hindsight'a sorar (aynı anda en çok 4 istek, banka başına 5 sn) ve sunucuda 60 sn saklanır.
+ * Yalnız banka adı ve sayı taşır; anahtar ya da belge içeriği taşımaz.
+ */
+export const KnowledgeBankStatesResponse = z.object({
+  key: KnowledgeKeyCheck,
+  /** Bağlı bankalar, ada göre sıralı. Bağlı banka yoksa boş. */
+  items: z.array(KnowledgeBankState),
+  /** Sayısı okunabilen bankaların belge toplamı. */
+  documents: z.number().int().nonnegative(),
+  /** Hindsight'a sorulduğu an (saklanan yanıtta eski olabilir). */
+  checkedAt: Timestamp,
+});
+export type KnowledgeBankStatesResponse = z.infer<typeof KnowledgeBankStatesResponse>;
+
 /* ---------------------------------------------------------------- durum */
 
 export const KnowledgeGatewayLimits = z.object({
@@ -208,6 +249,11 @@ export const KnowledgeGatewayStatus = z.object({
   profile: KnowledgeLlmProfile,
   /** Etkin profil doğrulanmış yerel (yansıtma `local_only` bankada yalnız bu durumda). */
   profileVerifiedLocal: z.boolean(),
+  /**
+   * Eklemeli: bu kurulumda dil modeli profili okunabiliyor mu. `false`: ortak kurulum (pod) ya da
+   * `STUDIO_KNOWLEDGE_PROFILE_PROBE=off`; profil hiç gözlenmez, bu bir uyarı değildir. Yoksa okunur.
+   */
+  profileReadable: z.boolean().optional(),
   /** K-317: kod ve kod türevli içerik Claude'a gidebilir mi, kod belgesini kim yazar. */
   codePolicy: KnowledgeCodePolicy.nullable().default(null),
   /** K-350 (eklemeli): hangi kod bilgisi kaynağı okunuyor. */
@@ -588,6 +634,12 @@ export const KnowledgeActivity = z.object({
       documents: z.number().int().nonnegative(),
       filtered: z.number().int().nonnegative(),
       terms: z.number().int().nonnegative().optional(),
+      /**
+       * K-394 (eklemeli): süren bir banka aşamasında (`started`) kaç bankanın işi bitti
+       * (yanıtladı, süresi doldu ya da atlandı) ve aşamada kaç banka var. Ekran "4/10 banka" yazar.
+       */
+      banksDone: z.number().int().nonnegative().optional(),
+      banksTotal: z.number().int().positive().optional(),
     })
     .nullable(),
   at: Timestamp,

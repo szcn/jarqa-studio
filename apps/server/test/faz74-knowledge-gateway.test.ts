@@ -265,7 +265,7 @@ describe('permitted banks', () => {
       enabled: true,
       available: true,
       sync: { sources: 1, enabledSources: 1, documents: 2, activeRuns: 0, failedSources: 0 },
-      limits: { recallTimeoutMs: 30_000, queryBudget: 8 },
+      limits: { recallTimeoutMs: 120_000, queryBudget: 8 },
     });
     expect(status.banks).toHaveLength(3);
   });
@@ -513,6 +513,52 @@ describe('recall scheduling and tiers', () => {
     expect(questionTimeLimit(30_000, 8)).toBe(120_000);
     expect(questionTimeLimit(30_000, 40)).toBe(120_000);
     expect(questionTimeLimit(600, 6)).toBe(1800);
+  });
+
+  it('K-394: no question takes more than two minutes, unless its own limit is longer; at 30 s nothing changed', () => {
+    // Today's default: one bank or forty, two minutes.
+    expect(questionTimeLimit(120_000, 1)).toBe(120_000);
+    expect(questionTimeLimit(120_000, 10)).toBe(120_000);
+    expect(questionTimeLimit(120_000, 40)).toBe(120_000);
+    // Between the two: grows by the banks, stops at two minutes.
+    expect(questionTimeLimit(60_000, 2)).toBe(60_000);
+    expect(questionTimeLimit(60_000, 3)).toBe(90_000);
+    expect(questionTimeLimit(60_000, 10)).toBe(120_000);
+    // The old default as it was (ten banks: 120 s).
+    expect(questionTimeLimit(30_000, 10)).toBe(120_000);
+  });
+
+  it('K-394: a bank stage on its way says how many of its banks are done with ("2/5 banka"); the last one ends the stage', async () => {
+    const ctx = await setup({ gateway: { recallTimeoutMs: 2000 } });
+    moreBanks(ctx, 4);
+    ctx.hs.recallDelayMs = 20;
+    const seen: { stage: string; status: string; done?: number; total?: number }[] = [];
+    const r = await agentRecall(ctx, 'company_and_code_derived', {
+      maxResults: 30,
+      onStage: (stage, status, _code, counts) =>
+        seen.push({
+          stage,
+          status,
+          ...(counts?.banksDone !== undefined ? { done: counts.banksDone } : {}),
+          ...(counts?.banksTotal !== undefined ? { total: counts.banksTotal } : {}),
+        }),
+    });
+    expect(r.status).toBe('ok');
+    const progress = seen.filter((s) => s.done !== undefined);
+    expect(progress.length).toBeGreaterThan(0);
+    for (const stage of new Set(progress.map((s) => s.stage))) {
+      const lines = progress.filter((s) => s.stage === stage);
+      const total = lines[0]!.total!;
+      // One line per bank but the last, counting up; all of them while the stage is on its way.
+      expect(lines.map((s) => s.done)).toEqual(Array.from({ length: total - 1 }, (_, i) => i + 1));
+      expect(lines.every((s) => s.status === 'started' && s.total === total)).toBe(true);
+      // The stage's own end comes after its last progress line and carries no bank count.
+      const end = seen.findLastIndex((s) => s.stage === stage && s.status !== 'started');
+      expect(end).toBeGreaterThan(seen.lastIndexOf(lines.at(-1)!));
+      expect(seen[end]!.done).toBeUndefined();
+    }
+    // The six banks are spread over the stages; a stage of one bank has no progress line.
+    expect(progress.reduce((n, s) => Math.max(n, s.total ?? 0), 0)).toBeGreaterThan(1);
   });
 
   it('K-367: six banks that together need more than the limit of two are all asked; the last one is not left out', async () => {

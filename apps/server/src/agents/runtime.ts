@@ -2290,7 +2290,9 @@ export class AgentRuntime implements AgentTurns {
       () => stop('timeout'),
       this.#clocks?.isHeld(clockKey) ?? false,
     );
-    const unwatch = this.#clocks?.watch(clockKey, (held) => timer.follow(held));
+    // K-394: the run's time limit does not run while its context is gathered (below).
+    let gathering = false;
+    const unwatch = this.#clocks?.watch(clockKey, (held) => timer.follow(held || gathering));
     const aborted = new Promise<'aborted'>((resolve) => {
       if (signal.aborted) resolve('aborted');
       else signal.addEventListener('abort', () => resolve('aborted'), { once: true });
@@ -2309,7 +2311,19 @@ export class AgentRuntime implements AgentTurns {
     try {
       // K-161: registered context contributors, inside the run's time limit and cancellation.
       // A run stopped meanwhile goes on like one stopped before its start (aborted signal).
-      const profile = handle.contextualize ? await handle.contextualize(signal) : handle.profile;
+      // K-394: the step has its own limit (a knowledge recall: up to two minutes); the run's
+      // own time starts counting again when it is over.
+      gathering = handle.contextualize !== undefined;
+      if (gathering) timer.follow(true);
+      let profile: TurnProfile;
+      try {
+        profile = handle.contextualize ? await handle.contextualize(signal) : handle.profile;
+      } finally {
+        if (gathering) {
+          gathering = false;
+          timer.follow(this.#clocks?.isHeld(clockKey) ?? false);
+        }
+      }
       const stream = provider.stream({
         conversationId: `run-${handle.runId}`,
         prompt: request.input,

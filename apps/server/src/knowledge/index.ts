@@ -18,6 +18,7 @@ import type { EventBus } from '../events/bus.ts';
 import type { Logger } from '../logger.ts';
 import { MacKeychainStore } from '../providers/keychain.ts';
 import { AdapterRegistry } from './adapter.ts';
+import { BankStates } from './bank-states.ts';
 import type { SourceAdapter } from './adapter.ts';
 import { cacheModelId, CodegenCache, OllamaCodeModel } from './codegen.ts';
 import type { CodeModel } from './codegen.ts';
@@ -40,6 +41,8 @@ import { declaredProfile, KnowledgeService } from './service.ts';
 import { KnowledgeStore } from './store.ts';
 import type { SearchAnchor } from './anchor.ts';
 import { KnowledgeFlow } from './flow.ts';
+import { warmUpKnowledge } from './warm-up.ts';
+import type { WarmUpResult } from './warm-up.ts';
 import { KnowledgeGateway } from './gateway.ts';
 import { GatewayStore } from './gateway-store.ts';
 
@@ -67,8 +70,12 @@ export interface Knowledge {
   readonly client: HindsightClient;
   /** FAZ 7.4: the knowledge gateway (recall, reflect, documents, banks, settings). */
   readonly gateway: KnowledgeGateway;
+  /** The attached banks' real document counts and the key check (the overview). */
+  readonly bankStates: BankStates;
   /** FAZ 7.4: the Skill Mode knowledge step, stage events and the usage log. */
   readonly flow: KnowledgeFlow;
+  /** K-394: one throw-away search in the background after the start (see `warm-up.ts`). */
+  warmUp(): Promise<{ result: WarmUpResult; durationMs: number }>;
   /** Startup: runs left running by a previous process become `interrupted`. */
   recover(): number;
   shutdown(waitMs: number): Promise<void>;
@@ -167,10 +174,14 @@ export function createKnowledge(options: {
   const store = new KnowledgeStore(options.sqlite);
   // K-317 (default allow): code and code-derived content may go through Claude.
   const codeExternal = config.codeExternal ?? true;
+  const probe =
+    overrides.profileProbe ??
+    (config.profileProbe === 'off' ? new NoProfileProbe() : new DockerProfileProbe());
+  // The profile is read from the local Hindsight container. A shared installation has none to
+  // ask, and `STUDIO_KNOWLEDGE_PROFILE_PROBE=off` never asks: there "not verified" is no warning.
+  const profileReadable = options.clusterInternal !== true && !(probe instanceof NoProfileProbe);
   const profile = new ProfileWatch({
-    probe:
-      overrides.profileProbe ??
-      (config.profileProbe === 'off' ? new NoProfileProbe() : new DockerProfileProbe()),
+    probe,
     declared: () => declaredProfile(store),
     codeExternal,
   });
@@ -253,6 +264,7 @@ export function createKnowledge(options: {
     chunkChars: config.chunkChars ?? DEFAULT_CHUNK_CHARS,
     healthTimeoutMs: config.timeoutMs,
     codePolicy,
+    profileReadable,
   });
   const gatewayConfig = config.gateway ?? DEFAULT_KNOWLEDGE_GATEWAY;
   const gateway = new KnowledgeGateway({
@@ -288,6 +300,14 @@ export function createKnowledge(options: {
     )
       gateway.clearCache();
   });
+  const bankStates = new BankStates({
+    attached: async () =>
+      (await gateway.permittedBanks(gateway.effective(null).privacy.mode))
+        .filter((entry) => entry.origin === 'attached')
+        .map((entry) => entry.bank),
+    listBanks: (signal) => client.listBanks(signal),
+    documentCount: (bank, signal) => client.documentCount(bank, signal),
+  });
   const flow = new KnowledgeFlow({
     gateway,
     bus: options.bus,
@@ -299,7 +319,27 @@ export function createKnowledge(options: {
     engine,
     client,
     gateway,
+    bankStates,
     flow,
+    warmUp: () =>
+      warmUpKnowledge({
+        // An attached bank first (the shared installation's knowledge), else any active one.
+        banks: async () =>
+          (await gateway.permittedBanks(gateway.effective(null).privacy.mode))
+            .filter((entry) => entry.active)
+            .sort((a, b) => Number(b.origin === 'attached') - Number(a.origin === 'attached'))
+            .map((entry) => entry.bank),
+        recall: async (bank, query, timeoutMs, signal) =>
+          (
+            await client.recallDetailed(
+              bank,
+              query,
+              { budget: 'low', maxTokens: 256, timeoutMs },
+              signal,
+            )
+          ).hits.length,
+        logger,
+      }),
     recover: () => engine.recover(),
     shutdown: (waitMs) => engine.shutdown(waitMs),
   };

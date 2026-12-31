@@ -161,6 +161,13 @@ export async function runServer(overrides: RunOverrides = {}): Promise<void> {
     },
     'server listening',
   );
+
+  // K-394: one throw-away knowledge search, so that the first person's search is not the slow
+  // one. After the port is open and awaited by nobody; the shipped entry point only (an entry
+  // that brings its own knowledge service, the E2E one, does not warm it up).
+  const knowledge = app.studio.knowledge;
+  if (knowledge && config.knowledge?.warmUp === true && overrides.knowledge === undefined)
+    void knowledge.warmUp();
 }
 
 /** Set once the app is built: the graceful shutdown for a fatal error. */

@@ -119,7 +119,10 @@ export type DeviceBridgeNoticeCode = z.infer<typeof DeviceBridgeNoticeCode>;
 
 /**
  * Tek tablo: web ve MCP aynı cümleyi gösterir. `{ad}` açılamayan cihazın, `{bilgisayar}` daha
- * önce bağlanmış bilgisayarın adıdır.
+ * önce bağlanmış bilgisayarın adıdır. K-394: `{bilgisayarda}` cihazın arandığı yerdir: kişinin
+ * bilgisayarının adıyla ("Ayşe-MacBook üzerinde"), ad bilinmiyorsa "Bilgisayarında", birden çok
+ * bağlı bilgisayarın hiçbirinde cihaz yoksa "Bağlı bilgisayarlarında". "Bu bilgisayarda" denmez:
+ * model onu Studio'nun çalıştığı makine sanmıştı.
  */
 export const DEVICE_BRIDGE_TEXT: Record<DeviceBridgeNoticeCode, string> = {
   ready: 'Bilgisayarın bağlı ve test için bir cihaz hazır.',
@@ -128,18 +131,18 @@ export const DEVICE_BRIDGE_TEXT: Record<DeviceBridgeNoticeCode, string> = {
   disconnected:
     '{bilgisayar} şu an Studio\'ya bağlı değil. Bilgisayarın açık, VPN\'in bağlı olsun. Yine olmazsa "MCP anahtarım" ekranındaki komutu yeniden yapıştır.',
   no_android:
-    "Bu bilgisayarda Android telefon ya da emülatör yok. USB hata ayıklaması açık bir telefon tak ya da Android Studio'yu kurup bir sanal cihaz oluştur.",
+    "{bilgisayarda} Android telefon ya da emülatör yok. USB hata ayıklaması açık bir telefon tak ya da Android Studio'yu kurup bir sanal cihaz oluştur.",
   unauthorized:
     'Telefonun takılı ama izin vermemiş. Telefon ekranında "USB hata ayıklamasına izin ver" sorusunu onayla.',
   needs_mac: "iPhone testi Mac ister. İstersen aynı testi Android'de koşabilirim.",
   no_ios:
-    "iPhone simülatörü için App Store'dan Xcode'u kur ve bir kez aç. Büyük indirme: toplam yaklaşık 12 GB.",
+    "{bilgisayarda} iPhone simülatörü yok. App Store'dan Xcode'u kur ve bir kez aç. Büyük indirme: toplam yaklaşık 12 GB.",
   start_failed: '{ad} açılamadı. Cihazı elle açıp testi yeniden iste.',
   device_busy: 'Bu cihazda başka bir test sürüyor. O bitince yeniden iste.',
   bridge_outdated: 'Köprünün yeni sürümü var. "MCP anahtarım" ekranındaki komutu yeniden yapıştır.',
   guards_on: "Bu Studio'da mobil test kapalı, çünkü ajan korumaları açık. Studio yöneticisine sor.",
   no_emulator:
-    "Bu bilgisayarda Android emülatörü yok. Android Studio'dan bir sanal cihaz oluştur ya da testi takılı telefonunda iste.",
+    "{bilgisayarda} Android emülatörü yok. Android Studio'dan bir sanal cihaz oluştur ya da testi takılı telefonunda iste.",
   no_phone:
     'Takılı ve izinli Android telefon yok. Telefonunu USB hata ayıklaması açık tak ya da testi emülatörde iste.',
   device_gone: 'Seçtiğin cihaz şu an bağlı değil. Cihazı açıp ya da takıp testi yeniden iste.',
@@ -185,13 +188,33 @@ export function deviceBridgeNoticeOf(state: DeviceBridgePlatformState): DeviceBr
   }
 }
 
+/**
+ * K-394: modele giden redde, cümlenin yanında durur (kişiye gösterilmez). Cümledeki bilgisayarı
+ * model Studio'nun çalıştığı makine sanmasın.
+ */
+export const DEVICE_BRIDGE_MODEL_NOTE =
+  "Cümledeki bilgisayar kişinin kendi bilgisayarıdır; Studio'nun çalıştığı makine değildir.";
+
 export function deviceBridgeText(
   code: DeviceBridgeNoticeCode,
-  names: { device?: string | null; computer?: string | null } = {},
+  names: {
+    device?: string | null;
+    computer?: string | null;
+    /** K-394: cihazı aranan bağlı bilgisayar sayısı; birden çoksa ad yerine hepsi söylenir. */
+    computers?: number;
+  } = {},
 ): string {
+  const computer = names.computer?.trim() || '';
+  const where =
+    (names.computers ?? 1) > 1
+      ? 'Bağlı bilgisayarlarında'
+      : computer
+        ? `${computer} üzerinde`
+        : 'Bilgisayarında';
   return DEVICE_BRIDGE_TEXT[code]
-    .replace('{ad}', names.device?.trim() || 'Cihaz')
-    .replace('{bilgisayar}', names.computer?.trim() || 'Bilgisayarın');
+    .replace('{ad}', () => names.device?.trim() || 'Cihaz')
+    .replace('{bilgisayarda}', () => where)
+    .replace('{bilgisayar}', () => computer || 'Bilgisayarın');
 }
 
 /**

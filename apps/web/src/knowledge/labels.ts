@@ -5,6 +5,7 @@ import {
 } from '@studio/contracts';
 import type {
   KnowledgeAgentAccess,
+  KnowledgeBankFill,
   KnowledgeBankOrigin,
   KnowledgeDocKind,
   KnowledgeDocumentStatus,
@@ -89,6 +90,27 @@ export const HINDSIGHT_HEALTH: Record<KnowledgeHealthStatus, StatusLabel> = {
   degraded: { labelKey: 'knowledge.hindsight.state.degraded', tone: 'warning' },
   down: { labelKey: 'knowledge.hindsight.state.down', tone: 'failure' },
   unknown: { labelKey: 'knowledge.hindsight.state.unknown', tone: 'neutral' },
+};
+
+/**
+ * The service's state as the screen says it. Where the profile cannot be read at all
+ * (`profileReadable: false`: a shared installation, or the probe is off) "not verified" is how
+ * this installation always is, not something to act on: it is shown as running.
+ */
+export function hindsightHealth(
+  status: KnowledgeHealthStatus,
+  profileReadable: boolean | undefined,
+): StatusLabel {
+  return HINDSIGHT_HEALTH[status === 'degraded' && profileReadable === false ? 'ok' : status];
+}
+
+/** What an attached bank really holds (asked with the key). */
+export const BANK_FILL: Record<KnowledgeBankFill, StatusLabel> = {
+  filled: { labelKey: 'knowledge.overview.bankState.filled', tone: 'success' },
+  empty: { labelKey: 'knowledge.overview.bankState.empty', tone: 'neutral' },
+  missing: { labelKey: 'knowledge.overview.bankState.missing', tone: 'failure' },
+  auth: { labelKey: 'knowledge.overview.bankState.auth', tone: 'failure' },
+  unreachable: { labelKey: 'knowledge.overview.bankState.unreachable', tone: 'warning' },
 };
 
 export const LLM_PROFILE: Record<KnowledgeLlmProfile, Label> = {

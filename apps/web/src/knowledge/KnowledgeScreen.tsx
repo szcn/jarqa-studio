@@ -76,16 +76,27 @@ export function KnowledgeDisabled() {
   );
 }
 
-export function KnowledgeEmpty({ onAddSource }: { onAddSource?: () => void }) {
+/**
+ * No source of this Studio's own. With banks attached by configuration that is not "no
+ * knowledge": the text says where the knowledge comes from (`attached`).
+ */
+export function KnowledgeEmpty({
+  onAddSource,
+  attached,
+}: {
+  onAddSource?: () => void;
+  attached?: boolean;
+}) {
   return (
     <div
       className="flex justify-center rounded-md border border-line bg-panel px-4 py-10"
       data-testid="knowledge-empty"
+      data-attached={attached ? 'true' : 'false'}
     >
       <EmptyState
         icon={<Library aria-hidden="true" />}
         title={t('knowledge.emptyTitle')}
-        description={t('knowledge.emptyBody')}
+        description={t(attached ? 'knowledge.overview.emptyAttached' : 'knowledge.emptyBody')}
         actions={
           onAddSource ? (
             <Button variant="primary" onClick={onAddSource} data-testid="knowledge-add-source">
@@ -105,6 +116,8 @@ export interface KnowledgeScreenProps extends SourceActions {
   /** The section on screen; uncontrolled (starting on the overview) when left out. */
   tab?: KnowledgeTab;
   onTabChange?: (tab: KnowledgeTab) => void;
+  /** Banks are attached by configuration: an empty source list is not "no knowledge". */
+  attachedBanks?: boolean;
   /** The health and profile card, on top of the overview; ready only. */
   healthCard?: ReactNode;
   /** The overview's panels (totals, last sync, run in progress) when there are sources. */
@@ -134,6 +147,7 @@ export function KnowledgeScreen({
   onAddSource,
   tab: controlledTab,
   onTabChange,
+  attachedBanks,
   healthCard,
   overview,
   children,
@@ -193,14 +207,14 @@ export function KnowledgeScreen({
               <TabPanel value="overview" className={section} data-testid="knowledge-panel-overview">
                 {healthCard}
                 {state.list.items.length === 0 ? (
-                  <KnowledgeEmpty onAddSource={onAddSource} />
+                  <KnowledgeEmpty onAddSource={onAddSource} attached={attachedBanks} />
                 ) : (
                   overview
                 )}
               </TabPanel>
               <TabPanel value="sources" className={section} data-testid="knowledge-panel-sources">
                 {state.list.items.length === 0 ? (
-                  <KnowledgeEmpty onAddSource={onAddSource} />
+                  <KnowledgeEmpty onAddSource={onAddSource} attached={attachedBanks} />
                 ) : (
                   <SourceList sources={state.list.items} onAddSource={onAddSource} {...actions} />
                 )}

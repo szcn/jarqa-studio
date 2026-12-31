@@ -18,6 +18,7 @@
  */
 import {
   KnowledgeBankListResponse,
+  KnowledgeBankStatesResponse,
   KnowledgeExploreResponse,
   KnowledgeGatewayDocument,
   KnowledgeGatewayStatus,
@@ -106,6 +107,14 @@ export function createKnowledgeGatewayApi(options: ApiClientOptions = {}) {
         read(opts, KNOWLEDGE_WRITE_TIMEOUT_MS),
       ),
 
+    /**
+     * What the attached banks really hold and whether the key is accepted: the server asks
+     * Hindsight with the key (a few seconds at worst) and keeps the answer for a minute. Apart
+     * from the status on purpose, so the status never waits for it.
+     */
+    bankStates: (opts?: ReadOptions) =>
+      request(KnowledgeBankStatesResponse, `${base}/gateway/bank-states`, read(opts)),
+
     settings: {
       /** The global default (what a conversation without its own setting uses). */
       get: (opts?: ReadOptions) =>
@@ -187,6 +196,8 @@ export const knowledgeGatewayKeys = {
   gateway: ['knowledge', 'gateway'] as const,
   status: ['knowledge', 'gateway', 'status'] as const,
   banks: ['knowledge', 'gateway', 'banks'] as const,
+  /** The attached banks' real counts and the key check; apart from `banks` (its own read). */
+  bankStates: ['knowledge', 'gateway', 'bank-states'] as const,
   /** The banks in the mode in force for a conversation (null: the general default). */
   banksOf: (conversationId: string | null) =>
     ['knowledge', 'gateway', 'banks', conversationId ?? 'default'] as const,
@@ -244,6 +255,19 @@ function useGatewayQuery<T>(
  */
 export function useKnowledgeGatewayStatus(enabled: boolean) {
   return useGatewayQuery(knowledgeGatewayKeys.status, () => knowledgeGatewayApi.status(), enabled);
+}
+
+/**
+ * The attached banks' real document counts and the key check (the overview). Its own read: the
+ * status is on screen before this answers, and a failure here leaves the status as it is.
+ */
+export function useKnowledgeBankStates(enabled: boolean) {
+  return useGatewayQuery(
+    knowledgeGatewayKeys.bankStates,
+    (read) => knowledgeGatewayApi.bankStates(read),
+    enabled,
+    true,
+  );
 }
 
 /** True once the status says the module is on; false while unknown, off or unreadable. */
@@ -444,7 +468,13 @@ const ASK_MARGIN_MS = 10_000;
 export function recallDeadlineMs(limits: { recallTimeoutMs: number } | undefined): number {
   return limits === undefined
     ? KNOWLEDGE_REMOTE_TIMEOUT_MS
-    : Math.max(KNOWLEDGE_REMOTE_TIMEOUT_MS, limits.recallTimeoutMs * 4 + ASK_MARGIN_MS);
+    : Math.max(
+        KNOWLEDGE_REMOTE_TIMEOUT_MS,
+        // K-394: four times the limit, but no question takes more than two minutes (or the
+        // limit itself when that is longer).
+        Math.min(limits.recallTimeoutMs * 4, Math.max(limits.recallTimeoutMs, 120_000)) +
+          ASK_MARGIN_MS,
+      );
 }
 
 /** The client deadline of a synthesis given the server's limit. */

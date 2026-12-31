@@ -1,5 +1,8 @@
 import { deviceBridgeText, parseDeviceWaitCode, type JiraErrorCode } from '@studio/contracts';
+import { useQuery } from '@tanstack/react-query';
 import { useAgentRun } from '../../api/definitionQueries';
+import { deviceBridgeApi } from '../../api/deviceBridge';
+import { queryClient } from '../../api/queries';
 import { t, type MessageKey } from '../../i18n';
 import { accountCodeText } from '../parts/AccountAcquireOutcome';
 
@@ -24,6 +27,15 @@ const KNOWN_JIRA: Record<JiraErrorCode, MessageKey> = {
   jira_issue_not_read: 'jira.chat.toolError.jira_issue_not_read',
 };
 const KNOWN: Partial<Record<string, MessageKey>> = KNOWN_JIRA;
+
+/** K-394: the bridge sentences that say on which computer; the others read the same anywhere. */
+const NAMES_COMPUTER: ReadonlySet<string> = new Set([
+  'no_android',
+  'no_ios',
+  'no_emulator',
+  'disconnected',
+  'connection_lost',
+]);
 
 export function toolErrorText(code: string): string {
   // K-333: an account acquisition's refusal code has its own words.
@@ -50,6 +62,20 @@ export function ToolFailureReason({
 }) {
   const { data: run } = useAgentRun(runId);
   const code = run?.toolCalls.find((call) => call.id === toolUseId)?.code;
+  // K-394: the bridge's sentence names the person's computer, and only Studio knows the name.
+  // While the bridge still says the same thing its own sentence is shown (the one the model
+  // and MCP got); otherwise the same words without a name.
+  const wait = parseDeviceWaitCode(code);
+  const { data: bridge } = useQuery(
+    {
+      queryKey: ['device-bridge', 'sentence', wait?.platform ?? null, wait?.kind ?? null],
+      queryFn: () => deviceBridgeApi.deviceBridge({ platform: wait?.platform, kind: wait?.kind }),
+      enabled: wait !== null && NAMES_COMPUTER.has(wait.code),
+      staleTime: 15_000,
+      retry: false,
+    },
+    queryClient,
+  );
   if (code === undefined) return null;
   return (
     <span
@@ -57,7 +83,7 @@ export function ToolFailureReason({
       data-testid="tool-error"
       data-code={code}
     >
-      {toolErrorText(code)}
+      {wait !== null && bridge?.code === wait.code ? bridge.message : toolErrorText(code)}
     </span>
   );
 }

@@ -70,6 +70,8 @@ export interface KnowledgeServiceOptions {
   healthTimeoutMs: number;
   /** K-317: shown with the health (who writes code documents, may code go to Claude). */
   codePolicy?: KnowledgeCodePolicy;
+  /** Can this installation read the profile at all (false: pod, or the probe is off)? */
+  profileReadable?: boolean;
 }
 
 const now = (): string => new Date().toISOString();
@@ -700,6 +702,7 @@ export class KnowledgeService {
       reachable,
       version,
       profile,
+      profileReadable: this.#o.profileReadable ?? true,
       codePolicy: this.#o.codePolicy ?? null,
       error,
       checkedAt: now(),

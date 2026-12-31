@@ -16,6 +16,7 @@ import {
 import type { KnowledgeActivity } from '@studio/contracts';
 import type { FastifyInstance } from 'fastify';
 import type { z } from 'zod';
+import { CONTEXT_TIMEOUT_MAX_MS } from '../src/agents/context-contributors.ts';
 import { DEFAULT_KNOWLEDGE_GATEWAY } from '../src/config.ts';
 import {
   identifyDomain,
@@ -195,6 +196,27 @@ describe('the knowledge step units', () => {
 /* ------------------------------------------------------------ contributor */
 
 describe('the Skill Mode knowledge step (K-161 contributor)', () => {
+  it('K-394: a bank that never answers costs the step its recall limit, not the answers of the others', async () => {
+    const built = await setup(true, { recallTimeoutMs: 600, recallParallel: 2 });
+    built.hs.fail('recall', 'hang', 5, CODE);
+    const started = Date.now();
+    await createDone(built.app, TASK);
+    // The recall's own limit ended the wait (600 ms), well inside the contributor's (5.6 s).
+    expect(Date.now() - started).toBeLessThan(4_000);
+    const prompt = built.provider.calls[0]!.profile!.systemPrompt;
+    expect(prompt).toContain('<context_data contributor="company-knowledge" trust="untrusted">');
+    expect(prompt).toMatch(/\[K\d\] \(kaynak\) Favoriler kuralı/);
+    expect(prompt).not.toContain('Favoriler servisi davranışı');
+  });
+
+  it('K-394: with the two minute limit the step is given 125 s, which the context step allows', async () => {
+    const built = await setup();
+    const step = built.app.studio.knowledge!.flow.contributor();
+    expect(DEFAULT_KNOWLEDGE_GATEWAY.recallTimeoutMs).toBe(120_000);
+    expect(step.timeoutMs).toBe(125_000);
+    expect(step.timeoutMs).toBeLessThanOrEqual(CONTEXT_TIMEOUT_MAX_MS);
+  });
+
   it('a knowledge-aware agent gets verified, labelled facts with the rules; stages are real events; usage is logged (ids only)', async () => {
     const built = await setup();
     const { app, events } = built;
