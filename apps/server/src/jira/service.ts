@@ -72,7 +72,7 @@ import {
 } from './criteria.ts';
 import type { CriteriaSource } from './criteria.ts';
 import { isJiraError, JiraError } from './errors.ts';
-import { gatewayTarget, isCloudSite, resolveCloudId } from './gateway.ts';
+import { gatewayTarget, isCloudSite, kindDiscoveryAllowed, resolveCloudId } from './gateway.ts';
 import { issueKeyOfUrl, normalizeSite, parseIssueRefs, siteOf } from './site.ts';
 import type { KnownSite, NormalizedSite, SitePolicy } from './site.ts';
 import type { ConnectionRow, JiraStore } from './store.ts';
@@ -110,6 +110,8 @@ export interface JiraServiceOptions {
    * (`AppBuildDefinitionFile.automaticCommentAuthors`). Without them no comment is automatic.
    */
   automaticCommentAuthors?: readonly string[] | undefined;
+  /** #227: called once a connection is stored, before its first check (`relink.ts`). */
+  onConnectionAdded?: ((connectionId: string) => void) | undefined;
 }
 
 /** How an open question's kind is named in the user's answer message (E-02, K-150). */
@@ -435,6 +437,8 @@ export class JiraService {
       throw new AppError('internal_error', 500, 'Belirteç güvenli depoya yazılamadı');
     }
     this.#o.store.updateConnection(row.id, { credentialStored: true });
+    // #227: rows left behind by a deleted connection of this same site come back.
+    this.#o.onConnectionAdded?.(row.id);
     this.#o.logger.info(
       {
         connectionId: row.id,
@@ -576,14 +580,93 @@ export class JiraService {
     };
   }
 
+  /**
+   * K-426: the stored Cloud credential kind was rejected (`jira_auth_invalid`); the OTHER kind is
+   * tried exactly once (one `myself`, no retry). Classic → scoped resolves the cloudId first,
+   * without a credential. The credential goes only to the site itself or to
+   * `<gateway>/ex/jira/<that cloudId>`. When the other kind connects, or the gateway says the
+   * scope is missing (the token IS a scoped one), `auth_method` and `cloud_id` change together and
+   * the connection's unused write approvals become invalid. Anything else (rejected again,
+   * network, 403, 429, 5xx, cloudId not resolved): null, the row is not touched.
+   */
+  async #tryOtherKind(
+    row: ConnectionRow,
+    signal?: AbortSignal,
+  ): Promise<{ me: Record<string, unknown>; error: null } | { me: null; error: JiraError } | null> {
+    if (row.deployment !== 'cloud') return null;
+    if (row.authMethod !== 'api_token' && row.authMethod !== 'scoped_api_token') return null;
+    const site: NormalizedSite = {
+      baseUrl: row.baseUrl,
+      origin: row.origin,
+      basePath: row.baseUrl.slice(row.origin.length),
+    };
+    if (!kindDiscoveryAllowed(site, this.#o.gatewayOrigin, this.#o.policy.testMode)) return null;
+    const auth = await this.#o.credentials.load(row.id, 'basic');
+    if (!auth) return null;
+    const method = row.authMethod === 'api_token' ? 'scoped_api_token' : 'api_token';
+    let cloudId: string | null = null;
+    let target: NormalizedSite = site;
+    let outcome: { me: Record<string, unknown>; error: null } | { me: null; error: JiraError };
+    try {
+      if (method === 'scoped_api_token') {
+        cloudId = await resolveCloudId(site, {
+          fetch: this.#o.fetch,
+          timeoutMs: this.#o.client?.timeoutMs,
+          signal,
+        });
+        target = gatewayTarget(this.#o.gatewayOrigin, cloudId);
+      }
+      const me = await new JiraReadClient({
+        site: target,
+        route: method === 'scoped_api_token' ? 'cloud_gateway' : 'site',
+        deployment: row.deployment,
+        auth,
+        ...(this.#o.fetch ? { fetch: this.#o.fetch } : {}),
+        ...this.#o.client,
+        maxRetries: 0,
+      }).myself(signal);
+      outcome = { me, error: null };
+    } catch (err) {
+      if (!isJiraError(err) || err.jiraCode !== 'jira_scope_missing') return null;
+      outcome = { me: null, error: err };
+    }
+    // Re-read after the awaits: the connection may have been deleted or changed meanwhile.
+    const current = this.#o.store.getConnection(row.id);
+    if (!current || current.authMethod !== row.authMethod) return null;
+    if (!this.#o.store.setAuthMethod(row.id, method, cloudId)) return null;
+    this.#o.store.invalidateConnectionApprovals(row.id, 'Bağlantının kimlik türü değişti');
+    this.#fieldMeta.delete(row.id);
+    this.#o.logger.info(
+      {
+        connectionId: row.id,
+        authMethod: method,
+        apiRoute: method === 'scoped_api_token' ? 'cloud_gateway' : 'site',
+      },
+      'jira connection credential kind switched',
+    );
+    return outcome;
+  }
+
   /** Status check with `myself`. "connected" only when it really answered. */
   async check(id: string, signal?: AbortSignal): Promise<JiraConnection> {
     // A credential removed outside Studio must not be "checked" with the remembered one.
     await this.#syncCredential(id);
     const now = new Date().toISOString();
     try {
-      const { client } = await this.clientFor(id);
-      const me = await client.myself(signal);
+      const { row, client } = await this.clientFor(id);
+      let me: Record<string, unknown>;
+      try {
+        me = await client.myself(signal);
+      } catch (err) {
+        // K-426: only a credential rejection lets the other Cloud kind be tried, once.
+        const other =
+          isJiraError(err) && err.jiraCode === 'jira_auth_invalid'
+            ? await this.#tryOtherKind(row, signal)
+            : null;
+        if (other === null) throw err;
+        if (other.error !== null) throw other.error;
+        me = other.me;
+      }
       const display = str(me.displayName);
       this.#o.store.updateConnection(id, {
         state: 'connected',

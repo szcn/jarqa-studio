@@ -279,6 +279,77 @@ export function createApiClient(options: ApiClientOptions = {}) {
     return response;
   }
 
+  /**
+   * For an answer that comes line by line (one JSON value per line): `onLine` gets each as it
+   * arrives. The deadline covers the whole answer, not only its headers. A server that answers
+   * with one JSON body instead resolves to that body; line by line it resolves to undefined.
+   */
+  async function requestLines(
+    path: string,
+    init: RequestOptions,
+    onLine: (value: unknown) => void,
+  ): Promise<unknown> {
+    const { timeoutMs = defaultTimeoutMs, signal: given, ...rest } = init;
+    const controller = new AbortController();
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      controller.abort();
+    }, timeoutMs);
+    const giveUp = () => controller.abort();
+    if (given?.aborted) giveUp();
+    given?.addEventListener('abort', giveUp, { once: true });
+    // Once the headers are in, `send` no longer ends the request; ending its body does.
+    let body: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    const end = () => void body?.cancel().catch(() => undefined);
+    controller.signal.addEventListener('abort', end, { once: true });
+    try {
+      const response = await requestRaw(path, { ...rest, signal: controller.signal, timeoutMs });
+      if (!response.headers.get('content-type')?.includes('ndjson') || response.body === null)
+        return await readJson(response);
+      body = response.body.getReader();
+      const decoder = new TextDecoder();
+      let unread = '';
+      const take = (line: string) => {
+        if (line.trim() === '') return;
+        let value: unknown;
+        try {
+          value = JSON.parse(line);
+        } catch (cause) {
+          throw new ApiClientError('invalid_response', `Unreadable line: ${path}`, { cause });
+        }
+        onLine(value);
+      };
+      for (;;) {
+        controller.signal.throwIfAborted();
+        const { done, value } = await body.read();
+        controller.signal.throwIfAborted();
+        unread += done ? decoder.decode() : decoder.decode(value, { stream: true });
+        const lines = unread.split('\n');
+        unread = lines.pop() ?? '';
+        lines.forEach(take);
+        if (done) break;
+      }
+      take(unread);
+      return undefined;
+    } catch (cause) {
+      if (late)
+        throw new ApiClientError('timeout', `Request timed out after ${timeoutMs}ms: ${path}`, {
+          cause,
+        });
+      if (cause instanceof ApiClientError) throw cause;
+      throw new ApiClientError(
+        'network',
+        given?.aborted ? `Request cancelled: ${path}` : `Server unreachable: ${path}`,
+        { cause },
+      );
+    } finally {
+      clearTimeout(timer);
+      given?.removeEventListener('abort', giveUp);
+      end();
+    }
+  }
+
   /** For answers without a body (204). */
   async function requestEmpty(path: string, init?: RequestOptions): Promise<void> {
     const response = await send(path, init);
@@ -311,6 +382,8 @@ export function createApiClient(options: ApiClientOptions = {}) {
     requestEmpty,
     /** For answers that are not JSON (a live frame, an evidence file). */
     requestRaw,
+    /** For an answer that comes line by line (`application/x-ndjson`). */
+    requestLines,
 
     health: () => request(HealthResponse, '/api/health'),
 

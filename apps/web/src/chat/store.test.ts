@@ -17,6 +17,7 @@ import {
   selectActiveMessageId,
   selectContextRebuilt,
   selectMessage,
+  selectMessageRetry,
   selectMessageText,
   selectPendingSend,
   selectSendBlock,
@@ -587,6 +588,71 @@ describe('chat store: message events', () => {
       );
     expect(cancelled.state().messages.a1?.status).toBe('cancelled');
     expect(textOf(cancelled, 'a1')).toBe('Sel');
+  });
+
+  it('#653: keeps the attempt a throttled provider waits for, until the reply goes on', async () => {
+    const retrying = (
+      attempt: number,
+      over: { conversationId?: string; messageId?: string } = {},
+    ) =>
+      event('message.retrying', {
+        conversationId: 'c1',
+        messageId: 'a1',
+        agentId: null,
+        agentRunId: null,
+        attempt,
+        maxAttempts: 10,
+        delayMs: 1000,
+        status: 529,
+        ...over,
+      });
+    const waiting = (rig: Awaited<ReturnType<typeof opened>>) =>
+      selectMessageRetry('a1')(rig.state());
+
+    // The next text removes the line.
+    const byText = await opened([u1, a1Streaming], busy);
+    expect(waiting(byText)).toBeUndefined();
+    byText.store.getState().handleEvent(retrying(1));
+    expect(waiting(byText)).toEqual({ attempt: 1, maxAttempts: 10 });
+    byText.store.getState().handleEvent(retrying(2));
+    expect(waiting(byText)).toEqual({ attempt: 2, maxAttempts: 10 });
+    byText.store.getState().handleDelta(delta(3, 'am'));
+    expect(waiting(byText)).toBeUndefined();
+    expect(textOf(byText, 'a1')).toBe('Selam');
+
+    // So does a tool call of the reply.
+    const byTool = await opened([u1, a1Streaming], busy);
+    byTool.api.getMessage.mockResolvedValue(stamp(a1Streaming));
+    byTool.store.getState().handleEvent(retrying(1));
+    byTool.store.getState().handleEvent(
+      event('tool.started', {
+        conversationId: 'c1',
+        messageId: 'a1',
+        runId: null,
+        toolUseId: 't1',
+        tool: 'skill.read',
+        summary: 'skill: x',
+      } as Extract<ExecutionEvent, { type: 'tool.started' }>['payload']),
+    );
+    expect(waiting(byTool)).toBeUndefined();
+
+    // So does its end; a retry replayed after the end brings nothing back.
+    const byEnd = await opened([u1, a1Streaming], busy);
+    byEnd.api.getMessage.mockRejectedValue(unreachable());
+    byEnd.store.getState().handleEvent(retrying(3));
+    const error = { code: 'rate_limited' as const, message: 'Kota doldu', retryable: true };
+    byEnd.store
+      .getState()
+      .handleEvent(event('message.failed', { conversationId: 'c1', messageId: 'a1', error }));
+    expect(waiting(byEnd)).toBeUndefined();
+    byEnd.store.getState().handleEvent(retrying(4));
+    expect(waiting(byEnd)).toBeUndefined();
+
+    // Another conversation's reply, or a reply that is not running, shows nothing here.
+    const other = await opened([u1, assistant('a1', 'Bitti', 2)]);
+    other.store.getState().handleEvent(retrying(1));
+    other.store.getState().handleEvent(retrying(1, { conversationId: 'c2', messageId: 'zz' }));
+    expect(other.state().retries).toEqual({});
   });
 
   it('shows a reply cut off by a server shutdown as interrupted', async () => {

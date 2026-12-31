@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   API_PREFIX,
@@ -13,7 +13,8 @@ import type {
   EnvironmentSecretsResponse,
 } from '@studio/contracts';
 import type { StudioContext } from '../context.ts';
-import { NotFoundError, parseOrThrow } from '../errors.ts';
+import { ForbiddenError, NotFoundError, parseOrThrow } from '../errors.ts';
+import { mayWriteVault } from '../identity/actor.ts';
 
 const BASE = `${API_PREFIX}/environments`;
 const Params = z.object({ id: Id });
@@ -51,6 +52,12 @@ export function registerEnvironmentRoutes(app: FastifyInstance, ctx: StudioConte
     if (!secrets) throw new NotFoundError('Bu sunucuda ortam kasası yok');
     return secrets;
   };
+  /** K-427: the vault for a change; refused before anything about the entry is said. */
+  const vaultToChange = (request: FastifyRequest) => {
+    if (!mayWriteVault(request.actor))
+      throw new ForbiddenError('Ortam kasasına yalnız yönetici yazar.');
+    return vault();
+  };
 
   app.get(`${BASE}/:id/secrets`, async (request): Promise<EnvironmentSecretsResponse> => {
     const id = idOf(request.params);
@@ -59,17 +66,19 @@ export function registerEnvironmentRoutes(app: FastifyInstance, ctx: StudioConte
   });
 
   app.put(`${BASE}/:id/secrets/:name`, async (request, reply) => {
+    const secrets = vaultToChange(request);
     const { id, name } = parseOrThrow(SecretParams, request.params, 'params');
     environments.get(id);
     const body = parseOrThrow(SetEnvironmentSecretRequest, request.body, 'body');
-    await vault().set(id, name, body.value);
+    await secrets.set(id, name, body.value);
     return reply.code(204).send();
   });
 
   app.delete(`${BASE}/:id/secrets/:name`, async (request, reply) => {
+    const secrets = vaultToChange(request);
     const { id, name } = parseOrThrow(SecretParams, request.params, 'params');
     environments.get(id);
-    if (!(await vault().delete(id, name))) throw new NotFoundError('Gizli girdi bulunamadı');
+    if (!(await secrets.delete(id, name))) throw new NotFoundError('Gizli girdi bulunamadı');
     return reply.code(204).send();
   });
 }

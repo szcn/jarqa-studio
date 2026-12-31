@@ -9,6 +9,7 @@ import {
   type QuestionAnswer,
 } from '../../api/questions';
 import { useTestRun } from '../../api/runQueries';
+import { useMayWriteVault } from '../../deploy/useDeploymentFacts';
 import { Badge, Button, IconButton, Input, Textarea } from '../../ds';
 import { t } from '../../i18n';
 import { selectSendBlock, useChat } from '../store';
@@ -101,6 +102,7 @@ function SecretDestination({
  * user types. A one-time code is never kept.
  */
 function SecretVaultNote({ item }: { item: QuestionItem }) {
+  const mayWrite = useMayWriteVault();
   if (item.oneTime === true)
     return (
       <p className="text-xs text-fg-muted" data-testid="secret-vault" data-vault="one_time">
@@ -113,7 +115,7 @@ function SecretVaultNote({ item }: { item: QuestionItem }) {
     <div
       className="flex min-w-0 flex-col gap-0.5 text-xs text-fg-body"
       data-testid="secret-vault"
-      data-vault={overwrites ? 'overwrite' : 'save'}
+      data-vault={!mayWrite ? 'run_only' : overwrites ? 'overwrite' : 'save'}
     >
       {item.rejected === true ? (
         <p className="text-fg-muted" data-testid="secret-vault-rejected">
@@ -121,10 +123,12 @@ function SecretVaultNote({ item }: { item: QuestionItem }) {
         </p>
       ) : null}
       <p className="break-words">
-        {t(overwrites ? 'questions.secret.vaultOverwrite' : 'questions.secret.vaultSave', {
-          environment,
-          entry,
-        })}
+        {mayWrite
+          ? t(overwrites ? 'questions.secret.vaultOverwrite' : 'questions.secret.vaultSave', {
+              environment,
+              entry,
+            })
+          : t('questions.secret.vaultRunOnly')}
       </p>
     </div>
   );
@@ -373,6 +377,8 @@ export function SecretQuestionCard({ question }: QuestionCardProps) {
   const graph = isGraphQuestion(question);
   // K-352: nor does the turn of a run that waits for this answer inside its tool call.
   const blocked = answersDirectly(question) ? null : sendBlock;
+  // K-427: nothing is stored for a person who does not write to vaults.
+  const mayWrite = useMayWriteVault();
   const fields = useRef(new Map<string, HTMLInputElement>());
   const [filled, setFilled] = useState<Values<boolean>>({});
   const [declined, setDeclined] = useState<Values<boolean>>({});
@@ -512,7 +518,8 @@ export function SecretQuestionCard({ question }: QuestionCardProps) {
   /** Secrets that carry a value, or still may: what the note under the fields is about. */
   const expected = secrets.filter((item) => !declined[item.id]);
   // K-369: the note under the fields must not say "kept in memory only" when a value is stored.
-  const savesToVault = expected.some((item) => item.oneTime !== true && item.vault !== undefined);
+  const savesToVault =
+    mayWrite && expected.some((item) => item.oneTime !== true && item.vault !== undefined);
   return (
     <form
       className="flex min-w-0 flex-col gap-3"

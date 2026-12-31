@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { PassThrough } from 'node:stream';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import {
@@ -6,6 +7,7 @@ import {
   DEFAULT_KNOWLEDGE_SETTINGS,
   DefinitionName,
   Id,
+  KNOWLEDGE_EXPLORE_LINES,
   KnowledgeBankListQuery,
   KnowledgeDocumentTraceQuery,
   KnowledgeExploreRequest,
@@ -24,12 +26,14 @@ import type {
   KnowledgeBankStatesResponse,
   KnowledgeDocumentInfo,
   KnowledgeDocumentTrace,
+  KnowledgeExploreLine,
   KnowledgeExploreResponse,
   KnowledgeGatewayDocument,
   KnowledgeGatewayStatus,
   KnowledgeRecallResponse,
   KnowledgeReflectResponse,
   KnowledgeScenarioTrace,
+  KnowledgeSearchTimings,
   KnowledgeSettings,
   KnowledgeSkillSetting,
   KnowledgeSkillSettingList,
@@ -38,7 +42,8 @@ import type {
 } from '@studio/contracts';
 import { DEFAULT_KNOWLEDGE_GATEWAY } from '../config.ts';
 import type { StudioContext } from '../context.ts';
-import { AppError, NotFoundError, parseOrThrow } from '../errors.ts';
+import { AppError, errorBody, NotFoundError, parseOrThrow, toAppError } from '../errors.ts';
+import { clientGone } from '../http/client-gone.ts';
 import { KnowledgeGateway } from '../knowledge/gateway.ts';
 import type { RecallResult } from '../knowledge/gateway.ts';
 import type { UsageRow } from '../knowledge/gateway-store.ts';
@@ -47,17 +52,6 @@ import { narrowed } from '../identity/ownership.ts';
 
 const KNOWLEDGE = `${API_PREFIX}/knowledge`;
 
-/**
- * K-240: aborted when the client goes away before the answer was sent (a cancelled Knowledge
- * screen query): the gateway stops waiting, and Hindsight's request when nobody else shares it.
- */
-function clientGone(reply: FastifyReply): AbortSignal {
-  const controller = new AbortController();
-  reply.raw.once('close', () => {
-    if (!reply.raw.writableFinished) controller.abort();
-  });
-  return controller.signal;
-}
 const IdParams = z.object({ id: Id });
 const NameParams = z.object({ name: DefinitionName });
 
@@ -335,6 +329,8 @@ export function registerKnowledgeGatewayRoutes(app: FastifyInstance, ctx: Studio
       conversationId: string | null;
       agentId: string | null;
       signal: AbortSignal;
+      /** K-423: the answer so far, each time a bank adds to it. */
+      onPartial?: ((soFar: KnowledgeRecallResponse) => void) | undefined;
     },
   ): Promise<KnowledgeRecallResponse> => {
     const effective = g.effective(body.conversationId);
@@ -377,6 +373,7 @@ export function registerKnowledgeGatewayRoutes(app: FastifyInstance, ctx: Studio
       labelScope: null,
       queryId: body.queryId,
       signal: body.signal,
+      ...(body.onPartial ? { onPartial: (soFar) => body.onPartial?.(recallView(soFar)) } : {}),
       // K-241: the real stages of this query, live, under the client's id (no conversation: a
       // screen query is no task flow). The privacy state only when the mode is the effective one.
       onStage:
@@ -429,35 +426,71 @@ export function registerKnowledgeGatewayRoutes(app: FastifyInstance, ctx: Studio
     });
   });
 
-  app.post(`${KNOWLEDGE}/explore`, async (request, reply): Promise<KnowledgeExploreResponse> => {
-    const body = parseOrThrow(KnowledgeExploreRequest, request.body, 'body');
-    const g = gateway();
-    const signal = clientGone(reply);
-    const recall = await recallFor(g, {
-      query: body.question,
-      ...(body.areas ? { areas: body.areas } : {}),
-      ...(body.sourceIds ? { sourceIds: body.sourceIds } : {}),
-      ...(body.banks ? { banks: body.banks } : {}),
-      ...(body.privacyMode ? { privacyMode: body.privacyMode } : {}),
-      ...(body.queryId ? { queryId: body.queryId } : {}),
-      conversationId: null,
-      agentId: null,
-      signal,
-    });
-    let synthesis: KnowledgeReflectResponse | null = null;
-    // K-240: nobody waits for a synthesis of a cancelled question.
-    if (body.synthesize && !signal.aborted) {
-      const bank = body.reflectBank ?? recall.documents[0]?.bank ?? recall.applied.banks[0];
-      if (bank)
-        synthesis = await g.reflect({
+  app.post(
+    `${KNOWLEDGE}/explore`,
+    async (request, reply): Promise<KnowledgeExploreResponse | FastifyReply> => {
+      const body = parseOrThrow(KnowledgeExploreRequest, request.body, 'body');
+      const g = gateway();
+      const signal = clientGone(reply);
+      const answer = async (
+        onPartial?: (soFar: KnowledgeRecallResponse) => void,
+      ): Promise<KnowledgeExploreResponse> => {
+        const recall = await recallFor(g, {
           query: body.question,
-          bank,
-          privacyMode: body.privacyMode ?? g.effective(null).privacy.mode,
+          ...(body.areas ? { areas: body.areas } : {}),
+          ...(body.sourceIds ? { sourceIds: body.sourceIds } : {}),
+          ...(body.banks ? { banks: body.banks } : {}),
+          ...(body.privacyMode ? { privacyMode: body.privacyMode } : {}),
+          ...(body.queryId ? { queryId: body.queryId } : {}),
+          conversationId: null,
+          agentId: null,
           signal,
+          onPartial,
         });
-    }
-    return { recall, synthesis };
-  });
+        let synthesis: KnowledgeReflectResponse | null = null;
+        // K-240: nobody waits for a synthesis of a cancelled question.
+        if (body.synthesize && !signal.aborted) {
+          const bank = body.reflectBank ?? recall.documents[0]?.bank ?? recall.applied.banks[0];
+          if (bank)
+            synthesis = await g.reflect({
+              query: body.question,
+              bank,
+              privacyMode: body.privacyMode ?? g.effective(null).privacy.mode,
+              signal,
+            });
+        }
+        return { recall, synthesis };
+      };
+      if (!request.headers.accept?.includes(KNOWLEDGE_EXPLORE_LINES)) return answer();
+
+      // K-423: line by line, so the screen shows what each bank brings while the others are out.
+      const lines = new PassThrough();
+      const write = (line: KnowledgeExploreLine): void => {
+        if (!lines.destroyed) lines.write(`${JSON.stringify(line)}\n`);
+      };
+      void answer((recall) => write({ type: 'partial', recall }))
+        .then(
+          (response) => write({ type: 'done', response }),
+          (err: unknown) => {
+            // The answer's status is out already; the last line says what the status would have.
+            const failure = toAppError(err);
+            request.log.warn({ code: failure.code }, 'knowledge explore failed while answering');
+            write({ type: 'error', error: errorBody(failure, request.id).error });
+          },
+        )
+        .finally(() => lines.end());
+      return reply
+        .type(`${KNOWLEDGE_EXPLORE_LINES}; charset=utf-8`)
+        .header('cache-control', 'no-store')
+        .header('x-accel-buffering', 'no')
+        .send(lines);
+    },
+  );
+
+  /** K-424: how long the last searches took and where: bank names, codes and numbers only. */
+  app.get(`${KNOWLEDGE}/gateway/searches`, async (): Promise<KnowledgeSearchTimings> =>
+    gateway().searches(),
+  );
 
   /* ------------------------------------------------------ usage, trace */
 

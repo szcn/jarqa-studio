@@ -7,6 +7,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
+import { READER_BACKDROP_STYLE } from '../src/shell.js';
 import type { Json } from '../src/findings.js';
 
 const TOKEN = 'test-ana-belirtec-0123456789abcdef';
@@ -207,6 +208,7 @@ const REPORT_FILE = '<!doctype html><title>run-a</title><p>tek dosya</p>';
 /** K-389: Studio'nun tek dosyalık raporu, sayfa olarak (indirme sorgusu olmadan) istenince. */
 const READER_FILE =
   '<!doctype html><html><head><title>run-a</title></head>\n<body>\n<main>okur düzeni</main></body></html>';
+const READER_SERVED = READER_FILE.replace('</head>', () => `${READER_BACKDROP_STYLE}</head>`);
 /** null: Studio bu raporu sayfa olarak vermiyor (eski sahte davranış). */
 let reader: { final: boolean; video: boolean } | null = null;
 
@@ -886,7 +888,7 @@ describe('K-395: ortak kurulumda (Studio kimlik ister) kişiye verilen bağlant�
       reader = { final: true, video: false };
       const done = await open(links.reportUrl);
       expect(done.status).toBe(200);
-      expect(await done.text()).toBe(READER_FILE);
+      expect(await done.text()).toBe(READER_SERVED);
     } finally {
       reader = null;
       demand = null;
@@ -909,7 +911,8 @@ describe("K-389: Claude'dan açılan rapor Studio'nun okur düzeninde", () => {
   it('videosuz koşu: tek dosyalık rapor sayfa olarak, indirilmeden, Studio CSP ile', async () => {
     const { res, body } = await open({ final: true, video: false });
     expect(res.status).toBe(200);
-    expect(body).toBe(READER_FILE);
+    // K-415: Studio'nun dosyası olduğu gibi gelir; tek ek, MCP sayfalarının zemin biçemidir.
+    expect(body).toBe(READER_SERVED);
     expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
     expect(res.headers.get('content-disposition')).toBeNull();
     expect(res.headers.get('content-security-policy')).toBe(

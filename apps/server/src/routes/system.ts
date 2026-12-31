@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { API_PREFIX } from '@studio/contracts';
 import type {
   BrandResponse,
+  CapacityResponse,
   ExecutionPolicy,
   HealthResponse,
   MetaResponse,
@@ -58,6 +59,31 @@ export function registerSystemRoutes(app: FastifyInstance, ctx: StudioContext): 
   app.get(`${API_PREFIX}/brand`, async (): Promise<BrandResponse> => ({
     organisation: ctx.brand.organisation,
   }));
+
+  /**
+   * K-419: the container's memory and the work in it, as numbers only (no command line, no
+   * path, no name). For the people who size the pod: nobody can look inside it otherwise.
+   */
+  app.get(`${API_PREFIX}/system/capacity`, async (): Promise<CapacityResponse> => {
+    const snapshot = ctx.capacity.snapshot();
+    const parallel = ctx.execution.runs.parallelLimits();
+    const agentRuns = ctx.agents.runtime.load();
+    return {
+      time: new Date().toISOString(),
+      ...snapshot,
+      runs: ctx.execution.runs.load(),
+      agentRuns,
+      limits: {
+        maxTestRuns: parallel.maxTestRuns,
+        maxAgentRuns: agentRuns.limit,
+        concurrentExecutors: parallel.maxConcurrentExecutors,
+        liveRunsPerConversation: parallel.maxLiveRunsPerConversation,
+        askWaitChat: ctx.config.askWaitChat === true,
+        memoryAdmitPercent: snapshot.admitPercent,
+      },
+      processes: await ctx.capacity.processes(),
+    };
+  });
 
   app.get(`${API_PREFIX}/meta`, async (): Promise<MetaResponse> => {
     const install = await ctx.repos.metadata.getInstall();

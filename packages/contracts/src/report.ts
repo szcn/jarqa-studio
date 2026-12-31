@@ -648,11 +648,14 @@ export const ReportEnvironmentIssue = z.object({
    * `browser_unavailable`: test tarayıcısı başlatılamadı (K-396).
    * `environment_unreachable`: Studio sunucusu test sitesine ulaşamadı (K-399); kaynağı koşunun
    * kayıtlı bitiş nedenidir, ajanın metni değil.
+   * `usage_limit`: koşu, Claude kullanım sınırı dolduğu için bitti (#653); kaynağı yine koşunun
+   * kayıtlı bitiş nedenidir.
    */
-  code: z.enum(['browser_unavailable', 'environment_unreachable']),
+  code: z.enum(['browser_unavailable', 'environment_unreachable', 'usage_limit']),
   /**
    * Koşulmayan testler, rapor sırasıyla. `browser_unavailable` için en az iki;
-   * `environment_unreachable` için boş olabilir (koşu hiç test açmadan bitti).
+   * `environment_unreachable` için boş olabilir (koşu hiç test açmadan bitti). `usage_limit`
+   * için sonuç üretmeden kapanan testler (boş olabilir).
    */
   caseIds: z.array(Id),
   /** Raporun en üstündeki tek satır (Türkçe, sunucunun metni). */

@@ -11,6 +11,11 @@
  *   [[fail:<code>]]     ends with that MessageError code (e.g. rate_limited, network)
  *   [[once-fail]]       fails the first time this prompt is seen, succeeds on retry
  *   [[context]]         answers with the user prompts this provider session has seen
+ *   [[busy:<ms>]]       (K-421) the provider retries a throttled call by itself: `retrying`
+ *                       2 / 10, <ms> of silence, `retrying` 3 / 10, <ms> again, then whatever
+ *                       the rest of the prompt asks for (`[[slow]]`, …; else the usual answer)
+ *   [[usage-limit:<ISO time>]]  (K-421) the usage limit is used up: a rejected `rate_limit`
+ *                       that resets at that time, then a `rate_limited` error
  * Anything else is answered with `yanıt: <prompt>`.
  *
  * FAZ 3 — agents. The server starts with a temporary library (helpers/fixture-library.ts):
@@ -1968,6 +1973,30 @@ provider.script = async function* (input) {
     yield {
       type: 'error',
       error: { code, message: `Betikli hata: ${code}`, retryable: code !== 'refusal' },
+    };
+    return;
+  }
+  const busy = /\[\[busy:(\d+)\]\]/.exec(prompt);
+  if (busy) {
+    const waitMs = Number(busy[1]);
+    for (const attempt of [2, 3]) {
+      yield { type: 'retrying', attempt, maxAttempts: 10, delayMs: waitMs, status: 529 };
+      await pause(waitMs, input.signal);
+      if (input.signal.aborted) return;
+    }
+  }
+  const usageLimit = /\[\[usage-limit:([^\]]+)\]\]/.exec(prompt);
+  if (usageLimit) {
+    yield { type: 'session', sessionId: null, mode: 'new' };
+    yield {
+      type: 'rate_limit',
+      status: 'rejected',
+      limitType: 'five_hour',
+      resetsAt: new Date(usageLimit[1] ?? '').toISOString(),
+    };
+    yield {
+      type: 'error',
+      error: { code: 'rate_limited', message: 'Betikli hata: rate_limited', retryable: true },
     };
     return;
   }

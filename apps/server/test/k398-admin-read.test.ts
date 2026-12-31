@@ -347,3 +347,19 @@ describe('K-398: saving a run into a folder', () => {
     expect(runIdIn('son koşu')).toBeNull();
   });
 });
+
+describe('K-419: the reading key reads the capacity numbers', () => {
+  it('opens /system/capacity under its own door, and only with a key', async () => {
+    const w = await world();
+    const key = await w.key('runs:read');
+    const read = await w.call('GET', READ + '/system/capacity', bearer(key));
+    expect(read.statusCode, read.body).toBe(200);
+    expect(read.json()).toMatchObject({
+      runs: { live: 0, queued: 0 },
+      limits: { maxTestRuns: expect.any(Number), memoryAdmitPercent: 85 },
+    });
+    expect((await w.call('GET', READ + '/system/capacity', {})).statusCode).toBe(401);
+    // The key still opens nothing under the people's own address.
+    expect((await w.call('GET', '/api/system/capacity', bearer(key))).statusCode).toBe(401);
+  });
+});

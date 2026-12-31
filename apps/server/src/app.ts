@@ -37,6 +37,12 @@ import type { SecretStore } from './execution/index.ts';
 import { environmentVaultContributor } from './execution/environment-vault-context.ts';
 import { KeychainJiraSecrets } from './jira/credentials.ts';
 import { loadBrand } from './brand.ts';
+import {
+  Capacity,
+  DEFAULT_ADMIT_PERCENT,
+  DEFAULT_AGENT_MEMORY_MB,
+  DEFAULT_RUN_MEMORY_MB,
+} from './capacity.ts';
 import { createReports, listVerdicts } from './reports/index.ts';
 import { createJira } from './jira/index.ts';
 import type { JiraOptions } from './jira/index.ts';
@@ -406,6 +412,15 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
             remote: (agentRunId) => bridgeFrame?.(agentRunId),
           });
     removeStaleSkillWorkspaces(skillWorkspaces);
+    // K-419: one reading of the container's memory for test runs and agent runs alike.
+    const capacity = new Capacity({
+      admitPercent: config.capacity?.admitPercent ?? DEFAULT_ADMIT_PERCENT,
+      runBytes: config.capacity?.runBytes ?? DEFAULT_RUN_MEMORY_MB * 1024 * 1024,
+      agentBytes: config.capacity?.agentBytes ?? DEFAULT_AGENT_MEMORY_MB * 1024 * 1024,
+      ...(config.capacity?.cgroupRoot !== undefined
+        ? { cgroupRoot: config.capacity.cgroupRoot }
+        : {}),
+    });
     const agents = createAgentSystem({
       libraryDir: config.libraryDir,
       dataDir: config.dataDir,
@@ -416,6 +431,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       bus,
       logger,
       maxAgentRuns: config.maxAgentRuns,
+      capacity,
       clocks,
       // K-330: skill mode (guards off); the environments are read once execution exists.
       skillMode: {
@@ -468,6 +484,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     engine.useAgents(agents.runtime);
 
     const execution = createExecution({
+      capacity,
       sqlite: database.sqlite,
       // K-359: the run record says which knowledge settings the run started with.
       knowledgeOf: (conversationId) => {
@@ -594,6 +611,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
             secretBackend.entry(KNOWLEDGE_KEYCHAIN_ACCOUNT),
           ),
           overrides: options.knowledge,
+          // K-416: in skill mode the manager's context search is left to the executor (it never
+          // reaches the agent that tests), so a test request does not wait for it.
+          skillMode: () => guards === 'off',
           // K-317: code documents through the subscription Claude provider (never the API key).
           claudeProvider: () => providers.get('claude-local'),
           // K-347: a specialist's own search is anchored to the conversation's Jira record.
@@ -871,6 +891,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       execution,
       reports,
       brand,
+      capacity,
       jira,
       knowledge,
       review,
@@ -921,6 +942,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       bridge: deviceBridge,
       identity,
       publicUrl: publicOrigin(config),
+      preapprove: config.mcpPreapprove === true,
     });
     await registerTestAppRoutes(app, { service: testApps, bridge: deviceBridge });
     registerDeviceRoutes(
@@ -945,6 +967,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           secretBackend.entry(KNOWLEDGE_KEYCHAIN_ACCOUNT),
         ).get(),
       tokenLive: (token) => agents.runtime.skillTokenLive(token),
+      gateway: () => ctx.knowledge?.gateway ?? null,
     });
     registerPreferenceRoutes(app, ctx);
     registerDraftRoutes(app, ctx);

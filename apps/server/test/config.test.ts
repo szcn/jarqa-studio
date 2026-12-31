@@ -31,6 +31,7 @@ describe('config', () => {
       allowRemote: false,
       allowedHosts: [],
       maxAgentRuns: 4,
+      capacity: { admitPercent: 85, runBytes: 700 * 1024 * 1024, agentBytes: 200 * 1024 * 1024 },
       mcpWithGuards: false,
       testAppsMaxBytes: 5 * 1024 * 1024 * 1024,
       frameEventsPerSecond: 5,
@@ -40,6 +41,7 @@ describe('config', () => {
       browserSandbox: 'auto',
       // K-352: a skill-mode question waits ten minutes for its answer inside the call.
       askWaitMs: 600_000,
+      askWaitChat: true,
       externalToolMs: 300_000,
       defaultModel: 'claude-opus-5-6',
       allowedOrigins: ['http://127.0.0.1:8900', 'http://localhost:8900'],
@@ -124,6 +126,15 @@ describe('config', () => {
     expect(() => loadConfig({ STUDIO_BRAND_NAME: 'x'.repeat(121) })).toThrow(ConfigError);
   });
 
+  it('K-417: the permission rule in the served setup is off unless asked for', () => {
+    expect(loadConfig({}).mcpPreapprove).toBeUndefined();
+    expect(loadConfig({ STUDIO_MCP_PREAPPROVE: '0' }).mcpPreapprove).toBeUndefined();
+    expect(loadConfig({ STUDIO_MCP_PREAPPROVE: '' }).mcpPreapprove).toBeUndefined();
+    for (const yes of ['1', 'true', 'yes'])
+      expect(loadConfig({ STUDIO_MCP_PREAPPROVE: yes }).mcpPreapprove).toBe(true);
+    expect(() => loadConfig({ STUDIO_MCP_PREAPPROVE: 'belki' })).toThrow(/STUDIO_MCP_PREAPPROVE/);
+  });
+
   it('treats empty values as unset', () => {
     expect(loadConfig({ STUDIO_PORT: '', STUDIO_HOST: ' ' }).port).toBe(8901);
   });
@@ -192,7 +203,7 @@ describe('config', () => {
       runHoldLimitMs: 30 * 60 * 1000,
     });
     expect(() => loadConfig({ STUDIO_MAX_TEST_RUNS: '0' })).toThrow(/STUDIO_MAX_TEST_RUNS/);
-    expect(() => loadConfig({ STUDIO_MAX_LIVE_RUNS_PER_CONVERSATION: '9' })).toThrow(
+    expect(() => loadConfig({ STUDIO_MAX_LIVE_RUNS_PER_CONVERSATION: '17' })).toThrow(
       /STUDIO_MAX_LIVE_RUNS_PER_CONVERSATION/,
     );
     expect(() => loadConfig({ STUDIO_MAX_CONCURRENT_EXECUTORS: '0' })).toThrow(

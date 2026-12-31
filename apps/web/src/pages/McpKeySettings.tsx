@@ -197,6 +197,9 @@ export function McpKeySettings() {
             )}
           </TabPanel>
         </Tabs>
+        <p className="text-xs text-pretty text-fg-muted" data-testid="mcp-key-bridge-desktop">
+          {t('settings.mcpKey.bridge.desktopPermission')}
+        </p>
       </section>
     );
 

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError } from '../../api/client';
 import { definitionKeys } from '../../api/definitionQueries';
+import { deploymentApi } from '../../api/deployment';
 import { graphKeys } from '../../api/graphs';
 import { queryClient } from '../../api/queries';
 import { questionsApi } from '../../api/questions';
@@ -214,6 +215,40 @@ describe('secret input', () => {
     mountCard(secretQuestion());
     expect(screen.queryByTestId('secret-vault')).toBeNull();
     expect(screen.getByTestId('secret-hint').textContent).toContain(t('questions.secret.hint'));
+  });
+
+  it('K-427: a person who does not write to vaults is told the value is not kept', async () => {
+    useConnection.setState({ ...initialConnectionState, health: 'ok', bootId: 'boot-427' });
+    vi.spyOn(deploymentApi, 'me').mockResolvedValue({
+      mode: 'pod',
+      identity: { required: true, present: true, user: { id: 'u1', name: 'Biri' } },
+      provider: { tokenRequired: true, tokenPresent: true, account: null },
+      capabilities: {
+        visibleBrowser: false,
+        localMobile: false,
+        localPaths: false,
+        vaultWrite: false,
+      },
+    });
+    const base = secretQuestion().questions[0]!;
+    const vault = {
+      environmentId: 'e1',
+      environmentName: 'Mağaza test',
+      entry: 'test_parola',
+      overwrites: true,
+    };
+    mountCard(secretQuestion('q-secret', { questions: [{ ...base, vault, rejected: true }] }));
+    await waitFor(() =>
+      expect(screen.getByTestId('secret-vault').getAttribute('data-vault')).toBe('run_only'),
+    );
+    const note = screen.getByTestId('secret-vault');
+    expect(note.textContent).toContain(t('questions.secret.vaultRunOnly'));
+    // The reason it is asked again stays; nothing promises that a value is stored.
+    expect(note.textContent).toContain(t('questions.secret.vaultRejected'));
+    expect(note.textContent).not.toContain('test_parola');
+    expect(screen.getByTestId('secret-hint').textContent).toContain(t('questions.secret.hint'));
+    expect(screen.getByTestId('secret-hint').textContent).not.toContain('kasa');
+    useConnection.setState(initialConnectionState);
   });
 
   it('says where the value goes: the stored environment of the run, not the address the item names', async () => {

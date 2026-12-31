@@ -230,10 +230,13 @@ export function registerSecurity(
   // K-374: the people of `STUDIO_ADMINS`, by the identity they sign in with. Only here, on the
   // web sign-in: a request Studio's MCP server makes for a person is never an administrator's.
   const admins = new Set(config.admins ?? []);
+  // K-427: where administrators are named, everybody else only uses an environment's vault.
+  const notAdmin = (actor: Actor): Actor =>
+    admins.size > 0 ? { ...actor, vaultReadOnly: true } : actor;
   const orAdmin = (actor: Actor): Actor =>
     admins.size > 0 && admins.has((identity?.identityOf(actor.id) ?? '').toLowerCase())
       ? { ...actor, admin: true }
-      : actor;
+      : notAdmin(actor);
 
   // K-375: an administrator's key opens its own prefixes and is read nowhere else. The door takes the
   // key and nothing in its place: a signed-in browser is not let in (no cookie, no header), so
@@ -349,8 +352,9 @@ export function registerSecurity(
           ? delegateActor(request, config.delegateSecret, identity, ctx.ownership)
           : new IdentityRequiredError();
         if (actor instanceof Error) return done(actor);
-        request.actor = actor;
-        return runAs(actor, done);
+        const person = notAdmin(actor);
+        request.actor = person;
+        return runAs(person, done);
       }
       if (
         config.proxySecret !== undefined &&

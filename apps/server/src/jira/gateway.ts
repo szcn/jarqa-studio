@@ -48,6 +48,21 @@ export function isCloudSite(site: NormalizedSite, testMode: boolean): boolean {
   return testMode && url.protocol === 'http:' && url.hostname === '127.0.0.1';
 }
 
+/**
+ * K-426: may the OTHER Cloud credential kind (classic on the site ↔ scoped through the gateway)
+ * be tried for this site? Only a bare `https://<name>.atlassian.net` site (in test mode also the
+ * loopback mock). A loopback mock site's token is never sent to a non-loopback gateway.
+ */
+export function kindDiscoveryAllowed(
+  site: NormalizedSite,
+  gatewayOrigin: string,
+  testMode: boolean,
+): boolean {
+  if (!isCloudSite(site, testMode)) return false;
+  const loopback = (origin: string): boolean => new URL(origin).hostname === '127.0.0.1';
+  return !loopback(site.origin) || loopback(gatewayOrigin);
+}
+
 /** The API target of a scoped-token connection: gateway origin + `/ex/jira/<cloudId>`. */
 export function gatewayTarget(gatewayOrigin: string, cloudId: string): NormalizedSite {
   if (!JIRA_CLOUD_ID_PATTERN.test(cloudId))

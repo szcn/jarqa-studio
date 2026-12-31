@@ -135,6 +135,71 @@ describe('message states', () => {
     expect(within(strip).getByTestId('message-retry')).toBeTruthy();
   });
 
+  it('#653: says when the usage limit resets, in the browser’s time; nothing when it is unknown', () => {
+    const today = new Date();
+    today.setHours(17, 0, 0, 0);
+    const refused = (usageLimit?: { resetsAt: string | null }) =>
+      assistantMessage('a1', '', {
+        status: 'failed',
+        error: {
+          code: 'rate_limited',
+          message: 'Kullanım sınırı doldu.',
+          retryable: true,
+          ...(usageLimit ? { usageLimit } : {}),
+        },
+      });
+    seedConversation([u1, refused({ resetsAt: today.toISOString() })]);
+    const { item } = mount('a1');
+    const strip = within(item).getByTestId('message-ended');
+    expect(within(strip).getByTestId('message-usage-limit').textContent).toBe(
+      'Claude kullanım sınırın 17:00’de sıfırlanıyor.',
+    );
+    // The general reason, the server's detail and the way forward stay.
+    expect(strip.textContent).toContain(t('chat.messageError.rate_limited'));
+    expect(strip.textContent).toContain('Kullanım sınırı doldu.');
+    expect(within(strip).getByTestId('message-retry')).toBeTruthy();
+
+    for (const none of [refused({ resetsAt: null }), refused()]) {
+      seedConversation([u1, none]);
+      const again = mount('a1');
+      expect(within(again.item).queryByTestId('message-usage-limit')).toBeNull();
+    }
+  });
+
+  it('#653: a reply whose provider waits to try again says which attempt, until it goes on', () => {
+    seedConversation(
+      [u1, assistantMessage('a1', '', { status: 'streaming' })],
+      { activeMessageId: 'a1' },
+      { retries: { a1: { attempt: 2, maxAttempts: 10 } } },
+    );
+    const { item } = mount('a1');
+    const line = within(item).getByTestId('message-retrying');
+    expect(line.textContent).toBe('Model yoğun, bekleniyor (deneme 2 / 10)');
+    expect(line.textContent).toBe(t('chat.status.retrying', { k: 2, n: 10 }));
+    // Instead of the plain waiting line, not beside it.
+    expect(within(item).queryByTestId('message-waiting')).toBeNull();
+
+    act(() => useChat.setState({ retries: {} }));
+    expect(within(item).queryByTestId('message-retrying')).toBeNull();
+    expect(within(item).getByTestId('message-waiting')).toBeTruthy();
+  });
+
+  it('#653: the line stands under text already written, and never on a reply that ended', () => {
+    seedConversation(
+      [u1, assistantMessage('a1', 'Bir', { status: 'streaming' })],
+      { activeMessageId: 'a1' },
+      { retries: { a1: { attempt: 1, maxAttempts: 10 } } },
+    );
+    const { item } = mount('a1');
+    expect(within(item).getByTestId('message-retrying')).toBeTruthy();
+    act(() =>
+      useChat.setState((state) => ({
+        messages: { ...state.messages, a1: { ...state.messages.a1!, status: 'completed' } },
+      })),
+    );
+    expect(within(item).queryByTestId('message-retrying')).toBeNull();
+  });
+
   it('offers no retry for a refusal, nor for a reply that is not the last message', () => {
     const refusal = assistantMessage('a1', '', {
       status: 'failed',

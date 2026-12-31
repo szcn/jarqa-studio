@@ -52,7 +52,12 @@ export class FakeRunTools implements RunTools {
   readonly waiting: Array<{ runId: string; questionId: string }> = [];
   /** K-369: secret name → where its answer is stored as well. */
   readonly vaultTargets = new Map<string, VaultTarget>();
-  readonly ended: Array<{ agentRunId: string; outcome: string; reason: string | null }> = [];
+  readonly ended: Array<{
+    agentRunId: string;
+    outcome: string;
+    reason: string | null;
+    cause?: { usageLimit?: { resetsAt: string | null } };
+  }> = [];
   /** Registered environments (base URLs). Anything else is `environment_unknown`. */
   readonly environments = new Set<string>(['http://127.0.0.1:8930']);
   allowWrites = false;
@@ -740,7 +745,8 @@ export class FakeRunTools implements RunTools {
     agentRunId: string,
     outcome: 'completed' | 'failed' | 'cancelled' | 'interrupted',
     reason: string | null,
+    cause?: { usageLimit?: { resetsAt: string | null } },
   ): Promise<void> {
-    this.ended.push({ agentRunId, outcome, reason });
+    this.ended.push({ agentRunId, outcome, reason, ...(cause !== undefined ? { cause } : {}) });
   }
 }

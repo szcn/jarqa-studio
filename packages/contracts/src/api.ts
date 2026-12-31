@@ -209,6 +209,58 @@ export type BrandOrganisation = z.infer<typeof BrandOrganisation>;
 export const BrandResponse = z.object({ organisation: BrandOrganisation.nullable() });
 export type BrandResponse = z.infer<typeof BrandResponse>;
 
+/**
+ * `GET /api/system/capacity` (K-419): sunucunun çalıştığı kabın belleği ve içinde süren iş,
+ * yalnız sayı olarak. `memory: null`: kabın bellek sınırı bilinmiyor (yerel kurulum, sınırsız
+ * kap); o zaman yalnız sayı ayarları geçerlidir. `workingSetBytes` = `currentBytes` −
+ * `inactiveFileBytes` (kümenin gösterdiği değer). `processes`: süreç türüne göre adet ve bellek;
+ * komut satırı, bağımsız değişken ya da ortam değişkeni içermez.
+ */
+const Bytes = z.number().nonnegative();
+export const CapacityResponse = z.object({
+  time: z.string(),
+  memory: z
+    .object({
+      limitBytes: Bytes,
+      currentBytes: Bytes,
+      inactiveFileBytes: Bytes,
+      shmemBytes: Bytes,
+      workingSetBytes: Bytes,
+      /** Kapının saydığı değer: kimsenin eşlemediği sayfa önbelleği dışında her şey. */
+      inUseBytes: Bytes,
+    })
+    .nullable(),
+  admitPercent: z.number().int().min(0).max(100),
+  budgetBytes: Bytes.nullable(),
+  reservedBytes: Bytes,
+  runEstimateBytes: Bytes,
+  agentEstimateBytes: Bytes,
+  cpuPressureAvg10: z.number().nonnegative().nullable(),
+  cpuCount: z.number().positive().nullable(),
+  runs: z.object({
+    live: z.number().int().nonnegative(),
+    queued: z.number().int().nonnegative(),
+    limit: z.number().int().positive(),
+  }),
+  agentRuns: z.object({
+    active: z.number().int().nonnegative(),
+    limit: z.number().int().positive(),
+  }),
+  /** Sunucunun okuduğu etkin ayarlar: kurulumda ayarın yerine ulaşıp ulaşmadığı buradan görülür. */
+  limits: z.object({
+    maxTestRuns: z.number().int().positive(),
+    maxAgentRuns: z.number().int().positive(),
+    concurrentExecutors: z.number().int().positive(),
+    liveRunsPerConversation: z.number().int().positive(),
+    askWaitChat: z.boolean(),
+    memoryAdmitPercent: z.number().int().min(0).max(100),
+  }),
+  processes: z
+    .record(z.string(), z.object({ count: z.number().int().nonnegative(), bytes: Bytes }))
+    .nullable(),
+});
+export type CapacityResponse = z.infer<typeof CapacityResponse>;
+
 /* ---- Tercihler ---- */
 /** `app`, `workspace` (genel) ve FAZ 5'ten beri konuşmaya özel `workspace:<konuşma kimliği>`. */
 export const GlobalPreferenceScope = z.enum(['app', 'workspace']);
@@ -895,12 +947,27 @@ export type SaveEnvironmentRequest = z.infer<typeof SaveEnvironmentRequest>;
 export const EnvironmentSecretName = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/);
 
 /**
+ * K-327 kuralının tek yeri (K-425, #657: Ortamlar ekranının "Kasa" bölümü de bunu okur): adı bu
+ * sonekle biten girdi bir test hesabının kullanıcı adıdır, gizli değildir; değeri ajanlara açık
+ * gösterilir ve raporda görünür.
+ */
+export const ENVIRONMENT_SECRET_PUBLIC_SUFFIX = '_user';
+
+/** Girdi açık mı (`<ad>_user`)? Yalnız sonekten oluşan ad açık sayılmaz. */
+export const isPublicEnvironmentSecret = (name: string): boolean =>
+  name.length > ENVIRONMENT_SECRET_PUBLIC_SUFFIX.length &&
+  name.endsWith(ENVIRONMENT_SECRET_PUBLIC_SUFFIX);
+
+/** Bir gizli girdinin değeri en çok bu kadar karakterdir (K-425: form alanı da bunu kullanır). */
+export const ENVIRONMENT_SECRET_VALUE_MAX = 500;
+
+/**
  * `PUT /api/environments/:id/secrets/:name` (204). Değer ortamın kasasına (işletim sisteminin
  * anahtar zinciri) yazılır; hiçbir yanıtta, olayda, logda ya da veritabanında görünmez.
  * `DELETE /api/environments/:id/secrets/:name` (204).
  */
 export const SetEnvironmentSecretRequest = z.strictObject({
-  value: z.string().min(1).max(500),
+  value: z.string().min(1).max(ENVIRONMENT_SECRET_VALUE_MAX),
 });
 export type SetEnvironmentSecretRequest = z.infer<typeof SetEnvironmentSecretRequest>;
 
@@ -933,8 +1000,28 @@ export const TestRunListItem = TestRun.extend({
 });
 export type TestRunListItem = z.infer<typeof TestRunListItem>;
 
+/**
+ * K-415 (#647): bir konuşmanın koşusu boş yer beklerken sıradaki yeri. `ahead`: önündeki
+ * konuşma sayısı (0: sıradaki ilk o), `running`: dolu yer sayısı, `limit`: aynı anda yürüyebilen
+ * koşu sayısı, `since`: sıraya girdiği an. Süre tahmini yoktur: sunucu bunu bilemez.
+ */
+export const RunQueueState = z.object({
+  ahead: z.number().int().nonnegative(),
+  running: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  since: z.string(),
+  /**
+   * K-419: neden bekliyor. `slots`: koşu sayısı dolu; `memory`: sayı dolu değil ama sunucunun
+   * belleği yeni bir koşuya yetmiyor.
+   */
+  reason: z.enum(['slots', 'memory']).optional(),
+});
+export type RunQueueState = z.infer<typeof RunQueueState>;
+
 export const TestRunListResponse = z.object({
   items: z.array(TestRunListItem),
+  /** K-415: yalnız `conversationId` ile sorulduğunda; konuşmanın koşusu sırada değilse null. */
+  queue: RunQueueState.nullable().optional(),
   nextCursor: z.string().nullable().optional(),
   hasMore: z.boolean().optional(),
   /** Yalnız `includeTotal=1` ile: süzgeçle eşleşen toplam koşu sayısı. */

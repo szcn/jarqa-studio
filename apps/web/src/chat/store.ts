@@ -266,6 +266,17 @@ export interface ChatState {
   handoffs: Record<string, Handoff>;
   /** Task selections running (or failed and not dismissed yet), by conversation id. */
   selections: Record<string, SelectionRequest>;
+  /**
+   * #653: replies whose provider is waiting to try a throttled call again, by message id. Live
+   * only: the next piece of the reply (text, a tool call, its end) removes the entry.
+   */
+  retries: Record<string, MessageRetry>;
+}
+
+/** #653: which attempt the provider is waiting for, of how many. */
+export interface MessageRetry {
+  attempt: number;
+  maxAttempts: number;
 }
 
 export interface SendInput {
@@ -378,6 +389,7 @@ const initialState: ChatState = {
   requesting: {},
   handoffs: {},
   selections: {},
+  retries: {},
 };
 
 /* ---- Pure helpers ---- */
@@ -546,6 +558,15 @@ export function createChatStore(options: ChatStoreOptions = {}) {
     }
 
     const laterOf = (a: string, b: string) => (time(b) > time(a) ? b : a);
+
+    /** #653: the reply went on (or ended): its "waiting to try again" line is over. */
+    function clearRetry(messageId: string) {
+      if (get().retries[messageId] === undefined) return;
+      set((state) => {
+        const { [messageId]: _over, ...retries } = state.retries;
+        return { retries };
+      });
+    }
 
     function forgetConversation(state: ChatState, conversationId: string): Partial<ChatState> {
       const next: Partial<ChatState> = {
@@ -958,6 +979,7 @@ export function createChatStore(options: ChatStoreOptions = {}) {
       change: Partial<Message>,
     ) {
       touch(conversationId);
+      clearRetry(messageId);
       ended.add(messageId);
       if (ended.size > ENDED_MAX) ended.delete(ended.values().next().value!);
       set((state) => {
@@ -1436,6 +1458,16 @@ export function createChatStore(options: ChatStoreOptions = {}) {
               error: event.payload.error,
             });
             return;
+          case 'message.retrying': {
+            // #653: shown on the reply in progress of the open conversation only.
+            const { conversationId, messageId, attempt, maxAttempts } = event.payload;
+            const state = get();
+            if (state.activeId !== conversationId || ended.has(messageId)) return;
+            const known = state.messages[messageId];
+            if (known !== undefined && known.status !== 'streaming') return;
+            set({ retries: { ...state.retries, [messageId]: { attempt, maxAttempts } } });
+            return;
+          }
           case 'message.cancelled':
             // `shutdown`: the server stopped while the reply was running; it stores the reply as
             // interrupted and announces it when it starts again.
@@ -1445,7 +1477,10 @@ export function createChatStore(options: ChatStoreOptions = {}) {
             return;
           case 'message.superseded': {
             const { conversationId, messageIds } = event.payload;
-            for (const messageId of messageIds) gapBuffers.delete(messageId);
+            for (const messageId of messageIds) {
+              gapBuffers.delete(messageId);
+              clearRetry(messageId);
+            }
             set((state) =>
               state.activeId === conversationId ? removeMessages(state, messageIds) : {},
             );
@@ -1459,6 +1494,7 @@ export function createChatStore(options: ChatStoreOptions = {}) {
           case 'agent.run.started': {
             // A part of the reply appeared or changed state; the event does not carry it.
             const { conversationId, messageId } = event.payload;
+            if (messageId !== null) clearRetry(messageId);
             if (conversationId !== null && messageId !== null) {
               refreshPart(conversationId, messageId);
             }
@@ -1491,6 +1527,7 @@ export function createChatStore(options: ChatStoreOptions = {}) {
       },
 
       handleDelta(delta) {
+        clearRetry(delta.messageId);
         placeIncoming(delta, false);
       },
 
@@ -1558,6 +1595,9 @@ export const selectPendingSend = (conversationId: string | null) => (state: Chat
  */
 export const selectContextRebuilt = (messageId: string) => (state: ChatState) =>
   state.messages[messageId]?.sessionMode === 'reconstructed';
+/** #653: the attempt the reply's provider is waiting for; undefined when it is not waiting. */
+export const selectMessageRetry = (messageId: string) => (state: ChatState) =>
+  state.retries[messageId];
 /** The reply in progress of a conversation, or null. */
 export const selectActiveMessageId = (conversationId: string | null) => (state: ChatState) =>
   conversationId === null ? null : (state.conversations[conversationId]?.activeMessageId ?? null);

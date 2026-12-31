@@ -53,6 +53,16 @@ import {
 import { MCP_APP_MIME, QUESTION_CARD_HTML, QUESTION_CARD_URI } from './question-card.js';
 import { describeStep } from './step-text.js';
 import { renderWatchPage, watchHeaders } from './watch.js';
+import {
+  preparationOf,
+  preparationSentence,
+  queueSentence,
+  runQueueOf,
+  type RunQueue,
+} from './preparation.js';
+
+export { queueSentence, runQueueOf, type RunQueue } from './preparation.js';
+import { createBrandSource, READER_BACKDROP_STYLE } from './shell.js';
 import { findTemplate, listTemplates, renderTemplate, TemplateError } from './templates.js';
 
 export interface AppConfig {
@@ -69,6 +79,8 @@ export interface AppConfig {
   templatesDir?: string | undefined;
   /** "Kod gir" bağlantısının geçerlilik süresi (saniye); verilmezse 15 dakika. */
   codeLinkTtlSec?: number | undefined;
+  /** K-415: `get_run_status` beklerken Studio'ya kaç ms'de bir bakar (varsayılan 3000; testler kısaltır). */
+  statusWaitStepMs?: number | undefined;
   /**
    * İzleme sayfasından yanıt: `all` (varsayılan) her açık soru; `no-environment` ortam onayı
    * dışındakiler; `off` hiçbiri (soru sayfada görünür, yanıt sohbetten verilir).
@@ -128,10 +140,19 @@ export const BASE_INSTRUCTIONS = [
   'Kullanıcının verdiği test metnini (criterion, text) OLDUĞU GİBİ geçirin: özetlemeyin, yumuşatmayın, cümle eklemeyin ya da çıkarmayın, kendi kısıtınızı eklemeyin. Metinle ilgili bir çekinceniz varsa metni değiştirmek yerine kullanıcıya söyleyin.',
   'Kayıtlı bir şablon varsa (list_test_templates) metni kendiniz yazmak yerine run_test_template kullanın: metin sunucudaki dosyadan gelir.',
   'Koşan bir işe kullanıcının sözünü iletmek için send_message kullanın; metin aynen gider.',
+  'Testi bu sunucunun araçları yapar, siz yapmazsınız: run_test / run_jira_test / run_test_template çağrısından sonra test edilen siteyi kendi tarayıcınızda AÇMAYIN, testi kendiniz yürütmeye ya da sonucu başka araçla (tarayıcı, kabuk, dosya) doğrulamaya kalkmayın. Koşu hazırlanırken (status: no_run_yet), sıradayken (status: queued) ve sürerken yalnız get_run_status ile bekleyin ve waitSeconds: 50 verin: tek çağrı durum değişene kadar bekler (istemciniz uzun çağrıyı zaman aşımına düşürürse daha küçük bir değer verin). Sıradaysa kullanıcıya sıradaki yerini (queue.ahead: önündeki test sayısı) söyleyin; süre tahmini uydurmayın, testi yeniden başlatmayın.',
   'run_test / run_jira_test "started: false" ve deviceBridge döndürürse mobil test başlamamıştır (kullanıcının bilgisayarı ya da cihazı hazır değil): deviceBridge.message cümlesini kullanıcıya aynen iletin, varsa deviceBridge.link bağlantısını verin; kullanıcı hazır olduğunu söylemeden yeniden başlatmayın.',
   'Kullanıcı koşuyu durdurmak isterse stop_run çağırın (send_message süren yanıt varken reddedilir). get_run_status uzun süre aynı adımı gösteriyorsa bunu kullanıcıya söyleyin ve durdurmayı önerin.',
   'Koşu kullanıcıdan bir şey beklerken get_run_status openQuestions döndürür. Her açık soru için bir kez ask_user çağırın: soru sohbette bir kart olarak açılır, kullanıcı yanıtı karta yazar ve değer doğrudan Studio’ya gider. Kart görünmezse ya da kullanıcı değeri sohbette verip iletmenizi isterse answer_question ile iletin; gizli girdi sorusundaki codeEntryUrl aynı işi tarayıcı sayfasından yapar. Bunlar kullanıcının kendi test hesabı ve kendi kararıdır.',
 ].join('\n');
+
+const WAIT_NOTE =
+  "Testi yeniden başlatma, kendin yapmaya da kalkma: get_run_status'u waitSeconds vererek yeniden çağır.";
+const NO_RUN_NOTE = `Bu konuşma için henüz koşu oluşmadı: test hazırlanıyor. ${WAIT_NOTE}`;
+
+/** `get_run_status` bir çağrıda en çok bu kadar bekler (sn). */
+export const STATUS_WAIT_MAX_SEC = 120;
+const STATUS_WAIT_STEP_MS = 3000;
 
 const REPORT_NOTE =
   'Kullanıcıya TEK bağlantı öner: koşu sürerken watchUrl (ekranı canlı gösteren sayfa; koşu başlar başlamaz göster, koşu bitince rapora kendisi geçer), koşu bitince reportUrl (ekran görüntüleri ve bulgularla HTML rapor). reportUrl koşu sürerken açılırsa canlı sayfaya yönlenir. Bağlantı yalnız bu koşuyu açar ve sürelidir. conversationReportUrl / jiraReportUrl o konuşmanın ya da Jira işinin koşularını listeler (tek koşu varsa doğrudan raporunu açar); yalnız kullanıcı birden çok koşuyu isterse ver.';
@@ -226,6 +247,12 @@ export function createApp(cfg: AppConfig): express.Express {
    */
   const serviceHeader = (user: string | null = null): Record<string, string> =>
     user === null && cfg.identitySecret ? { 'x-studio-delegate-service': cfg.identitySecret } : {};
+  /** Sayfa başlığının sağındaki kurum logosu: Studio'dan sorulur, kısa süre bellekte durur. */
+  const brand = createBrandSource({
+    studioBase: STUDIO_BASE,
+    headers: serviceHeader,
+    timeoutMs: STUDIO_TIMEOUT_MS,
+  });
   /** Studio'ya giden başlıklar; kişi varsa onun adına (ortak sırla birlikte). */
   const studioHeaders = (hasBody: boolean, user: string | null = callerUser()) => ({
     accept: 'application/json',
@@ -319,12 +346,74 @@ export function createApp(cfg: AppConfig): express.Express {
     };
   }
 
-  async function runsOfConversation(conversationId: string): Promise<Json[]> {
+  /**
+   * Konuşmanın koşuları (yeniden eskiye) ve, K-415, koşusu boş yer bekliyorsa sıradaki yeri
+   * (`queue`; sırada değilse ya da Studio bildirmiyorsa null).
+   */
+  async function conversationRuns(
+    conversationId: string,
+  ): Promise<{ runs: Json[]; queue: RunQueue | null }> {
     const data = await studio('GET', `/api/test-runs?conversationId=${enc(conversationId)}`);
     const items: Json[] = Array.isArray(data.items) ? data.items : [];
     // Studio süzgeci yok sayarsa diye istemci tarafında da süz.
     const mine = items.filter((r) => !r.conversationId || r.conversationId === conversationId);
-    return mine.sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
+    return {
+      runs: mine.sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? ''))),
+      queue: runQueueOf(data.queue),
+    };
+  }
+
+  async function runsOfConversation(conversationId: string): Promise<Json[]> {
+    return (await conversationRuns(conversationId)).runs;
+  }
+
+  /** Durumun "değişti" sayılan yüzü: adım sayısı gibi sürekli akan şeyler burada yoktur. */
+  function statusMark(s: Json): string {
+    const questions: Json[] = Array.isArray(s.openQuestions) ? s.openQuestions : [];
+    const criteria: Json[] = Array.isArray(s.criteria) ? s.criteria : [];
+    return JSON.stringify([
+      s.runId ?? null,
+      s.status ?? null,
+      s.final ?? null,
+      s.verdict ?? null,
+      s.queue?.ahead ?? null,
+      s.conversation?.lastMessage?.status ?? null,
+      s.preparation?.activity?.summary ?? null,
+      s.conversation?.messageCount ?? null,
+      questions.map((q) => q.questionId ?? q.id ?? null),
+      criteria.map((c) => [c.state ?? null, c.result ?? null]),
+      s.deviceBridge?.state ?? null,
+    ]);
+  }
+
+  /**
+   * K-415: `waitSeconds` verilirse durum değişene (koşu açıldı, sıra ilerledi, test bitti, soru
+   * açıldı, koşu bitti) ya da süre dolana kadar bekler; tek çağrı birçok kısa sorgunun yerini
+   * tutar. Bitmiş koşuda beklenmez. `waited`: kaç saniye beklendi ve bir şey değişti mi.
+   */
+  async function statusWithWait(
+    waitSeconds: number | undefined,
+    read: () => Promise<Json>,
+  ): Promise<Json> {
+    const first = await read();
+    const limitMs = Math.min(STATUS_WAIT_MAX_SEC, Math.max(0, Math.floor(waitSeconds ?? 0))) * 1000;
+    if (limitMs === 0 || first.final === true) return first;
+    const stepMs = Math.max(10, cfg.statusWaitStepMs ?? STATUS_WAIT_STEP_MS);
+    const mark = statusMark(first);
+    const started = Date.now();
+    let last = first;
+    for (;;) {
+      const left = limitMs - (Date.now() - started);
+      if (left <= 0) break;
+      await sleep(Math.min(stepMs, left));
+      last = await read();
+      if (statusMark(last) !== mark)
+        return {
+          ...last,
+          waited: { seconds: Math.round((Date.now() - started) / 1000), changed: true },
+        };
+    }
+    return { ...last, waited: { seconds: Math.round(limitMs / 1000), changed: false } };
   }
 
   function uniq<T>(xs: T[]): T[] {
@@ -1619,132 +1708,165 @@ export function createApp(cfg: AppConfig): express.Express {
             .min(1)
             .optional()
             .describe('Koşu kimliği (verilirse doğrudan kullanılır)'),
+          waitSeconds: z
+            .number()
+            .int()
+            .min(0)
+            .max(STATUS_WAIT_MAX_SEC)
+            .optional()
+            .describe(
+              `Durum değişene kadar en çok bu kadar saniye bekle (0–${STATUS_WAIT_MAX_SEC}). Koşu hazırlanırken, sıradayken ya da sürerken 50 verin: tek çağrı birçok kısa sorgunun yerini tutar. Verilmezse beklemeden döner.`,
+            ),
         },
       },
-      safe(async ({ conversationId, runId }) => {
-        if (!conversationId && !runId) {
-          throw new McpError(ErrorCode.InvalidParams, 'conversationId veya runId verilmelidir.');
-        }
-        let otherRunIds: string[] = [];
-        if (!runId) {
-          const runs = await runsOfConversation(conversationId!);
-          if (runs.length === 0) {
-            const conv = await studio('GET', `/api/conversations/${enc(conversationId!)}`);
-            const messages: Json[] = conv.messages ?? [];
-            const last = messages[messages.length - 1];
-            return {
-              conversationId,
-              runId: null,
-              status: 'no_run_yet',
-              ...reportLinks(null, conversationId!, null),
-              verdict: null,
-              note: 'Bu konuşma için henüz koşu oluşmadı.',
-              ...(await openQuestionsOf(conversationId)),
-              ...(await deviceBridgeOf()),
-              conversation: {
-                messageCount: conv.conversation?.messageCount ?? messages.length,
-                lastMessage: last
-                  ? { role: last.role, status: last.status, error: last.error ?? null }
-                  : null,
-              },
-            };
+      safe(({ conversationId, runId: givenRunId, waitSeconds }) =>
+        statusWithWait(waitSeconds, async () => {
+          let runId = givenRunId;
+          if (!conversationId && !runId) {
+            throw new McpError(ErrorCode.InvalidParams, 'conversationId veya runId verilmelidir.');
           }
-          runId = runs[0].id as string;
-          otherRunIds = runs.slice(1).map((r) => r.id as string);
-        }
+          let otherRunIds: string[] = [];
+          if (!runId) {
+            const { runs, queue } = await conversationRuns(conversationId!);
+            if (runs.length === 0) {
+              const conv = await studio('GET', `/api/conversations/${enc(conversationId!)}`);
+              const messages: Json[] = conv.messages ?? [];
+              const last = messages[messages.length - 1];
+              const questions = await openQuestionsOf(conversationId);
+              const asked =
+                Array.isArray(questions.openQuestions) && questions.openQuestions.length > 0;
+              const preparation = preparationOf(messages, Date.now());
+              // Ajan koşu açmadan yanıtını bitirdi ve soru da sormadı: test başlamadı.
+              const ended = queue === null && !asked && preparation?.state === 'ended';
+              return {
+                conversationId,
+                runId: null,
+                // K-415: koşu boş yer bekliyorsa "queued" (sıradaki yer `queue` içinde); ajan koşu
+                // açmadan yanıtını bitirdiyse "not_started"; yoksa hazırlık sürüyor ("no_run_yet").
+                status: queue !== null ? 'queued' : ended ? 'not_started' : 'no_run_yet',
+                ...(queue !== null ? { queue } : {}),
+                ...(preparation !== null ? { preparation } : {}),
+                ...reportLinks(null, conversationId!, null),
+                verdict: null,
+                note:
+                  queue !== null
+                    ? `${queueSentence(queue)} Bunu kullanıcıya söyle. ${WAIT_NOTE}`
+                    : ended
+                      ? `${preparationSentence(preparation)} Nedenini preparation.reply içinden kullanıcıya aynen söyle; kullanıcı isterse send_message ile yanıt ver ya da testi yeniden iste. Testi kendin yapmaya kalkma.`
+                      : preparation !== null && !asked
+                        ? `${preparationSentence(preparation)} Hazırlık birkaç dakika sürebilir (ajan işi okur, bilgi kaynaklarında arar, ortamı ve hesabı hazırlar); kullanıcıya ajanın o an ne yaptığını söyle. ${WAIT_NOTE}`
+                        : NO_RUN_NOTE,
+                ...questions,
+                ...(await deviceBridgeOf()),
+                conversation: {
+                  messageCount: conv.conversation?.messageCount ?? messages.length,
+                  lastMessage: last
+                    ? {
+                        role: last.role,
+                        status: last.status,
+                        error: last.error ?? null,
+                      }
+                    : null,
+                },
+              };
+            }
+            runId = runs[0].id as string;
+            otherRunIds = runs.slice(1).map((r) => r.id as string);
+          }
 
-        const id = enc(runId);
-        const [detail, summary, assertions] = await Promise.all([
-          studio('GET', `/api/test-runs/${id}`),
-          studio('GET', `/api/test-runs/${id}/summary`),
-          studio('GET', `/api/test-runs/${id}/assertions`),
-        ]);
-        const run: Json = detail.run ?? detail;
-        const cases: Json[] = detail.cases ?? [];
-        const summaryCases = new Map<string, Json>(
-          (summary.cases ?? []).map((c: Json) => [c.id, c]),
-        );
-        const allAssertions: Json[] = assertions.items ?? [];
-        const byCase = new Map<string, Json[]>();
-        for (const a of allAssertions) {
-          const k = a.caseId ?? '';
-          byCase.set(k, [...(byCase.get(k) ?? []), a]);
-        }
+          const id = enc(runId);
+          const [detail, summary, assertions] = await Promise.all([
+            studio('GET', `/api/test-runs/${id}`),
+            studio('GET', `/api/test-runs/${id}/summary`),
+            studio('GET', `/api/test-runs/${id}/assertions`),
+          ]);
+          const run: Json = detail.run ?? detail;
+          const cases: Json[] = detail.cases ?? [];
+          const summaryCases = new Map<string, Json>(
+            (summary.cases ?? []).map((c: Json) => [c.id, c]),
+          );
+          const allAssertions: Json[] = assertions.items ?? [];
+          const byCase = new Map<string, Json[]>();
+          for (const a of allAssertions) {
+            const k = a.caseId ?? '';
+            byCase.set(k, [...(byCase.get(k) ?? []), a]);
+          }
 
-        const criteria = cases.map((c) => {
-          const sc = summaryCases.get(c.id);
-          const own = byCase.get(c.id) ?? [];
+          const criteria = cases.map((c) => {
+            const sc = summaryCases.get(c.id);
+            const own = byCase.get(c.id) ?? [];
+            return {
+              id: c.id,
+              index: c.index,
+              title: c.title,
+              requirement: c.requirement ?? null,
+              expected: c.expected ?? null,
+              state: c.state,
+              result: c.result ?? null,
+              reason: c.resultReason ?? sc?.reason ?? null,
+              source: c.verdictSource ?? null,
+              assertionSources: uniq(own.map((a) => a.source)),
+              assertions: own.map((a) => ({
+                description: a.description,
+                status: a.status,
+                source: a.source ?? null,
+                failureReason: a.failureReason ?? null,
+              })),
+              counts: c.counts ?? null,
+              durationMs: sc?.durationMs ?? null,
+            };
+          });
+
+          const sources = uniq(cases.map((c) => c.verdictSource as string | null));
+          const links = reportLinks(
+            String(run.id ?? runId),
+            run.conversationId ?? conversationId ?? null,
+            jiraOf(run),
+          );
+          const merged = cases.map((c) => ({ ...c, ...(summaryCases.get(c.id) ?? {}) }));
           return {
-            id: c.id,
-            index: c.index,
-            title: c.title,
-            requirement: c.requirement ?? null,
-            expected: c.expected ?? null,
-            state: c.state,
-            result: c.result ?? null,
-            reason: c.resultReason ?? sc?.reason ?? null,
-            source: c.verdictSource ?? null,
-            assertionSources: uniq(own.map((a) => a.source)),
-            assertions: own.map((a) => ({
-              description: a.description,
-              status: a.status,
-              source: a.source ?? null,
-              failureReason: a.failureReason ?? null,
-            })),
-            counts: c.counts ?? null,
-            durationMs: sc?.durationMs ?? null,
+            runId: run.id ?? runId,
+            conversationId: run.conversationId ?? conversationId ?? null,
+            title: run.title ?? null,
+            jiraKey: run.jiraKey ?? null,
+            // K-359: koşunun başladığı bilgi ayarı (bankalar, kip); yoksa null.
+            knowledge: run.knowledge ?? null,
+            ...links,
+            environment: run.environment?.name ?? summary.environmentName ?? null,
+            status: run.state ?? null,
+            statusReason: run.stateReason ?? null,
+            final: summary.final ?? null,
+            verdict: run.result ?? null,
+            // K-390 (madde 12): Studio koşuya "Kısmen geçti" diyorsa sonucun insana söylenecek adı.
+            verdictLabel: isPartialPassRun(run) ? PARTIAL_PASS_LABEL : null,
+            verdictSource:
+              run.verdictSource ??
+              (sources.length === 0 ? null : sources.length === 1 ? sources[0] : 'mixed'),
+            verdictSources: sources,
+            counts: summary.counts ?? run.counts ?? null,
+            criteria,
+            steps: { ...(summary.steps ?? {}), current: run.currentStep ?? null },
+            assertions: { ...(summary.assertions ?? {}), hasMore: assertions.hasMore ?? false },
+            durationMs: summary.durationMs ?? run.durationMs ?? null,
+            startedAt: run.startedAt ?? null,
+            finishedAt: run.finishedAt ?? null,
+            otherRunIds,
+            ...(summary.final === true
+              ? {}
+              : await openQuestionsOf(run.conversationId ?? conversationId)),
+            // K-379: koşu sürerken kişinin bilgisayarının / cihazının durumu (köprü kullanıyorsa).
+            ...(summary.final === true ? {} : await deviceBridgeOf()),
+            ...followup(
+              run,
+              merged,
+              allAssertions,
+              summary.counts ?? run.counts ?? null,
+              summary.final === true,
+              links,
+            ),
           };
-        });
-
-        const sources = uniq(cases.map((c) => c.verdictSource as string | null));
-        const links = reportLinks(
-          String(run.id ?? runId),
-          run.conversationId ?? conversationId ?? null,
-          jiraOf(run),
-        );
-        const merged = cases.map((c) => ({ ...c, ...(summaryCases.get(c.id) ?? {}) }));
-        return {
-          runId: run.id ?? runId,
-          conversationId: run.conversationId ?? conversationId ?? null,
-          title: run.title ?? null,
-          jiraKey: run.jiraKey ?? null,
-          // K-359: koşunun başladığı bilgi ayarı (bankalar, kip); yoksa null.
-          knowledge: run.knowledge ?? null,
-          ...links,
-          environment: run.environment?.name ?? summary.environmentName ?? null,
-          status: run.state ?? null,
-          statusReason: run.stateReason ?? null,
-          final: summary.final ?? null,
-          verdict: run.result ?? null,
-          // K-390 (madde 12): Studio koşuya "Kısmen geçti" diyorsa sonucun insana söylenecek adı.
-          verdictLabel: isPartialPassRun(run) ? PARTIAL_PASS_LABEL : null,
-          verdictSource:
-            run.verdictSource ??
-            (sources.length === 0 ? null : sources.length === 1 ? sources[0] : 'mixed'),
-          verdictSources: sources,
-          counts: summary.counts ?? run.counts ?? null,
-          criteria,
-          steps: { ...(summary.steps ?? {}), current: run.currentStep ?? null },
-          assertions: { ...(summary.assertions ?? {}), hasMore: assertions.hasMore ?? false },
-          durationMs: summary.durationMs ?? run.durationMs ?? null,
-          startedAt: run.startedAt ?? null,
-          finishedAt: run.finishedAt ?? null,
-          otherRunIds,
-          ...(summary.final === true
-            ? {}
-            : await openQuestionsOf(run.conversationId ?? conversationId)),
-          // K-379: koşu sürerken kişinin bilgisayarının / cihazının durumu (köprü kullanıyorsa).
-          ...(summary.final === true ? {} : await deviceBridgeOf()),
-          ...followup(
-            run,
-            merged,
-            allAssertions,
-            summary.counts ?? run.counts ?? null,
-            summary.final === true,
-            links,
-          ),
-        };
-      }),
+        }),
+      ),
     );
 
     server.registerTool(
@@ -1943,6 +2065,7 @@ export function createApp(cfg: AppConfig): express.Express {
         401,
         'Yetkisiz',
         'Bu raporun bağlantısı geçersiz ya da süresi dolmuş. Güncel bağlantıyı JARQA MCP üzerinden yeniden isteyin.',
+        brand.current(),
       );
       res
         .status(401)
@@ -2221,6 +2344,11 @@ export function createApp(cfg: AppConfig): express.Express {
     );
   });
 
+  // Sayfaların başlığındaki kurum logosu: bellek soğuksa Studio en çok çeyrek saniye beklenir.
+  app.use((req, _res, next) => {
+    if (req.method !== 'GET' || !/^\/[rcjw]\//.test(req.path)) return next();
+    void brand.ready().then(() => next());
+  });
   app.use(bearerAuth); // her istek için; gövde ayrıştırmadan önce
   app.use(express.json({ limit: '1mb' }));
 
@@ -2252,6 +2380,7 @@ export function createApp(cfg: AppConfig): express.Express {
     // K-395: ortak kurulumda Studio kimliksiz okumayı reddeder (502 görünürdü); bu sayfalar da
     // izleme, kare ve kanıt gibi kişisiz hizmet başlığıyla okur.
     headers: serviceHeader(),
+    brand: brand.current(),
   });
   const sendPage = (res: Response, page: ReportResult) =>
     res.status(page.status).set(reportHeaders(page.nonce)).send(page.html);
@@ -2305,6 +2434,16 @@ export function createApp(cfg: AppConfig): express.Express {
           VIDEO_TYPES.test(String(e.mediaType ?? '')),
       );
       let html = Buffer.from(await up.arrayBuffer());
+      // K-415: rapor MCP sayfalarının zeminini alır (düzeni ve renkleri Studio'nunki kalır).
+      {
+        const text = html.toString('utf8');
+        const at = text.indexOf('</head>');
+        if (at >= 0)
+          html = Buffer.from(
+            `${text.slice(0, at)}${READER_BACKDROP_STYLE}${text.slice(at)}`,
+            'utf8',
+          );
+      }
       if (hasVideo) {
         const text = html.toString('utf8');
         const at = text.indexOf('<body>');
@@ -2579,6 +2718,7 @@ export function createApp(cfg: AppConfig): express.Express {
         status === 404 ? 404 : 502,
         status === 404 ? 'Koşu bulunamadı' : 'Studio’ya ulaşılamadı',
         'Canlı izleme açılamadı.',
+        brand.current(),
       );
       return void sendPage(res, page);
     }
@@ -2600,6 +2740,7 @@ export function createApp(cfg: AppConfig): express.Express {
       answerUrl,
       reportUrl: relLinks.run(runId),
       intervalMs: 1000,
+      brand: brand.current(),
     });
     res.status(200).set(watchHeaders(page.nonce)).send(page.html);
   });

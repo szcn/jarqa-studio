@@ -207,6 +207,11 @@ export const DeploymentFacts = z.object({
     localMobile: z.boolean(),
     /** Sunucu makinesindeki dosya yolları kullanıcının kendi yollarıdır (yerel yol alanları anlamlı). */
     localPaths: z.boolean(),
+    /**
+     * K-427: `false`: bu kişi ortam kasalarına yazamaz (yöneticisi olan ortak kurulumda yönetici
+     * olmayan kişi); koşuları kasayı kullanır. Eklemeli: yoksa `true`.
+     */
+    vaultWrite: z.boolean().optional(),
   }),
 });
 export type DeploymentFacts = z.infer<typeof DeploymentFacts>;

@@ -11,7 +11,7 @@ import type {
 } from '@studio/contracts';
 import type { Config } from '../config.ts';
 import { ForbiddenError, NotFoundError, parseOrThrow } from '../errors.ts';
-import type { Actor } from '../identity/actor.ts';
+import { mayWriteVault, type Actor } from '../identity/actor.ts';
 import type { ClaudeAccounts } from '../identity/claude-accounts.ts';
 import { adminKeysFile } from '../http/security.ts';
 import { AdminKeys } from '../identity/admin-keys.ts';
@@ -61,14 +61,26 @@ export function registerMeRoutes(
     const account = actor !== null ? await accounts.status(actor.id) : null;
     return {
       mode: pod ? 'pod' : 'local',
-      identity: { required: pod, present: actor !== null, user: actor },
+      identity: {
+        required: pod,
+        present: actor !== null,
+        user:
+          actor === null
+            ? null
+            : { id: actor.id, name: actor.name, ...(actor.admin === true ? { admin: true } : {}) },
+      },
       provider: {
         tokenRequired: pod || actor !== null,
         tokenPresent: account?.state === 'connected',
         account,
       },
       // A container has no display, no device beside it, and its paths are not the user's.
-      capabilities: { visibleBrowser: !pod, localMobile: !pod, localPaths: !pod },
+      capabilities: {
+        visibleBrowser: !pod,
+        localMobile: !pod,
+        localPaths: !pod,
+        ...(mayWriteVault(actor) ? {} : { vaultWrite: false }),
+      },
     };
   });
 

@@ -15,6 +15,7 @@
  */
 import type { ReportCase, ReportEnvironmentIssue } from '@studio/contracts';
 import { readUnreachable } from '../execution/environment-reason.ts';
+import { readUsageLimit } from '../execution/usage-limit-reason.ts';
 import { foldWord } from '../execution/report-fields.ts';
 import { T } from './strings.ts';
 
@@ -98,8 +99,31 @@ function unreachableIssueOf(
 }
 
 /**
+ * #653: the run ended `failed` with the engine's own reason "the Claude usage limit was reached"
+ * (the agent run that drove it was refused). The source is the run's record. The tests it names
+ * are the ones the engine closed with that reason, and any still without a result.
+ */
+function usageLimitIssueOf(
+  cases: readonly EnvironmentIssueCase[],
+  run: EnvironmentIssueRun,
+): ReportEnvironmentIssue | null {
+  const limit = run.state === 'failed' ? readUsageLimit(run.reason) : null;
+  if (limit === null) return null;
+  const reason = run.reason ?? '';
+  const open = cases.filter(
+    (item) => item.result === null || (item.resultReason ?? '').endsWith(reason),
+  );
+  return {
+    code: 'usage_limit',
+    caseIds: open.map((item) => item.id),
+    text: T.usageLimitReached(limit.resets, open.length, cases.length),
+  };
+}
+
+/**
  * Null: the site was reached (or the run did not end for that), and fewer than two blocked tests
  * say that the browser did not start. An unreachable site comes first: it is the engine's word.
+ * #653: so is a used-up usage limit, which comes next.
  */
 export function environmentIssueOf(
   cases: readonly EnvironmentIssueCase[],
@@ -107,6 +131,8 @@ export function environmentIssueOf(
 ): ReportEnvironmentIssue | null {
   const unreachable = run === undefined ? null : unreachableIssueOf(cases, run);
   if (unreachable !== null) return unreachable;
+  const usageLimit = run === undefined ? null : usageLimitIssueOf(cases, run);
+  if (usageLimit !== null) return usageLimit;
   const caseIds = cases
     .filter(
       (item) =>

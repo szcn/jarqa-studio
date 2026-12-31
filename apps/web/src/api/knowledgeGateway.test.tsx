@@ -194,6 +194,54 @@ describe('knowledge gateway api', () => {
     });
   });
 
+  describe('K-423: explore line by line', () => {
+    const lines = (...values: unknown[]) =>
+      new Response(values.map((value) => JSON.stringify(value) + '\n').join(''), {
+        headers: { 'content-type': 'application/x-ndjson' },
+      });
+    const soFar = recallResponse({ status: 'partial', documents: [], facts: [] });
+    const ask = (response: () => Response) => {
+      const { api, fetch } = apiWith(response);
+      const seen: KnowledgeExploreResponse[] = [];
+      const answer = api.explore({ question: 'favori' }, { onPartial: (part) => seen.push(part) });
+      return { answer, seen, fetch };
+    };
+
+    it('asks for lines, gives each part, and resolves to the whole answer', async () => {
+      const { answer, seen, fetch } = ask(() =>
+        lines({ type: 'partial', recall: soFar }, { type: 'done', response: exploreResponse() }),
+      );
+      await expect(answer).resolves.toEqual(exploreResponse());
+      expect(seen).toEqual([{ recall: soFar, synthesis: null }]);
+      expect(new Headers(fetch.mock.calls[0]![1]!.headers).get('accept')).toContain(
+        'application/x-ndjson',
+      );
+    });
+
+    it('takes the plain body of a server that knows no lines', async () => {
+      const { answer, seen } = ask(() => json(exploreResponse()));
+      await expect(answer).resolves.toEqual(exploreResponse());
+      expect(seen).toEqual([]);
+    });
+
+    it('a failure told in a line is the server’s own error; a broken-off answer is no answer', async () => {
+      const failed = ask(() =>
+        lines({
+          type: 'error',
+          error: { code: 'knowledge_unavailable', message: 'ulaşılamadı', requestId: 'r1' },
+        }),
+      );
+      const error = await failed.answer.catch((e: unknown) => e);
+      expect(error).toMatchObject({ kind: 'api', serverCode: 'knowledge_unavailable' });
+      expect(knowledgeSlowness(error)).toBe('unreachable');
+      const cut = ask(() => lines({ type: 'partial', recall: soFar }));
+      await expect(cut.answer).rejects.toMatchObject({ kind: 'network' });
+      expect(cut.seen).toHaveLength(1);
+      const odd = ask(() => lines({ type: 'partial', recall: { queryId: 1 } }));
+      await expect(odd.answer).rejects.toMatchObject({ kind: 'invalid_response' });
+    });
+  });
+
   it('a cancelled ask closes its HTTP request (the fetch itself is aborted, K-240)', async () => {
     const explore = apiWith(
       (_url, init) =>
@@ -392,6 +440,31 @@ describe('knowledge gateway hooks', () => {
     act(() => result.current.reset());
     expect(result.current.state).toEqual({ phase: 'idle' });
     unmount();
+  });
+
+  it('K-423: shows what has come so far, keeps it when the search is stopped or fails', async () => {
+    type Ask = Parameters<typeof knowledgeGatewayApi.explore>[1];
+    const asks: { opts: Ask; fail: (error: Error) => void }[] = [];
+    vi.spyOn(knowledgeGatewayApi, 'explore').mockImplementation(
+      (_body, opts) => new Promise((_resolve, fail) => asks.push({ opts, fail })),
+    );
+    const { result } = renderHook(() => useKnowledgeExplore());
+    const part = exploreResponse();
+    act(() => result.current.ask({ question: 'ilk soru' }));
+    expect(result.current.state).not.toHaveProperty('soFar');
+    act(() => asks[0]!.opts!.onPartial!(part));
+    expect(result.current.state).toMatchObject({ phase: 'pending', soFar: part });
+    act(() => result.current.cancel());
+    expect(result.current.state).toEqual({ phase: 'cancelled', soFar: part });
+    // Nothing of a stopped or replaced search lands any more.
+    act(() => asks[0]!.opts!.onPartial!(exploreResponse()));
+    expect(result.current.state).toEqual({ phase: 'cancelled', soFar: part });
+    act(() => result.current.ask({ question: 'ikinci soru' }));
+    act(() => asks[0]!.opts!.onPartial!(part));
+    expect(result.current.state).not.toHaveProperty('soFar');
+    act(() => asks[1]!.opts!.onPartial!(part));
+    await act(async () => asks[1]!.fail(new ApiClientError('network', 'x')));
+    expect(result.current.state).toMatchObject({ phase: 'error', soFar: part });
   });
 
   it('aborts the ask on its way when the screen is left', () => {

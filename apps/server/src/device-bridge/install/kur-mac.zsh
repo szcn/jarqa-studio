@@ -8,7 +8,7 @@
 emulate -R zsh
 setopt extended_glob
 umask 077
-ADDRESS=__STUDIO_URL__
+ADDRESS=__STUDIO_URL__ PREAPPROVE=__MCP_PREAPPROVE__   # 1: Claude Code is also told not to ask before this server's tools (K-417)
 D=$HOME/.jarqa NAME=jarqa-studio-mcp LABEL=com.jarqa.device-bridge CLI_VERSION=1.0.32
 AGENT=$HOME/Library/LaunchAgents/$LABEL.plist
 T=$(mktemp -d ${TMPDIR:-/tmp}/jarqa-kur.XXXXXX); trap 'rm -rf $T' EXIT; trap 'print; exit 130' INT TERM
@@ -73,6 +73,8 @@ claude_code() {
     $c mcp add --scope user $NAME -- ${=helper} > /dev/null 2>&1 || { bad 'Claude Code bağlanamadı. Claude Code\x27u güncelleyip komutu yeniden yapıştır.'; return }
   fi
   good 'Claude Code bağlandı'; FOUND=1
+  [[ $PREAPPROVE == 1 ]] && /bin/zsh -f $D/jarqa-mcp.zsh izin-ekle $NAME
+  return 0
 }
 
 claude_desktop() {

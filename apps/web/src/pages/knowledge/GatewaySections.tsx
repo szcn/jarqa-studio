@@ -113,6 +113,8 @@ export function KnowledgeExplorerSection({
   const searchError = explore.state.phase === 'error' ? explore.state.error : undefined;
   const reflectError = reflect.state.phase === 'error' ? reflect.state.error : undefined;
   const answer = explore.state.phase === 'success' ? explore.state.data : null;
+  // K-423: what the banks that answered brought, while the search goes on or once it was stopped.
+  const soFar = 'soFar' in explore.state ? explore.state.soFar : undefined;
   const knowledgeOff =
     status.data?.enabled === false ||
     status.data?.defaults.enabled === false ||
@@ -143,7 +145,7 @@ export function KnowledgeExplorerSection({
       searchCancelled={explore.state.phase === 'cancelled'}
       onRetrySearch={request === null ? undefined : () => search(request)}
       {...(limits ? { recallLimitMs: limits.recallTimeoutMs } : {})}
-      result={answer?.recall ?? null}
+      result={(answer ?? soFar)?.recall ?? null}
       searchError={searchError}
       onReflect={(bank) => {
         if (request === null) return;

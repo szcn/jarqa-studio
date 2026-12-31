@@ -1271,6 +1271,95 @@ describe('#514: the fast path chooses the vault by the work, not by the skill', 
     // The restarted server reads the run's vault (the pipe serves every start of its server).
     expect(seen.read).toContain(`crm_admin='${SECRET}'`);
   });
+
+  it('K-418: the run keeps the accounts its first turn started with; the turn after the answer has them', async () => {
+    const { app, provider, launched } = await setup();
+    // As seen on a shared server: the tested address is registered on its own and has no vault;
+    // the account comes from the other environment the request names.
+    await app.studio.execution.environments.create({
+      name: 'Panel',
+      baseUrl: 'https://panel-test.example.test',
+      extraOrigins: [],
+      kind: 'test',
+      allowWrites: false,
+    });
+    const turns: { prompt: string; read: string; resolved?: unknown }[] = [];
+    provider.script = async function* (input): AsyncGenerator<RuntimeEvent> {
+      yield { type: 'session', sessionId: null, mode: 'new' };
+      const turn: (typeof turns)[number] = {
+        prompt: input.profile!.systemPrompt,
+        read: await readAsServer(launched.at(-2)!.secretsFile!),
+      };
+      turns.push(turn);
+      if (turns.length === 1) {
+        yield* callTool(input, 'run.start', {
+          title: 'Panel',
+          baseUrl: 'https://panel-test.example.test',
+        });
+        turn.resolved = input.profile!.skillMode!.resolveSecrets!('{{secret:crm_admin}}');
+        yield* callTool(input, 'user.ask', {
+          questions: [{ text: 'Doğrulama kodu', kind: 'secret', secretName: 'SSO_KODU' }],
+        });
+      } else turn.resolved = input.profile!.skillMode!.resolveSecrets!('{{secret:crm_admin}}');
+      yield { type: 'text', text: 'tamam' };
+      yield { type: 'done', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+    };
+    const { conversation } = await createDone(
+      app,
+      'https://panel-test.example.test ekranını https://crm-test.example.test hesabıyla test et',
+      { agentId: 'ui-test-expert' },
+    );
+    expect(turns[0]!.read).toContain(`crm_admin='${SECRET}'`);
+    expect(turns[0]!.resolved).toEqual({ text: SECRET });
+    expect(turns[0]!.prompt).not.toContain('tarayıcı bu turda yeniden başladı');
+
+    const list = await app.inject({
+      method: 'GET',
+      url: `/api/conversations/${conversation.id}/workspace`,
+    });
+    const question = ConversationWorkspace.parse(list.json()).questions[0]!;
+    const res = await post(app, `/api/questions/${question.id}/answer`, {
+      answers: [{ id: question.questions[0]!.id, value: 'Synth-Code-1' }],
+      clientRequestId: rid(),
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    await idle(app, conversation.id);
+    expect(turns).toHaveLength(2);
+    // The answer names no environment and the run's own has no vault: the account is still there.
+    expect(turns[1]!.read).toContain(`crm_admin='${SECRET}'`);
+    expect(turns[1]!.resolved).toEqual({ text: SECRET });
+    expect(turns[1]!.prompt).toContain('crm_admin: kullanıcı adı `crm_admin.synth`');
+    expect(turns[1]!.prompt).toContain('tarayıcı bu turda yeniden başladı');
+    expect(turns[1]!.prompt).not.toContain(SECRET);
+  });
+
+  it('K-418: a run opened in another environment adds its vault; the browsers keep the first accounts', async () => {
+    const { app, provider, launched } = await setup();
+    const restarts: string[] = [];
+    let read = '';
+    provider.script = async function* (input): AsyncGenerator<RuntimeEvent> {
+      yield { type: 'session', sessionId: null, mode: 'new' };
+      input.profile!.skillMode!.onSession!({
+        restartMcpServer: async (name) => {
+          restarts.push(name);
+        },
+      });
+      yield* callTool(input, 'run.start', {
+        title: 'Vitrin',
+        baseUrl: 'https://test.example.test',
+      });
+      read = await readAsServer(launched.at(-2)!.secretsFile!);
+      yield* callTool(input, 'run.finish', { summary: 'bitti', verdict: 'passed' });
+      yield { type: 'text', text: 'tamam' };
+      yield { type: 'done', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+    };
+    await createDone(app, 'https://crm-test.example.test panelini test et', {
+      agentId: 'ui-test-expert',
+    });
+    expect(restarts).toEqual(['playwright', 'playwright-mobil']);
+    expect(read).toContain(`crm_admin='${SECRET}'`);
+    expect(read).toContain(`web_member='${OTHER}'`);
+  });
 });
 
 describe('#509: a vault pipe serves every start of its server and nobody else', () => {

@@ -487,6 +487,32 @@ describe('agent run', () => {
     expect(result).toContain('Süre sınırı: 600 sn');
   });
 
+  it('#653: a run refused for the usage limit says when the limit resets', async () => {
+    const today = new Date();
+    today.setHours(17, 30, 0, 0);
+    seedRun(
+      agentRun('r1', {
+        status: 'failed',
+        error: {
+          code: 'rate_limited',
+          message: 'Kullanım sınırı doldu.',
+          retryable: true,
+          usageLimit: { resetsAt: today.toISOString() },
+        },
+      }),
+    );
+    seedConversation([u1, reply]);
+    const { item } = mountMessage('a1');
+    await waitFor(() =>
+      expect(within(item).getByTestId('agent-run-usage-limit').textContent).toBe(
+        'Claude kullanım sınırın 17:30’da sıfırlanıyor.',
+      ),
+    );
+    const result = within(item).getByTestId('agent-run-result').textContent;
+    expect(result).toContain(t('chat.messageError.rate_limited'));
+    expect(result).toContain('Kullanım sınırı doldu.');
+  });
+
   it('shows no result line while the run is still going', () => {
     seedRun(agentRun('r1', { status: 'running' }));
     seedConversation([u1, reply]);

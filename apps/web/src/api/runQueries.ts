@@ -1,5 +1,5 @@
 import type { AssertionStatus, EvidenceType, ExecutionEvent } from '@studio/contracts';
-import { useQuery, type QueryClient, type QueryKey } from '@tanstack/react-query';
+import { useQueries, useQuery, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { ApiClientError, type ReadOptions } from './client';
 import { isOnline } from '../connection/machine';
 import { useConnection, type ConnectionMonitor } from '../connection/monitor';
@@ -69,6 +69,9 @@ export const runKeys = {
     ['runs', 'evidence', evidenceId, 'content', as] as const,
 
   environments: ['runs', 'environments'] as const,
+  /** K-425 (#657): the NAMES in one environment's vault. Never a value, in the key or the data. */
+  environmentSecrets: (environmentId: string) =>
+    ['runs', 'environment-secrets', environmentId] as const,
 
   /** FAZ 8 §12 (`api/reviews.ts`): a run's reviews, newest first, and one review by its id. */
   reviews: (runId: string) => ['runs', 'run', runId, 'reviews'] as const,
@@ -277,6 +280,35 @@ export function useRunInstructions(runId: string | null) {
 
 export function useEnvironments() {
   return useRunQuery(runKeys.environments, async () => (await environmentsApi.list()).items);
+}
+
+/**
+ * K-425 (#657): the same read for several environments at once (the "also write to" choices of
+ * the vault form), in the order given. Shares the cache with `useEnvironmentSecretNames`.
+ */
+export function useEnvironmentSecretNamesOf(environmentIds: readonly string[]) {
+  const online = useConnection(isOnline);
+  return useQueries(
+    {
+      queries: environmentIds.map((environmentId) => ({
+        queryKey: runKeys.environmentSecrets(environmentId),
+        queryFn: async ({ signal }: ReadOptions) =>
+          (await environmentsApi.secretNames(environmentId, { signal })).names,
+        enabled: online,
+        retry: false,
+        staleTime: 0,
+      })),
+    },
+    queryClient,
+  );
+}
+
+/** K-425 (#657): the entry names of an environment's vault, sorted as the server keeps them. */
+export function useEnvironmentSecretNames(environmentId: string) {
+  return useRunQuery(
+    runKeys.environmentSecrets(environmentId),
+    async (read) => (await environmentsApi.secretNames(environmentId, read)).names,
+  );
 }
 
 /* ---- Event sync ---- */

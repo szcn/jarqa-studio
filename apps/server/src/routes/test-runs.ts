@@ -127,6 +127,9 @@ export function registerTestRunRoutes(app: FastifyInstance, ctx: StudioContext):
         nextCursor: page.nextCursor,
         hasMore: page.hasMore,
         ...(page.total !== null ? { total: page.total } : {}),
+        ...(query.conversationId !== undefined
+          ? { queue: runs.queueOf(query.conversationId) }
+          : {}),
       };
     } catch (err) {
       if (err instanceof InvalidCursorError)

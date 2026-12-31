@@ -195,7 +195,7 @@ describe('Knowledge Explorer', () => {
     // The single asked bank ran out of time: the service was up.
     const slow = screen.getByTestId('knowledge-explorer-slow');
     expect(slow.dataset.kind).toBe('slow');
-    expect(slow.textContent).toContain('İlk arama uzun sürebilir; yeniden dene');
+    expect(slow.textContent).toContain('tek banka daha çabuk yanıtlanır');
     expect(screen.getByTestId('knowledge-explorer').textContent).not.toContain('ulaşılamadı');
     expect(screen.getByTestId('knowledge-explorer').textContent).not.toContain('ulaşılamıyor');
     expect(screen.getByTestId('knowledge-explorer-status').textContent).toBe(
@@ -224,7 +224,7 @@ describe('Knowledge Explorer', () => {
     const down = screen.getByTestId('knowledge-explorer-slow');
     expect(down.dataset.kind).toBe('unreachable');
     expect(down.textContent).toContain(t('knowledge.explorer.unreachableBody'));
-    expect(down.textContent).not.toContain('İlk arama uzun sürebilir');
+    expect(down.textContent).not.toContain('tek banka daha çabuk yanıtlanır');
     expect(screen.getByTestId('knowledge-explorer-status').textContent).toContain(
       'Hindsight’a ulaşılamadı',
     );
@@ -236,7 +236,7 @@ describe('Knowledge Explorer', () => {
       <KnowledgeExplorer {...explorer({ searchError: new ApiClientError('timeout', 'x') })} />,
     );
     expect(screen.getByTestId('knowledge-explorer-slow').textContent).toContain(
-      'İlk arama uzun sürebilir; yeniden dene',
+      'tek banka daha çabuk yanıtlanır',
     );
   });
 
@@ -574,6 +574,89 @@ describe('Knowledge Explorer: a slow recall (real median 20–30 s)', () => {
       />,
     );
     expect(screen.getByTestId('knowledge-explorer-slow').dataset.kind).toBe('unreachable');
+  });
+
+  it('K-423: shows what the banks that answered found while the others are still searched', () => {
+    const whole = recallResponse();
+    const soFar = recallResponse({
+      status: 'partial',
+      banks: whole.banks.slice(0, 1),
+      applied: { ...whole.applied, banks: ['a', 'b', 'c'] },
+    });
+    const props = explorer({ searching: true, searchStartedAt: Date.now(), result: soFar });
+    const { rerender } = render(<KnowledgeExplorer {...props} />);
+    // The counter goes on; under it, the parts that came, with no end of their own yet.
+    expect(screen.getByTestId('knowledge-explorer-progress')).toBeTruthy();
+    const panel = screen.getByTestId('knowledge-explorer-so-far');
+    expect(within(panel).getByTestId('knowledge-explorer-status').textContent).toContain(
+      '1 / 3 banka yanıt verdi, kalanlar aranıyor',
+    );
+    expect(screen.getAllByTestId('knowledge-explorer-document').length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('knowledge-explorer-result')).toBeNull();
+    expect(screen.queryByTestId('knowledge-explorer-ask-rest')).toBeNull();
+    expect(screen.queryByTestId('knowledge-explorer-synth')).toBeNull();
+    // Nothing yet: the counter alone.
+    rerender(<KnowledgeExplorer {...props} result={null} />);
+    expect(screen.queryByTestId('knowledge-explorer-so-far')).toBeNull();
+    // The whole answer: the usual panel, no count of banks when all of them answered.
+    rerender(<KnowledgeExplorer {...explorer({ result: whole })} />);
+    expect(screen.getByTestId('knowledge-explorer-result')).toBeTruthy();
+    expect(screen.queryByTestId('knowledge-explorer-answered')).toBeNull();
+  });
+
+  it('K-423: at the time limit says how many banks answered, which were not asked, and asks only those', async () => {
+    const user = userEvent.setup();
+    const onRetrySearch = vi.fn();
+    const whole = recallResponse();
+    const row = whole.banks[0]!;
+    const partial = recallResponse({
+      status: 'partial',
+      applied: { ...whole.applied, banks: ['a', 'b', 'c', 'd'] },
+      banks: [
+        { ...row, bank: 'a', status: 'ok' },
+        { ...row, bank: 'b', status: 'cached' },
+        { ...row, bank: 'c', status: 'timeout', code: 'knowledge_unavailable', hits: 0 },
+        { ...row, bank: 'd', status: 'skipped', code: null, hits: 0 },
+      ],
+    });
+    const { rerender } = render(
+      <KnowledgeExplorer {...explorer({ result: partial, onRetrySearch })} />,
+    );
+    expect(screen.getByTestId('knowledge-explorer-answered').textContent).toBe(
+      '2 / 4 banka yanıt verdi',
+    );
+    expect(screen.getByTestId('knowledge-explorer-failed-banks').textContent).toContain('c');
+    expect(screen.getByTestId('knowledge-explorer-unasked-banks').textContent).toBe(
+      'Süre yetmediği için sorulmayan bankalar: d',
+    );
+    // An answer that brought something is no "slow" notice.
+    expect(screen.queryByTestId('knowledge-explorer-slow')).toBeNull();
+    await user.click(screen.getByTestId('knowledge-explorer-ask-rest'));
+    expect(onRetrySearch).toHaveBeenCalledTimes(1);
+
+    // Stopped by the person, or broken off: what was found stays under the notice.
+    rerender(
+      <KnowledgeExplorer
+        {...explorer({ searchCancelled: true, result: partial, onRetrySearch })}
+      />,
+    );
+    expect(screen.getByTestId('knowledge-explorer-cancelled')).toBeTruthy();
+    expect(screen.getAllByTestId('knowledge-explorer-document').length).toBeGreaterThan(0);
+    expect(screen.getByTestId('knowledge-explorer-ask-rest')).toBeTruthy();
+    rerender(
+      <KnowledgeExplorer
+        {...explorer({
+          searchError: new ApiClientError('network', 'x'),
+          result: partial,
+          onRetrySearch,
+        })}
+      />,
+    );
+    expect(screen.getByTestId('knowledge-explorer-slow').dataset.kind).toBe('unreachable');
+    expect(screen.getAllByTestId('knowledge-explorer-document').length).toBeGreaterThan(0);
+    // One way to ask again on screen, not two.
+    expect(screen.getByTestId('knowledge-explorer-slow-retry')).toBeTruthy();
+    expect(screen.queryByTestId('knowledge-explorer-ask-rest')).toBeNull();
   });
 
   it('gives a synthesis the same progress, Cancel, and slow state', async () => {

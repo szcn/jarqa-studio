@@ -76,6 +76,12 @@ export const MessageError = z.object({
   /** Kullanıcıya gösterilebilir, sırlardan arındırılmış açıklama. */
   message: z.string().max(2000),
   retryable: z.boolean(),
+  /**
+   * #653: yalnız `rate_limited`. Yanıt, Claude kullanım sınırı (planın penceresi) dolduğu için
+   * reddedildi; geçici yoğunluk değil. `resetsAt`: sınırın sıfırlanacağı an (bilinmiyorsa null).
+   * Alan yoksa neden bu değildir. Saat veri olarak taşınır; cümleyi gösteren yüzey biçimler.
+   */
+  usageLimit: z.object({ resetsAt: Timestamp.nullable() }).optional(),
 });
 export type MessageError = z.infer<typeof MessageError>;
 

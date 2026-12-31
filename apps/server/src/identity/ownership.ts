@@ -489,6 +489,7 @@ export const ROUTE_SCOPES: Record<string, string> = {
   'POST /api/graphs/:id/start': 'graph',
   'PUT /api/graphs/:id/tasks/:taskId/agent': 'graph',
   'GET /api/health': 'user shared',
+  'GET /api/system/capacity': 'user shared',
   'POST /api/jira/approvals/:id/execute': 'approval',
   'GET /api/jira/connections': 'shared',
   'POST /api/jira/connections': 'shared',
@@ -525,6 +526,7 @@ export const ROUTE_SCOPES: Record<string, string> = {
   'GET /api/knowledge/gateway/bank-states': 'shared',
   'GET /api/knowledge/gateway/banks': 'shared',
   'GET /api/knowledge/gateway/document': 'shared',
+  'GET /api/knowledge/gateway/searches': 'shared',
   'GET /api/knowledge/gateway/status': 'shared',
   'GET /api/knowledge/health': 'shared',
   'PUT /api/knowledge/profile': 'shared',
@@ -666,6 +668,10 @@ const ADMIN_READ = [
   '/agent-runs',
   '/agent-runs/:id',
   '/event-log',
+  // K-419: numbers only (memory, counts); the people who size the pod read it with this key.
+  '/system/capacity',
+  // K-424: bank names, codes and times of the last searches; no question, nothing found, no person.
+  '/knowledge/gateway/searches',
 ];
 /** The address under which a `runs:read` key reads this route; null: the key does not read it. */
 export const adminReadUrl = (method: string, url: string): string | null =>

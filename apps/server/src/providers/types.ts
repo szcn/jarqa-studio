@@ -204,6 +204,17 @@ export type RuntimeEvent =
       resetsAt: string | null;
     }
   /**
+   * #653: the provider retries a transient API error (429/529, a dropped connection) by itself;
+   * the turn is alive and waiting. `status`: the HTTP status, null for a connection error.
+   */
+  | {
+      type: 'retrying';
+      attempt: number;
+      maxAttempts: number;
+      delayMs: number;
+      status: number | null;
+    }
+  /**
    * A tool call's lifecycle. `denied`: the model asked for a tool it may not use; it did NOT
    * run. Events for one call share `toolUseId`; `started` may be missing before a `denied`.
    */

@@ -25,6 +25,8 @@ import type { Logger } from '../logger.ts';
 import { redact } from '../providers/redact.ts';
 import type { ProviderRegistry } from '../providers/registry.ts';
 import type { AIProvider, RuntimeEvent, TurnHistoryItem, TurnInput } from '../providers/types.ts';
+import { noteUsageLimit, withUsageLimit } from '../providers/usage-limit.ts';
+import type { SeenUsageLimit } from '../providers/usage-limit.ts';
 import type {
   AgentTurns,
   HandoffRequest,
@@ -934,6 +936,7 @@ export class ConversationEngine {
     let sessionMode: Message['sessionMode'] = null;
     let done: { stopReason: string | null; usage: MessageUsage | null } | null = null;
     let failure: MessageError | null = null;
+    let usageLimit: SeenUsageLimit | null = null;
 
     const stop = (reason: NonNullable<ActiveTurn['stopReason']>): void => {
       turn.stopReason ??= reason;
@@ -1027,14 +1030,18 @@ export class ConversationEngine {
               sessionId: turn.conversationId,
               payload: { conversationId: turn.conversationId, mode: event.mode },
             });
-        } else if (event.type === 'rate_limit')
+        } else if (event.type === 'rate_limit') {
+          usageLimit = noteUsageLimit(usageLimit, event);
           this.#registry.noteRateLimit(turn.kind, {
             status: event.status,
             type: event.limitType,
             resetsAt: event.resetsAt,
           });
+        } else if (event.type === 'retrying') this.#announceRetry(turn, event);
         else if (event.type === 'done') done = { stopReason: event.stopReason, usage: event.usage };
-        else if (event.type === 'error') failure = event.error;
+        // #653: a refusal for the usage limit names it, with the reset time when known.
+        else if (event.type === 'error')
+          failure = withUsageLimit(event.error, usageLimit, this.#registry.status(turn.kind));
         // After the engine's own bookkeeping: the run record publishes the tool events.
         if (turn.run) this.#recordSafely(turn, event);
         if (done || failure) break;
@@ -1331,6 +1338,33 @@ export class ConversationEngine {
       turn.run?.record(event);
     } catch (err) {
       this.#logger.warn({ err, conversationId: turn.conversationId }, 'run record failed');
+    }
+  }
+
+  /**
+   * #653: the provider waits before trying a throttled call again; the person sees that on the
+   * answer in progress. The event reached the loop, so the silence watchdog already counted it.
+   */
+  #announceRetry(turn: ActiveTurn, event: Extract<RuntimeEvent, { type: 'retrying' }>): void {
+    const whole = (n: number, least: number): number =>
+      Number.isFinite(n) ? Math.max(least, Math.round(n)) : least;
+    try {
+      this.#bus.publish({
+        type: 'message.retrying',
+        sessionId: turn.conversationId,
+        payload: {
+          conversationId: turn.conversationId,
+          messageId: turn.messageId,
+          agentId: turn.agentId,
+          agentRunId: turn.run?.runId ?? null,
+          attempt: whole(event.attempt, 1),
+          maxAttempts: whole(event.maxAttempts, 1),
+          delayMs: whole(event.delayMs, 0),
+          status: event.status === null ? null : whole(event.status, 0),
+        },
+      });
+    } catch (err) {
+      this.#logger.warn({ err, conversationId: turn.conversationId }, 'retry notice failed');
     }
   }
 

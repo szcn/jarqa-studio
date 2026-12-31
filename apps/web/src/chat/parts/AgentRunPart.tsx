@@ -6,6 +6,7 @@ import { Button, Skeleton, StatusIndicator, type Tone } from '../../ds';
 import { t, type MessageKey } from '../../i18n';
 import { openRunPanel } from '../../workspace/draftsStore';
 import { useAgentNames } from '../agentNames';
+import { usageLimitText } from '../usageLimit';
 import { partCardClass } from './DraftRefPart';
 
 const STATUS_TONE: Record<AgentRun['status'], Tone> = {
@@ -114,6 +115,12 @@ export function AgentRunPart({ part }: { part: Extract<MessagePart, { type: 'age
                 {run.error ? (
                   <span className="text-failure">
                     {t(`chat.messageError.${run.error.code}` as MessageKey)}
+                    {usageLimitText(run.error) !== null ? (
+                      // #653: the usage limit is used up; when it resets, in the browser's time.
+                      <span className="block text-fg-body" data-testid="agent-run-usage-limit">
+                        {usageLimitText(run.error)}
+                      </span>
+                    ) : null}
                     {run.error.message ? (
                       <span className="block font-mono text-fg-secondary">{run.error.message}</span>
                     ) : null}

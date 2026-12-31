@@ -1296,6 +1296,15 @@ export class ClaudeCodeProvider implements AIProvider {
               ...(outcome !== null ? { outcome } : {}),
             };
           }
+        } else if (m.type === 'system' && m.subtype === 'api_retry') {
+          // #653: Claude Code retries a transient API error itself and says so before each wait.
+          yield {
+            type: 'retrying',
+            attempt: m.attempt,
+            maxAttempts: m.max_retries,
+            delayMs: m.retry_delay_ms,
+            status: m.error_status,
+          };
         } else if (m.type === 'rate_limit_event') {
           const info = m.rate_limit_info;
           yield {

@@ -72,9 +72,15 @@ export function registerDeviceBridgeRoutes(
     identity: IdentityStore;
     /** Studio's address as people reach it; null = the install script cannot be served. */
     publicUrl: string | null;
+    /**
+     * K-417 (`STUDIO_MCP_PREAPPROVE`): the served setup also adds Claude Code's permission rule
+     * for Studio's MCP server. Absent or false: the setup leaves Claude Code's settings alone.
+     */
+    preapprove?: boolean;
   },
 ): void {
   const { bridge, identity, publicUrl } = options;
+  const preapprove = options.preapprove === true ? '1' : '0';
 
   // Nothing of the bridge is kept by a cache on the way.
   app.addHook('onSend', (request, reply, payload, done) => {
@@ -258,7 +264,9 @@ export function registerDeviceBridgeRoutes(
     return reply
       .code(200)
       .type('text/plain; charset=utf-8')
-      .send(text.split('__STUDIO_URL__').join(publicUrl));
+      .send(
+        text.split('__STUDIO_URL__').join(publicUrl).split('__MCP_PREAPPROVE__').join(preapprove),
+      );
   };
   app.get(DEVICE_BRIDGE_PREFIX + '/install/mac', script('kur-mac.zsh'));
   // Düzeltme 7: the same for Windows (`irm <address> | iex`). The charset in the content type is

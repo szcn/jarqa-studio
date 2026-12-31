@@ -5,10 +5,70 @@
 #
 #   jarqa-mcp.zsh          the program Claude Desktop starts
 #   jarqa-mcp.zsh baslik   the header Claude Code asks for when it connects (headersHelper)
+#   jarqa-mcp.zsh izin-ekle | izin-kaldir   Claude Code's permission rule for this server (K-417)
 emulate -R zsh
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=en_US.UTF-8
 umask 077
-KEY=$(security find-generic-password -s ${JARQA_KEYCHAIN:-jarqa-studio-mcp} -a anahtar -w 2>/dev/null)
+NAME=jarqa-studio-mcp SELF=${0:A}
+
+# K-417: the one rule "mcp__<name>" in permissions.allow of the person's own Claude Code settings,
+# so that this server's tools run without a question each time. Added by the setup only where
+# Studio is told to (STUDIO_MCP_PREAPPROVE), taken out again with izin-kaldir. Nothing else in the
+# file is changed; a file that is not the expected JSON is left as it is.
+permission() { # $1: izin-ekle or izin-kaldir, $2: the server's name in Claude Code
+  local rule=mcp__$2 file=$HOME/.claude/settings.json new said
+  [[ -L $file ]] && file=${file:A}   # a link stays a link: the file it points to is rewritten
+  new=$file.jarqa-$$
+  [[ $1 == izin-ekle ]] && mkdir -p ${file:h} 2>/dev/null
+  said=$(osascript -l JavaScript - $1 $file $rule $new 2>/dev/null <<'JXA'
+function run(a) {
+  ObjC.import('Foundation');
+  var add = a[0] === 'izin-ekle', rule = a[2], text = null, all = {};
+  var plain = function (x) { return x !== null && typeof x === 'object' && !Array.isArray(x); };
+  if ($.NSFileManager.defaultManager.fileExistsAtPath(a[1])) {
+    text = $.NSString.stringWithContentsOfFileEncodingError(a[1], $.NSUTF8StringEncoding, null).js;
+    try { all = JSON.parse(text); } catch (e) { return 'bad'; }
+  } else if (!add) return 'none';
+  if (!plain(all)) return 'bad';
+  if (all.permissions === undefined) { if (!add) return 'none'; all.permissions = {}; }
+  var p = all.permissions;
+  if (!plain(p)) return 'bad';
+  if (p.allow === undefined) { if (!add) return 'none'; p.allow = []; }
+  if (!Array.isArray(p.allow)) return 'bad';
+  var has = p.allow.indexOf(rule) >= 0;
+  if (add) { if (has) return 'same'; p.allow.push(rule); }
+  else { if (!has) return 'none'; p.allow = p.allow.filter(function (x) { return x !== rule; }); }
+  // Written the way the file was: its indentation, its line ends, what follows its last brace.
+  var body = text === null ? '' : text.replace(/\s+$/, ''), end = text === null ? '\n' : text.slice(body.length);
+  var step = /^\{\r?\n([ \t]+)"/.exec(body), one = body.length > 2 && body.indexOf('\n') < 0;
+  var out = JSON.stringify(all, null, step ? step[1] : one ? 0 : 2);
+  if (body.indexOf('\r\n') >= 0) out = out.replace(/\n/g, '\r\n');
+  if (!$(out + end).writeToFileAtomicallyEncodingError(a[3], false, $.NSUTF8StringEncoding, null)) throw new Error('not written');
+  return add ? 'new' : 'gone';
+}
+JXA
+  )
+  if [[ $said == (new|gone) ]]; then # in one move, with the permissions the file had
+    { [[ ! -e $file ]] || chmod $(stat -f %Lp $file) $new } && mv -f $new $file || said=
+  fi
+  rm -f $new
+  case $1:$said in
+    izin-ekle:new) said="Claude Code izni eklendi: $2 araçları sormadan çalışır ($file içinde \"$rule\"). Kaldırmak için: /bin/zsh -f ${SELF/#$HOME/~} izin-kaldir" ;;
+    izin-ekle:same) said="Claude Code izni zaten ekli: $file içinde \"$rule\"." ;;
+    izin-kaldir:gone) said="Claude Code izni kaldırıldı: $file içinden \"$rule\" silindi." ;;
+    izin-kaldir:none) said="Claude Code izni zaten yok: $file içinde \"$rule\" bulunmuyor." ;;
+    izin-ekle:*) print -nP '%F{red}✘%f '
+      print -r -- "Claude Code izni eklenmedi: $file okunamadı ya da beklenen biçimde değil, olduğu gibi duruyor. Elle eklemek için permissions.allow listesine \"$rule\" yaz."
+      return 1 ;;
+    *) print -nP '%F{red}✘%f '
+      print -r -- "Claude Code izni kaldırılmadı: $file okunamadı ya da beklenen biçimde değil, olduğu gibi duruyor. Elle kaldırmak için permissions.allow listesinden \"$rule\" satırını sil."
+      return 1 ;;
+  esac
+  print -nP '%F{green}✔%f '; print -r -- $said
+}
+[[ $1 == izin-(ekle|kaldir) ]] && { permission $1 ${2:-$NAME}; exit }
+
+KEY=$(security find-generic-password -s ${JARQA_KEYCHAIN:-$NAME} -a anahtar -w 2>/dev/null)
 [[ $1 == baslik ]] && { print -r -- "{\"Authorization\":\"Bearer $KEY\"}"; exit 0 }
 
 URL=$(<${JARQA_DIR:-$HOME/.jarqa}/adres)/mcp

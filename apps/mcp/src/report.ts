@@ -5,8 +5,24 @@
  */
 import { randomBytes } from 'node:crypto';
 import { LOGO_DATA_URI } from './logo.js';
+import {
+  BACKDROP_CSS,
+  BRAND_CSS,
+  SHELL_TOKENS_CSS,
+  SHORT_CSS,
+  brandHeaderHtml,
+  type OrgBrand,
+} from './shell.js';
 import { clip, escapeHtml, makeMasker } from './mask.js';
 import type { LinkMaker } from './links.js';
+import {
+  preparationOf,
+  preparationSentence,
+  queueSentence,
+  runQueueOf,
+  type Preparation,
+  type RunQueue,
+} from './preparation.js';
 import {
   CLASSIFICATION_LABEL,
   SEVERITY_LABEL,
@@ -36,6 +52,8 @@ export interface ReportOptions {
    * başlığıyla okur (K-371). Yerelde boştur.
    */
   headers?: Record<string, string>;
+  /** Başlığın sağındaki kurum logosu (Studio'dan; yoksa sağ boş kalır). */
+  brand?: OrgBrand | null;
 }
 
 export interface ReportResult {
@@ -345,10 +363,12 @@ export async function listRuns(
   opts: ReportOptions,
   kind: 'c' | 'j',
   id: string,
-): Promise<{ runs: Json[]; truncated: boolean }> {
+): Promise<{ runs: Json[]; truncated: boolean; queue: RunQueue | null }> {
   const out: Json[] = [];
   let cursor: string | null = null;
   let truncated = false;
+  // K-415: konuşmanın koşusu boş yer bekliyorsa Studio aynı yanıtta sıradaki yerini bildirir.
+  let queue: RunQueue | null = null;
   for (let page = 0; page < MAX_LIST_PAGES; page++) {
     const q = kind === 'c' ? `conversationId=${encodeURIComponent(id)}&limit=200` : `limit=200`;
     const data = await getJson(
@@ -356,6 +376,7 @@ export async function listRuns(
       `/api/test-runs?${q}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
     );
     const items: Json[] = Array.isArray(data.items) ? data.items : [];
+    if (page === 0 && kind === 'c') queue = runQueueOf(data.queue);
     for (const r of items) {
       const hit =
         kind === 'c'
@@ -368,7 +389,7 @@ export async function listRuns(
     if (page === MAX_LIST_PAGES - 1) truncated = true;
   }
   out.sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
-  return { runs: out, truncated };
+  return { runs: out, truncated, queue };
 }
 
 /** Bir senaryoya bağlanabilen ekran görüntüleri: doğrudan, doğrulamaları ya da adımları üzerinden. */
@@ -470,12 +491,8 @@ const CSS = `
       radial-gradient(900px 500px at 5% 8%,var(--ai-soft) 0%,transparent 55%),var(--canvas);
     background-repeat:no-repeat;
     color:var(--fg-body);font-family:var(--font);font-size:15px;line-height:1.6;-webkit-font-smoothing:antialiased}
-  .wrap{max-width:980px;margin:0 auto;padding-left:max(18px,env(safe-area-inset-left,0px));padding-right:max(18px,env(safe-area-inset-right,0px));padding-block:30px 64px}
-  .topbar{display:flex;align-items:center;gap:11px;margin-bottom:22px}
-  .topbar img.logo{width:30px;height:30px;border-radius:8px;box-shadow:0 2px 12px rgb(242 64 79 /.3);display:block}
-  .wm{font-size:1.02rem;letter-spacing:.06em;white-space:nowrap}.wm b{color:var(--fg);font-weight:700}.wm span{color:var(--fg-sec);font-weight:500}
-  .topbar .kick{margin-left:auto;font:500 11px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--fg-muted)}
-  @media(max-width:520px){.topbar .kick{display:none}}
+  .wrap{max-width:980px;margin:0 auto;padding-left:max(18px,env(safe-area-inset-left,0px));padding-right:max(18px,env(safe-area-inset-right,0px));padding-block:0 64px}
+  .wrap>.marka{margin-bottom:22px}
   header.hero{border:1px solid var(--line-def);background:linear-gradient(180deg,var(--panel),var(--canvas));border-radius:18px;padding:24px 26px 20px}
   .hero h1{margin:0 0 10px;font-size:1.5rem;line-height:1.22;color:var(--fg);font-weight:600;letter-spacing:-.015em;overflow-wrap:anywhere}
   .hero h1 .sub{color:var(--fg-muted);font-weight:400}
@@ -647,59 +664,76 @@ var l=document.querySelector('.chap[data-video="'+v.id+'"]');if(!l||!isFinite(v.
 Array.prototype.forEach.call(l.querySelectorAll('button'),function(b){if(parseFloat(b.getAttribute('data-t'))>v.duration)b.parentNode.hidden=true;});});});
 })();`;
 
-function page(
-  title: string,
-  kicker: string,
-  body: string,
-  nonce: string,
-  withScript: boolean,
-): string {
-  return `<!doctype html>
+/** Sayfanın görünümü: `record` eski kayıt sayfasıdır (gövdesi değişmedi), ötekiler yeni düzen. */
+interface PageOptions {
+  brand?: OrgBrand | null | undefined;
+  /** Eski kayıt sayfası: kendi biçemi, tam boyut katmanı ve betiği. */
+  record?: boolean;
+  /** `<head>` içine eklenecek satır (bekleme sayfasının yenilemesi). */
+  head?: string;
+}
+
+/**
+ * Ortak kabuk: bütün sayfalar aynı ince başlıkla açılır (`shell.ts`). Yeni düzendeki kısa
+ * sayfalar dışarıdan hiçbir şey istemez; eski kayıt sayfası kendi yazı tipini istemeyi sürdürür.
+ */
+function page(title: string, body: string, nonce: string, options: PageOptions = {}): string {
+  const record = options.record === true;
+  const head = `<!doctype html>
 <html lang="tr">
-<head>
+<head>${options.head ?? ''}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
 <title>${title}</title>
-<link rel="icon" href="${LOGO_DATA_URI}">
+<link rel="icon" href="${LOGO_DATA_URI}">`;
+  const header = brandHeaderHtml(options.brand);
+  if (!record)
+    return `${head}
+<style>${SHELL_TOKENS_CSS}${BACKDROP_CSS}${BRAND_CSS}${SHORT_CSS}</style>
+</head>
+<body>
+<main>
+${header}
+${body}
+</main>
+</body>
+</html>
+`;
+  return `${head}
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
-<style>${CSS}</style>
+<style>${SHELL_TOKENS_CSS}${CSS}${BRAND_CSS}</style>
 </head>
 <body>
 <div class="wrap">
-  <div class="topbar">
-    <img class="logo" src="${LOGO_DATA_URI}" alt="JARQA" width="30" height="30">
-    <span class="wm"><b>JARQA</b> <span>Studio</span></span>
-    <span class="kick">${kicker}</span>
-  </div>
+${header}
 ${body}
 </div>
-${
-  withScript
-    ? `<div class="lb" id="lb"><button class="nav p" type="button" aria-label="önceki">‹</button><img alt="tam boyut"><button class="nav n" type="button" aria-label="sonraki">›</button><div class="lc"></div></div>\n<script nonce="${nonce}">${SCRIPT}</script>`
-    : ''
-}
+<div class="lb" id="lb"><button class="nav p" type="button" aria-label="önceki">‹</button><img alt="tam boyut"><button class="nav n" type="button" aria-label="sonraki">›</button><div class="lc"></div></div>
+<script nonce="${nonce}">${SCRIPT}</script>
 </body>
 </html>
 `;
 }
 
 /** Hata / bilgi sayfası (401, 404, 502 …). `message` düz metindir; burada kaçışlanır. */
-export function renderErrorPage(status: number, heading: string, message: string): ReportResult {
+export function renderErrorPage(
+  status: number,
+  heading: string,
+  message: string,
+  /** Başlığın sağındaki kurum logosu; verilmezse sağ boş kalır. */
+  brand: OrgBrand | null = null,
+): ReportResult {
   const nonce = randomBytes(16).toString('base64');
-  const body = `  <div class="errbox">
+  const body = `  <div class="errbox kart" data-page="error">
     <div class="code">${status}</div>
     <h1>${escapeHtml(heading)}</h1>
     <p>${escapeHtml(message)}</p>
   </div>
-  <div class="foot"><span>JARQA Studio · Otomatik QA</span><span>·</span><span>Test raporu</span></div>`;
-  return {
-    status,
-    html: page(`JARQA · ${status}`, 'Otomatik QA · Test raporu', body, nonce, false),
-    nonce,
-  };
+  <div class="foot orta"><span>JARQA Studio · Otomatik QA</span><span>·</span><span>Test raporu</span></div>`;
+  return { status, html: page(`JARQA · ${status}`, body, nonce, { brand }), nonce };
 }
 
 /** Yanıt başlıkları: önbellek yok, referrer yok (imza sorgu dizgisinde), sıkı CSP. */
@@ -898,7 +932,11 @@ function limitations(runs: RunData[], extra: string[]): string[] {
 // Koşu raporu
 // ---------------------------------------------------------------------------
 
-async function guarded(id: string, fn: () => Promise<ReportResult>): Promise<ReportResult> {
+async function guarded(
+  id: string,
+  brand: OrgBrand | null,
+  fn: () => Promise<ReportResult>,
+): Promise<ReportResult> {
   try {
     return await fn();
   } catch (err) {
@@ -908,11 +946,12 @@ async function guarded(id: string, fn: () => Promise<ReportResult>): Promise<Rep
           404,
           'Koşu bulunamadı',
           `“${id}” kimliğiyle bir koşu kaydı yok. Kimliği denetleyin ya da koşunun oluşmasını bekleyin.`,
+          brand,
         );
-      return renderErrorPage(502, 'Studio yanıt vermedi', err.message);
+      return renderErrorPage(502, 'Studio yanıt vermedi', err.message, brand);
     }
     console.error('Rapor üretilemedi:', (err as Error).message);
-    return renderErrorPage(500, 'Rapor üretilemedi', 'Beklenmeyen bir hata oluştu.');
+    return renderErrorPage(500, 'Rapor üretilemedi', 'Beklenmeyen bir hata oluştu.', brand);
   }
 }
 
@@ -943,8 +982,10 @@ export async function buildReport(
   opts: ReportOptions,
   byConversation = false,
 ): Promise<ReportResult> {
-  if (!ID_RE.test(id)) return renderErrorPage(404, 'Koşu bulunamadı', 'Geçersiz koşu kimliği.');
-  return guarded(id, async () => {
+  const brand = opts.brand ?? null;
+  if (!ID_RE.test(id))
+    return renderErrorPage(404, 'Koşu bulunamadı', 'Geçersiz koşu kimliği.', brand);
+  return guarded(id, brand, async () => {
     let runId = id;
     if (byConversation) {
       const { runs } = await listRuns(opts, 'c', id);
@@ -953,6 +994,7 @@ export async function buildReport(
           404,
           'Koşu henüz oluşmadı',
           'Bu konuşma için kayıtlı bir koşu yok. Koşu başladıktan sonra sayfayı yenileyin.',
+          brand,
         );
       runId = String(runs[runs.length - 1].id);
     }
@@ -1471,13 +1513,10 @@ ${videoHtml}
   const nonce = randomBytes(16).toString('base64');
   return {
     status: 200,
-    html: page(
-      `${t(clip(title, 80))} · JARQA test raporu`,
-      'Otomatik QA · Koşu raporu',
-      body,
-      nonce,
-      true,
-    ),
+    html: page(`${t(clip(title, 80))} · JARQA test raporu`, body, nonce, {
+      brand: opts.brand,
+      record: true,
+    }),
     nonce,
   };
 }
@@ -1503,9 +1542,10 @@ export async function buildCombined(
   id: string,
   opts: ReportOptions,
 ): Promise<ReportResult> {
+  const brand = opts.brand ?? null;
   if (kind === 'c' ? !ID_RE.test(id) : !JIRA_RE.test(id))
-    return renderErrorPage(404, 'Rapor bulunamadı', 'Geçersiz kimlik.');
-  return guarded(id, async () => {
+    return renderErrorPage(404, 'Rapor bulunamadı', 'Geçersiz kimlik.', brand);
+  return guarded(id, brand, async () => {
     const { runs, truncated } = await listRuns(opts, kind, id);
     if (runs.length === 0)
       return renderErrorPage(
@@ -1514,6 +1554,7 @@ export async function buildCombined(
         kind === 'c'
           ? 'Bu konuşma için kayıtlı bir koşu yok. Koşu başladıktan sonra sayfayı yenileyin.'
           : `${id} işi için kayıtlı bir koşu yok.`,
+        brand,
       );
     // En yeni koşular; sayfada eskiden yeniye sıralanır.
     const shown = runs.slice(-MAX_COMBINED_RUNS);
@@ -1532,17 +1573,36 @@ export async function buildRunIndex(
   kind: 'c' | 'j',
   id: string,
   opts: ReportOptions,
-  /** Bekleme sayfasının ilk açıldığı an (sorgudaki `b`, saniye) ve şimdi (ms). */
-  wait: { since: unknown; now: number } = { since: null, now: Date.now() },
+  /**
+   * Bekleme sayfasının ilk açıldığı an (sorgudaki `b`, saniye) ve şimdi (ms). `wait.queue` ve
+   * `wait.preparation` isteğe bağlıdır: çağıran, testin sırada beklediğini ya da ajanın ne
+   * yaptığını biliyorsa burada verir; ikisi de bekleme sayfasına olduğu gibi geçer.
+   */
+  wait: WaitInput = { since: null, now: Date.now() },
 ): Promise<ReportResult> {
+  const brand = opts.brand ?? null;
   if (kind === 'c' ? !ID_RE.test(id) : !JIRA_RE.test(id))
-    return renderErrorPage(404, 'Rapor bulunamadı', 'Geçersiz kimlik.');
-  return guarded(id, async () => {
-    const { runs, truncated } = await listRuns(opts, kind, id);
+    return renderErrorPage(404, 'Rapor bulunamadı', 'Geçersiz kimlik.', brand);
+  return guarded(id, brand, async () => {
+    const { runs, truncated, queue } = await listRuns(opts, kind, id);
     // İş başlarken verilen bağlantı konuşmanındır; koşu kaydı birkaç saniye sonra oluşur.
-    if (runs.length === 0 && kind === 'c') return renderWaitingPage(id, opts, wait);
+    if (runs.length === 0 && kind === 'c') {
+      // K-415: sayfa neden beklediğini söyler: sırada mı, ajan ne yapıyor, koşu açmadan mı bitti.
+      // Çağıran vermediyse Studio'dan okunur; okunamazsa sayfa eskisi gibi yalnız bekler.
+      const preparation =
+        wait.preparation !== undefined
+          ? wait.preparation
+          : await getJson(opts, `/api/conversations/${encodeURIComponent(id)}`)
+              .then((conv) => preparationOf(conv.messages, wait.now))
+              .catch(() => null);
+      return renderWaitingPage(id, opts, {
+        ...wait,
+        queue: wait.queue !== undefined ? wait.queue : queue,
+        preparation,
+      });
+    }
     if (runs.length === 0)
-      return renderErrorPage(404, 'Koşu bulunamadı', `${id} işi için kayıtlı bir koşu yok.`);
+      return renderErrorPage(404, 'Koşu bulunamadı', `${id} işi için kayıtlı bir koşu yok.`, brand);
     if (runs.length === 1) {
       const only = String(runs[0].id ?? '');
       if (ID_RE.test(only))
@@ -1556,38 +1616,82 @@ export async function buildRunIndex(
 export const WAIT_REFRESH_SEC = 3;
 export const WAIT_LIMIT_SEC = 300;
 
+/** Bekleme sayfasının girdisi: ilk açılış anı (sorgudaki `b`, saniye), şimdi (ms), varsa durum. */
+export interface WaitInput {
+  since: unknown;
+  now: number;
+  /** Test sıradaysa (Studio'nun bildirdiği sıra yeri) doldurulur. */
+  queue?: RunQueue | null;
+  /** Sıra yokken konuşmanın hazırlık durumu: ajan çalışıyor mu, koşu açmadan bitirdi mi. */
+  preparation?: Preparation | null;
+}
+
+const count = (n: unknown): n is number =>
+  typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+/** Yalnız tutarlı sayılar sıra sayılır; ötekinde sayfa sıra demeden bekler. */
+const validQueue = (q: RunQueue | null | undefined): RunQueue | null =>
+  q && count(q.ahead) && count(q.running) && count(q.limit) && q.limit >= 1 ? q : null;
+
 /**
  * K-395: koşusu henüz olmayan konuşmanın sayfası. `run_test` bağlantıyı hemen verir, koşu
  * kaydı 10–12 sn sonra oluşur; o arada tıklayan "404" yerine "Test hazırlanıyor" görür. Sayfa
  * betiksizdir: `meta refresh` ile kendini yeniler, koşu oluşunca aynı adres koşunun sayfasına
  * (sürüyorsa canlı izlemeye) yönlenir. İlk açılış anı adreste `b` ile taşınır (imzanın parçası
  * değildir, yalnız beklemeyi sınırlar): `WAIT_LIMIT_SEC` dolunca yenileme durur.
+ *
+ * K-415: test sıradaysa (`wait.queue`) sayfa "Test sırada" der; ajan hâlâ çalışıyorsa
+ * (`wait.preparation`, `working`) o an ne yaptığını söyler. Bu iki durumda süre sınırı işlemez
+ * (sıra ya da uzun hazırlık "Test başlamadı"ya dönmez) ve saat her yenilemede şimdiye kurulur.
+ * Ajan koşu açmadan yanıtını bitirdiyse (`ended`) yanıtı gösterilir; sayfa yenilemeyi sürdürür
+ * (kişi yanıt verir, koşu yine açılabilir), sınır eskisi gibi işler. Cümleler `preparation.ts`
+ * içindendir: sayfa ile `get_run_status` aynı şeyi söyler.
  */
-function renderWaitingPage(
-  id: string,
-  opts: ReportOptions,
-  wait: { since: unknown; now: number },
-): ReportResult {
+export function renderWaitingPage(id: string, opts: ReportOptions, wait: WaitInput): ReportResult {
   const nowSec = Math.floor(wait.now / 1000);
   const given =
     typeof wait.since === 'string' && /^\d{1,12}$/.test(wait.since) ? Number(wait.since) : NaN;
   // Gelecekteki ya da okunmayan değer "şimdi" sayılır: sınır uzatılamaz, kısaltılabilir.
   const since = Number.isFinite(given) && given <= nowSec ? given : nowSec;
   const nonce = randomBytes(16).toString('base64');
-  if (nowSec - since >= WAIT_LIMIT_SEC) {
-    const body = `  <div class="errbox" data-wait="stopped"><h1>Test başlamadı</h1><p>Sohbetteki yanıta bak. Test başladıysa bu sayfayı yenileyebilirsin.</p></div>`;
-    return {
-      status: 200,
-      html: page('JARQA · Test başlamadı', 'Otomatik QA', body, nonce, false),
-      nonce,
-    };
+  const brand = opts.brand;
+  const { t } = makeCtx(opts);
+  const refresh = (from: number): string =>
+    `<meta http-equiv="refresh" content="${WAIT_REFRESH_SEC};url=${escapeHtml(`${opts.links.conversation(id)}&b=${from}`)}">`;
+  const LIVE = 'Koşu başlayınca bu sayfa kendiliğinden canlı izlemeye geçer.';
+  const queue = validQueue(wait.queue);
+  if (queue !== null) {
+    // Başlık "Test sırada" der; cümlenin aynı sözle başlayan başı yinelenmez.
+    const said = queueSentence(queue).replace(/^Test sırada:\s*/, '');
+    const sentence = said.charAt(0).toLocaleUpperCase('tr') + said.slice(1);
+    const body = `  <div class="errbox kart" data-wait="queued" data-ahead="${queue.ahead}" data-running="${queue.running}" data-limit="${queue.limit}"><div class="durum sira"><i></i><span>Sırada bekliyor</span></div><h1>Test sırada</h1><p>${t(sentence)}</p><p>Bu sayfa açık kalabilir; test başlayınca kendiliğinden canlı izlemeye geçer.</p><dl class="say"><div><dt>Önündeki test</dt><dd>${queue.ahead}</dd></div><div><dt>Süren koşu</dt><dd>${queue.running}</dd></div><div><dt>Aynı anda en çok</dt><dd>${queue.limit}</dd></div></dl></div>`;
+    const html = page('JARQA · Test sırada', body, nonce, { brand, head: refresh(nowSec) });
+    return { status: 200, html, nonce };
   }
-  const next = `${opts.links.conversation(id)}&b=${since}`;
-  const body = `  <div class="errbox" data-wait="waiting"><h1>Test hazırlanıyor</h1><p>Koşu başlayınca bu sayfa kendiliğinden canlı izlemeye geçer.</p></div>`;
-  const html = page('JARQA · Test hazırlanıyor', 'Otomatik QA', body, nonce, false).replace(
-    /<head>/i,
-    () => `<head><meta http-equiv="refresh" content="${WAIT_REFRESH_SEC};url=${escapeHtml(next)}">`,
-  );
+  const prep = wait.preparation ?? null;
+  if (prep?.state === 'working') {
+    const activity = prep.activity !== null ? ' data-activity="1"' : '';
+    const body = `  <div class="errbox kart" data-wait="waiting"${activity}><div class="durum"><i></i><span>Ajan çalışıyor</span></div><h1>Test hazırlanıyor</h1><p>${t(preparationSentence(prep))}</p><p>${LIVE}</p></div>`;
+    const html = page('JARQA · Test hazırlanıyor', body, nonce, { brand, head: refresh(nowSec) });
+    return { status: 200, html, nonce };
+  }
+  if (nowSec - since >= WAIT_LIMIT_SEC) {
+    const body = `  <div class="errbox kart" data-wait="stopped"><h1>Test başlamadı</h1><p>Sohbetteki yanıta bak. Test başladıysa bu sayfayı yenileyebilirsin.</p></div>`;
+    return { status: 200, html: page('JARQA · Test başlamadı', body, nonce, { brand }), nonce };
+  }
+  if (prep?.state === 'ended') {
+    const FIRST = 'Ajan koşu açmadan yanıtını bitirdi.';
+    const said =
+      prep.reply !== null
+        ? `<p>${FIRST} Yanıtı:</p><div class="yanit">${t(prep.reply)}</div>`
+        : prep.error !== null
+          ? `<p>${FIRST} Yanıtı hata ile bitti:</p><div class="yanit">${t(prep.error)}</div>`
+          : `<p>${FIRST} Sohbetteki yanıta bak.</p>`;
+    const body = `  <div class="errbox kart" data-wait="ended"><h1>Test başlamadı</h1>${said}</div>`;
+    const html = page('JARQA · Test başlamadı', body, nonce, { brand, head: refresh(since) });
+    return { status: 200, html, nonce };
+  }
+  const body = `  <div class="errbox kart" data-wait="waiting"><div class="durum"><i></i><span>Hazırlanıyor</span></div><h1>Test hazırlanıyor</h1><p>${LIVE}</p></div>`;
+  const html = page('JARQA · Test hazırlanıyor', body, nonce, { brand, head: refresh(since) });
   return { status: 200, html, nonce };
 }
 
@@ -1623,10 +1727,10 @@ function renderRunIndex(
       ? `<p class="sub" style="margin-top:14px">En yeni ${shown.length} koşu gösteriliyor.</p>`
       : '';
   const nonce = randomBytes(16).toString('base64');
-  const body = `  <div class="runlist">
+  const body = `  <div class="runlist" data-page="runs">
     <h1>${t(clip(heading, 160))}</h1>
     <p class="sub">${runs.length} koşu. Her koşunun kendi raporu vardır.</p>
-    <ol>
+    <ol class="kart">
 ${rows}
     </ol>
     ${note}
@@ -1634,13 +1738,7 @@ ${rows}
   <div class="foot"><span>JARQA Studio · Otomatik QA</span><span>·</span><span>Test raporları</span></div>`;
   return {
     status: 200,
-    html: page(
-      `JARQA · ${escapeHtml(clip(heading, 80))}`,
-      'Otomatik QA · Test raporları',
-      body,
-      nonce,
-      false,
-    ),
+    html: page(`JARQA · ${escapeHtml(clip(heading, 80))}`, body, nonce, { brand: opts.brand }),
     nonce,
   };
 }
@@ -1888,7 +1986,7 @@ ${details}
   const nonce = randomBytes(16).toString('base64');
   return {
     status: 200,
-    html: page(`${t(clip(title, 80))} · JARQA`, 'Otomatik QA · Birleşik rapor', body, nonce, true),
+    html: page(`${t(clip(title, 80))} · JARQA`, body, nonce, { brand: opts.brand, record: true }),
     nonce,
   };
 }

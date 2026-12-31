@@ -148,6 +148,29 @@ export function knowledgeRequirement(
   return { needed: true, code: taskType };
 }
 
+/**
+ * K-416: the task types a request to RUN a test may have. A request for a design or an analysis
+ * (scenarios, a plan, requirements, a review) is the orchestrator's own work and keeps its
+ * knowledge step.
+ */
+const RUN_TASK_TYPES: ReadonlySet<TaskType> = new Set([
+  'general',
+  'ui_test',
+  'api_test',
+  'mobile_test',
+]);
+/** "… test et", "… testini yap", "… ortamında koş", "çalıştır", "yürüt" (text already folded). */
+const RUN_REQUEST =
+  /(?<![\p{L}\p{N}])(?:test\s+e[td]|test(?:ini|i|leri|lerini)?\s+(?:yap|koş|çaliştir)|qa\s+yap|koş(?:tur|un|unuz)?(?![\p{L}])|çaliştir|yürüt)/u;
+
+/**
+ * K-416: does the text ask to run a test now (what `run_test` and `run_jira_test` send:
+ * "… ortamında koş.", "… işini oku ve … ortamında test et.")? Words and the task type only.
+ */
+export function asksToRunTest(task: string, taskType: TaskType): boolean {
+  return RUN_TASK_TYPES.has(taskType) && RUN_REQUEST.test(fold(task));
+}
+
 const SOURCE_KIND: Record<string, SourceKind> = {
   jira: 'jira',
   confluence: 'confluence',
@@ -354,6 +377,7 @@ export class KnowledgeFlow implements GraphKnowledgePort {
   readonly #roots = new Map<string, { at: number; results: RecallResult[] }>();
   readonly #briefings = new Map<string, BriefingRecord>();
   readonly #anchor: ((conversationId: string) => SearchAnchor | null) | undefined;
+  readonly #skillMode: (() => boolean) | undefined;
 
   constructor(options: {
     gateway: KnowledgeGateway;
@@ -362,8 +386,11 @@ export class KnowledgeFlow implements GraphKnowledgePort {
     clock?: () => number;
     /** K-347: the conversation's work item (key, module) for a specialist's own searches. */
     searchAnchor?: ((conversationId: string) => SearchAnchor | null) | undefined;
+    /** K-416: Studio works in skill mode now (`STUDIO_GUARDS=off`); absent: never. */
+    skillMode?: (() => boolean) | undefined;
   }) {
     this.#anchor = options.searchAnchor;
+    this.#skillMode = options.skillMode;
     this.#gateway = options.gateway;
     this.#bus = options.bus;
     this.#logger = options.logger;
@@ -905,6 +932,26 @@ export class KnowledgeFlow implements GraphKnowledgePort {
     );
   }
 
+  /**
+   * K-416: in skill mode the agent the user talks to, when it only hands a request to run a test
+   * to an executor (K-330b: the message goes on verbatim; "no knowledge fetch, the skill works
+   * out the scope itself"), makes no recall of its own before its first turn. The answer reached
+   * nobody: the executor is not given it and asks itself, and with ten banks at 11 s each the
+   * run opened two minutes later. Nothing else changes: the agent keeps `knowledge.recall`
+   * (every bank, the whole time limit), a graph it writes is briefed by `brief`'s own recall, and
+   * every other request (a design, an analysis, a delegated run, guards on) is asked as before.
+   */
+  #leftToExecutor(request: ContextRequest, taskType: TaskType): boolean {
+    if (request.depth !== 0 || request.graph !== undefined) return false;
+    if (!request.tools?.includes('agent.run')) return false;
+    if (!asksToRunTest(request.task, taskType)) return false;
+    try {
+      return this.#skillMode?.() === true;
+    } catch {
+      return false;
+    }
+  }
+
   /** The K-161 contributor: the Skill Mode knowledge step of every knowledge-aware run. */
   contributor(): ContextContributor {
     return {
@@ -983,6 +1030,14 @@ export class KnowledgeFlow implements GraphKnowledgePort {
     const requirement = knowledgeRequirement(request.task, taskType, domain.terms);
     if (!requirement.needed) {
       stage('knowledge_requirement', 'skipped', requirement.code, null);
+      return [];
+    }
+    if (this.#leftToExecutor(request, taskType)) {
+      stage('knowledge_requirement', 'skipped', 'not_needed', null);
+      this.#logger.info(
+        { agentRunId: request.runId, agentId: request.agentId, taskType },
+        'knowledge step left to the executor (skill mode, a request to run a test)',
+      );
       return [];
     }
     stage('knowledge_requirement', 'completed', requirement.code, null);

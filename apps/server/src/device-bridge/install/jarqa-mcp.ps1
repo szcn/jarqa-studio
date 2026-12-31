@@ -5,7 +5,75 @@
 #
 #   jarqa-mcp.ps1          the program Claude Desktop starts
 #   jarqa-mcp.ps1 baslik   the header Claude Code asks for when it connects (headersHelper)
-param([string]$Do)
+#   jarqa-mcp.ps1 izin-ekle | izin-kaldir   Claude Code's permission rule for this server (K-417)
+param([string]$Do, [string]$Name = 'jarqa-studio-mcp')
+
+# K-417: the one rule "mcp__<name>" in permissions.allow of the person's own Claude Code settings,
+# so that this server's tools run without a question each time. Added by the setup only where
+# Studio is told to (STUDIO_MCP_PREAPPROVE), taken out again with izin-kaldir. Nothing else in the
+# file is changed; a file that is not the expected JSON is left as it is. The setup runs this text
+# inside its own PowerShell, so this part ends with return and changes nothing of the session.
+if ($Do -cmatch '\Aizin-(ekle|kaldir)\z') {
+  $ErrorActionPreference = 'Stop'
+  $rule = "mcp__$Name"; $file = [IO.Path]::GetFullPath("$env:USERPROFILE/.claude/settings.json"); $new = "$file.jarqa-$PID"
+  $said = try {
+    & {
+      $object = [Management.Automation.PSCustomObject]; $add = $Do.Equals('izin-ekle')
+      # By its exact name: PowerShell itself finds "Permissions" as well.
+      $member = { param($of, [string]$name) $found = $of.PSObject.Properties[$name]; if ($null -ne $found -and $found.Name -cne $name) { throw 'another spelling' }; $found }
+      $there = [IO.File]::Exists($file)
+      if (-not $there -and -not $add) { return 'none' }
+      $all = [pscustomobject]@{}
+      if ($there) {
+        $text = [IO.File]::ReadAllText($file)
+        if (-not $text.TrimStart().StartsWith('{')) { throw 'not an object' }
+        $all = ConvertFrom-Json $text
+      }
+      if ($all -isnot $object) { throw 'not an object' }
+      $permissions = & $member $all 'permissions'
+      if ($null -eq $permissions) {
+        if (-not $add) { return 'none' }
+        $all.PSObject.Properties.Add([Management.Automation.PSNoteProperty]::new('permissions', [pscustomobject]@{}))
+        $permissions = & $member $all 'permissions'
+      }
+      if ($permissions.Value -isnot $object) { throw 'permissions is not an object' }
+      $allow = & $member $permissions.Value 'allow'
+      if ($null -eq $allow) {
+        if (-not $add) { return 'none' }
+        $permissions.Value.PSObject.Properties.Add([Management.Automation.PSNoteProperty]::new('allow', [object[]]@()))
+        $allow = & $member $permissions.Value 'allow'
+      }
+      if ($allow.Value -isnot [array]) { throw 'allow is not a list' }
+      # Without a pipeline: what comes out of one, Windows PowerShell 5.1 can write as an object.
+      $kept = [Collections.Generic.List[object]]::new(); $has = $false
+      foreach ($one in $allow.Value) {
+        if ($one -is [string] -and $one.Equals($rule)) { $has = $true; if (-not $add) { continue } }
+        $kept.Add($one)
+      }
+      if ($add) { if ($has) { return 'same' }; $kept.Add($rule) } elseif (-not $has) { return 'none' }
+      $allow.Value = $kept.ToArray()
+      $json = ConvertTo-Json $all -Depth 100
+      # Read back before anything is written: the list is still a list, of the same length.
+      $check = (ConvertFrom-Json $json).permissions.allow
+      if ($check -isnot [array] -or $check.Count -ne $kept.Count -or ($add -and $check -cnotcontains $rule)) { throw 'not written as a list' }
+      $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))
+      [IO.File]::WriteAllText($new, $json + "`n", [Text.UTF8Encoding]::new($false))   # no byte order mark: JSON has none
+      if ($there) { [IO.File]::Replace($new, $file, [NullString]::Value) } else { [IO.File]::Move($new, $file) }
+      if ($add) { 'new' } else { 'gone' }
+    }
+  } catch { 'bad' } finally { if ([IO.File]::Exists($new)) { [IO.File]::Delete($new) } }
+  $text = @{
+    'izin-ekle new' = "Claude Code izni eklendi: $Name araçları sormadan çalışır ($file içinde `"$rule`"). Kaldırmak için: powershell -NoProfile -ExecutionPolicy Bypass -File `"`$env:USERPROFILE\.jarqa\jarqa-mcp.ps1`" izin-kaldir"
+    'izin-ekle same' = "Claude Code izni zaten ekli: $file içinde `"$rule`"."
+    'izin-ekle bad' = "Claude Code izni eklenmedi: $file okunamadı ya da beklenen biçimde değil, olduğu gibi duruyor. Elle eklemek için permissions.allow listesine `"$rule`" yaz."
+    'izin-kaldir gone' = "Claude Code izni kaldırıldı: $file içinden `"$rule`" silindi."
+    'izin-kaldir none' = "Claude Code izni zaten yok: $file içinde `"$rule`" bulunmuyor."
+    'izin-kaldir bad' = "Claude Code izni kaldırılmadı: $file okunamadı ya da beklenen biçimde değil, olduğu gibi duruyor. Elle kaldırmak için permissions.allow listesinden `"$rule`" satırını sil."
+  }["$Do $said"]
+  if ("$said".Equals('bad')) { Write-Host '× ' -ForegroundColor Red -NoNewline } else { Write-Host '√ ' -ForegroundColor Green -NoNewline }
+  Write-Host $text
+  return
+}
 
 $ErrorActionPreference = 'Stop'; $WarningPreference = $ProgressPreference = 'SilentlyContinue'
 # Started from PowerShell 7, 5.1 inherits its module folders and cannot load what is in them.

@@ -50,6 +50,8 @@ import { GatewayStore } from './gateway-store.ts';
 export interface KnowledgeOptions {
   apiKey?: () => Promise<string | null>;
   fetch?: FetchLike;
+  /** TEST ONLY: stands in for `createKnowledge`'s `skillMode` when the app does not pass it. */
+  skillMode?: () => boolean;
   profileProbe?: ProfileProbe;
   /** Replaces the built-in adapters (Markdown, Jira dump, Confluence dump, Git). */
   adapters?: (defaults: AdapterDefaults) => SourceAdapter[];
@@ -152,6 +154,11 @@ export function createKnowledge(options: {
   claudeProvider?: () => AIProvider | undefined;
   /** K-347: the conversation's work item (Jira key, module) for a specialist's own searches. */
   searchAnchor?: ((conversationId: string) => SearchAnchor | null) | undefined;
+  /**
+   * K-416: Studio works in skill mode (`STUDIO_GUARDS=off`). The knowledge step then leaves a
+   * request to run a test to the executor (`KnowledgeFlow`). Absent: the step never does.
+   */
+  skillMode?: (() => boolean) | undefined;
 }): Knowledge {
   const { config } = options;
   const overrides = options.overrides ?? {};
@@ -313,6 +320,7 @@ export function createKnowledge(options: {
     bus: options.bus,
     logger,
     searchAnchor: options.searchAnchor,
+    skillMode: overrides.skillMode ?? options.skillMode,
   });
   return {
     service,

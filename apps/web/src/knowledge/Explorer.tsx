@@ -504,14 +504,29 @@ export function recallDown(
   return 'slow';
 }
 
+/** K-423: how many of the banks asked have answered ("7 / 10 banka yanıt verdi"). */
+export function answeredBanks(recall: Pick<KnowledgeRecallResponse, 'banks' | 'applied'>): {
+  answered: number;
+  asked: number;
+} {
+  return {
+    answered: recall.banks.filter((bank) => bank.status === 'ok' || bank.status === 'cached')
+      .length,
+    asked: recall.applied.banks.length,
+  };
+}
+
 function RecallResult({
   recall,
+  soFar = false,
   attachedBanks,
   onOpenDocument,
   onRetry,
   disabled,
 }: {
   recall: KnowledgeRecallResponse;
+  /** The search goes on: this is what the banks that answered brought (K-423). */
+  soFar?: boolean;
   /** The banks Studio did not write itself (origin `attached`). */
   attachedBanks: ReadonlySet<string>;
   onOpenDocument?(ref: KnowledgeGatewayDocumentRef): void;
@@ -523,6 +538,9 @@ function RecallResult({
   const failedBanks = recall.banks.filter(
     (bank) => bank.status === 'failed' || bank.status === 'timeout',
   );
+  // Its turn did not come within the time limit (a cancelled question has its own words).
+  const unasked = recall.banks.filter((bank) => bank.status === 'skipped' && bank.code === null);
+  const { answered, asked } = answeredBanks(recall);
   const filtered = Object.entries(recall.filtered).filter(([, count]) => (count ?? 0) > 0);
   const found = recall.status === 'ok' || recall.status === 'partial';
   const down = recallDown(recall);
@@ -538,18 +556,33 @@ function RecallResult({
         />
       )}
       <Panel
-        title={t('knowledge.explorer.resultTitle')}
-        data-testid="knowledge-explorer-result"
+        title={t(soFar ? 'knowledge.explorer.soFarTitle' : 'knowledge.explorer.resultTitle')}
+        data-testid={soFar ? 'knowledge-explorer-so-far' : 'knowledge-explorer-result'}
         data-status={recall.status}
         data-query-id={recall.queryId}
       >
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
             <StatusIndicator
-              tone={status.tone}
-              label={t(down === 'slow' ? 'knowledge.explorer.timedOutStatus' : status.labelKey)}
+              tone={soFar ? 'running' : status.tone}
+              label={
+                soFar
+                  ? t('knowledge.explorer.answeredSoFar', {
+                      answered: formatNumber(answered),
+                      asked: formatNumber(asked),
+                    })
+                  : t(down === 'slow' ? 'knowledge.explorer.timedOutStatus' : status.labelKey)
+              }
               data-testid="knowledge-explorer-status"
             />
+            {!soFar && recall.status === 'partial' ? (
+              <span className="text-sm text-fg" data-testid="knowledge-explorer-answered">
+                {t('knowledge.explorer.answered', {
+                  answered: formatNumber(answered),
+                  asked: formatNumber(asked),
+                })}
+              </span>
+            ) : null}
             {found ? (
               <span className="text-sm text-fg" data-testid="knowledge-explorer-summary">
                 {t('knowledge.explorer.resultSummary', {
@@ -559,9 +592,11 @@ function RecallResult({
               </span>
             ) : null}
             {recall.cached ? <Badge>{t('knowledge.explorer.cached')}</Badge> : null}
-            <span className="text-xs text-fg-muted">
-              {t('knowledge.explorer.duration', { duration: formatDuration(recall.durationMs) })}
-            </span>
+            {soFar ? null : (
+              <span className="text-xs text-fg-muted">
+                {t('knowledge.explorer.duration', { duration: formatDuration(recall.durationMs) })}
+              </span>
+            )}
           </div>
           <div className="flex flex-col gap-0.5 text-xs text-fg-secondary">
             <span data-testid="knowledge-explorer-applied-banks">
@@ -584,12 +619,32 @@ function RecallResult({
                 })}
               </span>
             ) : null}
+            {unasked.length > 0 ? (
+              <span className="text-warning" data-testid="knowledge-explorer-unasked-banks">
+                {t('knowledge.explorer.unaskedBanks', {
+                  banks: unasked.map((bank) => bank.bank).join(', '),
+                })}
+              </span>
+            ) : null}
             {recall.budgetLeft !== null ? (
               <span>
                 {t('knowledge.explorer.budgetLeft', { count: formatNumber(recall.budgetLeft) })}
               </span>
             ) : null}
           </div>
+          {/* K-423: the banks that answered come from the cache; only the others are asked again. */}
+          {!soFar && recall.status === 'partial' && answered < asked && onRetry ? (
+            <div>
+              <Button
+                size="sm"
+                onClick={onRetry}
+                disabled={disabled}
+                data-testid="knowledge-explorer-ask-rest"
+              >
+                {t('knowledge.explorer.askRest')}
+              </Button>
+            </div>
+          ) : null}
           {filtered.length > 0 ? (
             <div className="flex flex-col gap-1" data-testid="knowledge-explorer-filtered">
               <span className="text-xs text-fg-muted">{t('knowledge.explorer.filteredTitle')}</span>
@@ -985,6 +1040,17 @@ export function KnowledgeExplorer({
     });
   }
 
+  // K-423: what the banks that answered had brought when the search was stopped or broke off.
+  const kept = (retry: (() => void) | undefined) =>
+    result === null ? null : (
+      <RecallResult
+        recall={result}
+        attachedBanks={attachedBanks}
+        onOpenDocument={onOpenDocument}
+        onRetry={retry}
+        disabled={disabled}
+      />
+    );
   const reflectBank = result ? defaultReflectBank(result) : null;
   const canReflect =
     result !== null &&
@@ -1090,61 +1156,82 @@ export function KnowledgeExplorer({
       </Panel>
 
       {searching ? (
-        <Panel
-          title={t('knowledge.explorer.resultTitle')}
-          aria-busy="true"
-          data-testid="knowledge-explorer-loading"
-        >
-          {searchStartedAt === null || searchStartedAt === undefined ? (
-            <div
-              className="flex flex-col gap-3"
-              role="status"
-              aria-label={t('knowledge.explorer.loading')}
-            >
-              <Skeleton className="h-3 w-80 max-w-full" />
-              <Skeleton className="h-3 w-64 max-w-full" />
-            </div>
-          ) : (
-            <AskProgress
-              startedAt={searchStartedAt}
-              limitMs={recallLimitMs}
-              label={t('knowledge.explorer.loading')}
-              onCancel={onCancelSearch}
-              stages={searchStages}
-              testId="knowledge-explorer-progress"
+        <>
+          <Panel
+            title={t('knowledge.explorer.resultTitle')}
+            aria-busy="true"
+            data-testid="knowledge-explorer-loading"
+          >
+            {searchStartedAt === null || searchStartedAt === undefined ? (
+              <div
+                className="flex flex-col gap-3"
+                role="status"
+                aria-label={t('knowledge.explorer.loading')}
+              >
+                <Skeleton className="h-3 w-80 max-w-full" />
+                <Skeleton className="h-3 w-64 max-w-full" />
+              </div>
+            ) : (
+              <AskProgress
+                startedAt={searchStartedAt}
+                limitMs={recallLimitMs}
+                label={t('knowledge.explorer.loading')}
+                onCancel={onCancelSearch}
+                stages={searchStages}
+                testId="knowledge-explorer-progress"
+              />
+            )}
+          </Panel>
+          {/* K-423: what the banks that answered found, while the others are still searched. */}
+          {result !== null ? (
+            <RecallResult
+              recall={result}
+              soFar
+              attachedBanks={attachedBanks}
+              onOpenDocument={onOpenDocument}
+              disabled={disabled}
             />
-          )}
-        </Panel>
+          ) : null}
+        </>
       ) : searchError && knowledgeSlowness(searchError) !== null ? (
-        <SlowNotice
-          kind={knowledgeSlowness(searchError)!}
-          search
-          onRetry={onRetrySearch}
-          disabled={disabled}
-          testId="knowledge-explorer-slow"
-        />
-      ) : searchError ? (
-        <Panel data-testid="knowledge-explorer-error">
-          <FailureText
-            title={t('knowledge.explorer.error')}
-            error={searchError}
-            testId="knowledge-explorer-error-text"
+        <>
+          <SlowNotice
+            kind={knowledgeSlowness(searchError)!}
+            search
+            onRetry={onRetrySearch}
+            disabled={disabled}
+            testId="knowledge-explorer-slow"
           />
-        </Panel>
+          {kept(undefined)}
+        </>
+      ) : searchError ? (
+        <>
+          <Panel data-testid="knowledge-explorer-error">
+            <FailureText
+              title={t('knowledge.explorer.error')}
+              error={searchError}
+              testId="knowledge-explorer-error-text"
+            />
+          </Panel>
+          {kept(onRetrySearch)}
+        </>
       ) : searchCancelled ? (
         // The user's own stop (K-240): the server gives up too, so this is no "unavailable". The
         // stages the server still tells (skipped: cancelled) are shown under it.
-        <div
-          className="flex flex-col items-center gap-3 rounded-md border border-line bg-panel px-4 py-8"
-          role="status"
-          data-testid="knowledge-explorer-cancelled"
-        >
-          <EmptyState
-            icon={<Compass aria-hidden="true" />}
-            title={t('knowledge.explorer.cancelled')}
-          />
-          <QueryStages stages={searchStages ?? []} testId="knowledge-explorer-cancelled-stages" />
-        </div>
+        <>
+          <div
+            className="flex flex-col items-center gap-3 rounded-md border border-line bg-panel px-4 py-8"
+            role="status"
+            data-testid="knowledge-explorer-cancelled"
+          >
+            <EmptyState
+              icon={<Compass aria-hidden="true" />}
+              title={t('knowledge.explorer.cancelled')}
+            />
+            <QueryStages stages={searchStages ?? []} testId="knowledge-explorer-cancelled-stages" />
+          </div>
+          {kept(onRetrySearch)}
+        </>
       ) : result === null ? (
         <div
           className="flex justify-center rounded-md border border-line bg-panel px-4 py-8"

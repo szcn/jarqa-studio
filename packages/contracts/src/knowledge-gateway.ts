@@ -413,6 +413,11 @@ export const KnowledgeBankQuery = z.object({
   durationMs: z.number().int().nonnegative(),
   /** Hindsight'ın döndürdüğü (süzmeden önce). */
   hits: z.number().int().nonnegative(),
+  /**
+   * K-422 (eklemeli): `durationMs`'in sırada geçen parçası; kalanı Hindsight'ın bu bankayı arama
+   * süresi. Önbellekten gelen ve paylaşılan yanıtta yoktur.
+   */
+  waitedMs: z.number().int().nonnegative().optional(),
 });
 export type KnowledgeBankQuery = z.infer<typeof KnowledgeBankQuery>;
 
@@ -551,6 +556,59 @@ export const KnowledgeExploreResponse = z.object({
   synthesis: KnowledgeReflectResponse.nullable(),
 });
 export type KnowledgeExploreResponse = z.infer<typeof KnowledgeExploreResponse>;
+
+/**
+ * K-423: `accept` başlığında bu tür olan `POST /api/knowledge/explore` satır satır yanıtlanır
+ * (her satır bir JSON). Soru sorulan her banka yanıtladığında o ana kadarki sonuç `partial`
+ * satırıyla gelir (`recall.status` `partial`; `recall.banks` yalnız biten bankalar,
+ * `recall.applied.banks` sorulanların tümü; belge etiketleri satırdan satıra değişmez). Son satır
+ * `done` (başlıksız isteğin yanıtının aynısı) ya da `error`dur. Araya giren bir vekil satırları
+ * biriktirirse hepsi sonda gelir: yalnız ara sonuç görünmez.
+ */
+export const KNOWLEDGE_EXPLORE_LINES = 'application/x-ndjson';
+export const KnowledgeExploreLine = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('partial'), recall: KnowledgeRecallResponse }),
+  z.object({ type: z.literal('done'), response: KnowledgeExploreResponse }),
+  /** `ApiError.error` gibi; yanıt başladıktan sonra çıkan hata HTTP koduyla söylenemez. */
+  z.object({
+    type: z.literal('error'),
+    error: z.object({ code: z.string(), message: z.string(), requestId: z.string() }),
+  }),
+]);
+export type KnowledgeExploreLine = z.infer<typeof KnowledgeExploreLine>;
+
+/* --------------------------------------------------- son aramalar (K-424) */
+
+/**
+ * Bir aramanın süresi ve bankaları. Soru metni, bulunan bilgi ve kişi YOKTUR: yalnız banka adı,
+ * kod ve sayı. `by`: `person` ekranda bekleyen bir kişi; `agent` bir ajanın geçitten yaptığı
+ * arama; `skill` skill kipindeki ajanın kendi yardımcısı (`bin/hindsight-ara`; banka başına bir
+ * kayıt).
+ */
+export const KnowledgeSearchTiming = z.object({
+  queryId: Id,
+  at: Timestamp,
+  by: z.enum(['person', 'agent', 'skill']),
+  budget: KnowledgeRecallBudget,
+  status: KnowledgeQueryStatus,
+  durationMs: z.number().int().nonnegative(),
+  /** Sorunun süre sınırı (sırada bekleme dâhil). */
+  limitMs: z.number().int().positive(),
+  banks: z.array(KnowledgeBankQuery),
+});
+export type KnowledgeSearchTiming = z.infer<typeof KnowledgeSearchTiming>;
+
+/** `GET /api/knowledge/gateway/searches`: sunucu açıldığından beri son aramalar, yeniden eskiye. */
+export const KnowledgeSearchTimings = z.object({
+  items: z.array(KnowledgeSearchTiming),
+  /** Şu an aranan ve sırada bekleyen banka sayısı; aynı anda en çok kaçı aranır. */
+  gate: z.object({
+    running: z.number().int().nonnegative(),
+    waiting: z.number().int().nonnegative(),
+    parallel: z.number().int().positive(),
+  }),
+});
+export type KnowledgeSearchTimings = z.infer<typeof KnowledgeSearchTimings>;
 
 /* ------------------------------------------------------- belge getirme */
 

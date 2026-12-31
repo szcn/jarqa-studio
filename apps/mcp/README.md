@@ -124,6 +124,17 @@ A person opens `<PUBLIC_BASE>/kayit`, enters their e-mail and the invite code, a
 - **Roles.** `role` in the keys file is `admin` (default; keys made by hand with `anahtar-uret.mjs`) or `user` (keys from registration; also `--rol user`). A `user` can run tests and sees only the runs, reports and questions of conversations they started. Studio opens only the endpoints this server needs for that (settings, knowledge settings, skills, providers and other people's work are refused: 403 / 404). A `user` key does not open report pages by itself (they use the signed links the tools return for their own runs) and is not given the Jira combined report link. The shared token and `admin` keys are unchanged.
 - **Order matters:** the role is enforced by Studio. Upgrade Studio first, then this server; an older Studio does not know the role header and would treat a registered user as an admin.
 
+## Tool permissions: stop Claude asking on every call (K-417)
+
+Claude Code asks for permission the first time each tool of an MCP server is called. Studio's install script (Settings → My MCP key → "Connect your computer") can pre-approve this server's tools.
+
+- **Setting (on the Studio server):** `STUDIO_MCP_PREAPPROVE=1`. Off by default: the script does not touch Claude Code's settings file and Claude keeps asking.
+- **The rule:** when on, after Claude Code is connected the script adds one line to `permissions.allow` in the person's own settings file (`~/.claude/settings.json`; on Windows `%USERPROFILE%\.claude\settings.json`): `"mcp__jarqa-studio-mcp"`. No other key or rule in the file changes; no browser, file or shell permission is added. If the file is not valid JSON (or `permissions.allow` is not a list) it is left as it is and the script says how to add the rule by hand.
+- **Scope:** the rule covers **every** tool of this server; the ones that start runs (`run_test`, `run_jira_test`, `run_test_template`), answer questions and save values to the vault also run without asking. It does not cover other MCP servers. A `deny` rule at any level still wins.
+- **Removing it:** on a Mac `/bin/zsh -f ~/.jarqa/jarqa-mcp.zsh izin-kaldir`, on Windows `powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.jarqa\jarqa-mcp.ps1" izin-kaldir`; or delete that line from the settings file by hand. Only that rule is removed. The connection itself is removed with `claude mcp remove --scope user jarqa-studio-mcp`; that command does not remove the permission rule. `izin-ekle` adds the same rule by hand.
+- **Claude Desktop:** Settings > Connectors > jarqa-studio-mcp > tool permissions > Always allow; an organisation owner can set it for everyone under Organization settings > Connectors > Tools. There is no file-based way for Claude Desktop; the script writes nothing about permissions there.
+- The Windows step has not been run on a real Windows machine yet; only its text is tested.
+
 ## The model in the client is not a carrier
 
 The rules (which address, which operation, secret inputs) are defined and enforced in Studio. This server is built so that the model in the client does not need to rewrite a test text or carry a secret value:

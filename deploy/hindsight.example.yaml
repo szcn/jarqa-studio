@@ -136,7 +136,13 @@ spec:
             - { name: HINDSIGHT_API_RERANKER_PROVIDER, value: onnx }
             - { name: HINDSIGHT_API_RERANKER_ONNX_MODEL_PATH, value: /models/bge-reranker-v2-m3-onnx/onnx/model_int8.onnx }
             - { name: HINDSIGHT_API_RERANKER_ONNX_TOKENIZER_NAME_OR_PATH, value: /models/bge-reranker-v2-m3 }
+            # Nearly all of a search is ranking candidates. The graph arm put useless ones first and pushed good ones
+            # out of the 40 (agent) and 60 (person) that are ranked. With it off, on 32 questions with known answers,
+            # an agent's search put the right document first 30 times instead of 21, and a person's search was as
+            # good as before with 40% fewer candidates.
+            - { name: HINDSIGHT_API_ENABLE_GRAPH_RETRIEVAL, value: 'false' }
             - { name: HINDSIGHT_API_RERANKER_MAX_CANDIDATES, value: '100' }
+            - { name: HINDSIGHT_API_RERANKER_MAX_CANDIDATES_MID, value: '60' }
             - { name: HINDSIGHT_API_RERANKER_MAX_CANDIDATES_LOW, value: '40' }
             - { name: HINDSIGHT_API_RERANKER_ONNX_BATCH_SIZE, value: '16' }
             - { name: HINDSIGHT_API_RERANKER_ONNX_MAX_TOKENS, value: '384' }

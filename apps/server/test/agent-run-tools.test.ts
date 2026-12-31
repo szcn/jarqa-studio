@@ -1218,6 +1218,49 @@ describe('agentRunEnded: the engine hears about the end of every top-level run',
     ]);
   });
 
+  it('#653: failed for the usage limit: the cause goes with it, for a turn and a standalone run', async () => {
+    const built = await setup();
+    const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
+    built.provider.script = async function* () {
+      yield { type: 'session', sessionId: null, mode: 'new' };
+      yield { type: 'rate_limit', status: 'rejected', limitType: 'five_hour', resetsAt };
+      yield {
+        type: 'error',
+        error: { code: 'rate_limited', message: 'Kullanım sınırı doldu.', retryable: true },
+      };
+    };
+    const accepted = await createDone(built.app, 'x', { agentId: 'ui-test-expert' });
+    const message = await getMessage(
+      built.app,
+      accepted.conversation.id,
+      accepted.assistantMessage.id,
+    );
+    expect(message.error).toMatchObject({ code: 'rate_limited', usageLimit: { resetsAt } });
+    expect(await ended(built)).toEqual([
+      {
+        agentRunId: message.agentRunId,
+        outcome: 'failed',
+        reason: 'Kullanım sınırı doldu.',
+        cause: { usageLimit: { resetsAt } },
+      },
+    ]);
+    expect(runOf(built.app, message.agentRunId!).error?.usageLimit).toEqual({ resetsAt });
+
+    // A run outside a conversation reads the same events in its own loop.
+    const { run } = await built.app.studio.agents.runtime.start({
+      agentId: 'ui-test-expert',
+      input: 'tek başına',
+    });
+    await waitFor(() => built.fake.ended.length > 1);
+    expect(built.fake.ended[1]).toEqual({
+      agentRunId: run.id,
+      outcome: 'failed',
+      reason: 'Kullanım sınırı doldu.',
+      cause: { usageLimit: { resetsAt } },
+    });
+    expect(runOf(built.app, run.id).error?.usageLimit).toEqual({ resetsAt });
+  });
+
   it('cancelled by the user', async () => {
     const built = await setup();
     built.provider.script = async function* (input: TurnInput) {

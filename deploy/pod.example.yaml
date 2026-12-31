@@ -69,6 +69,19 @@ spec:
             #   value: /data/mcp/keys.json
             # - name: STUDIO_MCP_PUBLIC_URL
             #   value: https://studio.example.com/mcp
+            # K-417: kurulum betiği (Ayarlar > MCP anahtarım'daki komut) kişinin Claude Code ayarına
+            # "mcp__jarqa-studio-mcp" izin kuralını da ekler; Studio'nun MCP araçları sorulmadan çalışır.
+            # Varsayılan kapalı (Claude her araçta sorar). Ayrıntı: apps/mcp/README.md.
+            # - name: STUDIO_MCP_PREAPPROVE
+            #   value: '1'
+            # K-419 / K-420: aynı anda kaç koşu. Sayı üst tavandır; kabın bellek sınırının %85'i
+            # dolacaksa yeni koşu başlamaz, sırada bekler (limits.memory verilmişse). Diğer ayarlar:
+            # STUDIO_MEMORY_ADMIT_PERCENT, STUDIO_RUN_MEMORY_MB, STUDIO_AGENT_MEMORY_MB.
+            # Sayılar: GET /api/system/capacity.
+            # - name: STUDIO_MAX_TEST_RUNS
+            #   value: '6'
+            # - name: STUDIO_MAX_AGENT_RUNS
+            #   value: '16'
             # Studio'nun genel adresi (isteğe bağlı): hata özetindeki rapor bağlantısı bundan kurulur
             # (K-387).
             # - name: STUDIO_PUBLIC_URL

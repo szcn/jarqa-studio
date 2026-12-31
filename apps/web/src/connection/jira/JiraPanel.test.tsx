@@ -232,6 +232,14 @@ describe('Jira card: adding a connection', () => {
     expect(credentialKindsMatchContract()).toBe(true);
   });
 
+  it('K-426: the token hint says a wrongly chosen Cloud token kind is found by Studio', async () => {
+    const { user } = mount();
+    await user.click(await screen.findByTestId('jira-add-open'));
+    const hint = t('jira.connection.add.tokenHint');
+    expect(hint).toContain('Studio doğrusunu kendisi bulur');
+    expect(screen.getByTestId('jira-add-form').textContent).toContain(hint);
+  });
+
   it('adds a scoped Cloud token: bare atlassian.net site, e-mail, token; says where to make it', async () => {
     const { user } = mount();
     const create = vi.spyOn(jiraApi.connections, 'create').mockResolvedValue(

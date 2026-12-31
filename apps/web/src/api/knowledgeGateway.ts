@@ -17,8 +17,11 @@
  *    on its way dropped first (`rereadKnowledge`).
  */
 import {
+  ErrorCode,
+  KNOWLEDGE_EXPLORE_LINES,
   KnowledgeBankListResponse,
   KnowledgeBankStatesResponse,
+  KnowledgeExploreLine,
   KnowledgeExploreResponse,
   KnowledgeGatewayDocument,
   KnowledgeGatewayStatus,
@@ -62,14 +65,16 @@ export interface KnowledgeGatewayDocumentRef {
 export type KnowledgeUsageRef = { conversationId: string } | { agentRunId: string };
 
 /** A read the caller may give its own deadline (a recall's follows the server's limit). */
-export interface AskOptions extends ReadOptions {
+export interface AskOptions<R = never> extends ReadOptions {
   timeoutMs?: number;
+  /** K-423: the answer so far, each time a bank adds to it (`explore` only). */
+  onPartial?: (soFar: R) => void;
 }
 
 export type KnowledgeGatewayApi = ReturnType<typeof createKnowledgeGatewayApi>;
 
 export function createKnowledgeGatewayApi(options: ApiClientOptions = {}) {
-  const { request } = createApiClient(options);
+  const { request, requestLines } = createApiClient(options);
   const base = '/api/knowledge';
   const read = (opts: ReadOptions = {}, timeoutMs = KNOWLEDGE_REMOTE_TIMEOUT_MS) => ({
     ...(opts.signal ? { signal: opts.signal } : {}),
@@ -145,32 +150,71 @@ export function createKnowledgeGatewayApi(options: ApiClientOptions = {}) {
     },
 
     /** Facts and the documents they rest on, after the gateway's filtering. */
-    recall: (body: KnowledgeRecallRequest, opts?: AskOptions) =>
+    recall: (body: KnowledgeRecallRequest, opts?: AskOptions<KnowledgeRecallResponse>) =>
       request(
         KnowledgeRecallResponse,
         `${base}/recall`,
         send('POST', body, opts?.timeoutMs ?? KNOWLEDGE_REMOTE_TIMEOUT_MS, opts),
       ),
     /** An authorized synthesis in one bank: `authorize: true` is the user's explicit consent. */
-    reflect: (body: KnowledgeReflectRequest, opts?: AskOptions) =>
+    reflect: (body: KnowledgeReflectRequest, opts?: AskOptions<KnowledgeReflectResponse>) =>
       request(
         KnowledgeReflectResponse,
         `${base}/reflect`,
         send('POST', body, opts?.timeoutMs ?? KNOWLEDGE_REFLECT_TIMEOUT_MS, opts),
       ),
-    /** The explorer's question: a recall, plus a synthesis only when `synthesize` is asked. */
-    explore: (body: KnowledgeExploreRequest, opts?: AskOptions) =>
-      request(
-        KnowledgeExploreResponse,
-        `${base}/explore`,
-        send(
-          'POST',
-          body,
-          opts?.timeoutMs ??
-            (body.synthesize ? KNOWLEDGE_REFLECT_TIMEOUT_MS : KNOWLEDGE_REMOTE_TIMEOUT_MS),
-          opts,
-        ),
-      ),
+    /**
+     * The explorer's question: a recall, plus a synthesis only when `synthesize` is asked. With
+     * `onPartial` the answer comes line by line (K-423): what the banks that answered found, then
+     * the whole answer, which is what this resolves to either way.
+     */
+    explore: async (
+      body: KnowledgeExploreRequest,
+      opts?: AskOptions<KnowledgeExploreResponse>,
+    ): Promise<KnowledgeExploreResponse> => {
+      const path = `${base}/explore`;
+      const init = send(
+        'POST',
+        body,
+        opts?.timeoutMs ??
+          (body.synthesize ? KNOWLEDGE_REFLECT_TIMEOUT_MS : KNOWLEDGE_REMOTE_TIMEOUT_MS),
+        opts,
+      );
+      const { onPartial } = opts ?? {};
+      if (onPartial === undefined) return request(KnowledgeExploreResponse, path, init);
+      let whole: KnowledgeExploreResponse | undefined;
+      const unreadable = (cause: unknown) =>
+        new ApiClientError('invalid_response', `Response does not match the contract: ${path}`, {
+          cause,
+        });
+      const plain = await requestLines(
+        path,
+        { ...init, headers: { accept: `${KNOWLEDGE_EXPLORE_LINES}, application/json` } },
+        (value) => {
+          const line = KnowledgeExploreLine.safeParse(value);
+          if (!line.success) throw unreadable(line.error);
+          if (line.data.type === 'partial')
+            onPartial({ recall: line.data.recall, synthesis: null });
+          else if (line.data.type === 'done') whole = line.data.response;
+          else {
+            const { code, message, requestId } = line.data.error;
+            const known = ErrorCode.safeParse(code);
+            throw new ApiClientError('api', message, {
+              code: known.success ? known.data : 'unknown',
+              serverCode: code,
+              requestId,
+            });
+          }
+        },
+      );
+      if (whole !== undefined) return whole;
+      // One JSON body (an older server), or lines that ended before the answer did.
+      const parsed = KnowledgeExploreResponse.safeParse(plain);
+      if (parsed.success) return parsed.data;
+      if (plain === undefined)
+        throw new ApiClientError('network', `The answer ended before it was whole: ${path}`);
+      throw unreadable(parsed.error);
+    },
     /** One document's info and stored text (to the local user; at most 100 000 characters). */
     document: (ref: KnowledgeGatewayDocumentRef, opts?: ReadOptions) =>
       request(
@@ -362,24 +406,27 @@ export function dropKnowledgeGatewayDocument(client: QueryClient = queryClient):
 
 /**
  * Where an ask stands. `pending` carries when it started (the screen shows the time passed and
- * the server's limit); `cancelled` is the user's own stop, not a failure.
+ * the server's limit); `cancelled` is the user's own stop, not a failure. `soFar` is what had come
+ * of an answer that grows (K-423): a stopped or broken-off ask keeps it.
  */
 export type KnowledgeAskState<R> =
   | { phase: 'idle' }
-  | { phase: 'pending'; startedAt: number }
+  | { phase: 'pending'; startedAt: number; soFar?: R }
   | { phase: 'success'; data: R }
-  | { phase: 'error'; error: unknown }
-  | { phase: 'cancelled' };
+  | { phase: 'error'; error: unknown; soFar?: R }
+  | { phase: 'cancelled'; soFar?: R };
 
 export interface KnowledgeAsk<B, R> {
   state: KnowledgeAskState<R>;
   /** Starts an ask; one still on its way is cut first (its late answer is never shown). */
   ask(body: B, options?: { timeoutMs?: number }): void;
-  /** Stops the ask on its way (the request is aborted; nothing it brings is shown). */
+  /** Stops the ask on its way (the request is aborted; nothing it still brings is shown). */
   cancel(): void;
   /** Forgets the answer (and stops an ask on its way). */
   reset(): void;
 }
+
+const kept = <R>(soFar: R | undefined): { soFar?: R } => (soFar === undefined ? {} : { soFar });
 
 /**
  * A POST whose answer is knowledge text, kept only in the asking component (never in the
@@ -388,10 +435,10 @@ export interface KnowledgeAsk<B, R> {
  * what is on screen. Leaving the screen aborts the ask on its way.
  */
 export function useKnowledgeAsk<B, R>(
-  call: (body: B, options: AskOptions) => Promise<R>,
+  call: (body: B, options: AskOptions<R>) => Promise<R>,
 ): KnowledgeAsk<B, R> {
   const [state, setState] = useState<KnowledgeAskState<R>>({ phase: 'idle' });
-  const current = useRef<{ seq: number; controller: AbortController } | null>(null);
+  const current = useRef<{ seq: number; controller: AbortController; soFar?: R } | null>(null);
   const seq = useRef(0);
   useEffect(
     () => () => {
@@ -412,35 +459,44 @@ export function useKnowledgeAsk<B, R>(
     (body: B, options: { timeoutMs?: number } = {}) => {
       current.current?.controller.abort();
       seq.current += 1;
-      const own = { seq: seq.current, controller: new AbortController() };
+      const own: NonNullable<typeof current.current> = {
+        seq: seq.current,
+        controller: new AbortController(),
+      };
       current.current = own;
-      setState({ phase: 'pending', startedAt: Date.now() });
+      const startedAt = Date.now();
+      setState({ phase: 'pending', startedAt });
       const settle = (next: KnowledgeAskState<R>) => {
         if (current.current?.seq !== own.seq) return;
         current.current = null;
         setState(next);
       };
-      call(body, { signal: own.controller.signal, ...options }).then(
+      const onPartial = (soFar: R) => {
+        if (current.current?.seq !== own.seq) return;
+        own.soFar = soFar;
+        setState({ phase: 'pending', startedAt, soFar });
+      };
+      call(body, { signal: own.controller.signal, onPartial, ...options }).then(
         (data) => settle({ phase: 'success', data }),
-        (error: unknown) => settle({ phase: 'error', error }),
+        (error: unknown) => settle({ phase: 'error', error, ...kept(own.soFar) }),
       );
     },
     [call],
   );
 
   const cancel = useCallback(() => {
-    if (current.current !== null) stop({ phase: 'cancelled' });
+    if (current.current !== null) stop({ phase: 'cancelled', ...kept(current.current.soFar) });
   }, [stop]);
   const reset = useCallback(() => stop({ phase: 'idle' }), [stop]);
 
   return { state, ask, cancel, reset };
 }
 
-const explore = (body: KnowledgeExploreRequest, options: AskOptions) =>
+const explore = (body: KnowledgeExploreRequest, options: AskOptions<KnowledgeExploreResponse>) =>
   knowledgeGatewayApi.explore(body, options);
-const recall = (body: KnowledgeRecallRequest, options: AskOptions) =>
+const recall = (body: KnowledgeRecallRequest, options: AskOptions<KnowledgeRecallResponse>) =>
   knowledgeGatewayApi.recall(body, options);
-const reflect = (body: KnowledgeReflectRequest, options: AskOptions) =>
+const reflect = (body: KnowledgeReflectRequest, options: AskOptions<KnowledgeReflectResponse>) =>
   knowledgeGatewayApi.reflect(body, options);
 
 /** The explorer's search (recall through `/explore`, a synthesis only when asked). */

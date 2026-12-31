@@ -304,6 +304,19 @@ test('9b an absent draft reads as empty (200, updatedAt null) and clearing the c
   await expect(page.getByTestId('composer-input')).toHaveValue('');
 });
 
+test('typing without a pause loses no letter (#633)', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await gotoConnected(page, '/');
+  const input = page.getByTestId('composer-input');
+  await input.click();
+  // Far more keys than React allows updates in a row (50): dictation and text expanders type so.
+  const text = 'hesap ayarlarında bildirim tercihi kaydedilmeli '.repeat(5).trim();
+  await page.keyboard.type(text);
+  await expect(input).toHaveValue(text);
+  expect(errors).toEqual([]);
+});
+
 for (const viewport of [
   { width: 1440, height: 900 },
   { width: 1024, height: 768 },

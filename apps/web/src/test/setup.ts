@@ -19,6 +19,13 @@ if (typeof window !== 'undefined' && !window.matchMedia) {
 // The router restores scroll through window.scrollTo, which jsdom does not implement.
 window.scrollTo = () => {};
 
+// jsdom draws a frame every 16 ms of real time. A dialog takes its first focus on that frame, so on
+// a busy machine a test already typed into a field and lost the keys to the close button. As a
+// zero timer the frame comes before every step user-event takes afterwards, however slow it is.
+window.requestAnimationFrame = (callback) =>
+  window.setTimeout(() => callback(performance.now()), 0);
+window.cancelAnimationFrame = (handle) => window.clearTimeout(handle);
+
 afterEach(() => {
   cleanup();
   window.localStorage.clear();

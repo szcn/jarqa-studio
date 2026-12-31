@@ -29,6 +29,7 @@ import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { ProxyNote } from '../../runs/parts';
 import { PageFrame } from '../PageFrame';
+import { EnvironmentVault } from './EnvironmentVault';
 
 type Kind = Environment['kind'];
 const KINDS: readonly Kind[] = ['local', 'test', 'staging', 'production'];
@@ -587,10 +588,13 @@ function RemoveDialog({ environment, onClose }: { environment: Environment; onCl
 
 function EnvironmentRow({
   environment,
+  others,
   onEdit,
   onRemove,
 }: {
   environment: Environment;
+  /** K-425 (#657): the other environments, for the vault's "also write to". */
+  others: readonly Environment[];
   onEdit(): void;
   onRemove(): void;
 }) {
@@ -668,6 +672,7 @@ function EnvironmentRow({
           {t('environments.remove')}
         </Button>
       </div>
+      <EnvironmentVault environment={environment} others={others} />
     </li>
   );
 }
@@ -754,6 +759,7 @@ export default function EnvironmentsPage() {
               <EnvironmentRow
                 key={environment.id}
                 environment={environment}
+                others={data.filter((other) => other.id !== environment.id)}
                 onEdit={() => setOpen({ mode: 'edit', id: environment.id })}
                 onRemove={() => setOpen({ mode: 'remove', id: environment.id })}
               />

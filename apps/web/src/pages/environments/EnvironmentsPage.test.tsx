@@ -38,6 +38,8 @@ function mount(items: Env[] | Error = [local, production]) {
     .mockImplementation(() =>
       items instanceof Error ? Promise.reject(items) : Promise.resolve({ items }),
     );
+  // K-425 (#657): every row reads its vault's names; an empty one here.
+  vi.spyOn(environmentsApi, 'secretNames').mockResolvedValue({ names: [] });
   render(
     <TooltipProvider>
       <ToastProvider closeLabel="Kapat">
@@ -93,6 +95,23 @@ describe('/environments', () => {
     expect(screen.getByTestId('environments-count').textContent).toBe(
       t('environments.count', { count: 2 }),
     );
+  });
+
+  it('every environment has its vault section, offering the others as "also write to" (K-425)', async () => {
+    const { user } = mount();
+    const first = await row('env-1');
+    const vault = within(first).getByTestId('environment-vault');
+    expect(within(vault).getByRole('heading', { level: 3 }).textContent).toBe(
+      t('environments.vault.title'),
+    );
+    expect((await within(vault).findByTestId('vault-count')).textContent).toBe(
+      t('environments.vault.count', { count: 0 }),
+    );
+    expect(within(await row('env-2')).getByTestId('environment-vault')).toBeTruthy();
+    await user.click(within(vault).getByTestId('vault-add'));
+    const also = within(vault).getByTestId('vault-also');
+    expect(within(also).getByLabelText('Canlı vitrin')).toBeTruthy();
+    expect(within(also).queryByLabelText('Pazar (yerel)')).toBeNull();
   });
 
   it('says so when there is none, and when the list cannot be read', async () => {

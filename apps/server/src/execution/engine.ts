@@ -42,6 +42,7 @@ import type {
   RunKnowledge,
   RunLimits,
   RunState,
+  RunQueueState,
   RunStep,
   Target,
   TestCase,
@@ -51,6 +52,7 @@ import type {
 import { AppError, ConflictError, NotFoundError, ValidationError } from '../errors.ts';
 import type { EventBus } from '../events/bus.ts';
 import type { Logger } from '../logger.ts';
+import type { CapacityGate } from '../capacity.ts';
 import { vaultNameFor } from '../agents/vault-first.ts';
 import { ensurePrivateDir } from '../paths.ts';
 import { redactKeepLines } from '../providers/redact.ts';
@@ -136,6 +138,7 @@ import {
   parseAppVersion,
 } from './report-fields.ts';
 import { unreachableReason } from './environment-reason.ts';
+import { usageLimitReason } from './usage-limit-reason.ts';
 import type { CaseReportFields } from './report-fields.ts';
 import { reportFieldColumns } from './store.ts';
 import type { CompareRecord, ReplayableStep, RunStore, StepReplay } from './store.ts';
@@ -179,6 +182,8 @@ export interface ExecutionEngineOptions {
    */
   holdAgentClock?(agentRunId: string): () => void;
   maxConcurrentRuns: number;
+  /** K-419: the container's memory; a start that does not fit waits in the slot queue. */
+  capacity?: CapacityGate | undefined;
   /** FAZ 8 (K-259): live runs per conversation; default 1 (K-058). Clamped to `maxConcurrentRuns`. */
   maxLiveRunsPerConversation?: number;
   /** FAZ 8 (K-259): live runs per task graph; default `maxConcurrentRuns`. */
@@ -577,6 +582,16 @@ export function coveredRequirementIds(
   ];
 }
 
+/** K-415: one conversation's place in the queue for a run slot. */
+/** K-419: how often a start that waits for memory looks again. */
+const SLOT_RECHECK_MS = 2000;
+
+interface SlotWaiter {
+  conversationId: string;
+  since: string;
+  wake: (() => void) | null;
+}
+
 export class ExecutionEngine implements RunTools {
   readonly #o: ExecutionEngineOptions;
   readonly #store: RunStore;
@@ -595,6 +610,14 @@ export class ExecutionEngine implements RunTools {
   readonly #locks = new DataScopeLocks();
   /** K-259: reverify rounds reserved while their replays are being started, by source run. */
   readonly #reverifying = new Map<string, number>();
+  /**
+   * K-415 (#647): conversations whose run waits for a free slot, first come first served. A
+   * conversation's `run.start` is not refused when every slot is taken: it waits here, visibly
+   * (`queueOf`), and opens by itself when a run ends.
+   */
+  readonly #slotQueue: SlotWaiter[] = [];
+  /** K-415: slots promised to a start that has not recorded its run yet. */
+  #slotsHeld = 0;
 
   /**
    * K-330: the vault masker of an agent run that has just ended, by run: the agent's report files
@@ -1538,6 +1561,117 @@ export class ExecutionEngine implements RunTools {
     };
   }
 
+  /** K-419: how many runs are live (with the starts that hold a slot) and how many wait. */
+  load(): { live: number; queued: number; limit: number } {
+    return {
+      live: this.#live.size + this.#slotsHeld,
+      queued: this.#slotQueue.length,
+      limit: this.#o.maxConcurrentRuns,
+    };
+  }
+
+  /**
+   * K-415 (#647): where this conversation's run stands while every slot is taken; null when it
+   * is not waiting. `ahead` counts the conversations before it, `running` the slots in use.
+   */
+  queueOf(conversationId: string): RunQueueState | null {
+    const at = this.#slotQueue.findIndex((waiter) => waiter.conversationId === conversationId);
+    if (at < 0) return null;
+    return {
+      ahead: at,
+      running: this.#live.size + this.#slotsHeld,
+      limit: this.#o.maxConcurrentRuns,
+      since: this.#slotQueue[at]!.since,
+      reason: this.#slotFree() ? 'memory' : 'slots',
+    };
+  }
+
+  #slotFree(): boolean {
+    return this.#live.size + this.#slotsHeld < this.#o.maxConcurrentRuns;
+  }
+
+  /**
+   * K-419 (#651): whether the container's memory takes one more run. With no run at all a run
+   * always starts: a high base use must not keep the queue waiting for ever.
+   */
+  #memoryFree(): boolean {
+    const capacity = this.#o.capacity;
+    if (!capacity || this.#live.size + this.#slotsHeld === 0) return true;
+    return capacity.fits('run');
+  }
+
+  #wakeSlotQueue(): void {
+    this.#slotQueue[0]?.wake?.();
+  }
+
+  /** K-415: takes a slot for a start that is about to record its run; the result gives it back. */
+  #holdSlot(): () => void {
+    this.#slotsHeld += 1;
+    // K-419: the new run has not grown into its memory yet; the next start counts it already.
+    this.#o.capacity?.reserve('run');
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      this.#slotsHeld -= 1;
+      this.#wakeSlotQueue();
+    };
+  }
+
+  /**
+   * K-415 (#647): waits, in arrival order, until a run slot is free and holds it. The wait ends
+   * with a refusal when the caller's turn is stopped. Nothing is recorded for a waiting start:
+   * no run exists until its turn comes.
+   */
+  async #awaitSlot(conversationId: string, signal: AbortSignal): Promise<() => void> {
+    const free = (): boolean => this.#slotFree() && this.#memoryFree();
+    if (this.#slotQueue.length === 0 && free()) return this.#holdSlot();
+    const waiter: SlotWaiter = { conversationId, since: new Date().toISOString(), wake: null };
+    this.#slotQueue.push(waiter);
+    this.#o.logger.info(
+      {
+        conversationId,
+        ahead: this.#slotQueue.length - 1,
+        limit: this.#o.maxConcurrentRuns,
+        reason: this.#slotFree() ? 'memory' : 'slots',
+      },
+      'test run waits for a free slot',
+    );
+    // K-419: memory frees without an event (a browser closes, a process ends), so a start that
+    // waits for memory looks again by itself.
+    const recheckMs = this.#o.capacity?.limited() ? SLOT_RECHECK_MS : null;
+    try {
+      while (!(this.#slotQueue[0] === waiter && free())) {
+        await new Promise<void>((resolve, reject) => {
+          let timer: ReturnType<typeof setTimeout> | null = null;
+          const onAbort = (): void => {
+            if (timer) clearTimeout(timer);
+            reject(
+              new ExecutionRefusal(
+                'run_not_active',
+                'Koşu açılmadı: boş yer için sırada beklerken çalıştırma durduruldu.',
+              ),
+            );
+          };
+          if (signal.aborted) return onAbort();
+          signal.addEventListener('abort', onAbort, { once: true });
+          waiter.wake = (): void => {
+            if (timer) clearTimeout(timer);
+            signal.removeEventListener('abort', onAbort);
+            resolve();
+          };
+          if (recheckMs !== null) timer = setTimeout(() => waiter.wake?.(), recheckMs);
+        });
+        waiter.wake = null;
+      }
+      return this.#holdSlot();
+    } finally {
+      const at = this.#slotQueue.indexOf(waiter);
+      if (at >= 0) this.#slotQueue.splice(at, 1);
+      this.#wakeSlotQueue();
+    }
+  }
+
   readonly #scopeWaiters = new Set<
     (graphId: string, graphTaskId: string, waiting: boolean) => void
   >();
@@ -1938,7 +2072,10 @@ export class ExecutionEngine implements RunTools {
   ): Promise<{ run: TestRun }> {
     const graph = caller.graph ?? null;
     const limits = this.parallelLimits();
-    const assertFree = (): void => {
+    // K-415 (#647): a conversation's own run waits for a slot instead of being refused; a graph
+    // task is still refused, its scheduler keeps the order.
+    const queues = graph === null && caller.conversationId !== null;
+    const assertFree = (slots: 'checked' | 'waited-for' | 'held' = 'checked'): void => {
       if (graph !== null && this.#taskRun(graph))
         throw new ExecutionRefusal(
           'run_exists',
@@ -1949,7 +2086,10 @@ export class ExecutionEngine implements RunTools {
           'run_exists',
           'Bu konuşmada zaten süren bir koşu var; önce onu run.finish ile bitirin.',
         );
-      if (this.#live.size >= this.#o.maxConcurrentRuns)
+      if (
+        slots !== 'waited-for' &&
+        this.#live.size + this.#slotsHeld - (slots === 'held' ? 1 : 0) >= this.#o.maxConcurrentRuns
+      )
         throw new ExecutionRefusal(
           'too_many_runs',
           `Aynı anda en çok ${this.#o.maxConcurrentRuns} koşu yürütülebilir; sürenlerden biri bitince yeniden deneyin.`,
@@ -1972,10 +2112,10 @@ export class ExecutionEngine implements RunTools {
           `Bu görev grafiğinde aynı anda en çok ${limits.maxConcurrentExecutors} görev koşu yürütebilir; zamanlayıcı sırayı bekletir.`,
         );
     };
-    assertFree();
+    assertFree(queues ? 'waited-for' : 'checked');
     const environment = await this.#o.environments.resolveForRun(input.baseUrl);
     const secrets = await this.#environmentSecrets(environment.id);
-    assertFree(); // the address check waited (DNS): another start may have come first
+    assertFree(queues ? 'waited-for' : 'checked'); // the address check waited (DNS): another start may have come first
     // FAZ 8 (K-258): the task's data scope, and its writer lock before anything is recorded.
     let scope: RunDataScope | null = null;
     let holder: string | null = null;
@@ -2023,9 +2163,12 @@ export class ExecutionEngine implements RunTools {
         }
       }
     }
+    // K-415: from here to the recorded run nothing is awaited, so the held slot cannot be lost.
+    const slot = queues ? await this.#awaitSlot(caller.conversationId!, caller.signal) : null;
     let run: TestRun;
     let live: LiveRun;
     try {
+      if (slot !== null) assertFree('held'); // the conversation may have opened a run meanwhile
       run = this.#newRun({
         conversationId: caller.conversationId,
         agentRunId: caller.agentRunId,
@@ -2059,6 +2202,8 @@ export class ExecutionEngine implements RunTools {
       // Nothing was opened: the lock this start took must not outlive it.
       if (scope !== null && holder !== null) this.#locks.release(scope, holder);
       throw err;
+    } finally {
+      slot?.(); // the run is live now (or was not opened): the slot is counted there
     }
     const unreachable = await this.#prepare(live);
     if (unreachable !== null)
@@ -2556,6 +2701,7 @@ export class ExecutionEngine implements RunTools {
       if (live.scope !== null && live.scopeHolder !== null)
         this.#locks.release(live.scope, live.scopeHolder);
       this.#live.delete(live.id);
+      this.#wakeSlotQueue(); // K-415: the first waiting conversation may open its run
       rmSync(live.workDir, { recursive: true, force: true });
       this.#publishState(live.id);
       this.#ended(live.id);
@@ -3614,6 +3760,7 @@ export class ExecutionEngine implements RunTools {
     agentRunId: string,
     outcome: 'completed' | 'failed' | 'cancelled' | 'interrupted',
     reason: string | null,
+    cause?: { usageLimit?: { resetsAt: string | null } },
   ): Promise<void> {
     const all = [...this.#live.values()].filter((l) => !l.ended);
     let live = all.find((l) => l.agentRunId === agentRunId);
@@ -3645,7 +3792,10 @@ export class ExecutionEngine implements RunTools {
         : outcome === 'cancelled'
           ? 'Ajan çalıştırması durduruldu.'
           : outcome === 'failed'
-            ? `Ajan çalıştırması başarısız oldu${reason ? `: ${reason}` : '.'}`
+            ? // #653: a known cause is said in the engine's own words, which the report reads back.
+              cause?.usageLimit !== undefined
+              ? usageLimitReason(cause.usageLimit.resetsAt)
+              : `Ajan çalıştırması başarısız oldu${reason ? `: ${reason}` : '.'}`
             : 'Ajan çalıştırması kesildi.';
     await this.#close(live, {
       state: outcome === 'completed' ? 'completed' : outcome === 'interrupted' ? 'error' : outcome,
@@ -3668,6 +3818,13 @@ export class ExecutionEngine implements RunTools {
       .names()
       .map((name): [string, string] => [name, live.vault.resolve(`{{secret:${name}}}`)])
       .filter(([, value]) => value !== '');
+  }
+
+  skillAdopt(runId: string, entries: ReadonlyArray<readonly [string, string]>): void {
+    const live = this.#live.get(runId);
+    if (!live || live.ended) return;
+    for (const [name, value] of entries)
+      if (value !== '' && !live.vault.has(name)) live.vault.set(name, value);
   }
 
   /**
@@ -4363,7 +4520,7 @@ export class ExecutionEngine implements RunTools {
   /** The source run's environment as registered now; 409 when it cannot be tested any more. */
   async #replayEnvironment(source: TestRun): Promise<Environment> {
     const assertFree = (): void => {
-      if (this.#live.size >= this.#o.maxConcurrentRuns)
+      if (this.#live.size + this.#slotsHeld >= this.#o.maxConcurrentRuns)
         throw new ConflictError(`Aynı anda en çok ${this.#o.maxConcurrentRuns} koşu yürütülebilir`);
     };
     assertFree();

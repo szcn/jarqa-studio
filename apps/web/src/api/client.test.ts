@@ -209,6 +209,81 @@ describe('api client', () => {
   });
 });
 
+describe('api client: an answer that comes line by line (K-423)', () => {
+  const LINES = 'application/x-ndjson; charset=utf-8';
+  /** Answers whose body was ended before it was whole (the server's request is closed then). */
+  let ended = 0;
+  /** A body whose pieces arrive one after another; `open` leaves it hanging after the last. */
+  const answer = (pieces: Uint8Array[], open = false) => {
+    let i = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const piece = pieces[i];
+        i += 1;
+        if (piece !== undefined) controller.enqueue(piece);
+        else if (!open) controller.close();
+        else return new Promise(() => {});
+      },
+      cancel() {
+        ended += 1;
+      },
+    });
+    return new Response(body, { headers: { 'content-type': LINES } });
+  };
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  const read = (client: ReturnType<typeof clientWith>['client'], seen: unknown[]) =>
+    client.requestLines('/api/x', { method: 'POST' }, (value) => seen.push(value));
+
+  it('gives each line as it arrives, however the bytes are cut', async () => {
+    const whole = bytes('{"n":"ğüş"}\n{"n":2}\n\n{"n":3}');
+    // Cut inside a letter of two bytes and inside a line.
+    const pieces = [whole.slice(0, 7), whole.slice(7, 15), whole.slice(15)];
+    const { client } = clientWith(() => answer(pieces));
+    const seen: unknown[] = [];
+    await expect(read(client, seen)).resolves.toBeUndefined();
+    expect(seen).toEqual([{ n: 'ğüş' }, { n: 2 }, { n: 3 }]);
+  });
+
+  it('a server that answers with one JSON body: the body, and no line', async () => {
+    const { client } = clientWith(() => json(health));
+    const seen: unknown[] = [];
+    await expect(read(client, seen)).resolves.toEqual(health);
+    expect(seen).toEqual([]);
+  });
+
+  it('the deadline covers the body too: the request is ended; what had come was given', async () => {
+    const { client } = clientWith(() => answer([bytes('{"n":1}\n')], true));
+    const seen: unknown[] = [];
+    ended = 0;
+    expect((await failureOf(read(client, seen))).kind).toBe('timeout');
+    expect(seen).toEqual([{ n: 1 }]);
+    expect(ended).toBe(1);
+  });
+
+  it('a caller giving up ends the request, and that is no timeout; so does an unreadable line', async () => {
+    const caller = new AbortController();
+    const { client } = clientWith(() => answer([bytes('{"n":1}\n')], true));
+    ended = 0;
+    const cancelled = await failureOf(
+      client.requestLines('/api/x', { signal: caller.signal, timeoutMs: 5000 }, () =>
+        setTimeout(() => caller.abort(), 0),
+      ),
+    );
+    expect(cancelled.kind).toBe('network');
+    expect(ended).toBe(1);
+    const odd = clientWith(() => answer([bytes('{"n":1}\n<html>\n')], true));
+    expect((await failureOf(read(odd.client, []))).kind).toBe('invalid_response');
+    expect(ended).toBe(2);
+  });
+
+  it('a refusal before the first line is the usual error', async () => {
+    const { client } = clientWith(() =>
+      json({ error: { code: 'validation_failed', message: 'kısa', requestId: 'r' } }, 400),
+    );
+    expect(await failureOf(read(client, []))).toMatchObject({ kind: 'api', status: 400 });
+  });
+});
+
 describe('api client: conversations', () => {
   const NOW = '2026-12-19T08:00:00.000Z';
   const conversation = {

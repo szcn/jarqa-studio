@@ -534,6 +534,53 @@ describe('FAZ 2 sözleşmeleri', () => {
       expect(types).toContain(t);
   });
 
+  it('#653: yeniden deneme olayı ve kullanım sınırı nedeni sözleşmededir', async () => {
+    const c = await import('../src/index.ts');
+    const retrying = {
+      v: 1,
+      id: 'e1',
+      timestamp: now,
+      sequence: 4,
+      sessionId: 'c1',
+      runId: null,
+      agentId: null,
+      stepId: null,
+      type: 'message.retrying',
+      payload: {
+        conversationId: 'c1',
+        messageId: 'm1',
+        agentId: null,
+        agentRunId: null,
+        attempt: 2,
+        maxAttempts: 10,
+        delayMs: 2000,
+        status: null,
+      },
+    };
+    expect(c.ExecutionEvent.safeParse(retrying).success).toBe(true);
+    for (const bad of [{ attempt: 0 }, { maxAttempts: 1.5 }, { delayMs: -1 }, { status: '429' }])
+      expect(
+        c.ExecutionEvent.safeParse({ ...retrying, payload: { ...retrying.payload, ...bad } })
+          .success,
+      ).toBe(false);
+
+    const refused = { code: 'rate_limited', message: 'Kullanım sınırı doldu.', retryable: true };
+    // Eklemeli alan: taşımayan eski kayıt aynen okunur.
+    expect(c.MessageError.parse(refused)).toEqual(refused);
+    expect(c.MessageError.parse({ ...refused, usageLimit: { resetsAt: now } }).usageLimit).toEqual({
+      resetsAt: now,
+    });
+    expect(c.MessageError.parse({ ...refused, usageLimit: { resetsAt: null } }).usageLimit).toEqual(
+      { resetsAt: null },
+    );
+    expect(
+      c.MessageError.safeParse({ ...refused, usageLimit: { resetsAt: '17:00' } }).success,
+    ).toBe(false);
+
+    const issue = { code: 'usage_limit', caseIds: [], text: 'Koşu, Claude kullanım sınırına…' };
+    expect(c.ReportEnvironmentIssue.parse(issue)).toEqual(issue);
+  });
+
   it('gevşek zarf bilinmeyen türdeki olayın sırasını okur', async () => {
     const c = await import('../src/index.ts');
     const parsed = c.EventEnvelope.parse({

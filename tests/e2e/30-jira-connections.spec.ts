@@ -243,6 +243,67 @@ test('F7-C2 scoped Cloud API token: help text, cloudId resolved by the server, r
   expect(studio.output()).not.toContain(MOCK_SCOPED_TOKEN);
 });
 
+test('F7-C2b K-426 "Belirteci değiştir" finds the credential kind: a scoped token in a classic connection switches it to the gateway, a classic token switches it back; same connection, one hint sentence', async ({
+  page,
+  studio,
+}) => {
+  const mock = mockOf(studio);
+  await gotoConnected(page, '/connections');
+  const card = jiraCard(page);
+  await card.getByTestId('jira-add-open').click();
+  await expect(card.getByTestId('jira-add-form')).toContainText('Studio doğrusunu kendisi bulur');
+  await card.getByTestId('jira-add-url').fill(mock.url);
+  await card.getByTestId('jira-add-label').fill('Tür değişimi');
+  await card.getByTestId('jira-add-email').fill('qa-bot@example.test');
+  await card.getByTestId('jira-add-token').fill(MOCK_TOKEN);
+  await card.getByTestId('jira-add-submit').click();
+  await expect(card.getByTestId('jira-notice')).toContainText('Bağlantı eklendi');
+  const [added] = await serverJiraConnections(studio.url);
+  expect(added).toMatchObject({ authMethod: 'api_token', status: { state: 'connected' } });
+  const id = added!.id;
+  const row = connectionRow(page, id);
+  const route = row.getByTestId(`jira-connection-${id}-route`);
+  await expect(route).toHaveAttribute('data-route', 'site');
+
+  // A scoped token typed into the classic connection: the server tries the site, then the gateway.
+  mock.requests.length = 0;
+  await replaceToken(page, id, MOCK_SCOPED_TOKEN);
+  await expect(row).toHaveAttribute('data-state', 'connected');
+  await expect(route).toHaveAttribute('data-route', 'cloud_gateway');
+  await expect(row.getByTestId(`jira-connection-${id}-fact-cloud-id`)).toContainText(MOCK_CLOUD_ID);
+  await expect(row.getByTestId(`jira-connection-${id}-fact-method`)).toContainText(
+    'kapsamlı API belirteci',
+  );
+  const [switched] = await serverJiraConnections(studio.url);
+  expect(switched).toMatchObject({
+    id,
+    accountLabel: 'Tür değişimi',
+    authMethod: 'scoped_api_token',
+    apiRoute: 'cloud_gateway',
+    cloudId: MOCK_CLOUD_ID,
+    status: { state: 'connected' },
+  });
+  // cloudId without a credential; the token only to the site and to the gateway path.
+  const tenant = mock.requests.filter((request) => request.route === 'tenant_info');
+  expect(tenant.length).toBeGreaterThan(0);
+  expect(tenant.every((request) => request.auth === 'none')).toBe(true);
+  expect(
+    mock.requests.filter(
+      (request) => request.auth !== 'none' && !['site', 'gateway'].includes(request.route),
+    ),
+  ).toEqual([]);
+
+  // A classic token again: back to the site itself, cloudId gone, still one connection.
+  await replaceToken(page, id, MOCK_TOKEN);
+  await expect(row).toHaveAttribute('data-state', 'connected');
+  await expect(route).toHaveAttribute('data-route', 'site');
+  const after = await serverJiraConnections(studio.url);
+  expect(after).toHaveLength(1);
+  expect(after[0]).toMatchObject({ id, authMethod: 'api_token', cloudId: null });
+  expect(studio.output()).not.toContain(MOCK_SCOPED_TOKEN);
+  expect(studio.output()).not.toContain(MOCK_TOKEN);
+});
+
 test('F7-C3 Data Center PAT: an expired token, a token without permission and a valid one are three different states; only the last is "Bağlı"; deleting asks first', async ({
   page,
   studio,

@@ -11,6 +11,9 @@ const numberFormat = new Intl.NumberFormat(LOCALE);
 export const formatTime = (value: number | Date) => timeFormat.format(value);
 export const formatDateTime = (value: string | number | Date) =>
   dateTimeFormat.format(new Date(value));
+/** #653: the hour and minute only ("17:05"), in the browser's time zone. */
+const clockFormat = new Intl.DateTimeFormat(LOCALE, { hour: '2-digit', minute: '2-digit' });
+export const formatClock = (value: string | number | Date) => clockFormat.format(new Date(value));
 export const formatNumber = (value: number) => numberFormat.format(value);
 
 /** Compact duration in Turkish units: "42 sn", "3 dk 5 sn", "2 sa 14 dk", "3 g 4 sa". */

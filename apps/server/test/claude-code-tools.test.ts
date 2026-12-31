@@ -382,6 +382,38 @@ describe('claude code: a resumed session that first reports a command left in th
     ]);
   });
 
+  it('#653: api_retry becomes a retrying event, in its place among the others', async () => {
+    const RETRY = {
+      type: 'system',
+      subtype: 'api_retry',
+      session_id: 's1',
+      uuid: 'r1',
+      max_retries: 10,
+      error: 'rate_limit',
+    };
+    const events = await resumed(async function* () {
+      yield INIT;
+      yield { ...RETRY, attempt: 1, retry_delay_ms: 1000, error_status: 529 };
+      // A connection error has no HTTP status.
+      yield { ...RETRY, attempt: 2, retry_delay_ms: 2000, error_status: null };
+      yield* text('KIRMIZI', 'a2');
+      yield END;
+    });
+    expect(events.map((event) => event.type)).toEqual([
+      'session',
+      'model',
+      'retrying',
+      'retrying',
+      'text',
+      'checkpoint',
+      'done',
+    ]);
+    expect(events.filter((event) => event.type === 'retrying')).toEqual([
+      { type: 'retrying', attempt: 1, maxAttempts: 10, delayMs: 1000, status: 529 },
+      { type: 'retrying', attempt: 2, maxAttempts: 10, delayMs: 2000, status: null },
+    ]);
+  });
+
   it('the only result of the stream still ends the turn, once', async () => {
     // Nobody answered: an error the user can retry, never an empty answer.
     expect(

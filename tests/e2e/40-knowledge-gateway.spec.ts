@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type {
   ConversationKnowledge,
+  KnowledgeSearchTimings,
   KnowledgeSettings,
   KnowledgeSkillSettingList,
   KnowledgeSource,
@@ -94,9 +95,12 @@ async function api<T>(studio: Backend, method: string, url: string, body?: unkno
   return JSON.parse(text) as T;
 }
 
-/** The Favoriler source, imported into the fake bank (through the real sync engine). */
-async function syncedSource(studio: Backend): Promise<KnowledgeSource> {
-  const source = await createSource(studio);
+/** The Favoriler source (or another), imported into the fake bank by the real sync engine. */
+async function syncedSource(
+  studio: Backend,
+  over?: Parameters<typeof createSource>[1],
+): Promise<KnowledgeSource> {
+  const source = await createSource(studio, over);
   const run = await api<KnowledgeSyncRun>(studio, 'POST', `/sources/${source.id}/sync`, {});
   await expect
     .poll(async () => (await api<KnowledgeSyncRun>(studio, 'GET', `/runs/${run.id}`)).status, {
@@ -261,6 +265,57 @@ test.describe('Bilgi gezgini', () => {
     const second = (JSON.parse(explores[1]!) as { queryId: string }).queryId;
     expect(second).not.toBe(queryId);
     await expect(result).toHaveAttribute('data-query-id', second);
+    expect(unexpected(issues)).toEqual([]);
+  });
+
+  test('K-423: what one bank found is on screen while the next is searched; a stop keeps it and only the rest is asked again', async ({
+    page,
+    studio,
+    issues,
+  }) => {
+    await syncedSource(studio);
+    await syncedSource(studio, {
+      name: 'Mimari notları',
+      dir: 'yerel',
+      collection: 'yerel',
+      scope: 'kb-yerel',
+    });
+    control({ recallDelayMs: 3_000 });
+    await openKnowledge(page, 'explorer');
+    await ask(page);
+    // One bank at a time: the first answers after three seconds, the second is then on its way.
+    const soFar = page.getByTestId('knowledge-explorer-so-far');
+    await expect(soFar.getByTestId('knowledge-explorer-status')).toHaveText(
+      '1 / 2 banka yanıt verdi, kalanlar aranıyor',
+      { timeout: 10_000 },
+    );
+    await expect(page.getByTestId('knowledge-explorer-progress')).toBeVisible();
+    await expect(page.getByTestId('knowledge-explorer-document').first()).toBeVisible();
+    await expect(page.getByTestId('knowledge-explorer-result')).toHaveCount(0);
+    await picture(page, 'explorer-so-far', page.getByTestId('knowledge-explorer-form-panel'));
+
+    expect(recallsAborted()).toBe(0);
+    await page.getByTestId('knowledge-explorer-progress-cancel').click();
+    await expect(page.getByTestId('knowledge-explorer-cancelled')).toBeVisible();
+    // The answer had begun: ending its body closes the request, and the second bank is let go.
+    await expect.poll(recallsAborted, { timeout: 5_000 }).toBe(1);
+    await expect(page.getByTestId('knowledge-explorer-answered')).toHaveText(
+      '1 / 2 banka yanıt verdi',
+    );
+    await expect(page.getByTestId('knowledge-explorer-document').first()).toBeVisible();
+    expect(blocking(await scan(page, 'knowledge-explorer'))).toEqual([]);
+    await picture(page, 'explorer-stopped', page.getByTestId('knowledge-explorer-form-panel'));
+
+    control({});
+    await page.getByTestId('knowledge-explorer-ask-rest').click();
+    await expect(page.getByTestId('knowledge-explorer-result')).toHaveAttribute(
+      'data-status',
+      'ok',
+    );
+    await expect(page.getByTestId('knowledge-explorer-ask-rest')).toHaveCount(0);
+    // K-424: the server's own record of it. The bank that had answered came from the cache.
+    const timings = await api<KnowledgeSearchTimings>(studio, 'GET', '/gateway/searches');
+    expect(timings.items[0]!.banks.map((bank) => bank.status).sort()).toEqual(['cached', 'ok']);
     expect(unexpected(issues)).toEqual([]);
   });
 

@@ -10,6 +10,7 @@ import { JiraCredentials, KeychainJiraSecrets } from './credentials.ts';
 import type { JiraSecretStore } from './credentials.ts';
 import { DefectService } from './defects.ts';
 import { ATLASSIAN_GATEWAY, parseGatewayBase } from './gateway.ts';
+import { relinkOrphanedRows } from './relink.ts';
 import { JiraService } from './service.ts';
 import { JiraStore } from './store.ts';
 
@@ -80,6 +81,7 @@ export function createJira(options: {
     fetch: overrides.fetch,
     ...(overrides.client ? { client: overrides.client } : {}),
     automaticCommentAuthors: options.automaticCommentAuthors,
+    onConnectionAdded: () => void relinkOrphanedRows(options.sqlite, logger, 'connection_added'),
   });
   const defects = new DefectService({
     store,
@@ -97,6 +99,8 @@ export function createJira(options: {
   );
   if (stuck.length > 0)
     logger.warn({ approvals: stuck.length }, 'unsettled jira writes after restart');
+  // #227: rows orphaned by a delete + re-add of a site before this start are healed once here.
+  relinkOrphanedRows(options.sqlite, logger, 'startup');
   // Synchronous subscriber: the link exists before the run executes its first step.
   const unsubscribe = options.bus.subscribe((event) => service.onEvent(event));
   return { service, defects, store, dispose: unsubscribe };

@@ -55,7 +55,9 @@ describe('K-352: AskWaiters', () => {
     expect(loadConfig({ STUDIO_ASK_WAIT_SECONDS: '0' }).askWaitMs).toBe(0);
     expect(loadConfig({ STUDIO_ASK_WAIT_SECONDS: '90' }).askWaitMs).toBe(90_000);
     expect(() => loadConfig({ STUDIO_ASK_WAIT_SECONDS: '-1' })).toThrow();
-    expect(loadConfig({}).askWaitChat).toBeUndefined();
+    // K-418: on unless told otherwise.
+    expect(loadConfig({}).askWaitChat).toBe(true);
+    expect(loadConfig({ STUDIO_ASK_WAIT_CHAT: '0' }).askWaitChat).toBeUndefined();
     expect(loadConfig({ STUDIO_ASK_WAIT_CHAT: '1' }).askWaitChat).toBe(true);
   });
 });

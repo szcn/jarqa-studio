@@ -83,10 +83,14 @@ export function useJiraMentions(
     previous.current = { text, scope };
 
     const drop = () => {
+      // Only when something was asked: otherwise the state is IDLE already, and setting it again
+      // still schedules an update for every key. React stops after 50 updates that follow each
+      // other without a pause (error #185) and the key that hits the limit is lost (#633).
+      const had = asked.current !== null;
       request.current?.abort();
       request.current = null;
       asked.current = null;
-      setState(IDLE);
+      if (had) setState(IDLE);
     };
     const ask = (input: string, sent: boolean) => {
       request.current?.abort();

@@ -1,11 +1,13 @@
 import {
   Environment,
   EnvironmentListResponse,
+  EnvironmentSecretsResponse,
   type EnvironmentProxy,
   type SaveEnvironmentRequest,
+  type SetEnvironmentSecretRequest,
 } from '@studio/contracts';
 import type { z } from 'zod';
-import { createApiClient, type ApiClientOptions } from './client';
+import { createApiClient, type ApiClientOptions, type ReadOptions } from './client';
 import { seg, write } from './request';
 
 /**
@@ -38,6 +40,18 @@ export function createEnvironmentsApi(options: ApiClientOptions = {}) {
       request(Environment, path(id), write('PUT', body)),
     /** 204. */
     remove: (id: string) => requestEmpty(path(id), write('DELETE')),
+    /**
+     * K-425 (#657): the environment's vault. Names only: no answer carries a value. 404 when
+     * this server has no vault at all.
+     */
+    secretNames: (id: string, read: ReadOptions = {}) =>
+      request(EnvironmentSecretsResponse, `${path(id)}/secrets`, { signal: read.signal }),
+    /** 204. The value travels in the request body and nowhere else (not the path, not a query). */
+    setSecret: (id: string, name: string, body: SetEnvironmentSecretRequest) =>
+      requestEmpty(`${path(id)}/secrets/${seg(name)}`, write('PUT', body)),
+    /** 204; 404 when there is no such entry. */
+    removeSecret: (id: string, name: string) =>
+      requestEmpty(`${path(id)}/secrets/${seg(name)}`, write('DELETE')),
   };
 }
 

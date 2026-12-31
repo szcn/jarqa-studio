@@ -415,6 +415,11 @@ export interface RunTools {
     agentRunId: string,
     outcome: 'completed' | 'failed' | 'cancelled' | 'interrupted',
     reason: string | null,
+    /**
+     * #653: `failed` için bilinen neden. `usageLimit`: Claude kullanım sınırı doldu; koşunun
+     * kayıtlı nedeni genel cümle yerine bunu söyler (`resetsAt` null: sıfırlanma anı bilinmiyor).
+     */
+    cause?: { usageLimit?: { resetsAt: string | null } },
   ): Promise<void>;
 
   /**
@@ -475,6 +480,14 @@ export interface RunTools {
    * only (handed over through a pipe, never written to disk). Empty when the run is not live.
    */
   skillSecrets?(runId: string): Array<[string, string]>;
+
+  /**
+   * K-418: the accounts a skill-mode turn started with join the vault of the run it opened (memory
+   * only; a name the run holds stays). The run may stand in another environment than the accounts
+   * (an address registered on its own, without a vault): without this the next turn of the same
+   * run starts without them.
+   */
+  skillAdopt?(runId: string, entries: ReadonlyArray<readonly [string, string]>): void;
 
   /**
    * #508 (K-330b fast path): the vault for a skill-mode executor that starts with no live test

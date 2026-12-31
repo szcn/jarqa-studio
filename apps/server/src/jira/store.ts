@@ -292,6 +292,26 @@ export class JiraStore {
     );
   }
 
+  /**
+   * K-426: the Cloud credential kind of a connection changes; `auth_method` and `cloud_id` in ONE
+   * statement (the table's CHECK ties them). Nothing else of the row changes.
+   */
+  setAuthMethod(
+    id: string,
+    authMethod: 'api_token' | 'scoped_api_token',
+    cloudId: string | null,
+  ): boolean {
+    return (
+      this.#run(
+        `UPDATE jira_connections SET auth_method = ?, cloud_id = ?, updated_at = ? WHERE id = ? AND deployment = 'cloud'`,
+        authMethod,
+        authMethod === 'scoped_api_token' ? cloudId : null,
+        new Date().toISOString(),
+        id,
+      ) > 0
+    );
+  }
+
   deleteConnection(id: string): boolean {
     return this.#run('DELETE FROM jira_connections WHERE id = ?', id) > 0;
   }

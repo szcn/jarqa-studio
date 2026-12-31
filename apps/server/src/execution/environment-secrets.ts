@@ -8,7 +8,11 @@
  * memory. Names are not secret: they are kept in the same store as one index entry, so no
  * migration is needed. Nothing here logs, publishes or returns a value outside the engine.
  */
-import { EnvironmentSecretName } from '@studio/contracts';
+import {
+  ENVIRONMENT_SECRET_PUBLIC_SUFFIX,
+  EnvironmentSecretName,
+  isPublicEnvironmentSecret,
+} from '@studio/contracts';
 import { ValidationError } from '../errors.ts';
 import type { JiraSecretStore } from '../jira/credentials.ts';
 
@@ -19,11 +23,11 @@ export type SecretStore = JiraSecretStore;
  * K-327: a vault entry whose name ends with this is a test account's USER NAME, not a secret.
  * Its value is shown in clear in the agents' vault context block, so signing in never depends on
  * a knowledge recall. It still goes into the run's vault like any entry.
+ * K-425 (#657): the rule itself lives in the contract, so the Environments screen reads the same.
  */
-export const PUBLIC_ENTRY_SUFFIX = '_user';
+export const PUBLIC_ENTRY_SUFFIX = ENVIRONMENT_SECRET_PUBLIC_SUFFIX;
 
-export const isPublicEntry = (name: string): boolean =>
-  name.length > PUBLIC_ENTRY_SUFFIX.length && name.endsWith(PUBLIC_ENTRY_SUFFIX);
+export const isPublicEntry = isPublicEnvironmentSecret;
 
 /** Most secrets one environment holds. */
 export const ENVIRONMENT_SECRETS_MAX = 50;

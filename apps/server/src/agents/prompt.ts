@@ -178,6 +178,12 @@ export function skillModePrompt(
         `- Hedef ortam iletiden ya da iş kaydından belirlenemedi; tarayıcıya kasa verilmedi. Giriş gerekiyorsa hangi ortamda test edileceğini ${has('user.ask') ? 'kullanıcıya sor (`user.ask`)' : 'işi veren ajana bildir'}; sonra \`run.start\` ile o ortamın adresinden koşu aç: Studio tarayıcıları o ortamın kasasıyla yeniden başlatır.`,
       );
   }
+  // K-418: a turn that goes on with an open run (an answer after the wait, "devam et") has new
+  // browsers; the agent typed the old sign-in's code into a page that was gone.
+  if (mode.playwright && vault?.source === 'run')
+    lines.push(
+      `- Koşu zaten açık, ama tarayıcı bu turda yeniden başladı: önceki turda açık kalan sayfa ve yarım kalan giriş yok. Oturum açık değilse girişi baştan yap. Önceki girişe ait tek kullanımlık kodu kullanma; yeni girişin kodunu ${has('user.ask') ? '`user.ask` ile sor' : 'işi veren ajandan iste'}.`,
+    );
   if (mode.credentialGuard === true)
     lines.push(
       '- Kimlik dosyası (test verisi dosyası, `.env`, kasa borusu) okuma: hesaplar yalnız Studio kasasından gelir; Studio böyle bir okumayı reddeder.',

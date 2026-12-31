@@ -8,6 +8,96 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Jira: the credential kind of a Cloud connection is found automatically. When a connection is
+  added, its token is changed or it is checked, and the stored kind is rejected, the other kind
+  (classic on the site, scoped through the Atlassian gateway) is tried once; if it connects, the
+  connection switches kind and keeps its id, label, field mappings and settings. The token goes
+  only to the site itself and to the gateway path of that site's cloud id.
+- Jira: a site that is deleted and added again gets its old conversations back. Rows left behind
+  by the deleted connection are re-linked when the issue address matches the new connection's
+  site exactly, both when a connection is added and once at start-up.
+
+- Environments page: each environment has a vault section. It lists the entry names and their
+  count, adds or changes an entry (with a warning when the name exists), deletes one after a
+  confirmation that names it, and can write the same entry to other environments at once,
+  telling the result per environment. A name ending in `_user` is marked as open to the agent
+  and the report. A value is never shown, never comes back from the server and is kept nowhere
+  in the browser. No new endpoint.
+- Shared installation with administrators (`STUDIO_ADMINS`): only an administrator, signed in on
+  the web, writes to an environment's vault or deletes from it; anybody else gets 403. Everybody
+  still sees the entry names, and everybody's runs use the values. A password that somebody else
+  gives on a question card reaches that run only and never replaces the vault's; the card says so
+  first. `GET /api/me` tells the page (`capabilities.vaultWrite: false`). Nothing changes where no
+  administrator is named, or locally.
+
+- Memory-aware admission: where the container has a memory limit (cgroup), a new test run starts
+  only while the memory in use (`memory.current` minus the page cache nobody has mapped), plus
+  what was set aside
+  for runs that have just started, plus the run's estimate stays under
+  `STUDIO_MEMORY_ADMIT_PERCENT` (85 by default, 0 switches it off) of the limit. Otherwise it
+  waits in the run queue, and the queue says why (`queue.reason`: `slots` or `memory`). With no
+  run at all a run always starts; without a known limit only the counts apply. Estimates:
+  `STUDIO_RUN_MEMORY_MB` (700), `STUDIO_AGENT_MEMORY_MB` (200), both from a measurement in a
+  4 CPU / 8 GiB container (one run held 416–445 MB, 540 MB at its peak). An agent run waits up
+  to ten minutes for memory.
+- `GET /api/system/capacity` (also under the read key's door): memory, budget, live and queued
+  runs, processes by kind with their memory, CPU pressure and the limits the server actually
+  read. Numbers only.
+- While the model provider retries a throttled call, the chat shows "Model yoğun, bekleniyor
+  (deneme k / n)" on the answer in progress, and the turn's silence watchdog no longer ends it.
+- When a call is refused because the Claude usage limit is used up, the error says when it
+  resets, and a test run that was live ends with that cause, named at the top of its report
+  (`environmentIssue.code = usage_limit`). Nothing waits and nothing is refused.
+
+- The knowledge explorer shows what each source found as soon as it answers ("3 / 10 banka yanıt
+  verdi"). A stop, the time limit or a lost connection keeps what was found, and only the
+  sources that did not answer can be asked again. `POST /api/knowledge/explore` answers line by
+  line when asked with `accept: application/x-ndjson`.
+- `GET /api/knowledge/gateway/searches` (also under the read key's door): how long the last 100
+  searches took, per source, and how much of it was waiting. No question, no content.
+
+### Changed
+
+- Knowledge searches take turns: the question of a person at the screen goes before the agents',
+  and questions advance source by source instead of first come, first served; among equals the one
+  that has waited longest is next. The skill mode helper's own search (`bin/hindsight-ara`), when
+  it goes through Studio, takes its turn at the same gate; its limit starts when its turn comes.
+  No time limit was raised: asking the sources in parallel was measured and is not faster,
+  because the service ranks one source at a time.
+- The example settings of the knowledge service (`deploy/hindsight.example.yaml`): graph retrieval
+  is off and a person's search ranks 60 candidates instead of 100. On 32 questions with known
+  answers an agent's search put the right document first 30 times instead of 21, and a person's
+  search was as good as before with 40% less work.
+- `bin/hindsight-ara` ends after 110 seconds in all (an agent's shell cuts a command at 120),
+  names the sources that did not answer, and exits with 1 when none did.
+- The upper bounds of the count settings only catch typing mistakes now:
+  `STUDIO_MAX_TEST_RUNS` up to 64, `STUDIO_MAX_AGENT_RUNS` up to 128,
+  `STUDIO_MAX_CONCURRENT_EXECUTORS` and `STUDIO_MAX_LIVE_RUNS_PER_CONVERSATION` up to 16.
+  Defaults are unchanged.
+
+- A run no longer waits for the knowledge search: in skill mode the agent that only hands a
+  request to run a test on to the executor makes no context search of its own (its answer never
+  reached the agent that tests), and the `qa-test-akisi` skill opens the run before it searches.
+  No search setting changed.
+- When every run slot is taken, a conversation's run waits in a queue instead of being refused,
+  and opens by itself when a run ends. `GET /api/test-runs?conversationId=` reports the place
+  (`queue`).
+- MCP server: while there is no run yet, `get_run_status` and the waiting page say why: queued
+  (how many tests are ahead), what the agent is doing right now, or the agent's reply when it
+  ended without opening a run. `get_run_status` takes `waitSeconds` and waits until the
+  status changes. The server's instructions tell the client's model not to test the site itself.
+- MCP server: the waiting, run list, error and live pages and the report share one look: the
+  report's layout, the thin header (the organisation's logo on the right when Studio has one)
+  and the gradient backdrop. In a report the backdrop belongs to the window and the sticky bar
+  paints the same one, so the bar leaves no band and a long report keeps the glow.
+- Install scripts: with `STUDIO_MCP_PREAPPROVE=1` (off by default) the install adds one Claude
+  Code permission rule for this MCP server's tools only (`mcp__jarqa-studio-mcp`), tells the
+  person, and `jarqa-mcp … izin-kaldir` removes it. The Windows step has not been run on a real
+  Windows machine yet.
+- Skill mode: a question waits for its answer inside the call unless `STUDIO_ASK_WAIT_CHAT=0`
+  (it was off by default), so the browser and a half-finished sign-in stay open while a one-time
+  code is typed. A run keeps the accounts its first turn started with, and a later turn of the
+  same run is told that its browser is new.
 - Report: a run that ended because Studio's server could not reach the test site says so once
   at its top, with the address and, when known, the cause ("Studio sunucusu test sitesine
   ulaşamadı: <address>, <cause>. …"), on the report screen, in the exported single file and in
@@ -316,6 +406,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The message box no longer drops a letter when more than fifty keys arrive without a pause (text
+  expanders, dictation, browser automation).
 - Jira tool with guards off: outside production it now says what the run says about changing
   data ("VAR", and no advice to ask for the permission). The registered setting said "YOK" while
   the run was allowed to write, so the agent could report a contradiction or ask needlessly.

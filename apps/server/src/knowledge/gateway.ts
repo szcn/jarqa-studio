@@ -14,6 +14,9 @@
  * banks go through one gate (`recallParallel`, default 1: one after another, documents and Jira
  * interleaved) under ONE time limit for the whole question (`recallTimeoutMs`, default 30 s); a
  * bank not reached in time is `skipped` and the banks already answered still count (`partial`).
+ * K-422: at the gate a person's question goes before the agents', and questions take turns bank by
+ * bank. K-423: a caller may watch the answer grow (`onPartial`). K-424: the last searches are kept
+ * with their times (`searches`), without the question or anything found.
  * A cache (normalised query + bank + filters; a deeper answer also serves a shallower question)
  * and the sharing of identical questions in flight keep repeats off Hindsight; a per-task budget
  * caps the rest. If Hindsight cannot be reached the answer says so (`unavailable`) and nothing
@@ -52,6 +55,8 @@ import type {
   KnowledgePrivacyState,
   KnowledgeQueryStatus,
   KnowledgeReflectResponse,
+  KnowledgeSearchTiming,
+  KnowledgeSearchTimings,
   KnowledgeSettings,
   KnowledgeSourceRole,
   KnowledgeStage,
@@ -116,6 +121,10 @@ const BUDGETS = ['low', 'mid', 'high'] as const;
 type RecallBudget = (typeof BUDGETS)[number];
 /** Cache entries kept (oldest dropped). */
 export const CACHE_MAX = 200;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** K-424: searches whose times are kept (oldest dropped); in memory only. */
+export const RECENT_SEARCHES_MAX = 100;
 /** Text of one fact given to an agent, and of a document through `knowledge.source`. */
 export const AGENT_FACT_MAX = 1500;
 export const AGENT_DOCUMENT_MAX = 12_000;
@@ -187,6 +196,11 @@ export interface RecallInput {
    */
   signal?: AbortSignal | undefined;
   onStage?: StageHook | undefined;
+  /**
+   * K-423: the answer from the banks that answered so far (`partial`), whenever a bank adds to it
+   * and others are still out. The whole answer is the returned one. Labels keep their numbers.
+   */
+  onPartial?: ((soFar: RecallResult) => void) | undefined;
 }
 
 /** A cited document with its numeric label (for the usage log). */
@@ -224,6 +238,11 @@ interface Inflight {
   controller: AbortController;
   /** Callers waiting for it now. */
   waiters: number;
+  /** Its place at the gate; a person joining an agent's request brings it forward. */
+  turn: Turn;
+  /** Until when somebody waits for it, and the longest limit among them: a later caller extends. */
+  deadline: number;
+  limit: number;
 }
 
 /** The context step's question: the task's opening, not the whole task (see `recallQuery`). */
@@ -340,23 +359,73 @@ class BankSkipped extends Error {
   }
 }
 
-/** A tiny counting semaphore. */
+/** Who waits at the gate: which question, and whether a person looks at a screen for it. */
+interface Turn {
+  question: string;
+  person: boolean;
+}
+
+/**
+ * The gate of the bank recalls: at most `size` at once. K-422: not first come, first served. One
+ * question brings all its banks at once, so a run's searches used to keep a person waiting past
+ * the time limit. A person's question goes before the agents'; among equals the question that has
+ * waited longest, counted from its last turn (or from its arrival). So a question that brings ten
+ * banks at once and one that asks them one after another get the same share.
+ */
 class Gate {
+  readonly size: number;
   #free: number;
-  readonly #waiting: (() => void)[] = [];
+  /** A running count, for "since when". */
+  #tick = 0;
+  /** In order of arrival. */
+  readonly #waiting: { turn: Turn; go: () => void }[] = [];
+  /** Since when each question waits, while it has banks here. */
+  readonly #questions = new Map<string, { since: number; banks: number }>();
   constructor(size: number) {
+    this.size = size;
     this.#free = size;
   }
-  async run<T>(work: () => Promise<T>): Promise<T> {
+  get running(): number {
+    return this.size - this.#free;
+  }
+  get waiting(): number {
+    return this.#waiting.length;
+  }
+  async run<T>(turn: Turn, work: () => Promise<T>): Promise<T> {
+    const question = this.#questions.get(turn.question) ?? { since: this.#now(), banks: 0 };
+    this.#questions.set(turn.question, question);
+    question.banks += 1;
     if (this.#free > 0) this.#free -= 1;
-    else await new Promise<void>((resolve) => this.#waiting.push(resolve));
+    else await new Promise<void>((go) => this.#waiting.push({ turn, go }));
+    question.since = this.#now();
     try {
       return await work();
     } finally {
-      const next = this.#waiting.shift();
-      if (next) next();
+      // Whoever came while this bank was searched goes before this question's next one.
+      question.since = this.#now();
+      question.banks -= 1;
+      if (question.banks === 0) this.#questions.delete(turn.question);
+      const next = this.#next();
+      if (next) next.go();
       else this.#free += 1;
     }
+  }
+  #next(): { go: () => void } | undefined {
+    let best = 0;
+    for (let i = 1; i < this.#waiting.length; i += 1)
+      if (this.#before(this.#waiting[i]!.turn, this.#waiting[best]!.turn)) best = i;
+    return this.#waiting.splice(best, 1)[0];
+  }
+  #before(a: Turn, b: Turn): boolean {
+    if (a.person !== b.person) return a.person;
+    return this.#since(a) < this.#since(b);
+  }
+  #since(turn: Turn): number {
+    return this.#questions.get(turn.question)?.since ?? 0;
+  }
+  #now(): number {
+    this.#tick += 1;
+    return this.#tick;
   }
 }
 
@@ -374,11 +443,77 @@ export class KnowledgeGateway {
   #attached: { at: number; banks: string[] } | null = null;
   /** K-244: Hindsight's reachability as last seen (status or recall); null: not yet seen. */
   #available: boolean | null = null;
+  /** K-424: the times of the last searches, newest last. */
+  readonly #searches: KnowledgeSearchTiming[] = [];
 
   constructor(options: GatewayOptions) {
     this.#o = options;
     this.#clock = options.clock ?? Date.now;
     this.#gate = new Gate(Math.max(1, options.recallParallel ?? DEFAULT_RECALL_PARALLEL));
+  }
+
+  /**
+   * K-422: one bank searched outside `recall` (the skill workspace's own helper, whose request
+   * Studio only forwards). It takes its turn at the same gate as an agent's question, so it cannot
+   * pass a person who waits at a screen; `limitMs`, `search`'s own limit, starts at its turn. Its
+   * time is kept with the others' (K-424).
+   */
+  async direct<T>(
+    input: { bank: string; budget: RecallBudget; limitMs: number; signal: AbortSignal },
+    /** `kept: false`: no search (the service knows no such bank), so no time is kept. */
+    search: () => Promise<{ value: T; ok: boolean; hits: number; kept?: boolean }>,
+  ): Promise<T> {
+    const queryId = randomUUID();
+    const started = this.#clock();
+    let turnAt: number | null = null;
+    const note = (status: KnowledgeBankQuery['status'], hits: number): void => {
+      const now = this.#clock();
+      const durationMs = Math.max(0, now - started);
+      this.#keep({
+        queryId,
+        at: new Date(started).toISOString(),
+        by: 'skill',
+        budget: input.budget,
+        status: status !== 'ok' ? 'unavailable' : hits > 0 ? 'ok' : 'empty',
+        durationMs,
+        limitMs: input.limitMs,
+        banks: [
+          {
+            bank: input.bank,
+            status,
+            code: null,
+            durationMs,
+            hits,
+            waitedMs: Math.max(0, (turnAt ?? now) - started),
+          },
+        ],
+      });
+    };
+    try {
+      const found = await this.#gate.run({ question: queryId, person: false }, () => {
+        // The helper was stopped while it waited: nobody reads this answer.
+        input.signal.throwIfAborted();
+        turnAt = this.#clock();
+        return search();
+      });
+      if (found.kept !== false) note(found.ok ? 'ok' : 'failed', found.hits);
+      return found.value;
+    } catch (err) {
+      note(input.signal.aborted ? 'skipped' : 'failed', 0);
+      throw err;
+    }
+  }
+
+  /** K-424: the last searches with their times, newest first: bank names, codes and numbers. */
+  searches(): KnowledgeSearchTimings {
+    return {
+      items: this.#searches.toReversed(),
+      gate: {
+        running: this.#gate.running,
+        waiting: this.#gate.waiting,
+        parallel: this.#gate.size,
+      },
+    };
   }
 
   get limits(): KnowledgeGatewayLimits {
@@ -811,6 +946,8 @@ export class KnowledgeGateway {
     // A caller that names its own limit keeps it (the context step waits no longer than that).
     const limit = input.timeLimitMs ?? questionTimeLimit(this.#o.limits.recallTimeoutMs, toAsk);
     const deadline = started + limit;
+    // K-422: this question's place at the gate; a person who looks at a screen goes first.
+    const person = input.audience === 'user';
     // #334: the time limit counts from the question, not from a bank's turn at the gate (shared
     // with every other run): a bank still queued or still answering at the deadline is let go.
     let expire: ReturnType<typeof setTimeout> | undefined;
@@ -827,6 +964,221 @@ export class KnowledgeGateway {
     // K-244: what this recall learnt about Hindsight's reachability.
     let reached = false;
     let unreachable = false;
+    const scope = input.labelScope ?? null;
+    const local = new Map<string, number>(); // labels of an answer without a scope
+    /**
+     * The answer from the banks that answered so far. `last`: every bank is done with; only then
+     * are the stages told. K-423: a document keeps its number from one call to the next.
+     */
+    const compose = (last: boolean): RecallResult => {
+      const tell: StageHook = last ? stage : () => {};
+      const counted = { ...filtered };
+      const dropped = (reason: KnowledgeFilterReason): void => {
+        counted[reason] = (counted[reason] ?? 0) + 1;
+      };
+      const failed =
+        queries.filter(
+          (q) => q.status === 'failed' || q.status === 'timeout' || q.status === 'skipped',
+        ).length + (permitted.unresolved ? 1 : 0);
+      /* source verification and permission filtering of every fact */
+      tell('source_verification', 'started', null, null);
+      const docs = new Map<string, CitedDoc>();
+      const facts: (KnowledgeFact & { area: string | null })[] = [];
+      const resolve = (
+        entry: BankEntry,
+        hit: RecallHit,
+      ): { doc: CitedDoc; text: string } | { reason: KnowledgeFilterReason } => {
+        const documentId = parseOr<string>(KnowledgeDocumentId, hit.documentId);
+        if (!documentId) return { reason: 'unknown_document' };
+        const meta = hit.metadata;
+        const sourceType = parseOr<KnowledgeSourceKind>(KnowledgeSourceKind, meta.source_type);
+        const policy = stricter(
+          entry.contentPolicy,
+          meta.content_policy === 'local_only' ? 'local_only' : 'external_model_allowed',
+        );
+        // Studio's own record of the document (source URL, exclusion, the source's switch).
+        const row: DocRow | undefined = this.#o.store.docForBank(
+          entry.bank,
+          documentId,
+          entry.sourceIds,
+        );
+        const sourceId = row?.sourceId ?? meta.source_id ?? null;
+        const source = sourceId ? this.#o.store.source(sourceId) : undefined;
+        if (source && (!source.enabled || source.state !== 'active') && entry.origin === 'source')
+          return { reason: 'source_disabled' };
+        if (source && (!source.enabled || source.state !== 'active') && entry.origin === 'attached')
+          return { reason: 'source_disabled' };
+        if (row && (row.userExcluded || row.status !== 'synced'))
+          return { reason: 'document_excluded' };
+        if (!row && entry.origin === 'source') return { reason: 'unknown_document' };
+        if (selectedSources.length > 0 && (!sourceId || !selectedSources.includes(sourceId)))
+          return { reason: 'source_not_selected' };
+        const area = parseOr<KnowledgeLogicalArea>(KnowledgeLogicalArea, meta.area ?? row?.area);
+        if (areas.length > 0 && (!area || !areas.includes(area)))
+          return { reason: 'area_not_selected' };
+        const project = meta.project ?? row?.project ?? null;
+        if (projects.length > 0 && (!project || !projects.includes(project)))
+          return { reason: 'project_not_selected' };
+        const kind = docKindOf(sourceType, documentId, meta);
+        // K-350: a code document of the source that is switched off (in a mixed bank) is dropped.
+        const codeSource = codeSourceOfDocument({
+          sourceType,
+          documentId,
+          metadata: meta,
+          bank: entry.codeSource,
+        });
+        if (codeSource !== null && !codeSourceOn(this.#codeSource.mode, codeSource))
+          return { reason: 'code_source_off' };
+        let text = hit.text;
+        if (input.audience === 'agent' && policy === 'local_only') {
+          if (input.privacyMode !== 'company_and_code_derived') return { reason: 'local_only' };
+          if (this.#o.stripLocalCodeBlocks) {
+            const guarded = stripCodeBlocks(text);
+            if (onlyPlaceholders(guarded.text)) return { reason: 'code_density' };
+            text = guarded.text;
+          }
+        }
+        const info: KnowledgeDocumentInfo = {
+          documentId,
+          bank: entry.bank,
+          sourceId: sourceId && sourceId.length <= 128 ? sourceId : null,
+          sourceType,
+          docKind: kind,
+          title: (row?.title ?? meta.title ?? null)?.slice(0, 300) ?? null,
+          sourceUrl: row?.sourceUrl ?? null,
+          version: (meta.version ?? row?.version ?? null)?.slice(0, 80) ?? null,
+          updatedAt: parseOr<string>(Timestamp, meta.updated_at ?? row?.sourceUpdatedAt),
+          area,
+          project: project?.slice(0, 120) ?? null,
+          domain: (meta.domain ?? row?.domain ?? null)?.slice(0, 120) ?? null,
+          contentPolicy: policy,
+          verification: verificationOf(kind, meta),
+          codeDerived: codeSource !== null,
+          known: row !== undefined,
+          ...(codeSource !== null ? { codeSource } : {}),
+        };
+        // K-255: the source's role and record status, by rule from its own metadata.
+        info.role = knowledgeRoleOf({ ...info, metadata: meta });
+        info.recordStatus = knowledgeRecordStatusOf({ sourceType, metadata: meta });
+        const key = `${entry.bank}\u0000${documentId}`;
+        let doc = docs.get(key);
+        if (!doc) {
+          const n = scope
+            ? this.#o.gstore.label(scope, info, now())
+            : (local.get(key) ?? local.size + 1);
+          local.set(key, n);
+          doc = { ...info, label: `K${n}`, n, ...sectionOf(hit, meta) };
+          docs.set(key, doc);
+        }
+        return { doc, text };
+      };
+
+      for (const entry of chosen) {
+        const answer = answers.get(entry.bank);
+        if (!answer) continue;
+        for (const hit of answer.hits) {
+          if (hit.type === 'observation') {
+            const sources = (hit.sourceFactIds ?? [])
+              .map((id) => answer.sourceFacts.get(id))
+              .filter((f): f is RecallHit => f !== undefined);
+            if (sources.length === 0) {
+              dropped('unknown_document');
+              continue;
+            }
+            // An observation blends its facts: one forbidden source drops it entirely.
+            const resolved = sources.map((f) => resolve(entry, f));
+            const denied = resolved.find((r) => 'reason' in r);
+            if (denied && 'reason' in denied) {
+              dropped(denied.reason);
+              continue;
+            }
+            let text = hit.text;
+            const anyLocal = resolved.some(
+              (r) => 'doc' in r && r.doc.contentPolicy === 'local_only',
+            );
+            if (input.audience === 'agent' && anyLocal && this.#o.stripLocalCodeBlocks) {
+              const guarded = stripCodeBlocks(text);
+              if (onlyPlaceholders(guarded.text)) {
+                dropped('code_density');
+                continue;
+              }
+              text = guarded.text;
+            }
+            const refs = [...new Set(resolved.map((r) => ('doc' in r ? r.doc.label : '')))].filter(
+              Boolean,
+            );
+            facts.push({
+              id: hit.id.slice(0, 200) || randomUUID(),
+              text:
+                input.audience === 'agent' ? text.slice(0, AGENT_FACT_MAX) : text.slice(0, 4000),
+              type: 'observation',
+              verification: 'derived',
+              refs: refs.slice(0, 20),
+              score: hit.score ?? null,
+              area: null,
+            });
+            continue;
+          }
+          const r = resolve(entry, hit);
+          if ('reason' in r) {
+            dropped(r.reason);
+            continue;
+          }
+          facts.push({
+            id: hit.id.slice(0, 200) || randomUUID(),
+            text:
+              input.audience === 'agent' ? r.text.slice(0, AGENT_FACT_MAX) : r.text.slice(0, 4000),
+            type: hit.type === 'world' || hit.type === 'experience' ? hit.type : 'other',
+            verification: r.doc.verification,
+            refs: [r.doc.label],
+            score: hit.score ?? null,
+            area: r.doc.area,
+          });
+        }
+      }
+      // Relevance chooses WHICH facts are kept; the source role (K-255, §9 priority) orders them:
+      // acceptance criteria and business rules first, AI suggestions last; relevance within a role.
+      facts.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+      const roleOfLabel = new Map([...docs.values()].map((d) => [d.label, roleOfInfo(d)]));
+      const factRole = (fact: KnowledgeFact): KnowledgeSourceRole =>
+        factRoleOf(fact, (label) => roleOfLabel.get(label));
+      const kept = facts.slice(0, maxResults).sort(byRolePriority(factRole));
+      const usedLabels = new Set(kept.flatMap((f) => f.refs));
+      const documents = [...docs.values()]
+        .filter((d) => usedLabels.has(d.label))
+        .sort(byRolePriority<CitedDoc>(roleOfInfo, (a, b) => a.n - b.n));
+      const filteredCount = Object.values(counted).reduce((n, v) => n + (v ?? 0), 0);
+      tell('source_verification', 'completed', documents.length > 0 ? 'found' : 'none_found', {
+        facts: kept.length,
+        documents: documents.length,
+        filtered: filteredCount,
+      });
+      const byArea = (area: string) => kept.filter((f) => f.area === area);
+      for (const [name, area] of [
+        ['business_rules', 'business_rules'],
+        ['regression_history', 'historical_defects'],
+      ] as const) {
+        const n = byArea(area);
+        tell(name, 'completed', n.length > 0 ? 'found' : 'none_found', {
+          facts: n.length,
+          documents: new Set(n.flatMap((f) => f.refs)).size,
+          filtered: 0,
+        });
+      }
+      return {
+        queryId,
+        // K-233: a bank that did not answer makes "nothing found" partial, not empty.
+        status: !last || failed > 0 ? 'partial' : kept.length === 0 ? 'empty' : 'ok',
+        facts: kept.map(({ area: _area, ...fact }) => fact),
+        documents,
+        banks: [...queries],
+        filtered: counted,
+        cached: queries.every((q) => q.status === 'cached'),
+        durationMs: Math.max(0, this.#clock() - started),
+        applied: applied(chosen.map((c) => c.bank)),
+        budgetLeft: this.budgetLeft(input.budgetKey),
+      };
+    };
     // K-240: this caller's cancel, raced against every bank it waits for.
     let onGone: (() => void) | undefined;
     const gone = new Promise<never>((_, reject) => {
@@ -864,14 +1216,25 @@ export class KnowledgeGateway {
       // The same question to the same bank already on its way (another caller): share it.
       let flight = this.#inflight.get(key);
       const shared = flight !== undefined;
+      /** K-422: how long the bank waited for its turn; a shared request's owner knows it. */
+      const waited = (): { waitedMs?: number } =>
+        shared ? {} : { waitedMs: Math.max(0, (askedAt > 0 ? askedAt : this.#clock()) - t0) };
+      if (flight) {
+        if (person) flight.turn.person = true;
+        // Still waiting for its turn when the first caller's time ran out (a question asked again
+        // for the banks that were not reached): it is asked for this caller, not skipped.
+        flight.deadline = Math.max(flight.deadline, deadline);
+        flight.limit = Math.max(flight.limit, limit);
+      }
       if (!flight) {
         // The request's own signal: the callers share it, so no single caller's cancel stops it.
         const controller = new AbortController();
-        const own = { controller, waiters: 0 } as Inflight;
+        const turn = { question: queryId, person };
+        const own = { controller, waiters: 0, turn, deadline, limit } as Inflight;
         own.promise = this.#gate
-          .run(() => {
-            limitMs = Math.min(limit, deadline - this.#clock());
-            const floor = Math.min(MIN_BANK_MS, limit / 2);
+          .run(own.turn, () => {
+            limitMs = Math.min(own.limit, own.deadline - this.#clock());
+            const floor = Math.min(MIN_BANK_MS, own.limit / 2);
             if (limitMs < floor || controller.signal.aborted) throw new BankSkipped();
             askedAt = this.#clock();
             return this.#o.client.recallDetailed(
@@ -917,6 +1280,7 @@ export class KnowledgeGateway {
           code: null,
           durationMs: Math.max(0, this.#clock() - t0),
           hits: value.hits.length,
+          ...waited(),
         });
       } catch (err) {
         const elapsed = Math.max(0, this.#clock() - t0);
@@ -940,6 +1304,7 @@ export class KnowledgeGateway {
             code: askedAt > 0 ? 'knowledge_unavailable' : null,
             durationMs: elapsed,
             hits: 0,
+            ...waited(),
           });
           this.#o.logger.warn(
             { bank: entry.bank, queryId, durationMs: elapsed },
@@ -948,7 +1313,14 @@ export class KnowledgeGateway {
           return;
         }
         if (err instanceof BankSkipped) {
-          queries.push({ bank: entry.bank, status: 'skipped', code: null, durationMs: 0, hits: 0 });
+          queries.push({
+            bank: entry.bank,
+            status: 'skipped',
+            code: null,
+            durationMs: elapsed,
+            hits: 0,
+            ...waited(),
+          });
           this.#o.logger.warn({ bank: entry.bank, queryId }, 'knowledge recall skipped: no time');
           return;
         }
@@ -972,6 +1344,7 @@ export class KnowledgeGateway {
           code,
           durationMs: elapsed,
           hits: 0,
+          ...waited(),
         });
         this.#o.logger.warn(
           { bank: entry.bank, code, durationMs: elapsed, queryId },
@@ -996,7 +1369,27 @@ export class KnowledgeGateway {
       .map((entry, index) => ({ entry, index }))
       .sort((a, b) => turnOf(a.entry) - turnOf(b.entry) || a.index - b.index)
       .map((item) => item.entry);
-    const asked = new Map(order.map((entry) => [entry.bank, ask(entry)]));
+    // K-423: tells the answer so far once the banks that answered in this tick are all in. Not
+    // for the last bank: that answer is the returned one.
+    let over = false;
+    let told = 0;
+    const grown = (): void => {
+      if (!input.onPartial) return;
+      setImmediate(() => {
+        if (over || input.signal?.aborted || answers.size === told) return;
+        told = answers.size;
+        // Outside the question's own promise: an error here would end the process, not the question.
+        try {
+          input.onPartial?.(compose(false));
+        } catch (err) {
+          this.#o.logger.warn(
+            { queryId, errorName: err instanceof Error ? err.name : typeof err },
+            'knowledge answer so far left out',
+          );
+        }
+      });
+    };
+    const asked = new Map(order.map((entry) => [entry.bank, ask(entry).then(grown)]));
     const group = async (banks: BankEntry[], name: KnowledgeStage): Promise<void> => {
       if (banks.length === 0) {
         stage(name, 'skipped', 'no_banks', null);
@@ -1038,6 +1431,7 @@ export class KnowledgeGateway {
     try {
       await Promise.all([group(jiraBanks, 'jira_records'), group(otherBanks, 'technical_docs')]);
     } finally {
+      over = true;
       clearTimeout(expire);
       if (onGone) input.signal?.removeEventListener('abort', onGone);
     }
@@ -1053,210 +1447,39 @@ export class KnowledgeGateway {
     // banks that could not be listed, show it unreachable.
     if (reached) this.#seen(true);
     else if (unreachable || permitted.unresolved) this.#seen(false);
-    const failed =
-      queries.filter(
-        (q) => q.status === 'failed' || q.status === 'timeout' || q.status === 'skipped',
-      ).length + (permitted.unresolved ? 1 : 0);
-    if (answers.size === 0)
-      return result('unavailable', { banks: queries, applied: applied(chosen.map((c) => c.bank)) });
+    const whole =
+      answers.size === 0
+        ? result('unavailable', { banks: queries, applied: applied(chosen.map((c) => c.bank)) })
+        : compose(true);
+    this.#noteSearch(whole, person, budget, limit, started);
+    return whole;
+  }
 
-    /* source verification and permission filtering of every fact */
-    stage('source_verification', 'started', null, null);
-    const scope = input.labelScope ?? null;
-    const local = new Map<string, number>(); // labels of an answer without a scope
-    const docs = new Map<string, CitedDoc>();
-    const facts: (KnowledgeFact & { area: string | null })[] = [];
-    const resolve = (
-      entry: BankEntry,
-      hit: RecallHit,
-    ): { doc: CitedDoc; text: string } | { reason: KnowledgeFilterReason } => {
-      const documentId = parseOr<string>(KnowledgeDocumentId, hit.documentId);
-      if (!documentId) return { reason: 'unknown_document' };
-      const meta = hit.metadata;
-      const sourceType = parseOr<KnowledgeSourceKind>(KnowledgeSourceKind, meta.source_type);
-      const policy = stricter(
-        entry.contentPolicy,
-        meta.content_policy === 'local_only' ? 'local_only' : 'external_model_allowed',
-      );
-      // Studio's own record of the document (source URL, exclusion, the source's switch).
-      const row: DocRow | undefined = this.#o.store.docForBank(
-        entry.bank,
-        documentId,
-        entry.sourceIds,
-      );
-      const sourceId = row?.sourceId ?? meta.source_id ?? null;
-      const source = sourceId ? this.#o.store.source(sourceId) : undefined;
-      if (source && (!source.enabled || source.state !== 'active') && entry.origin === 'source')
-        return { reason: 'source_disabled' };
-      if (source && (!source.enabled || source.state !== 'active') && entry.origin === 'attached')
-        return { reason: 'source_disabled' };
-      if (row && (row.userExcluded || row.status !== 'synced'))
-        return { reason: 'document_excluded' };
-      if (!row && entry.origin === 'source') return { reason: 'unknown_document' };
-      if (selectedSources.length > 0 && (!sourceId || !selectedSources.includes(sourceId)))
-        return { reason: 'source_not_selected' };
-      const area = parseOr<KnowledgeLogicalArea>(KnowledgeLogicalArea, meta.area ?? row?.area);
-      if (areas.length > 0 && (!area || !areas.includes(area)))
-        return { reason: 'area_not_selected' };
-      const project = meta.project ?? row?.project ?? null;
-      if (projects.length > 0 && (!project || !projects.includes(project)))
-        return { reason: 'project_not_selected' };
-      const kind = docKindOf(sourceType, documentId, meta);
-      // K-350: a code document of the source that is switched off (in a mixed bank) is dropped.
-      const codeSource = codeSourceOfDocument({
-        sourceType,
-        documentId,
-        metadata: meta,
-        bank: entry.codeSource,
-      });
-      if (codeSource !== null && !codeSourceOn(this.#codeSource.mode, codeSource))
-        return { reason: 'code_source_off' };
-      let text = hit.text;
-      if (input.audience === 'agent' && policy === 'local_only') {
-        if (input.privacyMode !== 'company_and_code_derived') return { reason: 'local_only' };
-        if (this.#o.stripLocalCodeBlocks) {
-          const guarded = stripCodeBlocks(text);
-          if (onlyPlaceholders(guarded.text)) return { reason: 'code_density' };
-          text = guarded.text;
-        }
-      }
-      const info: KnowledgeDocumentInfo = {
-        documentId,
-        bank: entry.bank,
-        sourceId: sourceId && sourceId.length <= 128 ? sourceId : null,
-        sourceType,
-        docKind: kind,
-        title: (row?.title ?? meta.title ?? null)?.slice(0, 300) ?? null,
-        sourceUrl: row?.sourceUrl ?? null,
-        version: (meta.version ?? row?.version ?? null)?.slice(0, 80) ?? null,
-        updatedAt: parseOr<string>(Timestamp, meta.updated_at ?? row?.sourceUpdatedAt),
-        area,
-        project: project?.slice(0, 120) ?? null,
-        domain: (meta.domain ?? row?.domain ?? null)?.slice(0, 120) ?? null,
-        contentPolicy: policy,
-        verification: verificationOf(kind, meta),
-        codeDerived: codeSource !== null,
-        known: row !== undefined,
-        ...(codeSource !== null ? { codeSource } : {}),
-      };
-      // K-255: the source's role and record status, by rule from its own metadata.
-      info.role = knowledgeRoleOf({ ...info, metadata: meta });
-      info.recordStatus = knowledgeRecordStatusOf({ sourceType, metadata: meta });
-      const key = `${entry.bank}\u0000${documentId}`;
-      let doc = docs.get(key);
-      if (!doc) {
-        const n = scope
-          ? this.#o.gstore.label(scope, info, now())
-          : (local.get(key) ?? local.size + 1);
-        local.set(key, n);
-        doc = { ...info, label: `K${n}`, n, ...sectionOf(hit, meta) };
-        docs.set(key, doc);
-      }
-      return { doc, text };
-    };
-
-    for (const entry of chosen) {
-      const answer = answers.get(entry.bank);
-      if (!answer) continue;
-      for (const hit of answer.hits) {
-        if (hit.type === 'observation') {
-          const sources = (hit.sourceFactIds ?? [])
-            .map((id) => answer.sourceFacts.get(id))
-            .filter((f): f is RecallHit => f !== undefined);
-          if (sources.length === 0) {
-            drop('unknown_document');
-            continue;
-          }
-          // An observation blends its facts: one forbidden source drops it entirely.
-          const resolved = sources.map((f) => resolve(entry, f));
-          const denied = resolved.find((r) => 'reason' in r);
-          if (denied && 'reason' in denied) {
-            drop(denied.reason);
-            continue;
-          }
-          let text = hit.text;
-          const anyLocal = resolved.some((r) => 'doc' in r && r.doc.contentPolicy === 'local_only');
-          if (input.audience === 'agent' && anyLocal && this.#o.stripLocalCodeBlocks) {
-            const guarded = stripCodeBlocks(text);
-            if (onlyPlaceholders(guarded.text)) {
-              drop('code_density');
-              continue;
-            }
-            text = guarded.text;
-          }
-          const refs = [...new Set(resolved.map((r) => ('doc' in r ? r.doc.label : '')))].filter(
-            Boolean,
-          );
-          facts.push({
-            id: hit.id.slice(0, 200) || randomUUID(),
-            text: input.audience === 'agent' ? text.slice(0, AGENT_FACT_MAX) : text.slice(0, 4000),
-            type: 'observation',
-            verification: 'derived',
-            refs: refs.slice(0, 20),
-            score: hit.score ?? null,
-            area: null,
-          });
-          continue;
-        }
-        const r = resolve(entry, hit);
-        if ('reason' in r) {
-          drop(r.reason);
-          continue;
-        }
-        facts.push({
-          id: hit.id.slice(0, 200) || randomUUID(),
-          text:
-            input.audience === 'agent' ? r.text.slice(0, AGENT_FACT_MAX) : r.text.slice(0, 4000),
-          type: hit.type === 'world' || hit.type === 'experience' ? hit.type : 'other',
-          verification: r.doc.verification,
-          refs: [r.doc.label],
-          score: hit.score ?? null,
-          area: r.doc.area,
-        });
-      }
-    }
-    // Relevance chooses WHICH facts are kept; the source role (K-255, §9 priority) orders them:
-    // acceptance criteria and business rules first, AI suggestions last; relevance within a role.
-    facts.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
-    const roleOfLabel = new Map([...docs.values()].map((d) => [d.label, roleOfInfo(d)]));
-    const factRole = (fact: KnowledgeFact): KnowledgeSourceRole =>
-      factRoleOf(fact, (label) => roleOfLabel.get(label));
-    const kept = facts.slice(0, maxResults).sort(byRolePriority(factRole));
-    const usedLabels = new Set(kept.flatMap((f) => f.refs));
-    const documents = [...docs.values()]
-      .filter((d) => usedLabels.has(d.label))
-      .sort(byRolePriority<CitedDoc>(roleOfInfo, (a, b) => a.n - b.n));
-    const filteredCount = Object.values(filtered).reduce((n, v) => n + (v ?? 0), 0);
-    stage('source_verification', 'completed', documents.length > 0 ? 'found' : 'none_found', {
-      facts: kept.length,
-      documents: documents.length,
-      filtered: filteredCount,
+  /** K-424: keeps the times of a search. An answer wholly from the cache asked nobody. */
+  #noteSearch(
+    answer: RecallResult,
+    person: boolean,
+    budget: RecallBudget,
+    limitMs: number,
+    started: number,
+  ): void {
+    if (answer.cached) return;
+    this.#keep({
+      // The caller may name its question; what is not an id is not repeated here.
+      queryId: UUID.test(answer.queryId) ? answer.queryId : randomUUID(),
+      at: new Date(started).toISOString(),
+      by: person ? 'person' : 'agent',
+      budget,
+      status: answer.status,
+      durationMs: answer.durationMs,
+      limitMs: Math.max(1, Math.round(limitMs)),
+      banks: answer.banks,
     });
-    const byArea = (area: string) => kept.filter((f) => f.area === area);
-    for (const [name, area] of [
-      ['business_rules', 'business_rules'],
-      ['regression_history', 'historical_defects'],
-    ] as const) {
-      const n = byArea(area);
-      stage(name, 'completed', n.length > 0 ? 'found' : 'none_found', {
-        facts: n.length,
-        documents: new Set(n.flatMap((f) => f.refs)).size,
-        filtered: 0,
-      });
-    }
-    return {
-      queryId,
-      // K-233: a bank that did not answer makes "nothing found" partial, not empty.
-      status: failed > 0 ? 'partial' : kept.length === 0 ? 'empty' : 'ok',
-      facts: kept.map(({ area: _area, ...fact }) => fact),
-      documents,
-      banks: queries,
-      filtered,
-      cached: queries.every((q) => q.status === 'cached'),
-      durationMs: Math.max(0, this.#clock() - started),
-      applied: applied(chosen.map((c) => c.bank)),
-      budgetLeft: this.budgetLeft(input.budgetKey),
-    };
+  }
+
+  #keep(search: KnowledgeSearchTiming): void {
+    this.#searches.push(search);
+    if (this.#searches.length > RECENT_SEARCHES_MAX) this.#searches.shift();
   }
 
   /* --------------------------------------------------------------- reflect */

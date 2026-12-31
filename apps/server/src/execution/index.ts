@@ -7,6 +7,7 @@ import type { Config } from '../config.ts';
 import { NotFoundError } from '../errors.ts';
 import type { EventBus } from '../events/bus.ts';
 import type { Logger } from '../logger.ts';
+import type { CapacityGate } from '../capacity.ts';
 import { DEFAULT_RUN_LIMITS, ExecutionEngine } from './engine.ts';
 import type { RunTools } from './engine-api.ts';
 import { EnvironmentService, httpProbe } from './environments.ts';
@@ -48,6 +49,8 @@ export interface ExecutionOptions {
   http: HttpEngine;
   /** Stops the agent run driving a run the user stopped. */
   cancelAgentRun(agentRunId: string): Promise<void> | void;
+  /** K-419: the container's memory; absent: only the count settings apply. */
+  capacity?: CapacityGate | undefined;
   /** A run reached a terminal state by any path: its open questions are closed by the caller. */
   onRunEnded?(runId: string): void;
   /** C-03: stops the agent chain's time limits while a run is paused or waiting (K-131). */
@@ -209,6 +212,7 @@ export function createExecution(options: ExecutionOptions): Execution {
     ...(options.onRunEnded ? { onRunEnded: options.onRunEnded } : {}),
     ...(options.holdAgentClock ? { holdAgentClock: options.holdAgentClock } : {}),
     maxConcurrentRuns: settings.maxTestRuns,
+    capacity: options.capacity,
     // FAZ 8 (K-259): measured defaults, `STUDIO_MAX_*` overrides; both clamped to the above.
     ...(settings.maxLiveRunsPerConversation !== undefined
       ? { maxLiveRunsPerConversation: settings.maxLiveRunsPerConversation }

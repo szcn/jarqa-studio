@@ -6,6 +6,7 @@ import type { EventBus } from '../events/bus.ts';
 import type { RunTools } from '../execution/engine-api.ts';
 import type { JiraToolPort } from '../jira/tools.ts';
 import type { Logger } from '../logger.ts';
+import type { CapacityGate } from '../capacity.ts';
 import { ensurePrivateDir } from '../paths.ts';
 import type { ProviderRegistry } from '../providers/registry.ts';
 import type { SkillService } from '../skills/service.ts';
@@ -56,6 +57,8 @@ export interface AgentSystemOptions {
   execution?: RunTools | undefined;
   /** Most standalone + delegated agent runs in flight at once. */
   maxAgentRuns?: number | undefined;
+  /** K-419: the container's memory; absent: only the count setting applies. */
+  capacity?: CapacityGate | undefined;
   /** C-03: the clocks the execution engine holds while a test run is paused or waiting. */
   clocks?: ClockHolds | undefined;
   /** K-330 (`STUDIO_GUARDS`): absent = guards on. */
@@ -148,6 +151,7 @@ export function createAgentSystem(options: AgentSystemOptions): AgentSystem {
     conversationBusy: (id) =>
       (options.conversations.getConversation(id)?.conversation.activeMessageId ?? null) !== null,
     maxConcurrentRuns: options.maxAgentRuns,
+    capacity: options.capacity,
     clocks: options.clocks,
     context,
     skillMode: options.skillMode,

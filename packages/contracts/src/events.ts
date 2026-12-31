@@ -156,6 +156,22 @@ export const ExecutionEvent = z.discriminatedUnion('type', [
     }),
   ),
   event('message.failed', z.object({ ...messageAgentRef, error: MessageError })),
+  /**
+   * #653: sağlayıcı geçici bir hatayı (429/529, bağlantı) kendi içinde yeniden deniyor; yanıt
+   * sürüyor. `attempt` / `maxAttempts`: kaçıncı deneme, en çok kaç. `delayMs`: denemeden önceki
+   * bekleme. `status`: HTTP durumu (bağlantı hatasında null). Kalıcı izi yoktur: yanıtın sonraki
+   * parçası ya da bitişi gelince satır kalkar.
+   */
+  event(
+    'message.retrying',
+    z.object({
+      ...messageAgentRef,
+      attempt: z.number().int().positive(),
+      maxAttempts: z.number().int().positive(),
+      delayMs: z.number().int().nonnegative(),
+      status: z.number().int().nullable(),
+    }),
+  ),
   event(
     'message.cancelled',
     z.object({ ...messageAgentRef, reason: z.enum(['user', 'timeout', 'shutdown']) }),

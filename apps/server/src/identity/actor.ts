@@ -21,6 +21,11 @@ export interface Actor {
    */
   admin?: boolean;
   /**
+   * K-427 (shared installation with administrators): somebody who is not one of them. Their runs
+   * use an environment's vault; nothing they send is written to it or deleted from it.
+   */
+  vaultReadOnly?: boolean;
+  /**
    * K-375: not a signed-in person but an administrator's KEY, on a narrow door outside the
    * sign-in. It reaches the routes of its scope and nothing else; it is never `admin`. A
    * `runs:read` key (K-398) sees the runs an administrator sees, on its own routes only.
@@ -31,6 +36,14 @@ export interface Actor {
 const storage = new AsyncLocalStorage<Actor>();
 
 export const currentActor = (): Actor | null => storage.getStore() ?? null;
+
+/**
+ * K-427 (#460): may this person write to an environment's vault? Locally nobody is named and the
+ * machine is its owner's. An MCP user (K-360) never may; in a shared installation that names
+ * administrators only they may.
+ */
+export const mayWriteVault = (actor: Actor | null): boolean =>
+  actor === null || (actor.restricted !== true && actor.vaultReadOnly !== true);
 
 /** Runs `next` (and everything it starts) on behalf of `actor`. */
 export const runAs = <T>(actor: Actor, next: () => T): T => storage.run(actor, next);

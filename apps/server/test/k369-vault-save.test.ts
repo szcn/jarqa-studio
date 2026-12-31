@@ -295,6 +295,22 @@ describe('K-369: the question card and the answer', () => {
     );
     expect(RUN_BASE).toBeTruthy();
   });
+
+  it('K-427: nor does a person who is not an administrator, where there are some', async () => {
+    const built = await waiting([{ text: 'Parola', kind: 'secret', secretName: 'HESAP_A' }]);
+    const { app, fake, question, conversationId } = built;
+    await runAs({ id: 'u-2', name: 'Kullanıcı', vaultReadOnly: true }, () =>
+      app.studio.agents.runtime.answerQuestionDirect(question.id, [{ id: 'q1', value: NEW }]),
+    );
+    await idle(app, conversationId);
+    // The run gets the value; no vault is named.
+    expect(fake.resumed.at(-1)!.answers).toEqual([
+      { id: 'q1', kind: 'secret', value: NEW, secretName: 'HESAP_A' },
+    ]);
+    expect(messages(app, conversationId)).toContain(
+      'Gizli girdi verildi: HESAP_A (kasaya kaydedilmedi: yalnız bu koşuda kullanılır)',
+    );
+  });
 });
 
 describe('K-369: the stored value was rejected', () => {

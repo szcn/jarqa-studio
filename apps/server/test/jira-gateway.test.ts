@@ -31,6 +31,8 @@ import {
   FAST_CLIENT,
   MOCK_CLOUD_ID,
   MOCK_EMAIL,
+  MOCK_FORBIDDEN_TOKEN,
+  MOCK_PAT,
   MOCK_SCOPED_NOSCOPE_TOKEN,
   MOCK_SCOPED_TOKEN,
   MOCK_SCOPED_USERONLY_TOKEN,
@@ -828,5 +830,389 @@ describe('Göç 0011', () => {
         .get(),
     ).toEqual({ issue_id: null, source_id: null });
     await after.close();
+  });
+});
+
+/* ------------------------------------------- K-426: the credential kind is found automatically */
+
+const classicBody = (token = MOCK_TOKEN) => ({
+  baseUrl: mock.url,
+  deployment: 'cloud',
+  authMethod: 'api_token',
+  accountLabel: 'Cloud — klasik',
+  email: MOCK_EMAIL,
+  token,
+});
+const NEITHER_TOKEN = 'mock-neither-kind-token-0123';
+const MYSELF = '/rest/api/3/myself';
+const GW_MYSELF = `/ex/jira/${MOCK_CLOUD_ID}${MYSELF}`;
+const SITE_BAD = { method: 'GET', path: MYSELF, auth: 'invalid', route: 'site' };
+const SITE_OK = { method: 'GET', path: MYSELF, auth: 'valid', route: 'site' };
+const TENANT = { method: 'GET', path: '/_edge/tenant_info', auth: 'none', route: 'tenant_info' };
+const GW_OK = { method: 'GET', path: GW_MYSELF, auth: 'valid', route: 'gateway' };
+const GW_BAD = { method: 'GET', path: GW_MYSELF, auth: 'invalid', route: 'gateway' };
+
+const rowOf = (w: World, id: string) =>
+  w.app.studio.database.sqlite
+    .prepare('SELECT * FROM jira_connections WHERE id = ?')
+    .get(id) as Record<string, unknown>;
+const putToken = async (w: World, id: string, token: string) =>
+  JiraConnection.parse(
+    (
+      await w.app.inject({
+        method: 'PUT',
+        url: `/api/jira/connections/${id}/credential`,
+        payload: { token },
+      })
+    ).json(),
+  );
+const add = async (w: World, body: object) => {
+  const res = await post(w, '/api/jira/connections', body);
+  expect(res.statusCode, res.body).toBe(201);
+  return JiraConnection.parse(res.json());
+};
+
+describe('K-426: kimlik türü kendiliğinden bulunur', () => {
+  it('ekleme: klasik seçilip kapsamlı belirteç girilince kapsamlıya geçer; tam bir ek deneme', async () => {
+    const { w, secrets } = await app();
+    const connection = await add(w, classicBody(MOCK_SCOPED_TOKEN));
+    expect(connection).toMatchObject({
+      authMethod: 'scoped_api_token',
+      apiRoute: 'cloud_gateway',
+      cloudId: MOCK_CLOUD_ID,
+      apiBaseUrl: `${mock.url}/ex/jira/${MOCK_CLOUD_ID}`,
+      status: { state: 'connected', remoteDisplayName: 'QA Bot' },
+    });
+    // Stored method first, cloudId WITHOUT a credential, then the gateway once.
+    expect(mock.requests).toEqual([SITE_BAD, TENANT, GW_OK]);
+    expect(rowOf(w, connection.id)).toMatchObject({
+      auth_method: 'scoped_api_token',
+      cloud_id: MOCK_CLOUD_ID,
+    });
+    expect(secrets.values.get(`jira-${connection.id}-token`)).toBe(MOCK_SCOPED_TOKEN);
+    // Background use afterwards goes only through the gateway.
+    mock.reset();
+    expect((await post(w, '/api/jira/issues/read', { ref: 'DEMO-1' })).statusCode).toBe(201);
+    expect(mock.requests.every((r) => r.route === 'gateway')).toBe(true);
+  });
+
+  it('ekleme: kapsamı eksik kapsamlı belirteç de geçişi yapar ve kapsam hatası bildirilir', async () => {
+    const { w } = await app();
+    const connection = await add(w, classicBody(MOCK_SCOPED_NOSCOPE_TOKEN));
+    expect(connection).toMatchObject({
+      authMethod: 'scoped_api_token',
+      cloudId: MOCK_CLOUD_ID,
+      status: { state: 'scope_missing', httpStatus: 401 },
+    });
+    expect(connection.status.detail).toMatch(/read:jira-work/);
+    expect(mock.requests).toEqual([SITE_BAD, TENANT, GW_OK]);
+  });
+
+  it('belirteci değiştir: iki yöne geçer; kimlik, etiket, alan eşlemesi, içerik kuralı ve yazma ayarı değişmez', async () => {
+    const { w } = await app();
+    const connection = await add(w, classicBody());
+    expect(connection).toMatchObject({ authMethod: 'api_token', cloudId: null });
+    const patched = await w.app.inject({
+      method: 'PATCH',
+      url: `/api/jira/connections/${connection.id}`,
+      payload: {
+        accountLabel: 'Değişmeyen etiket',
+        criteriaFields: [{ fieldId: 'customfield_10050', name: 'Kabul', projectKey: null }],
+        extraFields: ['customfield_10051'],
+        contentPolicy: 'local_only',
+        writesEnabled: true,
+      },
+    });
+    expect(patched.statusCode, patched.body).toBe(200);
+    const kept = (row: Record<string, unknown>) => ({
+      id: row.id,
+      base_url: row.base_url,
+      origin: row.origin,
+      deployment: row.deployment,
+      account_label: row.account_label,
+      criteria_fields_json: row.criteria_fields_json,
+      extra_fields_json: row.extra_fields_json,
+      content_policy: row.content_policy,
+      writes_enabled: row.writes_enabled,
+      credential_stored: row.credential_stored,
+      created_at: row.created_at,
+    });
+    const before = kept(rowOf(w, connection.id));
+    expect(before).toMatchObject({ account_label: 'Değişmeyen etiket', writes_enabled: 1 });
+
+    mock.reset();
+    const toScoped = await putToken(w, connection.id, MOCK_SCOPED_TOKEN);
+    expect(toScoped).toMatchObject({
+      id: connection.id,
+      authMethod: 'scoped_api_token',
+      apiRoute: 'cloud_gateway',
+      cloudId: MOCK_CLOUD_ID,
+      accountLabel: 'Değişmeyen etiket',
+      writes: 'enabled',
+      contentPolicy: 'local_only',
+      extraFields: ['customfield_10051'],
+      status: { state: 'connected' },
+    });
+    expect(mock.requests).toEqual([SITE_BAD, TENANT, GW_OK]);
+    expect(rowOf(w, connection.id)).toMatchObject({
+      auth_method: 'scoped_api_token',
+      cloud_id: MOCK_CLOUD_ID,
+    });
+    expect(kept(rowOf(w, connection.id))).toEqual(before);
+
+    mock.reset();
+    const back = await putToken(w, connection.id, MOCK_TOKEN);
+    expect(back).toMatchObject({
+      id: connection.id,
+      authMethod: 'api_token',
+      apiRoute: 'site',
+      cloudId: null,
+      apiBaseUrl: mock.url,
+      status: { state: 'connected' },
+    });
+    // Back to the site: no cloudId needed, one extra attempt.
+    expect(mock.requests).toEqual([GW_BAD, SITE_OK]);
+    expect(rowOf(w, connection.id)).toMatchObject({ auth_method: 'api_token', cloud_id: null });
+    expect(kept(rowOf(w, connection.id))).toEqual(before);
+    expect(
+      JiraConnectionListResponse.parse((await get(w, '/api/jira/connections')).json()).items,
+    ).toHaveLength(1);
+  });
+
+  it('ikisi de reddederse: belirteç geçersiz, satır değişmez, ikinci deneme tam bir kez', async () => {
+    const { w } = await app();
+    const classic = await add(w, classicBody());
+    mock.reset();
+    const bad = await putToken(w, classic.id, NEITHER_TOKEN);
+    expect(bad).toMatchObject({
+      authMethod: 'api_token',
+      cloudId: null,
+      status: { state: 'invalid_credentials', httpStatus: 401 },
+    });
+    expect(mock.requests).toEqual([SITE_BAD, TENANT, GW_BAD]);
+    expect(rowOf(w, classic.id)).toMatchObject({ auth_method: 'api_token', cloud_id: null });
+    // A read with the rejected token: jira_auth_invalid, and no discovery outside the three actions.
+    mock.reset();
+    const read = await post(w, '/api/jira/issues/read', { ref: 'DEMO-1' });
+    expect(read.json().error.code).toBe('jira_auth_invalid');
+    expect(mock.requests.every((r) => r.route === 'site')).toBe(true);
+    await w.app.inject({ method: 'DELETE', url: `/api/jira/connections/${classic.id}` });
+
+    const scopedConnection = await add(w, scopedBody());
+    mock.reset();
+    const bad2 = await putToken(w, scopedConnection.id, NEITHER_TOKEN);
+    expect(bad2).toMatchObject({
+      authMethod: 'scoped_api_token',
+      cloudId: MOCK_CLOUD_ID,
+      status: { state: 'invalid_credentials' },
+    });
+    expect(mock.requests).toEqual([GW_BAD, SITE_BAD]);
+  });
+
+  it('ağ hatası, 403, 429 ve 5xx yöntemi değiştirmez; ikinci deneme yapılmaz', async () => {
+    let fault: 'none' | '429' | '503' | 'network' = 'none';
+    const faulty: FetchLike = async (url, init) => {
+      if (fault !== 'none' && new URL(url).pathname === MYSELF) {
+        if (fault === 'network') throw new TypeError('fetch failed');
+        return new Response('{}', { status: Number(fault), headers: { 'retry-after': '0' } });
+      }
+      return fetch(url, init);
+    };
+    const { w } = await app({ jira: { fetch: faulty } });
+    const connection = await add(w, classicBody());
+    const check = async () =>
+      JiraConnection.parse((await post(w, `/api/jira/connections/${connection.id}/check`)).json());
+    for (const [mode, state] of [
+      ['429', 'rate_limited'],
+      ['503', 'unreachable'],
+      ['network', 'unreachable'],
+    ] as const) {
+      fault = mode;
+      mock.reset();
+      const checked = await check();
+      expect(checked, mode).toMatchObject({ authMethod: 'api_token', status: { state } });
+      expect(mock.requests, mode).toEqual([]);
+    }
+    fault = 'none';
+    mock.reset();
+    const forbidden = await putToken(w, connection.id, MOCK_FORBIDDEN_TOKEN);
+    expect(forbidden).toMatchObject({
+      authMethod: 'api_token',
+      cloudId: null,
+      status: { state: 'forbidden', httpStatus: 403 },
+    });
+    expect(mock.requests).toEqual([SITE_OK]);
+    expect(rowOf(w, connection.id)).toMatchObject({ auth_method: 'api_token', cloud_id: null });
+  });
+
+  it('ikinci deneme 5xx ya da ağ hatası alırsa geçiş olmaz, yinelenmez; bildirilen hata belirteç geçersizdir', async () => {
+    let fault: '503' | 'network' = '503';
+    let gatewayCalls = 0;
+    const faulty: FetchLike = async (url, init) => {
+      if (new URL(url).pathname === GW_MYSELF) {
+        gatewayCalls += 1;
+        if (fault === 'network') throw new TypeError('fetch failed');
+        return new Response('{}', { status: 503, headers: { 'retry-after': '0' } });
+      }
+      return fetch(url, init);
+    };
+    const { w } = await app({ jira: { fetch: faulty } });
+    const connection = await add(w, classicBody(MOCK_SCOPED_TOKEN));
+    expect(connection).toMatchObject({
+      authMethod: 'api_token',
+      cloudId: null,
+      status: { state: 'invalid_credentials', httpStatus: 401 },
+    });
+    expect(gatewayCalls).toBe(1);
+    fault = 'network';
+    const checked = JiraConnection.parse(
+      (await post(w, `/api/jira/connections/${connection.id}/check`)).json(),
+    );
+    expect(checked).toMatchObject({
+      authMethod: 'api_token',
+      status: { state: 'invalid_credentials' },
+    });
+    expect(gatewayCalls).toBe(2);
+    expect(rowOf(w, connection.id)).toMatchObject({ auth_method: 'api_token', cloud_id: null });
+  });
+
+  it('denetle: cloudId çözülemezse geçiş olmaz; çözülünce denetim geçirir ve kullanılmamış yazma onayı geçersiz olur', async () => {
+    const { w } = await app();
+    const connection = await add(w, classicBody());
+    const conversationId = (await import('node:crypto')).randomUUID();
+    w.app.studio.stores.conversations.insertConversation({
+      id: conversationId,
+      title: 'Jira',
+      providerKind: 'claude-local',
+      model: null,
+      now: new Date().toISOString(),
+    });
+    await post(w, '/api/jira/issues/read', { ref: 'DEMO-1', conversationId });
+    const caller = w.caller({ conversationId });
+    const runId = await w.startRun({ conversationId });
+    const failed = await failedCase(w, runId, caller, { title: 'Uyarı görünür' });
+    await uiCase(w, runId, caller, { title: 'Geçen' });
+    const draft = JiraDefectDraft.parse(
+      (await post(w, '/api/jira/defect-drafts', { runId, caseId: failed.id })).json(),
+    );
+
+    // The scoped token arrives while the site's cloudId cannot be resolved: nothing changes.
+    mock.reset();
+    mock.setTenantMode('not_found');
+    const stuck = await putToken(w, connection.id, MOCK_SCOPED_TOKEN);
+    expect(stuck).toMatchObject({
+      authMethod: 'api_token',
+      cloudId: null,
+      status: { state: 'invalid_credentials' },
+    });
+    expect(mock.requests).toEqual([SITE_BAD, TENANT]);
+
+    await w.app.inject({
+      method: 'PATCH',
+      url: `/api/jira/connections/${connection.id}`,
+      payload: { writesEnabled: true },
+    });
+    const target = { connectionId: connection.id, operation: 'comment', issueKey: 'DEMO-1' };
+    const preview = JiraWritePreview.parse(
+      (await post(w, `/api/jira/defect-drafts/${draft.id}/write-preview`, target)).json(),
+    );
+    const approvalRes = await post(w, `/api/jira/defect-drafts/${draft.id}/approvals`, {
+      ...target,
+      contentHash: preview.contentHash,
+    });
+    expect(approvalRes.statusCode, approvalRes.body).toBeLessThan(300);
+    const approval = JiraWriteApproval.parse(approvalRes.json());
+    expect(w.app.studio.jira.store.getApproval(approval.id)?.status).toBe('approved');
+
+    mock.reset();
+    const checked = JiraConnection.parse(
+      (await post(w, `/api/jira/connections/${connection.id}/check`)).json(),
+    );
+    expect(checked).toMatchObject({
+      id: connection.id,
+      authMethod: 'scoped_api_token',
+      cloudId: MOCK_CLOUD_ID,
+      writes: 'enabled',
+      status: { state: 'connected' },
+    });
+    expect(mock.requests).toEqual([SITE_BAD, TENANT, GW_OK]);
+    expect(w.app.studio.jira.store.getApproval(approval.id)?.status).toBe('invalidated');
+    // The old approval (bound to the site path) cannot be executed.
+    const executed = await post(w, `/api/jira/approvals/${approval.id}/execute`);
+    expect(executed.statusCode).toBeGreaterThanOrEqual(400);
+    expect(mock.writes).toEqual([]);
+  });
+
+  it('belirteç yalnız siteye ve o cloudId ağ geçidi yoluna gider; atlassian.net olmayan site ve Data Center öbür türü denemez', async () => {
+    const calls: Array<{ url: string; credential: boolean }> = [];
+    const spy: FetchLike = async (url, init) => {
+      const credential = new Headers(init?.headers).has('authorization');
+      calls.push({ url, credential });
+      const { pathname } = new URL(url);
+      if (pathname === '/_edge/tenant_info')
+        return new Response(JSON.stringify({ cloudId: MOCK_CLOUD_ID }));
+      if (pathname.startsWith('/ex/jira/'))
+        return new Response(JSON.stringify({ displayName: 'QA Bot' }), {
+          headers: { 'content-type': 'application/json' },
+        });
+      return new Response('{}', { status: 401 });
+    };
+    const { w } = await app({
+      jira: { testMode: false, gatewayBase: ATLASSIAN_GATEWAY, fetch: spy },
+    });
+    for (const body of [
+      { ...classicBody(), baseUrl: 'https://jira.ornek.example.test' },
+      { ...classicBody(), baseUrl: 'https://ornek.atlassian.net/jira' },
+      {
+        baseUrl: 'https://dc.atlassian.net',
+        deployment: 'data_center',
+        authMethod: 'pat',
+        accountLabel: 'Data Center',
+        token: MOCK_PAT,
+      },
+    ]) {
+      calls.length = 0;
+      const connection = await add(w, body);
+      expect(connection.status.state, body.baseUrl).toBe('invalid_credentials');
+      expect(connection.authMethod).toBe(body.authMethod);
+      expect(calls, body.baseUrl).toHaveLength(1);
+      expect(new URL(calls[0]!.url).origin).toBe(new URL(body.baseUrl).origin);
+      calls.length = 0;
+      await post(w, `/api/jira/connections/${connection.id}/check`);
+      await putToken(w, connection.id, NEITHER_TOKEN);
+      expect(calls, body.baseUrl).toHaveLength(2);
+    }
+
+    calls.length = 0;
+    const cloud = await add(w, {
+      ...classicBody(MOCK_SCOPED_TOKEN),
+      baseUrl: 'https://ornek.atlassian.net',
+    });
+    expect(cloud).toMatchObject({
+      authMethod: 'scoped_api_token',
+      cloudId: MOCK_CLOUD_ID,
+      apiBaseUrl: `https://api.atlassian.com/ex/jira/${MOCK_CLOUD_ID}`,
+      status: { state: 'connected' },
+    });
+    expect(calls).toEqual([
+      { url: 'https://ornek.atlassian.net/rest/api/3/myself', credential: true },
+      { url: 'https://ornek.atlassian.net/_edge/tenant_info', credential: false },
+      { url: `https://api.atlassian.com${GW_MYSELF}`, credential: true },
+    ]);
+  });
+
+  it('sahte (127.0.0.1) sitenin belirteci gerçek ağ geçidine gitmez', async () => {
+    const calls: string[] = [];
+    const spy: FetchLike = async (url, init) => {
+      calls.push(url);
+      return fetch(url, init);
+    };
+    const { w } = await app({ jira: { gatewayBase: ATLASSIAN_GATEWAY, fetch: spy } });
+    const connection = await add(w, classicBody(MOCK_SCOPED_TOKEN));
+    expect(connection).toMatchObject({
+      authMethod: 'api_token',
+      status: { state: 'invalid_credentials' },
+    });
+    expect(calls).toEqual([`${mock.url}${MYSELF}`]);
   });
 });

@@ -1032,6 +1032,9 @@ export const tr = {
           'Windows kurulumu yeni. Takılırsan aşağıdaki “Elle kurulum” Claude Code’u bağlar.',
         windowsCopyFailed:
           'Tarayıcı kopyalamaya izin vermedi. Komut seçili duruyor: Ctrl + C ile kopyala.',
+        /* K-417: Claude Desktop'ta araç izni yalnız kendi ekranından verilir. */
+        desktopPermission:
+          'Claude Desktop araçlar için izin sorarsa: Ayarlar > Bağlayıcılar > jarqa-studio-mcp > araç izinleri > Always allow.',
       },
       manualTitle: 'Elle kurulum (Claude Code)',
       install: {
@@ -1331,6 +1334,8 @@ export const tr = {
     },
     status: {
       streaming: 'Yanıt yazılıyor…',
+      /* #653: sağlayıcı geçici yoğunlukta kendi içinde yeniden deniyor; yanıt sürüyor. */
+      retrying: 'Model yoğun, bekleniyor (deneme {k} / {n})',
       cancelled: 'Durduruldu',
       failed: 'Yanıt tamamlanamadı',
       interrupted: 'Sunucu kapandığı için yanıt yarıda kaldı',
@@ -1352,6 +1357,10 @@ export const tr = {
       refusal: 'Model bu isteği yanıtlamadı.',
       unsupported: 'Bu istek sağlayıcı tarafından desteklenmiyor.',
       internal: 'Beklenmeyen bir hata oluştu.',
+    },
+    /* #653: plan penceresi doldu. {time} tarayıcının yerel saati, {suffix} saate uyan bulunma eki. */
+    usageLimit: {
+      resets: 'Claude kullanım sınırın {time}’{suffix} sıfırlanıyor.',
     },
     actions: {
       label: 'İleti eylemleri',
@@ -2577,6 +2586,9 @@ export const tr = {
         '"{environment}" ortamının kasasında `{entry}` zaten var: yeni değer onun ÜZERİNE yazılır.',
       vaultRejected: 'Ajan, kasadaki değerle girişin reddedildiğini bildirdi.',
       vaultOneTime: 'Tek kullanımlık kod: kasaya kaydedilmez, her seferinde sorulur.',
+      /* K-427: yanıtlayan kişi ortam kasasına yazamıyorsa kaydetme cümlesinin yerine. */
+      vaultRunOnly:
+        'Yalnız bu iş için kullanılır, kaydedilmez: ortam kasasına yalnız yönetici yazar.',
       hintVault:
         'Bu değer sohbete ve kayıtlara yazılmaz. Koşunun belleğine ve yukarıda adı geçen ortam kasasına yazılır; kasadan Ortamlar ekranında silebilirsin.',
       givenNote: 'Gizli girdi verildi. Değer burada gösterilmez.',
@@ -3490,6 +3502,69 @@ export const tr = {
       notFound: 'Ortam bulunamadı; silinmiş olabilir.',
       saveFailed: 'Ortam kaydedilemedi.',
       removeFailed: 'Ortam silinemedi.',
+    },
+    /*
+     * K-425 (#657): ortamın kasası. Yalnız adlar listelenir; değer sunucudan hiç gelmez ve hiçbir
+     * metinde yer almaz (sonuç, uyarı, bildirim).
+     */
+    vault: {
+      title: 'Kasa',
+      sectionLabel: '"{environment}" ortamının kasası',
+      listLabel: '"{environment}" kasasındaki girdiler',
+      count: '{count} girdi',
+      note: 'Yalnız adlar listelenir; değer bir kez yazılır, sunucudan geri gelmez ve hiçbir yerde gösterilmez.',
+      empty: 'Bu ortamın kasasında girdi yok.',
+      loading: 'Kasa okunuyor…',
+      loadError: 'Kasa okunamadı.',
+      unavailable: 'Bu sunucuda ortam kasası yok; gizli girdi burada saklanamaz.',
+      publicBadge: 'ajana açık',
+      add: 'Girdi ekle ya da değiştir',
+      addNamed: '"{environment}" kasasına girdi ekle ya da değiştir',
+      change: 'Değiştir',
+      changeNamed: '{name} girdisinin değerini değiştir',
+      remove: 'Sil',
+      removeNamed: '{name} girdisini sil',
+      /* K-427: yönetici olmayan kişi adları görür, değiştirme düğmeleri yoktur. */
+      readOnly:
+        'Koşuların bu girdileri kullanır. Kasaya yalnız yönetici yazar; eklenecek ya da değişecek bir girdi varsa ona söyle.',
+      /* 8'den çok girdili liste kapalı başlar; düğme açar ve kapatır. */
+      showAll: '{count} girdiyi göster',
+      hideAll: '{count} girdiyi gizle',
+      form: {
+        label: '"{environment}" kasasına girdi yaz',
+        name: 'Girdi adı',
+        nameHint: 'Harfle başlar; yalnız harf, rakam ve alt çizgi, en çok 64 karakter.',
+        value: 'Değer',
+        valueHint:
+          'Yazdıktan sonra bir daha gösterilmez. Var olan bir girdiyi değiştirmek için yeni değeri yaz.',
+        nameRequired: 'Girdiye bir ad ver.',
+        nameInvalid: 'Ad harfle başlamalı; yalnız harf, rakam ve alt çizgi (en çok 64).',
+        valueRequired: 'Değeri yaz.',
+        valueTooLong: 'Değer en çok {max} karakter olabilir.',
+        overwrite:
+          '{name} şu ortamın kasasında zaten var: {environments}. Kaydedince yeni değer eskisinin üzerine yazılır.',
+        publicNote:
+          'Adı {suffix} ile biten girdi kullanıcı adıdır, gizli sayılmaz: değeri ajana açık gösterilir ve raporda görünür.',
+        also: 'Şu ortamlara da yaz',
+        alsoHint: 'Aynı ad ve değer, seçtiğin ortamların kasasına da yazılır.',
+        save: 'Kasaya yaz',
+      },
+      result: {
+        label: 'Yazma sonucu',
+        allOk: '{name}: {count} ortamın kasasına yazıldı.',
+        partial:
+          '{name}: {failed} ortama YAZILAMADI, {ok} ortama yazıldı. Değer alanda duruyor; yeniden deneyebilirsin.',
+        noneOk: '{name}: hiçbir ortama yazılamadı. Değer alanda duruyor; yeniden deneyebilirsin.',
+        ok: 'yazıldı',
+        failed: 'yazılamadı',
+      },
+      dialog: {
+        removeTitle: 'Kasa girdisi silinsin mi?',
+        removeBody:
+          '"{environment}" ortamının kasasından {name} silinir. Değer geri getirilemez; bu girdiyi kullanan koşular onu bulamaz.',
+      },
+      removed: '{name} kasadan silindi.',
+      removeFailed: 'Kasa girdisi silinemedi.',
     },
     saved: 'Ortam kaydedildi.',
     removed: 'Ortam silindi.',
@@ -5046,7 +5121,7 @@ export const tr = {
         email: 'E-posta',
         emailHint: 'Belirtecin ait olduğu Atlassian hesabının e-postası.',
         tokenHint:
-          'Gönderilince bu alandan silinir ve güvenli depoya yazılır. Studio onu bir daha göstermez.',
+          "Gönderilince bu alandan silinir ve güvenli depoya yazılır. Studio onu bir daha göstermez. Cloud'da belirteç türü yanlış seçildiyse (klasik ya da kapsamlı) Studio doğrusunu kendisi bulur.",
         submit: 'Ekle ve denetle',
         baseUrlInvalid: 'Site adresini http(s):// ile başlayan tam adres olarak yaz.',
         baseUrlNotAtlassian:
@@ -5689,7 +5764,8 @@ export const tr = {
       slowBody:
         'Bilgi servisi süre sınırı içinde yanıt vermedi. Studio’nun geri kalanı çalışır; biraz sonra yeniden dene.',
       searchSlowTitle: 'Arama süre sınırında yanıtlanmadı',
-      searchSlowBody: 'İlk arama uzun sürebilir; yeniden dene',
+      searchSlowBody:
+        'Yeniden dene ya da Süzgeçler’den tek banka seç: tek banka daha çabuk yanıtlanır.',
       timedOutStatus:
         'Bilgi kullanılamıyor: arama süre sınırında yanıtlanmadı. Sonuçlar şirket bilgisiyle doğrulanmadı.',
       unreachableBody:
@@ -5703,6 +5779,12 @@ export const tr = {
       appliedNone: 'Sorgulanan banka yok',
       appliedMode: 'Gizlilik kipi: {mode}',
       failedBanks: 'Yanıt vermeyen bankalar: {banks}',
+      /* K-423: banka banka gelen sonuç. */
+      soFarTitle: 'Şimdiye kadar bulunan',
+      answeredSoFar: '{answered} / {asked} banka yanıt verdi, kalanlar aranıyor',
+      answered: '{answered} / {asked} banka yanıt verdi',
+      unaskedBanks: 'Süre yetmediği için sorulmayan bankalar: {banks}',
+      askRest: 'Kalan bankaları sor',
       filteredTitle: 'Modele girmeden süzülen bilgi',
       filteredItem: '{reason}: {count}',
       budgetLeft: 'Kalan sorgu bütçesi: {count}',

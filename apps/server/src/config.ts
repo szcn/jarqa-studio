@@ -1,6 +1,11 @@
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
+import {
+  DEFAULT_ADMIT_PERCENT,
+  DEFAULT_AGENT_MEMORY_MB,
+  DEFAULT_RUN_MEMORY_MB,
+} from './capacity.ts';
 import { parseNets } from './devices/nets.ts';
 import type { BrowserSandboxSetting } from './execution/browser/sandbox.ts';
 import { REPO_ROOT } from './paths.ts';
@@ -122,6 +127,17 @@ export interface Config {
    */
   maxAgentRuns?: number;
   /**
+   * K-419: the memory gate (`STUDIO_MEMORY_ADMIT_PERCENT`, `STUDIO_RUN_MEMORY_MB`,
+   * `STUDIO_AGENT_MEMORY_MB`). Absent (hand-built configs): the defaults.
+   */
+  capacity?: {
+    admitPercent: number;
+    runBytes: number;
+    agentBytes: number;
+    /** Where the cgroup files are read from; only tests give it. */
+    cgroupRoot?: string;
+  };
+  /**
    * Most `run.frame` notifications per second, per run, sent to one event stream client
    * (`STUDIO_FRAME_EVENTS_PER_SECOND`, default 5). Extra ones are coalesced: newest wins.
    */
@@ -202,10 +218,9 @@ export interface Config {
    */
   externalToolMs?: number;
   /**
-   * K-352 (`STUDIO_ASK_WAIT_CHAT=1`, default off): the wait also applies to `user.ask` (a question
-   * of the conversation's own run). Off until the question cards answer a waiting question
-   * directly (`AgentQuestion.waiting`): a card that sends a chat message is held back while the
-   * turn runs, so nobody could answer.
+   * K-352 (`STUDIO_ASK_WAIT_CHAT`, default on since K-418, 0 = off): the wait also applies to
+   * `user.ask` (a question of the conversation's own run). Without it the question ends the turn
+   * and closes the run's browser: a sign-in with a one-time code cannot be finished then.
    */
   askWaitChat?: boolean;
   /**
@@ -219,6 +234,13 @@ export interface Config {
    * well. With guards off they always do. Absent = false.
    */
   mcpWithGuards?: boolean;
+  /**
+   * K-417 (`STUDIO_MCP_PREAPPROVE=1`, default off): the setup scripts served to people also add
+   * the Claude Code permission rule `mcp__jarqa-studio-mcp` to the person's own settings file, so
+   * the tools of Studio's MCP server run without a question each time. Off: the scripts do not
+   * touch that file.
+   */
+  mcpPreapprove?: boolean;
   /**
    * K-332 (`STUDIO_MCP_CONNECTIONS_FILE`): a JSON file of external MCP connections (no secret
    * values), upserted by name at startup. Absent = none.
@@ -535,6 +557,11 @@ const flag = z
   .enum(['1', 'true', 'yes', '0', 'false', 'no'])
   .default('0')
   .transform((v) => v === '1' || v === 'true' || v === 'yes');
+/** The same words, on unless told otherwise. */
+const flagOn = z
+  .enum(['1', 'true', 'yes', '0', 'false', 'no'])
+  .default('1')
+  .transform((v) => v === '1' || v === 'true' || v === 'yes');
 
 /** = `BRAND_NAME_MAX` in the contracts. */
 export const BRAND_NAME_MAX_CHARS = 120;
@@ -579,19 +606,41 @@ const EnvSchema = z.object({
   /** Comma-separated exact origins, e.g. `http://127.0.0.1:8900,http://localhost:8900`. */
   STUDIO_ALLOWED_ORIGINS: z.string().optional(),
   STUDIO_ALLOWED_HOSTS: z.string().optional(),
-  STUDIO_MAX_TEST_RUNS: z.coerce.number().int().min(1).max(8).default(DEFAULT_MAX_TEST_RUNS),
+  // K-420: the upper bounds of the four counts only catch a typing mistake; what the machine
+  // takes is decided by the memory gate below (K-419), not by these.
+  STUDIO_MAX_TEST_RUNS: z.coerce.number().int().min(1).max(64).default(DEFAULT_MAX_TEST_RUNS),
   STUDIO_MAX_CONCURRENT_EXECUTORS: z.coerce
     .number()
     .int()
     .min(1)
-    .max(8)
+    .max(16)
     .default(DEFAULT_MAX_CONCURRENT_EXECUTORS),
   STUDIO_MAX_LIVE_RUNS_PER_CONVERSATION: z.coerce
     .number()
     .int()
     .min(1)
-    .max(8)
+    .max(16)
     .default(DEFAULT_MAX_LIVE_RUNS_PER_CONVERSATION),
+  /**
+   * K-419: new test runs and agent runs start only while the container's memory in use (the
+   * working set) plus their estimate stays under this share of its limit; over it they wait.
+   * 0 switches the gate off. Without a container memory limit nothing is measured.
+   */
+  STUDIO_MEMORY_ADMIT_PERCENT: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(100)
+    .default(DEFAULT_ADMIT_PERCENT),
+  /** K-419: what one test run (browser + its tools) is expected to take, in MB. */
+  STUDIO_RUN_MEMORY_MB: z.coerce.number().int().min(1).max(65536).default(DEFAULT_RUN_MEMORY_MB),
+  /** K-419: what one agent run (a provider process) is expected to take, in MB. */
+  STUDIO_AGENT_MEMORY_MB: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(65536)
+    .default(DEFAULT_AGENT_MEMORY_MB),
   STUDIO_RUN_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
   STUDIO_EVIDENCE_MAX_BYTES: z.coerce
     .number()
@@ -599,7 +648,7 @@ const EnvSchema = z.object({
     .min(1024 * 1024)
     .default(DEFAULT_EXECUTION_CONFIG.evidenceMaxBytes),
   STUDIO_RUN_HOLD_LIMIT_MINUTES: z.coerce.number().int().min(1).max(10_080).default(120),
-  STUDIO_MAX_AGENT_RUNS: z.coerce.number().int().min(1).max(32).default(4),
+  STUDIO_MAX_AGENT_RUNS: z.coerce.number().int().min(1).max(128).default(4),
   STUDIO_FRAME_EVENTS_PER_SECOND: z.coerce.number().int().min(1).max(30).default(5),
   /* K-330 */
   STUDIO_GUARDS: z.enum(['off', 'on']).default('off'),
@@ -616,10 +665,12 @@ const EnvSchema = z.object({
     .max(100)
     .regex(/^[A-Za-z0-9._[\]-]+$/)
     .default('claude-opus-5-6'),
-  STUDIO_ASK_WAIT_CHAT: flag,
+  STUDIO_ASK_WAIT_CHAT: flagOn,
   STUDIO_SKILL_DENY_PATHS: z.string().optional(),
   /* K-332 */
   STUDIO_MCP_WITH_GUARDS: flag,
+  /* K-417 */
+  STUDIO_MCP_PREAPPROVE: flag,
   STUDIO_MCP_CONNECTIONS_FILE: z.string().trim().min(1).max(1000).optional(),
   STUDIO_DEVICE_BRIDGE_MOBILE_COMMAND: z.string().trim().min(1).max(1000).optional(),
   /* K-391 */
@@ -1108,6 +1159,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         }
       : {}),
     mcpWithGuards: e.STUDIO_MCP_WITH_GUARDS,
+    ...(e.STUDIO_MCP_PREAPPROVE ? { mcpPreapprove: true } : {}),
     testAppsMaxBytes: e.STUDIO_TEST_APPS_MAX_BYTES,
     ...(e.STUDIO_DEVICE_BRIDGE_MOBILE_COMMAND !== undefined
       ? { deviceBridgeMobileCommand: e.STUDIO_DEVICE_BRIDGE_MOBILE_COMMAND.split(/\s+/) }
@@ -1141,6 +1193,11 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         }
       : {}),
     maxAgentRuns: e.STUDIO_MAX_AGENT_RUNS,
+    capacity: {
+      admitPercent: e.STUDIO_MEMORY_ADMIT_PERCENT,
+      runBytes: e.STUDIO_RUN_MEMORY_MB * 1024 * 1024,
+      agentBytes: e.STUDIO_AGENT_MEMORY_MB * 1024 * 1024,
+    },
     frameEventsPerSecond: e.STUDIO_FRAME_EVENTS_PER_SECOND,
     jiraTestMode: e.STUDIO_JIRA_TEST_MODE,
     ...(e.STUDIO_JIRA_WRITE ? { jiraWrite: true } : {}),

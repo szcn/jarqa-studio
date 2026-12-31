@@ -302,6 +302,10 @@ describe('McpKeySettings: "Bilgisayarını bağla" (K-379)', () => {
   it('shown without a key on screen: the Mac command, its copy, and that it asks for the key', async () => {
     const user = withBridge({}, true);
     expect(await screen.findByTestId('mcp-key-bridge')).toBeTruthy();
+    // K-417: one line on where Claude Desktop's own tool permission is set.
+    expect(screen.getByTestId('mcp-key-bridge-desktop').textContent).toBe(
+      'Claude Desktop araçlar için izin sorarsa: Ayarlar > Bağlayıcılar > jarqa-studio-mcp > araç izinleri > Always allow.',
+    );
     expect(screen.queryByTestId('mcp-key-value')).toBeNull();
     expect(screen.getByRole('heading', { name: t('settings.mcpKey.bridge.title') })).toBeTruthy();
     expect(bridgeCode()).toBe(BRIDGE);

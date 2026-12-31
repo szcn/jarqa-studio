@@ -21,15 +21,18 @@ import type {
   RunGraphBinding,
   RunTools,
 } from '../execution/engine-api.ts';
-import { currentActor } from '../identity/actor.ts';
+import { currentActor, mayWriteVault } from '../identity/actor.ts';
 import { REFERENCE, SecretVault, secretRefs } from '../execution/secrets.ts';
 import { allowsExternalModel } from '../jira/policy.ts';
 import { withoutQaResults } from '../jira/qa-results.ts';
 import type { JiraToolPort } from '../jira/tools.ts';
 import type { Logger } from '../logger.ts';
+import type { CapacityGate } from '../capacity.ts';
 import { redact } from '../providers/redact.ts';
 import type { ProviderRegistry } from '../providers/registry.ts';
 import type { AIProvider, RuntimeEvent, ToolSpec, TurnProfile } from '../providers/types.ts';
+import { noteUsageLimit, withUsageLimit } from '../providers/usage-limit.ts';
+import type { SeenUsageLimit } from '../providers/usage-limit.ts';
 import { parseAgentFile } from './agent-file.ts';
 import { EXTERNAL_MODEL, withContext } from './context-contributors.ts';
 import type { ContextContributors } from './context-contributors.ts';
@@ -298,6 +301,9 @@ const GRAPH_INPUT_TOOL: StudioTool = 'task.needs_input';
 
 /** Standalone and delegated runs that may be in flight at once, unless configured otherwise. */
 export const DEFAULT_MAX_AGENT_RUNS = 4;
+/** K-419: how often, and for how long at most, a standalone start waits for memory. */
+const MEMORY_RECHECK_MS = 2000;
+const DEFAULT_MEMORY_WAIT_MS = 10 * 60 * 1000;
 
 type StopReason = 'user' | 'timeout' | 'shutdown';
 
@@ -324,6 +330,10 @@ export interface AgentRuntimeOptions {
   conversationBusy?: ((conversationId: string) => boolean) | undefined;
   /** Most standalone + delegated runs in flight at once; one more is refused, not queued. */
   maxConcurrentRuns?: number | undefined;
+  /** K-419: the container's memory; a standalone start that does not fit waits for it. */
+  capacity?: CapacityGate | undefined;
+  /** K-419: longest wait for memory before the start is refused with the reason (tests shorten it). */
+  memoryWaitMs?: number | undefined;
   /** C-03 (K-131): a run's time limit stops while the test run of its chain is paused or waiting. */
   clocks?: ClockHolds | undefined;
   /** K-161: context contributors; none registered (or absent) leaves every run as it was. */
@@ -532,6 +542,8 @@ export class AgentRuntime implements AgentTurns {
   };
   readonly #active = new Map<string, ActiveRun>();
   readonly #maxRuns: number;
+  readonly #capacity: CapacityGate | undefined;
+  readonly #memoryWaitMs: number;
   /** Runs that hold a slot but are not in `#active` yet (still being prepared). */
   #starting = 0;
   /**
@@ -560,6 +572,8 @@ export class AgentRuntime implements AgentTurns {
     this.#bus = options.bus;
     this.#logger = options.logger;
     this.#maxRuns = Math.max(1, options.maxConcurrentRuns ?? DEFAULT_MAX_AGENT_RUNS);
+    this.#capacity = options.capacity;
+    this.#memoryWaitMs = options.memoryWaitMs ?? DEFAULT_MEMORY_WAIT_MS;
     this.#tools = options.tools;
     this.#conversationBusy = options.conversationBusy ?? (() => false);
     this.#clocks = options.clocks;
@@ -665,6 +679,11 @@ export class AgentRuntime implements AgentTurns {
 
   get activeCount(): number {
     return this.#active.size;
+  }
+
+  /** K-419: runs in flight (with the ones being prepared) and the count setting. */
+  load(): { active: number; limit: number } {
+    return { active: this.#active.size + this.#starting, limit: this.#maxRuns };
   }
 
   /** K-330: the guards in force (`STUDIO_GUARDS`); `on` without skill-mode settings. */
@@ -1303,9 +1322,30 @@ export class AgentRuntime implements AgentTurns {
     /** #509: the names the browsers hold; the session's control once it runs. */
     const served: { names: readonly string[] } = { names: [] };
     let sessionControl: SkillSessionControl | null = null;
+    // K-418: the run the turn opens keeps the accounts the turn started with, so a later turn of
+    // the same run has them too (its environment's own vault may be empty).
+    const adopting =
+      workspace !== null && execution?.skillAdopt !== undefined
+        ? builtAndBudgeted.map((spec): ToolSpec =>
+            spec.id !== 'run.start'
+              ? spec
+              : {
+                  ...spec,
+                  run: async (args) => {
+                    const result = await spec.run(args);
+                    const live =
+                      result.isError === true
+                        ? null
+                        : execution.activeFor({ conversationId, graph: graphTask });
+                    if (live) execution.skillAdopt!(live.id, [...planValues]);
+                    return result;
+                  },
+                },
+          )
+        : builtAndBudgeted;
     const restartable =
       workspace !== null && pipes.length > 0 && execution !== null
-        ? builtAndBudgeted.map((spec) =>
+        ? adopting.map((spec) =>
             spec.id !== 'run.start'
               ? spec
               : withVaultRestart(spec, {
@@ -1324,7 +1364,7 @@ export class AgentRuntime implements AgentTurns {
                     ),
                 }),
           )
-        : builtAndBudgeted;
+        : adopting;
     const environments = (() => {
       try {
         return skillSettings?.environments?.() ?? [];
@@ -1820,6 +1860,10 @@ export class AgentRuntime implements AgentTurns {
               : outcome.status === 'interrupted'
                 ? 'Sunucu kapandı'
                 : null,
+          // #653: the cause the failure names, so the test run records it instead of the text.
+          outcome.status === 'failed' && outcome.error.usageLimit !== undefined
+            ? { usageLimit: outcome.error.usageLimit }
+            : undefined,
         );
       return finished;
     };
@@ -2105,6 +2149,7 @@ export class AgentRuntime implements AgentTurns {
    */
   async start(request: StandaloneRunRequest): Promise<{ run: AgentRun; done: Promise<AgentRun> }> {
     if (this.#closing) throw new AppError('provider_unavailable', 503, 'Sunucu kapanıyor');
+    await this.#awaitMemory(request.signal);
     // Each run is a provider process of its own. One over the cap is refused with the reason,
     // never queued: a queued run would look like it is running while nothing happens.
     if (this.#active.size + this.#starting >= this.#maxRuns)
@@ -2113,6 +2158,8 @@ export class AgentRuntime implements AgentTurns {
         `Aynı anda en çok ${this.#maxRuns} ajan çalıştırması yürütülebilir ve hepsi dolu. Süren bir çalıştırmanın bitmesini bekleyin ya da birini durdurun, sonra yeniden deneyin.`,
       );
     this.#starting += 1;
+    // K-419: the new process has not grown into its memory yet; the next start counts it already.
+    this.#capacity?.reserve('agent');
     let held = true;
     const release = (): void => {
       if (held) this.#starting -= 1;
@@ -2123,6 +2170,38 @@ export class AgentRuntime implements AgentTurns {
     } finally {
       // The run never started (it was refused while being prepared).
       release();
+    }
+  }
+
+  /**
+   * K-419 (#651): waits until the container's memory takes one more provider process. With no
+   * run at all a run always starts. The wait is bounded: after it the start is refused with the
+   * reason, as a full house is. Between the last look and the reservation nothing is awaited, so
+   * two starts cannot both take the last place.
+   */
+  async #awaitMemory(signal: AbortSignal | undefined): Promise<void> {
+    const capacity = this.#capacity;
+    if (!capacity) return;
+    const fits = (): boolean => this.#active.size + this.#starting === 0 || capacity.fits('agent');
+    if (fits()) return;
+    const until = Date.now() + this.#memoryWaitMs;
+    this.#logger.info({ active: this.#active.size }, 'agent run waits for memory');
+    while (!fits()) {
+      if (signal?.aborted) throw new ConflictError('Çalıştırma başlamadan durduruldu');
+      if (Date.now() >= until)
+        throw runConflict(
+          'run_limit',
+          'Sunucunun belleği yeni bir ajan çalıştırmasına yetmiyor ve beklerken yer açılmadı. Süren bir çalıştırmanın bitmesini bekleyin ya da birini durdurun, sonra yeniden deneyin.',
+        );
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(done, MEMORY_RECHECK_MS);
+        function done(): void {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', done);
+          resolve();
+        }
+        signal?.addEventListener('abort', done, { once: true });
+      });
     }
   }
 
@@ -2320,6 +2399,7 @@ export class AgentRuntime implements AgentTurns {
 
     let done: { usage: MessageUsage | null } | null = null;
     let failure: MessageError | null = null;
+    let usageLimit: SeenUsageLimit | null = null;
     let iterator: AsyncIterator<RuntimeEvent> | undefined;
     try {
       // K-161: registered context contributors, inside the run's time limit and cancellation.
@@ -2355,14 +2435,17 @@ export class AgentRuntime implements AgentTurns {
         const event = next.value;
         toolWatch.note(event);
         handle.record(event);
-        if (event.type === 'rate_limit')
+        if (event.type === 'rate_limit') {
+          usageLimit = noteUsageLimit(usageLimit, event);
           this.#registry.noteRateLimit(provider.kind, {
             status: event.status,
             type: event.limitType,
             resetsAt: event.resetsAt,
           });
-        else if (event.type === 'done') done = { usage: event.usage };
-        else if (event.type === 'error') failure = event.error;
+        } else if (event.type === 'done') done = { usage: event.usage };
+        // #653: a refusal for the usage limit names it, with the reset time when known.
+        else if (event.type === 'error')
+          failure = withUsageLimit(event.error, usageLimit, this.#registry.status(provider.kind));
         if (done || failure) break;
       }
     } catch (err) {
@@ -2536,13 +2619,14 @@ export class AgentRuntime implements AgentTurns {
     runId: string,
     outcome: 'completed' | 'failed' | 'cancelled' | 'interrupted',
     reason: string | null,
+    cause?: { usageLimit?: { resetsAt: string | null } },
   ): void {
     const execution = this.#execution;
     if (!execution) return;
     const failed = (err: unknown): void =>
       this.#logger.error({ err, runId, outcome }, 'execution engine could not close the test run');
     try {
-      execution.agentRunEnded(runId, outcome, reason).catch(failed);
+      execution.agentRunEnded(runId, outcome, reason, cause).catch(failed);
     } catch (err) {
       failed(err);
     }
@@ -2780,7 +2864,8 @@ export class AgentRuntime implements AgentTurns {
     /** The secrets the user does not have: told to the agent, kept nowhere. */
     const declined: string[] = [];
     // K-360: an ordinary (MCP) user's answer reaches the run only, never the shared vault.
-    const mayStore = currentActor()?.restricted !== true;
+    // K-427: nor does that of a person who is not an administrator, where there are some.
+    const mayStore = mayWriteVault(currentActor());
     for (const [index, answer] of answers.entries())
       if (!question.questions.some((item) => item.id === answer.id))
         invalid.push({

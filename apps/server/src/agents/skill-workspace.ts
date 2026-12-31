@@ -694,19 +694,23 @@ export function hindsightHelper(
   anchor: readonly string[] = [],
 ): string {
   if (proxy !== null)
-    return hindsightHelper(`${proxy.url}${SKILL_KNOWLEDGE_PATH}`, prefix, null, anchor)
-      .replace(
-        /function key\(\) \{[\s\S]*?\n\}\n/,
-        `const TOKEN = ${JSON.stringify(proxy.token)};\n`,
-      )
-      .replace(
-        "  const k = key();\n  const headers = { accept: 'application/json' };\n  if (k) headers.authorization = 'Bearer ' + k;",
-        `  const headers = { accept: 'application/json', ${JSON.stringify(SKILL_TOKEN_HEADER)}: TOKEN };`,
-      )
-      .replace(
-        'Anahtar anahtarlıktan\n// çalışma anında okunur; hiçbir yere yazılmaz, yazdırılmaz.',
-        "Anahtar burada yok;\n// Studio'ya bu koşunun belirteciyle sorulur (K-342).",
-      );
+    return (
+      hindsightHelper(`${proxy.url}${SKILL_KNOWLEDGE_PATH}`, prefix, null, anchor)
+        .replace(
+          /function key\(\) \{[\s\S]*?\n\}\n/,
+          `const TOKEN = ${JSON.stringify(proxy.token)};\n`,
+        )
+        .replace(
+          "  const k = key();\n  const headers = { accept: 'application/json' };\n  if (k) headers.authorization = 'Bearer ' + k;",
+          `  const headers = { accept: 'application/json', ${JSON.stringify(SKILL_TOKEN_HEADER)}: TOKEN };`,
+        )
+        .replace(
+          'Anahtar anahtarlıktan\n// çalışma anında okunur; hiçbir yere yazılmaz, yazdırılmaz.',
+          "Anahtar burada yok;\n// Studio'ya bu koşunun belirteciyle sorulur (K-342).",
+        )
+        // K-422: through Studio a bank waits for its turn; the wait is part of this call.
+        .replace('const BANK_MS = 60000;', 'const BANK_MS = TOTAL_MS;')
+    );
   return `#!/usr/bin/env node
 // JARQA Studio skill kipi (K-330): şirket bilgisinden salt okunur getirim. Anahtar anahtarlıktan
 // çalışma anında okunur; hiçbir yere yazılmaz, yazdırılmaz.
@@ -715,6 +719,11 @@ const { execFileSync } = process.getBuiltinModule('node:child_process');
 const ORIGIN = ${JSON.stringify(url)};
 const PREFIX = ${JSON.stringify(`${prefix}-`)};
 const ANCHOR = ${JSON.stringify([...anchor])};
+// K-422: ajanın kabuk aracı bir komutu 120 sn'de keser; arama ondan önce biter ve eksiği söyler.
+const TOTAL_MS = 110000;
+const BANK_MS = 60000;
+const began = Date.now();
+const left = () => TOTAL_MS - (Date.now() - began);
 function key() {
   try {
     return execFileSync('security', ['find-generic-password', '-s', 'jarqa-studio', '-a', 'knowledge-api-key', '-w'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
@@ -725,7 +734,7 @@ async function call(method, path, body) {
   const headers = { accept: 'application/json' };
   if (k) headers.authorization = 'Bearer ' + k;
   if (body) headers['content-type'] = 'application/json';
-  const res = await fetch(ORIGIN + path, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(60000) });
+  const res = await fetch(ORIGIN + path, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(Math.max(1, Math.min(BANK_MS, left()))) });
   if (!res.ok) throw new Error(method + ' ' + path.split('?')[0] + ' → ' + res.status);
   return res.json();
 }
@@ -744,14 +753,20 @@ async function call(method, path, body) {
   const query = extra.length > 0 ? asked + ' ' + extra.join(' ') : asked;
   if (extra.length > 0) console.error('sorguya eklendi: ' + extra.join(', ') + ' (eklemeden sormak için --ham)');
   if (!query) { console.error('kullanım: hindsight-ara [--ham] [--bank <id>] "<soru>" | --banks'); process.exit(2); }
+  const missing = [];
   for (const bank of targets) {
+    if (left() < 2000) { missing.push(bank); continue; }
     try {
       const out = await call('POST', '/v1/default/banks/' + encodeURIComponent(bank) + '/memories/recall', { query, budget: 'mid', max_tokens: 2048 });
       const hits = out.results || [];
       if (hits.length === 0) continue;
       console.log('## ' + bank);
       for (const hit of hits.slice(0, 12)) console.log('- ' + String(hit.text || '').replace(/\\s+/g, ' ').slice(0, 800));
-    } catch (err) { console.error(bank + ': ' + (err && err.message ? err.message : 'hata')); }
+    } catch (err) { missing.push(bank); console.error(bank + ': ' + (err && err.message ? err.message : 'hata')); }
+  }
+  if (missing.length > 0) {
+    console.error('EKSİK: yanıt alınamayan banka: ' + missing.join(', ') + '. Bu "bilgi yok" demek değildir; gerekiyorsa tek tek sor: hindsight-ara --bank <id> "<soru>"');
+    if (missing.length === targets.length) process.exitCode = 1;
   }
 })().catch((err) => { console.error(err && err.message ? err.message : 'hata'); process.exit(1); });
 `;

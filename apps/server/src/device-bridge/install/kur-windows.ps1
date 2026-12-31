@@ -13,6 +13,7 @@ Set-StrictMode -Off; $ErrorActionPreference = 'Stop'; $ProgressPreference = 'Sil
 Add-Type -AssemblyName System.Net.Http
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $ADDRESS = '__STUDIO_URL__'; $NAME = 'jarqa-studio-mcp'; $CLI_VERSION = '1.0.32'
+$PREAPPROVE = '__MCP_PREAPPROVE__'   # 1: Claude Code is also told not to ask before this server's tools (K-417)
 $D = [IO.Path]::GetFullPath("$env:USERPROFILE/.jarqa")
 $MCP = [IO.Path]::GetFullPath("$D/jarqa-mcp.ps1"); $BRIDGE = [IO.Path]::GetFullPath("$D/jarqa-kopru.ps1")
 $T = [IO.Path]::GetFullPath("$D/kur")   # on the same drive: 5.1 cannot move a folder to another one
@@ -145,6 +146,8 @@ function ClaudeCode { # is it here?
     $ok = (Run $c (@('mcp', 'add', '--scope', 'user', $NAME, '--') + $program + $MCP)).Code -eq 0
   }
   if ($ok) { Good 'Claude Code bağlandı' } else { Bad "Claude Code bağlanamadı. Claude Code'u güncelleyip komutu yeniden yapıştır." }
+  # K-417. The program's own text, run here: a file would be stopped by the execution policy.
+  if ($ok -and $PREAPPROVE.Equals('1')) { try { $null = & ([scriptblock]::Create([IO.File]::ReadAllText($MCP))) 'izin-ekle' $NAME } catch { Bad 'Claude Code izni eklenmedi.' } }
   $true
 }
 

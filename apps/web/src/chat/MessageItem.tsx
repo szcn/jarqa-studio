@@ -38,7 +38,8 @@ import { AppAcquireOutcome } from './parts/AppAcquireOutcome';
 import { TestRunPart } from './parts/TestRunPart';
 import { DraftRefPart } from './parts/DraftRefPart';
 import { QuestionPart } from './parts/QuestionPart';
-import { selectContextRebuilt, selectSendBlock, useChat } from './store';
+import { selectContextRebuilt, selectMessageRetry, selectSendBlock, useChat } from './store';
+import { usageLimitText } from './usageLimit';
 import { useThrottledMessage } from './useThrottledMessage';
 
 // The Markdown renderer (parser, GFM, highlighter) is its own chunk. Until it has loaded, and
@@ -398,6 +399,7 @@ function EndedStrip({
   const failed = status === 'failed';
   const Icon = failed ? TriangleAlert : CircleSlash;
   const reason = message.error ? t(`chat.messageError.${message.error.code}` as MessageKey) : null;
+  const usageLimit = usageLimitText(message.error);
   return (
     <div
       data-testid="message-ended"
@@ -416,6 +418,12 @@ function EndedStrip({
           {t(ENDED_KEY[status])}
           {reason ? <span className="font-normal text-fg-body">: {reason}</span> : null}
         </span>
+        {usageLimit !== null ? (
+          // #653: the usage limit is used up; when it resets, in the browser's time.
+          <span className="text-fg-body" data-testid="message-usage-limit">
+            {usageLimit}
+          </span>
+        ) : null}
         {message.error?.message ? (
           <span className="font-mono text-xs break-words text-fg-secondary">
             {message.error.message}
@@ -448,6 +456,7 @@ function AssistantMessage({
   blocked: boolean;
 }) {
   const rebuilt = useChat(selectContextRebuilt(message.id));
+  const waitingRetry = useChat(selectMessageRetry(message.id));
   // A dropped channel, not one that is still opening on page load.
   const disconnected = useConnection(
     (state) => state.health === 'failed' || state.socket === 'closed',
@@ -505,7 +514,17 @@ function AssistantMessage({
             <TestRunPart key={`test-run:${part.testRunId}`} part={part} />
           ) : null,
         )}
-        {streaming && !hasContent ? (
+        {streaming && waitingRetry !== undefined ? (
+          // #653: the provider waits before it tries a throttled call again; the reply is alive.
+          <p
+            className="flex items-center gap-2 text-sm text-fg-muted"
+            role="status"
+            data-testid="message-retrying"
+          >
+            <span className="chat-cursor" aria-hidden="true" />
+            {t('chat.status.retrying', { k: waitingRetry.attempt, n: waitingRetry.maxAttempts })}
+          </p>
+        ) : streaming && !hasContent ? (
           <p
             className="flex items-center gap-2 text-sm text-fg-muted"
             data-testid="message-waiting"

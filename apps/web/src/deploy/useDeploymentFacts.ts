@@ -28,3 +28,11 @@ export function useDeploymentFacts() {
     queryClient,
   );
 }
+
+/**
+ * K-427 (#460): false only when the server says that this person does not write to the
+ * environments' vaults (a shared installation with administrators, and they are not one). The
+ * server refuses the write anyway; this keeps the page from offering it.
+ */
+export const useMayWriteVault = (): boolean =>
+  useDeploymentFacts().data?.capabilities.vaultWrite !== false;

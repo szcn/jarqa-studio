@@ -222,6 +222,21 @@ export const T = {
         ? 'hiçbir senaryo koşulmadı'
         : `${total} senaryodan ${notRun} tanesi koşulmadı`
     }.`,
+  /**
+   * #653: the one line at the top when the run ended because the Claude usage limit was reached.
+   * `resets`: the reset time as the engine recorded it (null: not known). `open` of `total`
+   * tests were closed without a result; with no test at all nothing is said about tests.
+   */
+  usageLimitReached: (resets: string | null, open: number, total: number): string =>
+    `Koşu, Claude kullanım sınırına ulaşıldığı için bitti.${
+      resets === null ? '' : ` Sınırın sıfırlanma zamanı: ${resets}.`
+    }${
+      total === 0 || open === 0
+        ? ''
+        : open >= total
+          ? ' Hiçbir senaryo tamamlanmadı.'
+          : ` ${total} senaryodan ${open} tanesi tamamlanmadı.`
+    }`,
   /** K-399: a run that ended for a recorded technical reason says that reason. */
   technicalEndBecause: (reason: string): string => `Koşu teknik nedenle bitti: ${reason}`,
   whatWasDone: 'Ne yapıldı',
