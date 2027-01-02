@@ -72,17 +72,18 @@ tablolardaki olayların tümü kalıcıdır; geçici olanlar `run.frame` ve `wor
 
 ### Sistem ve tercih
 
-| Olay                          | Yük                                                                                                                     | Zarf kimlikleri                                       | REST kaynağı                                 |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | -------------------------------------------- |
-| `system.server.started`       | `version`                                                                                                               | –                                                     | `GET /api/meta`                              |
-| `preferences.updated`         | `scope`, `key`                                                                                                          | `sessionId` (yalnız `workspace:<konuşma>` kapsamında) | `GET /api/preferences/:scope`                |
-| `draft.updated`               | `draftId`, `deleted`                                                                                                    | –                                                     | `GET /api/drafts/:id` (yazım kutusu taslağı) |
-| `runtime.*`                   | sağlayıcı durumu                                                                                                        | –                                                     | `GET /api/providers`                         |
-| `skill.changed`               | `name`, `revision`                                                                                                      | –                                                     | `GET /api/skills/:name`                      |
-| `agent.changed`               | `agentId`, `revision`                                                                                                   | – (`agentId` tanım adıdır; zarfa taşınmaz)            | `GET /api/agents/:id`                        |
-| `environment.changed`         | `environmentId`                                                                                                         | –                                                     | `GET /api/environments`                      |
-| `account.acquisition.changed` | `acquisitionId`, `environmentId`, `agentRunId`, `conversationId`, `state`, `code` (kullanıcı adı, parola, belirteç yok) | `sessionId`, `agentRunId`                             | `GET /api/account-acquisitions`              |
-| `app.build.changed`           | `appBuildId`, `agentRunId`, `conversationId`, `state`, `code` (build, cihaz, iş ve adres yok)                           | `sessionId`, `agentRunId`                             | `GET /api/app-builds`                        |
+| Olay                          | Yük                                                                                                                      | Zarf kimlikleri                                       | REST kaynağı                                 |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------- | -------------------------------------------- |
+| `system.server.started`       | `version`                                                                                                                | –                                                     | `GET /api/meta`                              |
+| `preferences.updated`         | `scope`, `key`                                                                                                           | `sessionId` (yalnız `workspace:<konuşma>` kapsamında) | `GET /api/preferences/:scope`                |
+| `draft.updated`               | `draftId`, `deleted`                                                                                                     | –                                                     | `GET /api/drafts/:id` (yazım kutusu taslağı) |
+| `runtime.*`                   | sağlayıcı durumu                                                                                                         | –                                                     | `GET /api/providers`                         |
+| `skill.changed`               | `name`, `revision`                                                                                                       | –                                                     | `GET /api/skills/:name`                      |
+| `agent.changed`               | `agentId`, `revision`                                                                                                    | – (`agentId` tanım adıdır; zarfa taşınmaz)            | `GET /api/agents/:id`                        |
+| `environment.changed`         | `environmentId`                                                                                                          | –                                                     | `GET /api/environments`                      |
+| `account.acquisition.changed` | `acquisitionId`, `environmentId`, `agentRunId`, `conversationId`, `state`, `code` (kullanıcı adı, parola, belirteç yok)  | `sessionId`, `agentRunId`                             | `GET /api/account-acquisitions`              |
+| `app.build.changed`           | `appBuildId`, `agentRunId`, `conversationId`, `state`, `code` (build, cihaz, iş ve adres yok)                            | `sessionId`, `agentRunId`                             | `GET /api/app-builds`                        |
+| `run.source.read`             | `issueKey`, `agentRunId`, `conversationId`, `kind`, `state`, `reason`, `sizeBytes`, `durationMs` (ad, adres, içerik yok) | `sessionId`, `agentRunId`                             | `GET /api/test-runs/:id` (`sources`)         |
 
 ### Konuşma ve ileti
 
@@ -151,16 +152,17 @@ kapanan soru yeniden açılmaz. `answerMessageId` kapatılan soruda null'dır.
 
 ### Test koşusu
 
-| Olay                     | Yük                                                                          | Zarf kimlikleri                                        | Kalıcı    | REST kaynağı                                   |
-| ------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------------------ | --------- | ---------------------------------------------- |
-| `run.created`            | `runId`, `conversationId`, `agentRunId`                                      | `sessionId`, `runId`, `testRunId`, `agentRunId`        | evet      | `GET /api/test-runs/:id`                       |
-| `run.state`              | `runId`, `conversationId`, `state`, `pausePending`, `result`, `agentRunId`   | aynı                                                   | evet      | aynı; bitince `GET /api/test-runs/:id/summary` |
-| `run.case.updated`       | `runId`, `caseId`, `state`, `result`, `agentId`                              | `sessionId`, `runId`, `testRunId`, `caseId`, `agentId` | evet      | `GET /api/test-runs/:id` (`cases`)             |
-| `run.step.updated`       | `runId`, `stepId`, `caseId`, `index`, `status`, `agentId`, `kind`, `tool`    | + `stepId`                                             | evet      | `GET /api/test-runs/:id/steps`                 |
-| `run.assertion.recorded` | `runId`, `caseId`, `assertionId`, `status`, `stepId`                         | `sessionId`, `runId`, `testRunId`, `caseId`, `stepId`  | evet      | `GET /api/test-runs/:id/assertions`            |
-| `run.evidence.added`     | `runId`, `evidenceId`, `type`, `caseId`, `stepId`, `agentId`                 | + `agentId`                                            | evet      | `GET /api/test-runs/:id/evidence`              |
-| `run.instruction`        | `runId`, `instructionId`, `status`                                           | `sessionId`, `runId`, `testRunId`                      | evet      | `GET /api/test-runs/:id/instructions`          |
-| `run.frame`              | `runId`, `sequence` (kare sayacı), `capturedAt`, `url`, `title`, `sensitive` | `sessionId`, `runId`, `testRunId`                      | **hayır** | `GET /api/test-runs/:id/frame`                 |
+| Olay                     | Yük                                                                                         | Zarf kimlikleri                                        | Kalıcı    | REST kaynağı                                   |
+| ------------------------ | ------------------------------------------------------------------------------------------- | ------------------------------------------------------ | --------- | ---------------------------------------------- |
+| `run.queue`              | `conversationId`, `queue` (sıradaki yer ve cümlesi; bitince null; `device` yalnız sahibine) | `sessionId`                                            | evet      | `GET /api/conversations/:id` (`queue`)         |
+| `run.created`            | `runId`, `conversationId`, `agentRunId`                                                     | `sessionId`, `runId`, `testRunId`, `agentRunId`        | evet      | `GET /api/test-runs/:id`                       |
+| `run.state`              | `runId`, `conversationId`, `state`, `pausePending`, `result`, `agentRunId`                  | aynı                                                   | evet      | aynı; bitince `GET /api/test-runs/:id/summary` |
+| `run.case.updated`       | `runId`, `caseId`, `state`, `result`, `agentId`                                             | `sessionId`, `runId`, `testRunId`, `caseId`, `agentId` | evet      | `GET /api/test-runs/:id` (`cases`)             |
+| `run.step.updated`       | `runId`, `stepId`, `caseId`, `index`, `status`, `agentId`, `kind`, `tool`                   | + `stepId`                                             | evet      | `GET /api/test-runs/:id/steps`                 |
+| `run.assertion.recorded` | `runId`, `caseId`, `assertionId`, `status`, `stepId`                                        | `sessionId`, `runId`, `testRunId`, `caseId`, `stepId`  | evet      | `GET /api/test-runs/:id/assertions`            |
+| `run.evidence.added`     | `runId`, `evidenceId`, `type`, `caseId`, `stepId`, `agentId`                                | + `agentId`                                            | evet      | `GET /api/test-runs/:id/evidence`              |
+| `run.instruction`        | `runId`, `instructionId`, `status`                                                          | `sessionId`, `runId`, `testRunId`                      | evet      | `GET /api/test-runs/:id/instructions`          |
+| `run.frame`              | `runId`, `sequence` (kare sayacı), `capturedAt`, `url`, `title`, `sensitive`                | `sessionId`, `runId`, `testRunId`                      | **hayır** | `GET /api/test-runs/:id/frame`                 |
 
 - `run.step.updated` bir adım için en az iki kez gelir (`running`, sonra bitiş durumu); `kind` ve
   `tool` her ikisinde de vardır (`RunStep.kind`, `RunStep.tool`).

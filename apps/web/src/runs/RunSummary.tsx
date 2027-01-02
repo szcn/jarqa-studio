@@ -236,7 +236,9 @@ export function RunSummary({ run, openPanel }: { run: TestRun; openPanel: OpenPa
               <div className="flex flex-col gap-0.5" data-testid="run-summary-ai">
                 <dt className="flex items-center gap-2 text-sm font-medium text-fg">
                   {t('run.summary.ai')}
-                  <Badge tone="ai">{summary.ai.total}</Badge>
+                  <Badge tone="ai" dot={false}>
+                    {summary.ai.total}
+                  </Badge>
                 </dt>
                 <dd className="text-sm text-fg-body">{countText(summary.ai)}</dd>
                 <dd className="text-xs text-fg-muted">{t('run.summary.aiHint')}</dd>

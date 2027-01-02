@@ -5,6 +5,8 @@ import {
   FileChartColumn,
   LayoutPanelLeft,
   Library,
+  List,
+  MessageSquare,
   MessagesSquare,
   Plug,
   Server,
@@ -17,6 +19,7 @@ import { t, type MessageKey } from '../i18n';
 
 export type NavId =
   | 'skill-mode'
+  | 'chats'
   | 'agents'
   | 'skills'
   | 'runs'
@@ -27,10 +30,12 @@ export type NavId =
   | 'settings';
 
 export interface NavItem {
-  /** Stable id, also the `nav-<id>` test hook. */
+  /** Stable id, also the `nav-<id>` test hook (the start page's entry is `new-chat`). */
   id: string;
   to: string;
   label: () => string;
+  /** The page's own name where it differs from the entry's ("Tüm sohbetler" opens "Sohbetler"). */
+  title?: () => string;
   icon: LucideIcon;
 }
 
@@ -44,11 +49,22 @@ export interface NavGroup {
 
 const msg = (key: MessageKey) => () => t(key);
 
+/**
+ * The start page. In the sidebar it is one entry, "Yeni sohbet" with the icon of Skill Mode
+ * (K-468, the owner's word of 1 Jan 2027: the entry "Skill Mode" and the button "Yeni sohbet"
+ * went to the same page and are one now). The sidebar draws it itself, with the conversations
+ * (`SidebarChats`, test hook `new-chat`), so it is in no group. The page is still called Skill
+ * Mode.
+ */
+export const startNavItem: NavItem = {
+  id: 'skill-mode',
+  to: '/',
+  label: msg('chat.newChat'),
+  title: msg('nav.skillMode'),
+  icon: MessagesSquare,
+};
+
 export const primaryGroups: NavGroup[] = [
-  {
-    id: 'main',
-    items: [{ id: 'skill-mode', to: '/', label: msg('nav.skillMode'), icon: MessagesSquare }],
-  },
   {
     id: 'library',
     label: msg('nav.groupLibrary'),
@@ -66,6 +82,27 @@ export const primaryGroups: NavGroup[] = [
     ],
   },
 ];
+
+/**
+ * K-450: "Tüm sohbetler", the full-page conversation table. The sidebar draws it itself (it
+ * carries the count and sits under the last conversations), so it is in no group.
+ */
+export const chatsNavItem: NavItem = {
+  id: 'chats',
+  to: '/chats',
+  label: msg('nav.chats'),
+  title: msg('chats.title'),
+  icon: List,
+};
+
+/** K-450: the entry of a conversation that is among the sidebar's last ones. */
+export const recentChatNavId = (conversationId: string) => `chat:${conversationId}`;
+const recentChatNavItem = (conversationId: string): NavItem => ({
+  id: recentChatNavId(conversationId),
+  to: `/c/${encodeURIComponent(conversationId)}`,
+  label: msg('chat.title'),
+  icon: MessageSquare,
+});
 
 /**
  * Development-only group. `import.meta.env.DEV` is a build-time constant, so a production
@@ -105,18 +142,31 @@ export const systemGroup: NavGroup = {
 };
 
 export const allNavItems: NavItem[] = [
-  ...primaryGroups,
-  ...(devGroup ? [devGroup] : []),
-  systemGroup,
-].flatMap((group) => group.items);
+  startNavItem,
+  chatsNavItem,
+  ...primaryGroups.flatMap((group) => group.items),
+  ...(devGroup ? devGroup.items : []),
+  ...systemGroup.items,
+];
 
 /**
  * The navigation entry a path belongs to. A sub-route belongs to its section (`/skills/x` is
- * Skill'ler) and a conversation (`/c/<id>`) is Skill Mode. The longest matching entry wins.
+ * Skill'ler). The longest matching entry wins.
+ *
+ * K-450: a conversation (`/c/<id>`) belongs to its own row when it is among the sidebar's last
+ * conversations (`recentConversationIds`), otherwise to "Tüm sohbetler": the table is where
+ * every other conversation is found.
  */
-export function navItemForPath(pathname: string): NavItem | undefined {
+export function navItemForPath(
+  pathname: string,
+  recentConversationIds: readonly string[] = [],
+): NavItem | undefined {
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
-  if (/^\/c\/[^/]+$/.test(path)) return allNavItems.find((item) => item.to === '/');
+  const conversationId = conversationIdForPath(path);
+  if (conversationId !== null)
+    return recentConversationIds.includes(conversationId)
+      ? recentChatNavItem(conversationId)
+      : chatsNavItem;
   let best: NavItem | undefined;
   for (const item of allNavItems) {
     const matches = item.to === path || (item.to !== '/' && path.startsWith(`${item.to}/`));

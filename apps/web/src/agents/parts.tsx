@@ -249,25 +249,53 @@ export function RunStatusLabel({ status }: { status: AgentRunStatus }) {
   );
 }
 
-/** A titled group of form rows inside a tab. */
+/**
+ * A titled group inside a tab. The page is as wide as the window (K-467): from the container
+ * width of 64rem the title and its description stand in a column of their own beside the
+ * content, so a form keeps a reading width without leaving the rest of the page empty. The
+ * content column takes up to the page's reading width first and the title column what is left,
+ * so every section's content starts on the same line. Below 64rem the title is above the
+ * content. A section that follows another is set off by a hairline.
+ */
 export function Section({
   title,
   description,
+  measure = 'fields',
   children,
 }: {
   title: string;
   description?: string;
+  /**
+   * How far the content runs.
+   * - `fields` (default): short inputs. A one-line value is hard to read in a long box, so
+   *   they stop at the width of a line of text.
+   * - `column`: a list, or a long monospaced editor: the whole content column.
+   * - `page`: a table of long lines (a diff): under the title, page-wide.
+   */
+  measure?: 'fields' | 'column' | 'page';
   children: ReactNode;
 }) {
   return (
-    <section className="flex flex-col gap-3">
-      <div className="flex flex-col gap-0.5">
+    <section
+      className={cx(
+        'grid grid-cols-1 gap-x-8 gap-y-3 border-t border-line-subtle pt-6 first:border-t-0 first:pt-0',
+        measure !== 'page' && '@5xl:grid-cols-[minmax(15rem,1fr)_minmax(0,var(--layout-page-w))]',
+      )}
+    >
+      <div className="flex min-w-0 flex-col gap-1">
         <h3 className="text-sm font-semibold text-fg">{title}</h3>
         {description ? (
-          <p className="text-sm text-pretty text-fg-secondary">{description}</p>
+          <p className="max-w-[80ch] text-sm text-pretty text-fg-secondary">{description}</p>
         ) : null}
       </div>
-      {children}
+      <div
+        className={cx(
+          'flex min-w-0 flex-col gap-3',
+          measure === 'fields' && 'max-w-(--layout-content-w)',
+        )}
+      >
+        {children}
+      </div>
     </section>
   );
 }

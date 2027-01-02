@@ -22,6 +22,9 @@ import {
  *
  * Candidates, highest priority first:
  * - 100 `question`: an open question. Answered or dismissed, it is never a candidate again.
+ *   Nor is it one while it is answered in the chat (`scope.questionsInChat`, K-451): its card
+ *   stands above the composer, and the panel keeps what the rest of this table says. Unless
+ *   no card came for it (`scope.releasedQuestions`): then it is a candidate as ever.
  * - 80 `failed_assertion`: a failed assertion of a test that is still running, in a run that
  *   is not over. Once the test is closed the run moves on and so does the suggestion.
  * - 60 `ui_step` / `api_step`: what a run that is not over is working on: its running step,
@@ -56,8 +59,10 @@ export function selectFocus(state: ViewModelState, scope: ViewScope): FocusSugge
   /** News of the current turn? A value only REST told is news only while no turn was seen. */
   const current = (seq: number | null) => turnSeq === null || (seq !== null && seq > turnSeq);
 
+  const released = scope.releasedQuestions ?? [];
   for (const question of Object.values(state.questions)) {
     if (question.status !== 'open') continue;
+    if (scope.questionsInChat === true && !released.includes(question.questionId)) continue;
     if (runId !== null) {
       if (question.testRunId !== runId) continue;
     } else if (question.conversationId !== conversationId) continue;

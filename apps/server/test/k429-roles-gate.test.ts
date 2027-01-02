@@ -204,8 +204,9 @@ describe('K-429: every route says what a tester may do', () => {
     // A new write route without `tester` or `admin` in ROUTE_SCOPES fails here (and is closed
     // to a tester until somebody decides).
     expect(WRITES.filter((route) => testerMarkOf(route) === null)).toEqual([]);
-    expect(WRITES.filter((route) => testerMarkOf(route) === 'tester')).toHaveLength(68);
-    expect(WRITES.filter((route) => testerMarkOf(route) === 'admin')).toHaveLength(56);
+    expect(WRITES.filter((route) => testerMarkOf(route) === 'tester')).toHaveLength(70);
+    // K-444: +3, the Figma / Zeplin token routes (save, remove, try).
+    expect(WRITES.filter((route) => testerMarkOf(route) === 'admin')).toHaveLength(63);
   });
 
   it('what the owner decided is closed, and what a tester works with is open', () => {
@@ -230,6 +231,9 @@ describe('K-429: every route says what a tester may do', () => {
       'POST /api/mcp-connections',
       'PUT /api/mcp-connections/:id/secrets/:name',
       'PUT /api/app-builds/token',
+      'PUT /api/sources/:provider/token',
+      'DELETE /api/sources/:provider/token',
+      'POST /api/sources/:provider/test',
       'PUT /api/providers/anthropic-api/credential',
       'POST /api/knowledge/sources',
       'PUT /api/knowledge/settings',

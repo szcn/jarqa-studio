@@ -3,7 +3,7 @@ import type {
   McpConnectionListResponse,
   McpConnectionTestResponse,
 } from '@studio/contracts';
-import { PlugZap, Pencil, Trash2 } from 'lucide-react';
+import { PlugZap, Pencil, Server, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiClientError } from '../../api/client';
 import { mcpConnectionsApi } from '../../api/mcpConnections';
@@ -22,8 +22,10 @@ import {
   useSecretFilled,
   type SecretFieldHandle,
 } from '../jira/parts';
+import { card, cardHead, cardHeadRow, cardIcon, fact, factLabel, facts, factValue } from '../card';
 import { McpConnectionForm } from './McpConnectionForm';
 import { missingSecrets, scopeText, targetText, toolsText } from './model';
+import { brandCase } from '../../lib/brandCase';
 
 type Failure = { title: string; summary: string; detail: string };
 
@@ -65,9 +67,9 @@ function Fact({
   testId?: string;
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <dt className="kicker">{label}</dt>
-      <dd className="min-w-0 text-sm break-words text-fg-body" data-testid={testId}>
+    <div className={fact}>
+      <dt className={factLabel}>{brandCase(label)}</dt>
+      <dd className={factValue} data-testid={testId}>
         {children}
       </dd>
     </div>
@@ -361,15 +363,18 @@ export function McpConnectionItem({ connection }: { connection: McpConnection })
 
   return (
     <li
-      className="flex flex-col gap-4 border-b border-line-subtle px-4 py-4 last:border-b-0"
+      className={card}
       data-testid={testId}
       data-name={connection.name}
       data-transport={connection.transport}
       data-enabled={connection.enabled}
       data-origin={connection.origin}
     >
-      <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
-        <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
+      <div className={cardHead}>
+        <div className={cardIcon}>
+          <Server aria-hidden="true" />
+        </div>
+        <div className="flex min-w-0 flex-1 basis-56 flex-col gap-1">
           <h3 className="flex flex-wrap items-center gap-2 text-sm font-medium text-fg">
             <span className="min-w-0 break-words">{connection.title}</span>
             <span className="font-mono text-xs font-normal text-fg-secondary">
@@ -405,7 +410,8 @@ export function McpConnectionItem({ connection }: { connection: McpConnection })
             </p>
           ) : null}
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {/* On a line of their own under the name, where every card of the page has its buttons. */}
+        <div className={cardHeadRow}>
           <Button
             size="sm"
             loading={testing}
@@ -459,7 +465,7 @@ export function McpConnectionItem({ connection }: { connection: McpConnection })
         />
       ) : null}
 
-      <dl className="grid grid-cols-1 gap-x-6 gap-y-3 @2xl:grid-cols-2">
+      <dl className={facts}>
         <Fact label={t('mcp.facts.target')} testId={`${testId}-target`}>
           <span className="font-mono text-xs break-all">{targetText(connection)}</span>
         </Fact>

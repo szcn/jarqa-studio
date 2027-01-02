@@ -10,11 +10,15 @@ import {
   DEFAULT_BROWSER_CONFIG,
   HttpExchangeContent,
   isRunTerminal,
+  mergeRunSourceNotes,
+  mergeRunSources,
   sameProxy,
   REVIEW_MAX_REVERIFY_CASES,
   REVIEW_MAX_ROUNDS,
   RUN_DEVICE_NAME_MAX,
   RUN_DEVICE_OS_MAX,
+  RUN_SOURCE_NOTES_MAX,
+  RUN_SOURCES_MAX,
   RunDevice,
   TestPlatform,
 } from '@studio/contracts';
@@ -39,6 +43,8 @@ import type {
   RunDataScope,
   RunInstruction,
   RunAppBuild,
+  RunSource,
+  RunSourceNote,
   RunKnowledge,
   RunLimits,
   RunState,
@@ -65,8 +71,8 @@ import { vaultNameFor } from '../agents/vault-first.ts';
 import { ensurePrivateDir } from '../paths.ts';
 import { redactKeepLines } from '../providers/redact.ts';
 import { ENVIRONMENT_ADMIN_ONLY, ExecutionRefusal } from './engine-api.ts';
-import { judgeMeasurement, measureSourceOf } from './measured.ts';
-import type { MeasureExpect, MeasureSource } from './measured.ts';
+import { browserNamedIn, judgeMeasurement, measureToolOf, pickMeasurement } from './measured.ts';
+import type { MeasureBrowser, MeasureExpect, MeasureSource, MeasureTool } from './measured.ts';
 import type {
   AgentStepInput,
   AssertionEnvelope,
@@ -149,7 +155,7 @@ import {
 import { unreachableReason } from './environment-reason.ts';
 import { usageLimitReason } from './usage-limit-reason.ts';
 import type { CaseReportFields } from './report-fields.ts';
-import { reportFieldColumns } from './store.ts';
+import { encodeRunSources, reportFieldColumns } from './store.ts';
 import type { CompareRecord, ReplayableStep, RunStore, StepReplay } from './store.ts';
 import { browserPlatform, devicePlatform, DrivenSurfaces } from './surfaces.ts';
 import {
@@ -240,6 +246,11 @@ export interface ExecutionEngineOptions {
   knowledgeOf?(conversationId: string): RunKnowledge | null;
   /** The mobile builds an agent run has installed so far; written on the test run it starts. */
   appBuildsOf?(agentRunId: string): RunAppBuild[];
+  /** K-441: the sources read for the caller before its test run existed (`SourcesService`). */
+  sourcesOf?(caller: { agentRunId: string | null; conversationId: string | null }): {
+    sources: RunSource[];
+    notes: RunSourceNote[];
+  };
   /** K-385: the version of an app installed on a device; null when it cannot be read. */
   appVersion?(target: { device: string; app: string }): Promise<string | null>;
 }
@@ -366,9 +377,11 @@ interface LiveRun {
   caseId: string | null;
   /**
    * K-340: the open case's last Playwright MCP measurements (`browser_evaluate`,
-   * `browser_network_requests`), as recorded from the provider's stream. Cleared with the case.
+   * `browser_network_requests`), as recorded from the provider's stream: the newest of each
+   * tool, by its name, so that the two browsers' measurements stay apart (K-434). Cleared with
+   * the case.
    */
-  readonly measurements: Map<MeasureSource, Measurement>;
+  readonly measurements: Map<string, Measurement>;
   /** K-385: the browsers and devices driven so far, by the run and by its open case. */
   readonly surfaces: DrivenSurfaces;
   /** K-385: the page's current width: the run's setting until a `viewport` action changes it. */
@@ -423,7 +436,7 @@ interface StepMeta {
   caseId?: string;
 }
 
-interface Measurement {
+interface Measurement extends MeasureTool {
   stepId: string;
   caseId: string;
   title: string;
@@ -1579,6 +1592,24 @@ export class ExecutionEngine implements RunTools {
     ];
   }
 
+  /** K-435: what the runs of one agent run recorded since a moment, oldest run first. */
+  recordSince(agentRunId: string, since: string): { run: TestRun; cases: TestCase[] }[] {
+    return this.#store
+      .listRunsOfAgentRun(agentRunId)
+      .map((run) => ({
+        run,
+        cases: this.#store
+          .listCases(run.id)
+          .filter(
+            (c) =>
+              c.finishedAt !== null &&
+              c.finishedAt >= since &&
+              c.verification?.classification !== 'test_error',
+          ),
+      }))
+      .filter(({ cases }) => cases.length > 0);
+  }
+
   activeFor(lookup: RunLookup): TestRun | null {
     const graph = lookup.graph ?? null;
     if (graph === null)
@@ -1608,6 +1639,72 @@ export class ExecutionEngine implements RunTools {
       });
       this.#publishState(live.id);
     }
+  }
+
+  /**
+   * K-441: the runs a reading of an issue's sources belongs to, asked when the reading BEGINS:
+   * the live run of the same agent run, or the one the caller works in (as `attachAppBuild`).
+   */
+  sourceTargets(caller: RunLookup & { agentRunId: string }): string[] {
+    const active = this.activeFor(caller)?.id;
+    const out: string[] = [];
+    for (const live of this.#live.values()) {
+      if (live.ended || live.mode !== 'agent') continue;
+      if (live.agentRunId === caller.agentRunId || live.id === active) out.push(live.id);
+    }
+    return out;
+  }
+
+  /**
+   * K-441: an issue's sources were read (`bin/kaynaklar`); the reading is written on its runs.
+   * The same source read again replaces its entry; the issue's note replaces the issue's earlier
+   * one. Returns how many runs took it.
+   *
+   * `targets` are the runs the reading began in (`sourceTargets`). When there are any, the
+   * reading is theirs alone, live or closed by now: a closed run's record is completed (its state
+   * and its result are not touched) and no run opened meanwhile gets it. When there are none, the
+   * live run of the same agent run takes it, or the one the caller works in when that run is for
+   * this issue (or for none it knows of).
+   */
+  attachSources(
+    reading: { issueKey: string; sources: RunSource[]; note: RunSourceNote | null },
+    caller: RunLookup & { agentRunId: string },
+    targets: readonly string[] = [],
+  ): number {
+    const write = (runId: string): boolean => {
+      const run = this.#store.getRun(runId);
+      if (!run) return false;
+      const sources = mergeRunSources(run.sources ?? [], reading.sources);
+      const notes = mergeRunSourceNotes(run.sourceNotes ?? [], reading.issueKey, reading.note);
+      const next = encodeRunSources(sources, notes);
+      if (next === encodeRunSources(run.sources ?? [], run.sourceNotes ?? [])) return true;
+      this.#store.updateRun(runId, { sources_json: next });
+      return true;
+    };
+    let taken = 0;
+    if (targets.length > 0) {
+      for (const runId of targets) {
+        if (!write(runId)) continue;
+        taken += 1;
+        const live = this.#live.get(runId);
+        // A closed run's state is not announced again: only its record is completed.
+        if (live && !live.ended) this.#publishState(runId);
+      }
+      return taken;
+    }
+    const active = this.activeFor(caller)?.id;
+    for (const live of this.#live.values()) {
+      if (live.ended || live.mode !== 'agent') continue;
+      if (live.agentRunId !== caller.agentRunId) {
+        if (live.id !== active) continue;
+        const key = this.#store.getRun(live.id)?.jiraKey ?? null;
+        if (key !== null && key !== reading.issueKey) continue;
+      }
+      if (!write(live.id)) continue;
+      this.#publishState(live.id);
+      taken += 1;
+    }
+    return taken;
   }
 
   #taskRun(graph: { graphId: string; graphTaskId: string }): LiveRun | undefined {
@@ -1673,6 +1770,24 @@ export class ExecutionEngine implements RunTools {
 
   #wakeSlotQueue(): void {
     this.#slotQueue[0]?.wake?.();
+    this.#lineChanged();
+  }
+
+  /** K-466: the conversations whose run waits for a slot. */
+  waitingConversations(): string[] {
+    return this.#slotQueue.map((waiter) => waiter.conversationId);
+  }
+
+  readonly #lineListeners = new Set<() => void>();
+
+  /** K-466: called when a place in the line may have changed; returns the remover. */
+  onLine(listener: () => void): () => void {
+    this.#lineListeners.add(listener);
+    return () => this.#lineListeners.delete(listener);
+  }
+
+  #lineChanged(): void {
+    for (const listener of this.#lineListeners) listener();
   }
 
   /** K-415: takes a slot for a start that is about to record its run; the result gives it back. */
@@ -1699,6 +1814,7 @@ export class ExecutionEngine implements RunTools {
     if (this.#slotQueue.length === 0 && free()) return this.#holdSlot();
     const waiter: SlotWaiter = { conversationId, since: new Date().toISOString(), wake: null };
     this.#slotQueue.push(waiter);
+    this.#lineChanged();
     this.#o.logger.info(
       {
         conversationId,
@@ -1976,6 +2092,7 @@ export class ExecutionEngine implements RunTools {
       ...(input.scope ? { dataScope: input.scope } : {}),
       ...this.#knowledgeOf(input.conversationId),
       ...this.#appBuildsOf(input.agentRunId),
+      ...this.#sourcesOf(input.agentRunId, input.conversationId),
       createdAt: new Date().toISOString(),
       startedAt: null,
       finishedAt: null,
@@ -2002,6 +2119,28 @@ export class ExecutionEngine implements RunTools {
   #appBuildsOf(agentRunId: string | null): { appBuilds?: RunAppBuild[] } {
     const builds = (agentRunId !== null && this.#o.appBuildsOf?.(agentRunId)) || [];
     return builds.length > 0 ? { appBuilds: builds.slice(-APP_BUILDS_MAX) } : {};
+  }
+
+  /** K-441: what was read before the run was opened; nothing when nothing was. */
+  #sourcesOf(
+    agentRunId: string | null,
+    conversationId: string | null,
+  ): { sources?: RunSource[]; sourceNotes?: RunSourceNote[] } {
+    // A saved test replayed by a person looked at no source; those waiting are an agent's.
+    if (agentRunId === null) return {};
+    // A source list is never worth a run that does not open.
+    const read = (): { sources: RunSource[]; notes: RunSourceNote[] } => {
+      try {
+        return this.#o.sourcesOf?.({ agentRunId, conversationId }) ?? { sources: [], notes: [] };
+      } catch {
+        return { sources: [], notes: [] };
+      }
+    };
+    const { sources, notes } = read();
+    return {
+      ...(sources.length > 0 ? { sources: sources.slice(-RUN_SOURCES_MAX) } : {}),
+      ...(notes.length > 0 ? { sourceNotes: notes.slice(-RUN_SOURCE_NOTES_MAX) } : {}),
+    };
   }
 
   #dropParked(conversationId: string, entry: ParkedSecrets): void {
@@ -2593,26 +2732,35 @@ export class ExecutionEngine implements RunTools {
    */
   async checkMeasured(
     runId: string,
-    input: { description: string; source?: MeasureSource | undefined; expect: MeasureExpect },
+    input: {
+      description: string;
+      source?: MeasureSource | undefined;
+      browser?: MeasureBrowser | undefined;
+      expect: MeasureExpect;
+    },
     caller: RunCaller,
-  ): Promise<{ assertion: Assertion; measured: { tool: MeasureSource; title: string } }> {
+  ): Promise<{
+    assertion: Assertion;
+    measured: { tool: MeasureSource; browser: MeasureBrowser | null; title: string };
+  }> {
     const live = this.#requireLive(runId);
     if (!this.#guardsOff)
       throw new ExecutionRefusal(
         'invalid_state',
         'Ölçülen doğrulama yalnız skill kipinde vardır; burada browser.assert ya da http.request kullanın.',
       );
-    const pick = (): [MeasureSource, Measurement] | null => {
-      if (input.source !== undefined) {
-        const found = live.measurements.get(input.source);
-        return found ? [input.source, found] : null;
-      }
-      // The most recent one: insertion order is refreshed on every measurement.
-      return [...live.measurements.entries()].at(-1) ?? null;
-    };
+    // The most recent one it may mean: insertion order is refreshed on every measurement.
+    const pick = () => pickMeasurement([...live.measurements.values()], input);
     // The measurement is recorded from the provider's stream, the check arrives as a tool call:
-    // give a result that is still being written a moment to land.
-    for (let waited = 0; pick() === null && waited < 10 && !caller.signal.aborted; waited += 1)
+    // give a result that is still being written a moment to land. K-434: also when the check
+    // names one browser and only the other one's measurement is there so far.
+    const named = input.browser ?? browserNamedIn(input.description);
+    const landed = (): boolean => {
+      const found = pick();
+      if (found === null || found === 'both') return found === 'both';
+      return named === null || found.browser === null || found.browser === named;
+    };
+    for (let waited = 0; !landed() && waited < 10 && !caller.signal.aborted; waited += 1)
       await new Promise((resolve) => setTimeout(resolve, 200));
     return this.#exclusive(live, async () => {
       await this.#gate(live, caller.signal, caller.agentRunId);
@@ -2620,14 +2768,29 @@ export class ExecutionEngine implements RunTools {
       const caseId = live.caseId;
       if (caseId === null)
         throw new ExecutionRefusal('no_open_case', 'Açık test yok; önce run.case (begin).');
-      const picked = pick();
-      if (picked === null || picked[1].caseId !== caseId)
+      const measurement = pick();
+      if (measurement === 'both')
         throw new ExecutionRefusal(
           'invalid_state',
-          'Bu testte kayıtlı ölçüm yok. Önce ölç (web: Playwright MCP browser_evaluate ya da browser_network_requests; mobil: mobile_list_elements_on_screen), sonucu gör, sonra doğrula.',
+          "Bu testte iki tarayıcının da ölçümü var ve doğrulamanın hangisine ait olduğu belli değil; kaydedilmedi. `check.browser` ver: 'desktop' (`playwright`) ya da 'mobile' (`playwright-mobil`).",
         );
-      const [tool, measurement] = picked;
-      const outcome = judgeMeasurement(tool, measurement, input.expect);
+      if (measurement === null || measurement.caseId !== caseId) {
+        // K-469: a check that gives a browser is never bound to a device's screen listing. When
+        // the test holds one, say so: otherwise an agent that gave `browser` by mistake in an
+        // app test is only told to measure the screen again, and goes round.
+        const screenHint =
+          input.browser !== undefined &&
+          [...live.measurements.values()].some(
+            (one) => one.source === 'screen' && one.caseId === caseId,
+          )
+            ? ' Cihaz ekranının ölçümü hiçbir tarayıcıya ait değildir; onu doğruluyorsan check.browser verme.'
+            : '';
+        throw new ExecutionRefusal(
+          'invalid_state',
+          `${input.browser === undefined ? 'Bu testte kayıtlı ölçüm yok.' : `Bu testte ${input.browser === 'mobile' ? 'mobil tarayıcının (`playwright-mobil`)' : 'masaüstü tarayıcısının (`playwright`)'} kayıtlı ölçümü yok.`} Önce ölç (web: Playwright MCP browser_evaluate ya da browser_network_requests; mobil: mobile_list_elements_on_screen), sonucu gör, sonra doğrula.${screenHint}`,
+        );
+      }
+      const outcome = judgeMeasurement(measurement.source, measurement, input.expect);
       const ordinal = this.#store
         .listCaseAssertions(caseId)
         .filter((row) => row.assertion.stepId === measurement.stepId).length;
@@ -2637,7 +2800,14 @@ export class ExecutionEngine implements RunTools {
         { ...outcome, description: input.description },
         measurement.evidenceIds,
       );
-      return { assertion, measured: { tool, title: measurement.title } };
+      return {
+        assertion,
+        measured: {
+          tool: measurement.source,
+          browser: measurement.browser,
+          title: measurement.title,
+        },
+      };
     });
   }
 
@@ -4121,7 +4291,8 @@ export class ExecutionEngine implements RunTools {
             kind: 'other',
             technique: c.technique ?? 'other',
             ...(c.tags !== undefined && c.tags.length > 0 ? { tags: c.tags } : {}),
-            requirement: null,
+            // K-441: the source an expectation was taken from ("Ek: fiyat-tablosu.xlsx, sayfa 2").
+            requirement: c.requirement ? mask(c.requirement).slice(0, 500) || null : null,
             scenarioId: null,
             // K-348: the criteria the skill's own result file names for the scenario.
             requirementIds: c.criteria ?? [],
@@ -4337,11 +4508,12 @@ export class ExecutionEngine implements RunTools {
           this.#o.logger.warn({ err, runId }, 'agent tool evidence could not be stored');
       }
       // K-340: what a later `run.case` check is judged against (the masked, recorded output).
-      const source = measureSourceOf(input.tool);
-      if (source !== null && step.caseId !== null && step.caseId === live.caseId) {
+      const measuredBy = measureToolOf(input.tool);
+      if (measuredBy !== null && step.caseId !== null && step.caseId === live.caseId) {
         // Deleted first: a Map keeps a re-set key in its old place, and the last one is "latest".
-        live.measurements.delete(source);
-        live.measurements.set(source, {
+        live.measurements.delete(input.tool);
+        live.measurements.set(input.tool, {
+          ...measuredBy,
           stepId: step.id,
           caseId: step.caseId,
           title: step.title,

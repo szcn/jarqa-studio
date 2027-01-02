@@ -1,12 +1,16 @@
 import type { KnowledgeDocument, KnowledgeDocumentContent } from '@studio/contracts';
+import { FileText } from 'lucide-react';
 import { useState } from 'react';
 import { InlineConfirm } from '../agents/parts';
 import { readFailureText } from '../api/readFailure';
 import { Badge, Button, Panel, Skeleton, StatusIndicator } from '../ds';
 import { t } from '../i18n';
 import { JiraText } from '../jira/JiraText';
+import { cx } from '../lib/cx';
 import { formatDateTime, formatNumber } from '../lib/format';
-import { cell, DOCUMENT_STATUS, errorCodeText, head, skipReasonText, SOURCE_KIND } from './labels';
+import { DOCUMENT_STATUS, errorCodeText, skipReasonText, SOURCE_KIND } from './labels';
+import { QuietEmpty } from './parts';
+import { stackAt6xl as stack } from './table';
 
 const none = () => <span className="text-fg-muted">{t('knowledge.documents.none')}</span>;
 
@@ -126,13 +130,14 @@ export function DocumentTable({
   if (documents.length === 0) {
     return (
       <Panel
+        flush
         title={t('knowledge.documents.title')}
         kicker={sourceName}
         data-testid="knowledge-documents"
       >
-        <p className="text-sm text-fg-secondary" data-testid="knowledge-documents-empty">
+        <QuietEmpty icon={<FileText />} testId="knowledge-documents-empty">
           {t('knowledge.documents.empty')}
-        </p>
+        </QuietEmpty>
       </Panel>
     );
   }
@@ -144,7 +149,7 @@ export function DocumentTable({
       data-testid="knowledge-documents"
     >
       {confirming !== null && onDelete ? (
-        <div className="border-b border-line-subtle p-3">
+        <div className="border-b border-line-subtle px-4 py-3">
           <InlineConfirm
             title={t('knowledge.documents.deleteTitle')}
             body={t('knowledge.documents.deleteBody', { id: confirming })}
@@ -169,182 +174,213 @@ export function DocumentTable({
           {actionError}
         </p>
       ) : null}
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[56rem] border-collapse text-left text-sm">
-          <caption className="sr-only">{t('knowledge.documents.tableLabel')}</caption>
-          <thead>
-            <tr className="border-b border-line bg-panel">
-              {(
-                [
-                  'document',
-                  'state',
-                  'sourceLink',
-                  'version',
-                  'updatedAt',
-                  'found',
-                  'contentHash',
-                ] as const
-              ).map((column) => (
-                <th key={column} scope="col" className={head}>
-                  {t(`knowledge.documents.${column}`)}
-                </th>
-              ))}
-              {hasActions ? (
-                <th scope="col" className={head}>
-                  {t('knowledge.documents.actions')}
-                </th>
-              ) : null}
-            </tr>
-          </thead>
-          <tbody>
-            {documents.map((document) => {
-              const status = DOCUMENT_STATUS[document.status];
-              const inBank = document.bank !== null;
-              const excluded = document.skipReason === 'user_excluded';
-              const busy = busyId === document.documentId;
-              return (
-                <tr
-                  key={document.documentId}
-                  className="border-b border-line-subtle last:border-b-0"
-                  data-testid="knowledge-document-row"
-                  data-document-id={document.documentId}
-                  data-status={document.status}
-                  data-in-bank={inBank ? 'true' : 'false'}
-                >
-                  <th scope="row" className={`${cell} font-normal`}>
-                    <span className="flex flex-col gap-1">
-                      <span className="flex flex-wrap items-center gap-1.5">
-                        <Badge>{t(SOURCE_KIND[document.sourceType].labelKey)}</Badge>
-                        <span
-                          className="font-mono text-xs break-all text-fg"
-                          data-testid="knowledge-document-id"
-                        >
-                          {document.documentId}
-                        </span>
+      {/* Eight columns need the container width of 72rem; below it each row is a card. */}
+      <table className={stack.table}>
+        <caption className="sr-only">{t('knowledge.documents.tableLabel')}</caption>
+        <thead className={stack.head}>
+          <tr className={stack.headRow}>
+            {(
+              [
+                'document',
+                'state',
+                'sourceLink',
+                'version',
+                'updatedAt',
+                'found',
+                'contentHash',
+              ] as const
+            ).map((column) => (
+              <th key={column} scope="col" className={stack.headCell}>
+                {t(`knowledge.documents.${column}`)}
+              </th>
+            ))}
+            {hasActions ? (
+              <th scope="col" className={stack.headCell}>
+                {t('knowledge.documents.actions')}
+              </th>
+            ) : null}
+          </tr>
+        </thead>
+        <tbody className={stack.body}>
+          {documents.map((document) => {
+            const status = DOCUMENT_STATUS[document.status];
+            const inBank = document.bank !== null;
+            const excluded = document.skipReason === 'user_excluded';
+            const busy = busyId === document.documentId;
+            return (
+              <tr
+                key={document.documentId}
+                className={stack.row}
+                data-testid="knowledge-document-row"
+                data-document-id={document.documentId}
+                data-status={document.status}
+                data-in-bank={inBank ? 'true' : 'false'}
+              >
+                {/* The id is the row's name: it gets the room, so it breaks as little as it can. */}
+                <th scope="row" className={cx(stack.cell, stack.full, 'font-normal @6xl:w-[28%]')}>
+                  <span className="flex flex-col gap-1">
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <Badge>{t(SOURCE_KIND[document.sourceType].labelKey)}</Badge>
+                      <span
+                        className="font-mono text-xs break-all text-fg"
+                        data-testid="knowledge-document-id"
+                      >
+                        {document.documentId}
                       </span>
-                      {document.title ? (
-                        <JiraText
-                          as="span"
-                          text={document.title}
-                          className="text-sm text-fg-secondary"
-                          testId="knowledge-document-title"
-                        />
-                      ) : null}
                     </span>
-                  </th>
-                  <td className={cell} data-testid="knowledge-document-status">
-                    <span className="flex flex-col gap-0.5">
-                      <StatusIndicator tone={status.tone} label={t(status.labelKey)} />
-                      {document.skipReason ? (
-                        <span className="text-xs text-fg-secondary">
-                          {skipReasonText(document.skipReason)}
-                        </span>
-                      ) : null}
-                      {document.errorCode ? (
-                        <span className="text-xs text-failure">
-                          {errorCodeText(document.errorCode)}
-                        </span>
-                      ) : null}
-                    </span>
-                  </td>
-                  {/* The address is text to read and copy, not a link (same rule as Jira text). */}
-                  <td
-                    className={`${cell} font-mono text-xs break-all text-fg-secondary`}
-                    data-testid="knowledge-document-source"
-                  >
-                    {document.sourceUrl ?? none()}
-                  </td>
-                  <td
-                    className={`${cell} font-mono text-xs break-all text-fg-secondary`}
-                    data-testid="knowledge-document-version"
-                  >
-                    {document.version ?? document.commit ?? none()}
-                    {document.version && document.commit ? ` · ${document.commit}` : null}
-                  </td>
-                  <td className={`${cell} text-xs whitespace-nowrap text-fg-secondary`}>
-                    {document.updatedAt === null ? (
-                      none()
-                    ) : (
-                      <time dateTime={document.updatedAt}>
-                        {formatDateTime(document.updatedAt)}
-                      </time>
-                    )}
-                  </td>
-                  <td
-                    className={`${cell} text-xs whitespace-nowrap text-fg-secondary`}
-                    data-testid="knowledge-document-found"
-                    data-secrets={document.found.secrets}
-                    data-personal={document.found.personal}
-                  >
-                    {t('knowledge.documents.foundCounts', {
-                      secrets: formatNumber(document.found.secrets),
-                      personal: formatNumber(document.found.personal),
-                    })}
-                    {document.maskApplied.secrets || document.maskApplied.personal ? (
-                      <span className="block text-fg-muted">{t('knowledge.documents.masked')}</span>
+                    {document.title ? (
+                      <JiraText
+                        as="span"
+                        text={document.title}
+                        className="text-sm text-fg-secondary"
+                        testId="knowledge-document-title"
+                      />
                     ) : null}
-                  </td>
-                  <td
-                    className={`${cell} max-w-32 truncate font-mono text-xs text-fg-secondary`}
-                    title={document.contentHash ?? undefined}
-                    data-testid="knowledge-document-hash"
-                  >
-                    {document.contentHash ?? none()}
-                  </td>
-                  {hasActions ? (
-                    <td className={cell}>
-                      <span className="flex items-center gap-1">
-                        {onPreview && inBank ? (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => onPreview(document.documentId)}
-                            aria-label={t('knowledge.documents.previewOf', {
-                              id: document.documentId,
-                            })}
-                            data-testid="knowledge-document-preview-button"
-                          >
-                            {t('knowledge.documents.preview')}
-                          </Button>
-                        ) : null}
-                        {onDelete && inBank ? (
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            disabled={confirming !== null || busy}
-                            onClick={() => setConfirming(document.documentId)}
-                            aria-label={t('knowledge.documents.deleteOf', {
-                              id: document.documentId,
-                            })}
-                            data-testid="knowledge-document-delete"
-                          >
-                            {t('knowledge.documents.delete')}
-                          </Button>
-                        ) : null}
-                        {onInclude && excluded ? (
-                          <Button
-                            size="sm"
-                            loading={busy}
-                            onClick={() => onInclude(document.documentId)}
-                            aria-label={t('knowledge.documents.includeOf', {
-                              id: document.documentId,
-                            })}
-                            data-testid="knowledge-document-include"
-                          >
-                            {t('knowledge.documents.include')}
-                          </Button>
-                        ) : null}
+                  </span>
+                </th>
+                <td
+                  className={cx(stack.cell, stack.full, '@6xl:min-w-36')}
+                  data-testid="knowledge-document-status"
+                >
+                  <span className="flex flex-col gap-0.5">
+                    <StatusIndicator tone={status.tone} label={t(status.labelKey)} />
+                    {document.skipReason ? (
+                      <span className="text-xs text-fg-secondary">
+                        {skipReasonText(document.skipReason)}
                       </span>
-                    </td>
+                    ) : null}
+                    {document.errorCode ? (
+                      <span className="text-xs text-failure">
+                        {errorCodeText(document.errorCode)}
+                      </span>
+                    ) : null}
+                  </span>
+                </td>
+                {/* The address is text to read and copy, not a link (same rule as Jira text). */}
+                <td
+                  className={cx(
+                    stack.cell,
+                    stack.label,
+                    stack.full,
+                    'font-mono text-xs break-all text-fg-secondary @6xl:min-w-36',
+                  )}
+                  data-label={t('knowledge.documents.sourceLink')}
+                  data-testid="knowledge-document-source"
+                >
+                  {document.sourceUrl ?? none()}
+                </td>
+                <td
+                  className={cx(
+                    stack.cell,
+                    stack.label,
+                    'font-mono text-xs break-all text-fg-secondary',
+                  )}
+                  data-label={t('knowledge.documents.version')}
+                  data-testid="knowledge-document-version"
+                >
+                  {document.version ?? document.commit ?? none()}
+                  {document.version && document.commit ? ` · ${document.commit}` : null}
+                </td>
+                <td
+                  className={cx(
+                    stack.cell,
+                    stack.label,
+                    'text-xs text-fg-secondary @6xl:whitespace-nowrap',
+                  )}
+                  data-label={t('knowledge.documents.updatedAt')}
+                >
+                  {document.updatedAt === null ? (
+                    none()
+                  ) : (
+                    <time dateTime={document.updatedAt}>{formatDateTime(document.updatedAt)}</time>
+                  )}
+                </td>
+                <td
+                  className={cx(
+                    stack.cell,
+                    stack.label,
+                    'text-xs text-fg-secondary @6xl:whitespace-nowrap',
+                  )}
+                  data-label={t('knowledge.documents.found')}
+                  data-testid="knowledge-document-found"
+                  data-secrets={document.found.secrets}
+                  data-personal={document.found.personal}
+                >
+                  {t('knowledge.documents.foundCounts', {
+                    secrets: formatNumber(document.found.secrets),
+                    personal: formatNumber(document.found.personal),
+                  })}
+                  {document.maskApplied.secrets || document.maskApplied.personal ? (
+                    <span className="block text-fg-muted">{t('knowledge.documents.masked')}</span>
                   ) : null}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                </td>
+                <td
+                  className={cx(
+                    stack.cell,
+                    stack.label,
+                    'truncate font-mono text-xs text-fg-secondary @6xl:max-w-20',
+                  )}
+                  data-label={t('knowledge.documents.contentHash')}
+                  title={document.contentHash ?? undefined}
+                  data-testid="knowledge-document-hash"
+                >
+                  {document.contentHash ?? none()}
+                </td>
+                {hasActions ? (
+                  <td className={cx(stack.cell, stack.full, '@6xl:py-1.5')}>
+                    <span className="flex flex-wrap items-center gap-1 @6xl:flex-nowrap">
+                      {onPreview && inBank ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          // On a card the borderless button's text stands on the card's edge.
+                          className="-ml-2 @6xl:ml-0"
+                          onClick={() => onPreview(document.documentId)}
+                          aria-label={t('knowledge.documents.previewOf', {
+                            id: document.documentId,
+                          })}
+                          data-testid="knowledge-document-preview-button"
+                        >
+                          {t('knowledge.documents.preview')}
+                        </Button>
+                      ) : null}
+                      {onDelete && inBank ? (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={confirming !== null || busy}
+                          onClick={() => setConfirming(document.documentId)}
+                          aria-label={t('knowledge.documents.deleteOf', {
+                            id: document.documentId,
+                          })}
+                          data-testid="knowledge-document-delete"
+                        >
+                          {t('knowledge.documents.delete')}
+                        </Button>
+                      ) : null}
+                      {onInclude && excluded ? (
+                        <Button
+                          size="sm"
+                          loading={busy}
+                          onClick={() => onInclude(document.documentId)}
+                          aria-label={t('knowledge.documents.includeOf', {
+                            id: document.documentId,
+                          })}
+                          data-testid="knowledge-document-include"
+                        >
+                          {t('knowledge.documents.include')}
+                        </Button>
+                      ) : null}
+                    </span>
+                  </td>
+                ) : null}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
       {onLoadMore ? (
-        <div className="border-t border-line-subtle p-3">
+        <div className="border-t border-line-subtle px-4 py-2.5">
           <Button
             size="sm"
             loading={loadingMore}

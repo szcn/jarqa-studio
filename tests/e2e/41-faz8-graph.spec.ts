@@ -190,6 +190,17 @@ test('multi_agent: planned graph with its issues, agent change before the start,
   expect(byChat.status).toBe(409);
   await byChat.arrayBuffer();
 
+  // G1: the graph's tab was opened by hand, so after the grace the question is a call beside
+  // it. It has no card on the page (no part in the chat; the detail shows another task), so
+  // "Soruya git" opens the question's panel.
+  await expect(page.getByTestId('follow-question')).toBeVisible({ timeout: 10_000 });
+  await page.getByTestId('follow-question-go').click();
+  const questionPanel = page.getByTestId('question-panel');
+  await expect(questionPanel).toBeVisible();
+  await expect(questionPanel).toContainText(GRAPH_QUESTION);
+  await tabsOf(page, 'multi-agent').click();
+  await expect(panel(page)).toBeVisible();
+
   // Answered from the task's own card: the answer endpoint, no chat message.
   await selectTask(page, 'Arayüz test planı');
   const card = detail(page).getByTestId('graph-task-question');
@@ -238,6 +249,74 @@ test('multi_agent: planned graph with its issues, agent change before the start,
   await expect(workflow.getByTestId('workflow-edge')).toHaveCount(4);
   await expect(workflow.getByTestId('workflow-item')).toHaveCount(4);
   await picture(page, 'workflow-graph', workflow);
+
+  expect(unexpected(issues)).toEqual([]);
+});
+
+test('multi_agent: a task question asked while no reply is being written has no card in the chat; after the grace its panel comes forward and it is answered there (K-451)', async ({
+  page,
+  studio,
+  issues,
+}) => {
+  const writes = trackWrites(page);
+  const { conversation } = await planGraph(page, '[[graph-plan]]');
+  const [graph] = await serverGraphs(studio.url, conversation);
+  const graphId = graph!.id;
+  // The graph's tab was opened by hand, which stops the following; the person turns it on again.
+  await page.getByTestId('follow-auto').click();
+  await expect(page.getByTestId('follow-bar')).toHaveAttribute('data-mode', 'auto');
+  // A narrow screen: one of the conversation and the panel at a time.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('view-panel').click();
+  // Started from the panel: the orchestrator's reply is long over, so the scheduler has no
+  // message to put the question's part into (`live.sink` is the null sink).
+  await panel(page).getByTestId('graph-start').click();
+  await page.getByTestId('view-chat').click();
+  await expect
+    .poll(
+      async () =>
+        (await serverGraph(studio.url, graphId)).tasks.find((task) => task.id === 'ui-plan')!
+          .questionId,
+      { timeout: 20_000 },
+    )
+    .not.toBeNull();
+  const questionId = (await serverGraph(studio.url, graphId)).tasks.find(
+    (task) => task.id === 'ui-plan',
+  )!.questionId!;
+
+  // This is the owner's chat page, with its composer: questions are answered above it. This one
+  // has no card there, so after the grace (1.5 s) the workspace brings the question's panel,
+  // and the "Panel" dot says so while the conversation is in front.
+  await expect(page.getByTestId('view-panel')).toContainText('Ajan yanıtını bekliyor', {
+    timeout: 10_000,
+  });
+  await expect(page.getByTestId('view-panel-news')).toBeVisible();
+  await expect(page.getByTestId('question-dock').getByTestId('question')).toHaveCount(0);
+  await expect(page.getByTestId('chat-pane').getByTestId('question')).toHaveCount(0);
+  await expect(page.getByTestId('chat-pane').getByTestId('question-in-panel')).toHaveCount(0);
+  await page.getByTestId('view-panel').click();
+  // Nothing else was pressed: the question's panel is the one in front.
+  const question = page.getByTestId('question-panel');
+  await expect(question).toBeVisible();
+  await expect(question).toContainText(GRAPH_QUESTION);
+  // One form of the question on the page.
+  await expect(page.getByRole('button', { name: 'Yanıtı gönder' })).toHaveCount(1);
+  await expect(page.getByTestId('question-answer')).toHaveCount(0);
+
+  // Answered in the panel: the answer endpoint, no chat message; the task goes on.
+  const answered = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/api/questions/${questionId}/answer`) &&
+      response.request().method() === 'POST',
+  );
+  await question.getByRole('radio', { name: 'Ali (yönetici)' }).click();
+  await question.getByRole('button', { name: 'Yanıtı gönder' }).click();
+  expect(((await (await answered).json()) as { userMessageId: unknown }).userMessageId).toBeNull();
+  await expect
+    .poll(async () => (await serverGraph(studio.url, graphId)).status, { timeout: 20_000 })
+    .toBe('completed');
+  expect(writes.filter((write) => write.includes('/messages'))).toEqual([]);
+  await expect(userMessages(page)).toHaveCount(1);
 
   expect(unexpected(issues)).toEqual([]);
 });

@@ -64,8 +64,10 @@ Skill kipinde ajan Studio'nun `browser.assert` aracını değil Playwright MCP'y
 
 1. `run.case` (`begin`).
 2. Beklenen sonucu ölçer: `browser_evaluate` (tek bir boolean, sayı, metin ya da null döndüren işlev) ya da `browser_network_requests`. Aracın çıktısı sağlayıcı akışından Studio'ya gelir, kasa maskesinden geçer, adımın `log` kanıtı olarak saklanır; ajan bu kaydı yazamaz.
-3. Sonucu gördükten sonra, ayrı bir çağrıda `run.case` (`action: 'check'`, `check: { description, source?, equals | contains | notContains }`). Sunucu o testteki son ölçümün (ya da `source` ile adı verilenin) KAYITLI çıktısını beklenenle karşılaştırır ve ölçüm adımına bağlı deterministik doğrulama yazar (`mcp.evaluate.equals`, `mcp.network.contains`, …; kanıt = adımın kanıtları).
+3. Sonucu gördükten sonra, ayrı bir çağrıda `run.case` (`action: 'check'`, `check: { description, source?, browser?, equals | contains | notContains }`). Sunucu o testteki son ölçümün (ya da `source` / `browser` ile adı verilenin) KAYITLI çıktısını beklenenle karşılaştırır ve ölçüm adımına bağlı deterministik doğrulama yazar (`mcp.evaluate.equals`, `mcp.network.contains`, …; kanıt = adımın kanıtları).
 4. `run.case` (`end`, `outcome` vermeden): sonuç yukarıdaki sırayla türetilir.
+
+İki tarayıcı da ölçer (K-434): `playwright` (masaüstü) ve `playwright-mobil`. Bir testte ikisi de ölçtüyse doğrulama hangisini kastettiğini söylemelidir: `check.browser` (`desktop` | `mobile`) ya da cümlesindeki tek tarayıcı sözü ("Mobil webde …", "Masaüstünde …"). İkisi de yoksa çağrı reddedilir.
 
 | Durum                                                                                       | Doğrulama                      |
 | ------------------------------------------------------------------------------------------- | ------------------------------ |
@@ -167,7 +169,7 @@ Dosya bir kez yazılır (0600), sha256 ve boyut kaydedilir. Sınırlar: koşu ba
 
 ## Kaynak sınırları
 
-- Eşzamanlı koşu: `STUDIO_MAX_TEST_RUNS` (varsayılan **3**, en çok 64). Dolunca konuşmanın koşusu sırada bekler; konuşma dışı başlangıç `too_many_runs` alır.
+- Eşzamanlı koşu: `STUDIO_MAX_TEST_RUNS` (varsayılan **3**, en çok 64). Dolunca konuşmanın koşusu sırada bekler (kişinin kendi bilgisayarındaki cihazı bekleyen test de aynı yoldan görünür); konuşma dışı başlangıç `too_many_runs` alır.
 - Bellek: kabın bellek sınırı biliniyorsa (cgroup) yeni koşu, kullanılan bellek (`memory.current` eksi kimsenin eşlemediği sayfa önbelleği: `file − shmem − file_mapped`) + yeni başlayanlara ayrılan pay + `STUDIO_RUN_MEMORY_MB` sınırın `STUDIO_MEMORY_ADMIT_PERCENT`'ini (varsayılan 85; 0 kapatır) aşmayacaksa başlar; aşacaksa aynı sırada bekler (`queue.reason = memory`). Hiç koşu yokken koşu her zaman başlar. Sınır bilinmiyorsa (yerel kurulum, sınırsız kap) yalnız sayı geçerlidir. Tahminlerin varsayılanı ölçümden: koşu 700 MB, ajan çalıştırması (`STUDIO_AGENT_MEMORY_MB`) 200 MB; bellek için en çok 10 dakika bekler. Sayılar ve sunucunun okuduğu etkin ayarlar: `GET /api/system/capacity` (koşu okuma anahtarıyla `/api/admin/read/system/capacity`); yanıt yalnız sayıdır.
 - Konuşma başına canlı koşu `STUDIO_MAX_LIVE_RUNS_PER_CONVERSATION` (varsayılan **2**), grafik başına koşu tutan görev `STUDIO_MAX_CONCURRENT_EXECUTORS` (varsayılan **2**). İkisi de `STUDIO_MAX_TEST_RUNS`'ı aşamaz (kırpılır). Aşılırsa `conversation_run_limit` / `executor_limit`. Konuşma düzeyi (grafik dışı) koşu yine konuşmada tektir (`run_exists`).
 - Tek Chromium süreci, koşu başına ayrı `BrowserContext`; koşu bitince bağlam, hiç canlı koşu kalmayınca (60 sn sonra) tarayıcı kapanır. Sunucu kapanırken hepsi kapatılır.

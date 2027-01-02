@@ -7,6 +7,7 @@ import type {
   ComparisonClass,
   EvidenceExportMode,
   EvidenceType,
+  MessageStatus,
   ReportCaseCategory,
   ReportCaseStatus,
   ReportReasonCode,
@@ -48,6 +49,53 @@ export function partialPassReason(counts: RunCounts): string {
     .map(([n, word]) => `${n} tanesi ${word}`);
   return `${[`${counts.total} testten ${counts.passed} tanesi geçti`, ...others].join(', ')}.`;
 }
+
+/** K-453: why a request is not "passed" although the tests that ran passed. */
+export const ranWithoutTests = (title: string): string =>
+  `"${title}" koşusu hiç test yürütmeden bitti.`;
+
+const MAY_BE_LEFT = 'yürütülmemiş test kalmış olabilir';
+
+/** K-453: the answer that opened the runs ended before it was finished. */
+export function answerCut(
+  status: Exclude<MessageStatus, 'completed' | 'streaming'>,
+  error: string | null,
+): string {
+  if (status === 'cancelled') return `Ajanın yanıtı durduruldu; ${MAY_BE_LEFT}.`;
+  if (status === 'interrupted')
+    return `Studio kapandığı için ajanın yanıtı yarıda kaldı; ${MAY_BE_LEFT}.`;
+  const why = (error ?? '').trim();
+  return `Ajanın yanıtı yarıda kesildi, ${MAY_BE_LEFT}${why === '' ? '.' : `: ${why}`}`;
+}
+
+/** K-453: a specialist's tests broke off, or a task of the graph gave none, and that was that. */
+export const partNotDone = (agent: string): string => `${agent} işini bitiremedi; ${MAY_BE_LEFT}.`;
+export const partUntested = (task: string): string =>
+  `"${task}" görevinden test sonucu çıkmadı; ${MAY_BE_LEFT}.`;
+
+/**
+ * K-465: an earlier request broke off or was stopped, and what this run of it had found, or had
+ * not come to the end of, was not made again.
+ */
+export const failedEarlier = (title: string): string =>
+  `"${title}" koşusu yarım kalan önceki istekte başarısızdı, aynı adla bir daha koşulmadı.`;
+/**
+ * K-469: a run of the same name was opened since, but the test that had failed was not in it. A
+ * run's name is the model's; what became of the test is only known if the test ran again.
+ */
+export const failedNotAgain = (title: string, test: string): string =>
+  `"${title}" koşusunda kalan "${test}" testi yarım kalan önceki istekte başarısızdı, aynı adlı sonraki koşuda yeniden koşulmadı.`;
+export const openEarlier = (title: string): string =>
+  `"${title}" koşusu yarım kalan önceki istekte sonuçlanmamıştı, aynı adla bir daha koşulmadı.`;
+/**
+ * K-469: as `failedNotAgain`, of a test that had not come to a result (begun and never run in a
+ * run that was stopped, blocked, or closed without one).
+ */
+export const openNotAgain = (title: string, test: string): string =>
+  `"${title}" koşusundaki "${test}" testi yarım kalan önceki istekte sonuçlanmamıştı, aynı adlı sonraki koşuda yeniden koşulmadı.`;
+
+/** K-456: the retest of a fix was closed without showing that it works, and nothing says why. */
+export const fixNotShown = 'Yeniden test, kalan testlerin geçtiğini göstermedi.';
 
 export const RESULT_LABEL: Record<TestResult, string> = {
   passed: 'Geçti',
@@ -293,6 +341,8 @@ export const T = {
   started: 'Başladı',
   finished: 'Bitti',
   duration: 'Süre',
+  sources: 'Kaynaklar',
+  sourcesNote: 'Testin baktığı ekler ve tasarımlar',
   appBuilds: 'Test edilen uygulama',
   appIssue: 'Jira işi',
   appBuild: 'Bitrise build',

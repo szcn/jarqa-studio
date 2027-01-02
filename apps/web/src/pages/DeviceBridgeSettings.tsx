@@ -1,5 +1,6 @@
 import {
   DEVICE_BRIDGE_IPHONE_NOTE,
+  DEVICE_BRIDGE_PARALLEL_NOTE,
   DEVICE_BRIDGE_SCREEN_NOTE,
   type DeviceBridgeComputer,
   type DeviceBridgeView,
@@ -111,7 +112,14 @@ export function DeviceBridgeSettings() {
                         : 'settings.deviceBridge.notConnected',
                     )}
                   </Badge>
-                  {computer.busy ? (
+                  {computer.busyPlatforms !== undefined && computer.busyPlatforms.length > 0 ? (
+                    // K-466: an iPhone and an Android test may run here at the same time.
+                    computer.busyPlatforms.map((platform) => (
+                      <Badge key={platform} tone="running">
+                        {t(('settings.deviceBridge.busyOn.' + platform) as MessageKey)}
+                      </Badge>
+                    ))
+                  ) : computer.busy ? (
                     <Badge tone="running">{t('settings.deviceBridge.busy')}</Badge>
                   ) : null}
                   {computer.connected ? (
@@ -166,6 +174,14 @@ export function DeviceBridgeSettings() {
                     data-testid={'device-bridge-iphone-' + computer.computerId}
                   >
                     {DEVICE_BRIDGE_IPHONE_NOTE}
+                  </p>
+                ) : null}
+                {computer.parallelAfterUpdate === true ? (
+                  <p
+                    className="text-xs text-pretty text-fg-secondary"
+                    data-testid={'device-bridge-parallel-' + computer.computerId}
+                  >
+                    {DEVICE_BRIDGE_PARALLEL_NOTE}
                   </p>
                 ) : null}
               </li>

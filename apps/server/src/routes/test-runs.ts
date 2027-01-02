@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   API_PREFIX,
@@ -8,6 +8,7 @@ import {
   EVIDENCE_SLICE_MAX_BYTES,
   EvidenceType,
   Id,
+  isRunTerminal,
   RerunRequest,
   TestRunListQuery,
   RetractCaseRequest,
@@ -23,6 +24,7 @@ import type {
   RunControlResponse,
   RunInstruction,
   RunInstructionListResponse,
+  RunQueueState,
   RunStepListResponse,
   RunSummary,
   TestRunDetailResponse,
@@ -41,7 +43,7 @@ import {
 import { cutTextSlice, sliceWindow } from '../execution/evidence-slice.ts';
 import { RerunGate } from '../execution/rerun-gate.ts';
 import { summarizeRun } from '../execution/summary.ts';
-import { InvalidCursorError } from '../reports/index.ts';
+import { InvalidCursorError, listVerdicts } from '../reports/index.ts';
 import { byAdministrator, withOwner } from '../identity/ownership.ts';
 
 const BASE = `${API_PREFIX}/test-runs`;
@@ -113,6 +115,9 @@ export function registerTestRunRoutes(app: FastifyInstance, ctx: StudioContext):
   const { runs, evidence } = ctx.execution;
   const reruns = new RerunGate<RerunResponse>();
   const idOf = (params: unknown): string => parseOrThrow(Params, params, 'params').id;
+  /** K-466: where the conversation's test stands in line; the names in it are its owner's. */
+  const queueFor = (request: FastifyRequest, conversationId: string): RunQueueState | null =>
+    ctx.line.shown(conversationId, ctx.ownership.mine(request, 'conversation', conversationId));
 
   /**
    * Newest first (`createdAt`, then insertion order). Filters, search and cursor paging:
@@ -128,7 +133,7 @@ export function registerTestRunRoutes(app: FastifyInstance, ctx: StudioContext):
         hasMore: page.hasMore,
         ...(page.total !== null ? { total: page.total } : {}),
         ...(query.conversationId !== undefined
-          ? { queue: runs.queueOf(query.conversationId) }
+          ? { queue: queueFor(request, query.conversationId) }
           : {}),
       };
     } catch (err) {
@@ -140,7 +145,21 @@ export function registerTestRunRoutes(app: FastifyInstance, ctx: StudioContext):
 
   app.get(`${BASE}/:id`, async (request): Promise<TestRunDetailResponse> => {
     const detail = runs.detail(idOf(request.params));
-    return { ...detail, run: withOwner(request, 'run', detail.run) };
+    const whole = ctx.reports.requestBeside(detail.run);
+    const { conversationId, state } = detail.run;
+    return {
+      ...detail,
+      run: withOwner(request, 'run', detail.run),
+      queue:
+        conversationId === null || isRunTerminal(state) ? null : queueFor(request, conversationId),
+      // K-462: one run that passed does not pass what it was opened for.
+      request: whole && {
+        verdict: whole.overall,
+        verdictLabel: whole.label,
+        verdictReason: whole.reason,
+        run: whole.run.id === detail.run.id ? null : { id: whole.run.id, title: whole.run.title },
+      },
+    };
   });
 
   app.get(`${BASE}/:id/steps`, async (request): Promise<RunStepListResponse> =>
@@ -168,7 +187,14 @@ export function registerTestRunRoutes(app: FastifyInstance, ctx: StudioContext):
   app.get(`${BASE}/:id/summary`, async (request): Promise<RunSummary> => {
     const summary = summarizeRun(ctx.database.sqlite, ctx.execution.store, idOf(request.params));
     if (!summary) throw new NotFoundError('Koşu bulunamadı');
-    return summary;
+    // K-453: the report's own decision; `run.result` may be no more than the agent's word.
+    const [judged] = listVerdicts(ctx.reports.store, [summary.run]);
+    return {
+      ...summary,
+      verdict: judged!.verdict.overall,
+      verdictLabel: judged!.verdict.label,
+      verdictReason: judged!.verdict.reasons[0]?.message ?? null,
+    };
   });
 
   /** The latest browser frame (JPEG). 404 until the run has produced one. */

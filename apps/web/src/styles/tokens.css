@@ -47,6 +47,14 @@
   --brand-on-fill: #ffffff;
   --brand-ink: #14060a; /* glyph drawn on the #F2404F mark (5.3:1) */
   --brand-soft: #2a1519;
+  /*
+   * The sidebar's "Yeni sohbet" entry: a soft brand fill with a muted red border and a darker
+   * hover; on its own page the border is --brand. On the fill --text-primary is
+   * 13.41:1 and the --brand icon 4.17:1; on the hover 15.44:1 and 4.80:1.
+   */
+  --nav-new-fill: #3a1a20;
+  --nav-new-border: #5a2530;
+  --nav-new-hover: #1f1417;
 
   /* Focus has its own hue. It is not the error colour and not the brand colour. */
   --focus-ring: #8fb0ff; /* 7.72:1 on raised, 8.84:1 on canvas */
@@ -55,6 +63,11 @@
   --ai: #a78bfa; /* 6.07:1 on raised */
   --ai-soft: #1d1933;
   --ai-border: #3a2f5c;
+  /* K-451 (JARQA --ai-surface / --ai-strong): the surface of a card the AI asks on, and the
+     label on it. On --ai-surface: --text-primary 15.45:1, --text-secondary 7.45:1, --text-muted
+     5.60:1, --ai 6.60:1, --ai-strong 9.72:1. */
+  --ai-surface: #17142a;
+  --ai-strong: #c4b5fd;
 
   /* Status: always paired with a label, never colour alone. */
   --status-running: #6cb4ee;

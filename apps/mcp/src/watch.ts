@@ -43,10 +43,11 @@ export function watchHeaders(nonce: string): Record<string, string> {
 export interface WatchPageInput {
   runId: string;
   title: string;
-  /** Göreli, imzalı adresler. */
-  frameUrl: string;
+  /** Göreli, imzalı adresler. Salt okunur sayfada kare adresi null: canlı ekran gösterilmez. */
+  frameUrl: string | null;
   statusUrl: string;
-  answerUrl: string;
+  /** Salt okunur sayfada null: soru görünür, yanıtlanamaz. */
+  answerUrl: string | null;
   reportUrl: string;
   /** K-430: koşunun Studio'daki sohbeti (canlı ekran sağ panelde); bilinmiyorsa düğme çizilmez. */
   studioUrl?: string | null;
@@ -152,7 +153,7 @@ const SCRIPT = `
   let live = false;
   let last = null, capturedAt = null, done = false, busy = false, url = null, shownQ = null, sending = false, startedAt = null, finishedAt = null;
   const LABEL = {queued:'Sırada',pending:'Sırada',planning:'Planlıyor',running:'Canlı',paused:'Duraklatıldı',waiting:'Yanıt bekliyor',waiting_for_input:'Yanıt bekliyor',completed:'Bitti',cancelled:'Durduruldu',failed:'Hata',error:'Hata',interrupted:'Kesildi'};
-  const RESULT = {passed:'Geçti',failed:'Kaldı',blocked:'Engellendi',inconclusive:'Sonuçsuz',error:'Hata'};
+  const TONE = {passed:'ok',failed:'bad',technical_error:'bad'};
   const CASE = {passed:['geçti','ok'],failed:['kaldı','bad'],blocked:['engelli','wait'],inconclusive:['sonuçsuz','wait'],error:['hata','bad'],skipped:['atlandı',''],cancelled:['durduruldu','']};
   const OPT = {allow:'İzin ver',allow_read_only:'Yalnız okuma izni ver',deny:'Reddet'};
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
@@ -160,7 +161,7 @@ const SCRIPT = `
   const span = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); const m = Math.floor(s / 60); return (m >= 60 ? Math.floor(m / 60) + ' sa ' + (m % 60) + ' dk' : m > 0 ? m + ' dk ' + (s % 60) + ' sn' : s + ' sn'); };
 
   async function frame() {
-    if (busy) return; busy = true;
+    if (busy || !cfg.frameUrl) return; busy = true;
     try {
       const res = await fetch(cfg.frameUrl + (last === null ? '' : '&after=' + last) + '&t=' + Date.now(), {cache: 'no-store'});
       if (res.status === 200) {
@@ -199,7 +200,7 @@ const SCRIPT = `
     hint.className = 'hint';
     hint.textContent = q.waiting === false ? 'Ajan artık beklemiyor; yanıtınız testi kaldığı yerden yeniden başlatabilir.' : (items.some((it) => it.secret) ? 'Değer doğrudan test aracına gider; bu sayfada saklanmaz.' : '');
     box.textContent = ''; fields = [];
-    const open = q.answerable !== false;
+    const open = q.answerable !== false && !!cfg.answerUrl;
     // Tek maddeli, tek seçimli soruda düğmeye basmak yanıtı gönderir (ayrı "Gönder" yok).
     const instant = open && single && Array.isArray(items[0].answerValues) && items[0].answerValues.length > 0 && !items[0].multiple;
     form.hidden = false; send.hidden = !open || instant; send.disabled = false;
@@ -231,7 +232,7 @@ const SCRIPT = `
       }
       box.appendChild(row);
     }
-    if (!open) hint.textContent = 'Bu soru bu sayfadan yanıtlanamaz; testi başlattığınız sohbetten yanıtlayın.';
+    if (!open) hint.textContent = cfg.answerUrl ? 'Bu soru bu sayfadan yanıtlanamaz; testi başlattığınız sohbetten yanıtlayın.' : 'Bu sayfa yalnız izletir. Testi başlatan kişi soruyu JARQA Studio’da yanıtlar.';
     form.onsubmit = (ev) => {
       ev.preventDefault();
       if (!open || instant) return;
@@ -263,15 +264,14 @@ const SCRIPT = `
       const s = await res.json();
       const asking = !s.final && Array.isArray(s.questions) && s.questions.length > 0;
       const pill = $('state');
-      pill.className = 'pill ' + (s.final ? ({passed:'ok',failed:'bad',error:'bad'}[s.result] || (s.state === 'completed' ? 'wait' : '')) : asking ? 'wait' : 'run');
-      const resultText = s.partialPass === true ? 'Kısmen geçti' : (RESULT[s.result] || s.result);
-      $('statetext').textContent = s.final ? (s.result ? resultText : (LABEL[s.state] || s.state || '—')) : asking ? 'Yanıt bekliyor' : (LABEL[s.state] || s.state || '—');
+      pill.className = 'pill ' + (s.final ? (TONE[s.verdict] || (s.state === 'completed' ? 'wait' : '')) : asking ? 'wait' : 'run');
+      $('statetext').textContent = s.final && s.verdictLabel ? s.verdictLabel : asking ? 'Yanıt bekliyor' : (LABEL[s.state] || s.state || '—');
       startedAt = s.startedAt || startedAt; finishedAt = s.finishedAt || null;
       $('env').textContent = s.environment ? 'Ortam: ' + s.environment : ''; $('env').hidden = !s.environment;
       $('agent').textContent = s.agent ? 'Ajan: ' + s.agent : ''; $('agent').hidden = !s.agent;
       $('target').textContent = s.target || '';
       const steps = (s.steps && s.steps.items) || [];
-      $('what').textContent = s.final ? (s.result ? 'Koşu bitti: ' + String(resultText).toLocaleLowerCase('tr') : 'Koşu ' + (LABEL[s.state] || 'bitti').toLowerCase()) : asking ? 'Yanıt bekliyor' : (s.now || (steps[0] && steps[0].text) || 'Hazırlanıyor…');
+      $('what').textContent = s.final ? (s.verdictLabel ? 'Koşu bitti: ' + s.verdictLabel.toLocaleLowerCase('tr') : 'Koşu ' + (LABEL[s.state] || 'bitti').toLowerCase()) : asking ? 'Yanıt bekliyor' : (s.now || (steps[0] && steps[0].text) || 'Hazırlanıyor…');
       $('case').textContent = s.caseNow ? 'Senaryo ' + s.caseNow.index + ' / ' + s.caseNow.total + ' · ' + s.caseNow.title : '';
       const c = s.counts || {};
       $('np').textContent = c.passed ?? 0; $('nf').textContent = c.failed ?? 0; $('nb').textContent = c.blocked ?? 0; $('no').textContent = c.open ?? 0;
@@ -297,7 +297,8 @@ const SCRIPT = `
   }
   function tick() {
     const conn = $('conn'), fresh = $('fresh');
-    if (capturedAt) { const sec = Math.max(0, Math.round((Date.now() - Date.parse(capturedAt)) / 1000)); fresh.textContent = done ? 'son kare' : 'canlı · ' + (sec < 90 ? sec + ' sn' : Math.round(sec / 60) + ' dk') + ' önce'; conn.classList.toggle('on', !done && sec < 30); }
+    if (!cfg.frameUrl) { /* canlı ekran yok */ }
+    else if (capturedAt) { const sec = Math.max(0, Math.round((Date.now() - Date.parse(capturedAt)) / 1000)); fresh.textContent = done ? 'son kare' : 'canlı · ' + (sec < 90 ? sec + ' sn' : Math.round(sec / 60) + ' dk') + ' önce'; conn.classList.toggle('on', !done && sec < 30); }
     else fresh.textContent = done ? 'kare yok' : 'kare bekleniyor';
     if (startedAt) $('time').textContent = 'Başlangıç ' + clock(startedAt).slice(0, 5) + ' · ' + span((finishedAt ? Date.parse(finishedAt) : Date.now()) - Date.parse(startedAt));
   }
@@ -342,8 +343,12 @@ ${brandHeaderHtml(input.brand)}
 <div class="cols">
   <div class="main">
     <section class="card" aria-label="Canlı ekran">
-      <div class="chrome"><span class="dots"><span></span><span></span><span></span></span><span class="url" id="target"></span><span class="conn" id="conn"><i></i><span id="fresh">kare bekleniyor</span></span></div>
-      <div class="frame" id="framebox"><img id="frame" alt="Koşunun son ekran karesi" hidden><p id="empty">Kare bekleniyor…</p></div>
+      <div class="chrome"><span class="dots"><span></span><span></span><span></span></span><span class="url" id="target"></span><span class="conn" id="conn"${input.frameUrl === null ? ' hidden' : ''}><i></i><span id="fresh">kare bekleniyor</span></span></div>
+      <div class="frame" id="framebox"><img id="frame" alt="Koşunun son ekran karesi" hidden><p id="empty">${
+        input.frameUrl === null
+          ? 'Canlı ekran bu bağlantıda gösterilmez; testi başlatan kişi JARQA Studio’da izler.'
+          : 'Kare bekleniyor…'
+      }</p></div>
       <div class="now"><p class="kicker">Ajan şu an</p><p id="what">—</p><p id="case"></p></div>
     </section>
   </div>

@@ -28,6 +28,7 @@ vi.mock('../viewmodel', async () => {
     },
     useActivity: () => useSyncExternalStore(subscribe, () => model.lines),
     useActiveAgents: () => [],
+    useOpenQuestionIds: () => [],
   };
 });
 
@@ -242,6 +243,51 @@ describe('following on screen (>= 1024px)', () => {
     expect(selectedTab().textContent).toContain(t('panels.live_browser.title'));
     expect(useWorkspace.getState().follow.mode).toBe('pinned');
     card.remove();
+  });
+
+  it('G1: "Soruya git" of the call goes to the question’s CARD, not to the line left in the conversation', async () => {
+    const line = document.createElement('div');
+    line.dataset.testid = 'question-line';
+    line.dataset.questionId = 'q1';
+    line.innerHTML = '<button type="button">Soruya git</button>';
+    const other = document.createElement('section');
+    other.dataset.questionId = 'q0';
+    other.innerHTML = '<textarea></textarea>';
+    const card = document.createElement('section');
+    card.dataset.questionId = 'q1';
+    card.innerHTML = '<input type="password" />';
+    document.body.append(line, other, card);
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      callback(0);
+      return 0;
+    });
+    render(<App />);
+    say(login);
+    await body('live_browser');
+    fireEvent.click(screen.getByTestId('workspace-pin'));
+    say(question);
+    fireEvent.click(screen.getByTestId('follow-question-go'));
+    expect(document.activeElement).toBe(card.querySelector('input'));
+    expect(selectedTab().textContent).toContain(t('panels.live_browser.title'));
+    for (const node of [line, other, card]) node.remove();
+  });
+
+  it('G1: a question with no card in the conversation: "Soruya git" opens its panel, also over a pinned one', async () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      callback(0);
+      return 0;
+    });
+    render(<App />);
+    say(login);
+    await body('live_browser');
+    fireEvent.click(screen.getByTestId('workspace-pin'));
+    say(question);
+    expect(selectedTab().textContent).toContain(t('panels.live_browser.title'));
+    fireEvent.click(screen.getByTestId('follow-question-go'));
+    // The person pressed it: the question's panel is in front, with the question as its target.
+    const panel = await body('user_input_request');
+    expect(JSON.parse(panel.getAttribute('data-target')!)).toMatchObject({ questionId: 'q1' });
+    expect(selectedTab().textContent).toContain(t('panels.user_input_request.title'));
   });
 
   it('focus in the panel holds a change; it comes when focus leaves', async () => {

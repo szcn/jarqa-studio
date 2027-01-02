@@ -10,6 +10,7 @@ import {
   type ReportCaseStatus,
   type ReportPlatformGroup,
   type RunReport,
+  type RunRequestResult,
 } from '@studio/contracts';
 import { Download } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
@@ -19,6 +20,8 @@ import { Badge, buttonClass } from '../../ds';
 import { t } from '../../i18n';
 import { cx } from '../../lib/cx';
 import { formatDateTime, formatDuration } from '../../lib/format';
+import { RequestResult } from '../../runs/RequestResult';
+import { ReportSources } from '../ReportSources';
 import { CaseList } from './CaseList';
 import { CopySummary } from './CopySummary';
 import { CASE_STATUS, EVERY_CASE, platformLabel, statusLabel, type CaseFilter } from './model';
@@ -68,9 +71,15 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
  */
 export function ReportReader({
   report,
+  actions,
+  request,
   onOpenRecord,
 }: {
   report: RunReport;
+  /** Beside the report's own buttons, once the run has ended. */
+  actions?: ReactNode;
+  /** K-462: what the request the run was opened for came to, where the run says something else. */
+  request?: RunRequestResult | null | undefined;
   /** Not given while the run is going: there is no complete record to open yet. */
   onOpenRecord?: ((caseId: string) => void) | undefined;
 }) {
@@ -127,12 +136,14 @@ export function ReportReader({
                 ? null
                 : ` · ${t('report.view.agentResult', { result: t(CASE_STATUS[byAgent].labelKey) })}`}
             </p>
+            <RequestResult request={request} className="text-base" />
           </div>
           {final ? (
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               {report.failureSummaryText !== undefined && cases.some(inFailureSummary) ? (
                 <CopySummary text={report.failureSummaryText} />
               ) : null}
+              {actions}
               <a
                 href={reportExportUrl(run.id, 'html', { download: true })}
                 download
@@ -216,6 +227,8 @@ export function ReportReader({
       </section>
 
       <CaseList report={report} filter={filter} onFilter={setFilter} onOpenRecord={onOpenRecord} />
+
+      <ReportSources sources={run.sources ?? []} notes={run.sourceNotes ?? []} />
 
       {looseShots.length > 0 ? (
         <section

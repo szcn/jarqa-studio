@@ -201,6 +201,10 @@ describe('workspace draft revisions', () => {
       'run_devices',
       'test_apps',
       'app_builds',
+      'slack',
+      'run_sources',
+      'fix_requests',
+      'external_door',
     ]);
     expect(after.sqlite.prepare('SELECT * FROM workspace_draft_revisions').all()).toEqual([
       {

@@ -56,7 +56,72 @@ export const tr = {
     openMenu: 'Menüyü aç',
     menuTitle: 'Gezinme menüsü',
     conversations: 'Sohbetler',
+    chats: 'Tüm sohbetler',
     homeSuffix: 'ana sayfa',
+  },
+  /* K-450: kenar çubuğundaki son sohbetler ve tam sayfa sohbet tablosu (/chats). */
+  chats: {
+    title: 'Sohbetler',
+    count: '{count} sohbet',
+    recent: 'Son sohbetler',
+    tableLabel: 'Sohbet listesi',
+    searchLabel: 'Sohbetlerde ara',
+    searchPlaceholder: 'Başlık ya da Jira kaydı',
+    searchPlaceholderOwner: 'Başlık, sahip ya da Jira kaydı',
+    clearSearch: 'Aramayı temizle',
+    scopeLabel: 'Kimin sohbetleri',
+    scope: {
+      mine: 'Benim',
+      all: 'Herkes',
+    },
+    viewLabel: 'Durum',
+    view: {
+      all: 'Tümü',
+      waiting: 'Yanıtını bekliyor',
+      running: 'Sürüyor',
+      failed: 'Başarısız',
+      passed: 'Geçti',
+      blocked: 'Engelli',
+      archived: 'Arşiv',
+    },
+    column: {
+      chat: 'Sohbet',
+      jira: 'Jira',
+      platform: 'Platform',
+      owner: 'Sahip',
+      result: 'Son test',
+      updated: 'Güncelleme',
+      actions: 'İşlemler',
+    },
+    waiting: 'Yanıtını bekliyor',
+    noRun: 'Koşu yok',
+    runCount: '{count} koşu',
+    none: '—',
+    noneRead: 'yok',
+    updatedAt: 'Son güncelleme: {time}',
+    emptyTitle: 'Henüz sohbet yok',
+    emptyBody: 'İlk sohbetini başlattığında burada görünür.',
+    emptyMineBody:
+      'Kendi sohbetin yok. Başkalarının sohbetlerini görmek için “Herkes” görünümüne geç.',
+    emptyArchivedTitle: 'Arşivde sohbet yok',
+    emptyArchivedBody: 'Arşivlediğin sohbetler burada durur.',
+    noMatchTitle: 'Bu süzgeçle eşleşen sohbet yok',
+    noMatchBody: 'Durumu “Tümü” yap ya da aramayı temizle.',
+    clearFilter: 'Süzgeci temizle',
+    loading: 'Sohbetler okunuyor',
+    loadErrorTitle: 'Sohbetler okunamadı',
+    offline: 'Sunucuya ulaşılamıyor. Sohbetler bağlantı gelince okunur.',
+    moreFailed: 'Sonraki sayfa okunamadı.',
+    time: {
+      now: 'Şimdi',
+      minutes: '{count} dk',
+      hours: '{count} sa',
+      yesterday: 'Dün',
+      days: '{count} g',
+    },
+    person: {
+      label: 'Oturum ve bağlantı',
+    },
   },
   connection: {
     connected: 'Bağlı',
@@ -78,6 +143,7 @@ export const tr = {
     restoredPlain: 'Tercihlerin ve taslağın sunucuyla yeniden eşitlendi.',
   },
   topbar: {
+    openInTab: 'Yeni sekmede aç',
     openWorkspace: 'Çalışma alanını aç',
     closeWorkspace: 'Çalışma alanını kapat',
     settings: 'Ayarlar',
@@ -115,15 +181,50 @@ export const tr = {
     environmentsDescription:
       'Bir test koşusunun dokunabileceği adresler. Ortamları yönetici ekler; listede olmayan bir adres için yöneticiden eklemesini iste.',
     agentsDescription:
-      "Ajanlar görevleri kendi yönergesi, atanmış skill'leri ve izinli araçlarıyla yürütür. Ajanları yönetici düzenler.",
+      "Ajanlar görevleri kendi yönergesi, atanmış skill'leri ve izinli araçlarıyla yürütür.",
+    // K-433: Test mühendisine yapamayacağı iş (çoğalt, düzenle, kaydet) önerilmez; cümlenin olgusu kalır.
+    // K-451: "Değişikliği yönetici yapar." bir kez okunur: hemen altındaki not (sharedNote) söyler.
+    agentIdFixed: 'Kimlik değişmez.',
+    savedNote: 'Kayıtlı tanım. Değişikliği yönetici yapar.',
+    savedBuiltinNote: 'Yerleşik tanım salt okunur. Değişikliği yönetici yapar.',
+    compositionNotSaved: 'Bileşim kütüphaneye kendiliğinden yazılmaz. Kaydetmeyi yönetici yapar.',
   },
   skillMode: {
     heading: 'Bugün neyi test etmek istiyorsun?',
     subheading: 'Görevini yaz ya da hazır bir başlangıç seç. Yazdıkların taslak olarak saklanır.',
-    quickStart: 'Hızlı başlangıç',
+    /* K-452: yeni sohbet ekranı (tasarım 11b). */
+    kickerNew: 'yeni sohbet',
+    quickStart: 'Skill ile başla',
+    otherStarts: 'Diğer başlangıçlar',
+    addJira: 'Jira kaydı ekle',
+    connections: {
+      heading: 'Bağlantılar',
+      open: '{label}: {page} sayfasını aç',
+      jira: {
+        connected: 'Jira bağlı',
+        notConnected: 'Jira bağlı değil',
+        none: 'Jira bağlantısı yok',
+      },
+      bridge: {
+        connected: 'Cihaz köprüsü bağlı · {count} cihaz',
+        none: 'Cihaz köprüsü bağlı değil',
+      },
+      bitrise: {
+        stored: 'Bitrise belirteci kayıtlı',
+        missing: 'Bitrise belirteci yok',
+        off: 'Bitrise ayarlı değil',
+      },
+    },
     // K-430: kişinin yanıtı süren sohbetleri; Claude'dan (MCP) başlatılan koşu da burada görünür.
     workingNow: 'Şu an çalışıyor',
     watch: 'Canlı izle',
+    /* K-451: sohbet başlığının üstündeki satır. Yalnız bilinen parçalar yazılır. */
+    kicker: 'Skill Mode',
+    kickerJira: 'Jira kaydı: {key}',
+    kickerEnvironment: 'Ortam: {name}',
+    kickerDevice: 'Cihaz: {name}',
+    device: '{name} ({platform})',
+    platform: { android: 'Android', ios: 'iOS' },
   },
   composer: {
     label: 'Görev',
@@ -159,10 +260,24 @@ export const tr = {
     draftLocal: 'Yalnızca bu tarayıcıda saklandı',
   },
   quickActions: {
+    /* K-452: ilk üçü yeni sohbet ekranının açıklamalı kartlarıdır ("Skill ile başla"). */
     jira: {
-      label: 'Jira kaydını test et',
+      label: 'Jira kaydından test',
+      description: 'Kabul kriterlerini çıkarır, test planı hazırlar, senaryoları koşturur.',
       template:
         '<JIRA-KAYDI> kaydını test et. Kabul kriterlerini çıkar, bir test planı hazırla, senaryoları çalıştır ve sonucu kanıtlarıyla raporla.',
+    },
+    scenario: {
+      label: 'Senaryoyu koştur',
+      description: 'Yazdığın senaryoyu adım adım koşturur, sonucu kanıtlarıyla raporlar.',
+      template:
+        'Şu senaryoyu koştur: <senaryonun adımlarını yaz>. Her adımın sonucunu göster ve kanıtlarıyla raporla.',
+    },
+    knowledge: {
+      label: 'Bilgi bankasında ara',
+      description: 'Bilgi kaynaklarında arar, bulduğunu kaynağıyla birlikte özetler.',
+      template:
+        'Bilgi kaynaklarında şunu ara: <aranacak konuyu yaz>. Bulduklarını kaynağıyla birlikte özetle; bulamadığını da söyle.',
     },
     app: {
       label: 'Uygulamayı test et',
@@ -437,10 +552,15 @@ export const tr = {
     shown: '{count} rapor gösteriliyor',
     shownMore: '{count} rapor gösteriliyor; devamı var',
     shownOf: '{count} / {total} rapor gösteriliyor',
+    // K-467: the head row of the list as a table (the other columns reuse `runs.column`).
+    column: {
+      report: 'Rapor',
+      ended: 'Bitiş',
+    },
   },
   connections: {
     title: 'Bağlantılar',
-    body: 'Studio sunucusunun anlık durumu, model sağlayıcıları, Jira siteleri, Bitrise ve dış MCP sunucuları.',
+    body: 'Studio sunucusunun anlık durumu, model sağlayıcıları, Jira siteleri, Bitrise, Slack, Figma, Zeplin ve dış MCP sunucuları.',
     serverTitle: 'Studio sunucusu',
     recheck: 'Yeniden kontrol et',
     status: 'Durum',
@@ -469,6 +589,8 @@ export const tr = {
       "Bu bağlantı, makinendeki kurulu Claude Code'u ve onun girişini kullanır; ayrı bir anahtar gerekmez.",
     anthropicApiTitle: 'Claude · API anahtarı',
     anthropicApiBody: "Kendi API anahtarınla doğrudan Anthropic API'sine bağlanır.",
+    /* K-467: geniş sayfada panellerin yanındaki bölüm listesinin erişilebilir adı. */
+    sections: 'Bağlantı bölümleri',
   },
   providers: {
     subscriptionNote: 'Abonelik girişi yalnız kendi kullanımın içindir.',
@@ -890,6 +1012,172 @@ export const tr = {
       branch: 'Dal listesi',
     },
   },
+  slack: {
+    title: 'Slack',
+    intro:
+      'Slack’te bir kanalda Studio’yu anarak ya da ona doğrudan yazarak test başlatırsın. Durum, sorular ve sonuç aynı başlığa yazılır. Studio Slack’e kendisi bağlanır; dışarıya açık bir adres gerekmez.',
+    loading: 'Slack ayarı okunuyor',
+    loadError: 'Slack ayarı okunamadı',
+    offline: 'Sunucuya ulaşılamadığı için Slack ayarı okunamıyor.',
+    noStoreTitle: 'Güvenli depo kullanılamıyor',
+    noStoreBody:
+      'Sunucunun güvenli deposuna (anahtar zinciri ya da paylaşımlı kurulumun şifreli kasası) erişilemiyor. Belirteçler başka hiçbir yere yazılmadığı için kaydedilemez.',
+    readOnly: 'Bu bağlantıyı yalnız yönetici değiştirebilir.',
+    podPeople:
+      'Slack’ten yazan kişi, Slack’teki e-posta adresiyle Studio’ya daha önce giriş yapmış olmalıdır. İş onun kendi hesabıyla ve kendi yetkisiyle çalışır.',
+    // K-469: what a problem is called to the person; the card and the test say the same sentence.
+    problem: {
+      bot_token_rejected:
+        'Slack bot belirtecini kabul etmedi. Uygulamanın çalışma alanına kurulu olduğunu denetle ve belirteci yeniden gir.',
+      app_token_rejected:
+        'Slack uygulama belirtecini kabul etmedi. Belirtecin connections:write iznini taşıdığını denetle ve yeniden gir.',
+      socket_mode_off: 'Slack uygulamasında Socket Mode kapalı. Uygulama ayarlarından aç.',
+      scope_missing:
+        'Bot belirtecinde gerekli izinlerden biri eksik. Uygulamayı bildirimdeki izinlerle yeniden kur.',
+      unreachable: "Slack'e ulaşılamadı. Studio aralıklarla yeniden dener.",
+      rate_limited: 'Slack hız sınırı koydu. Studio bekleyip yeniden dener.',
+      allow_list_empty:
+        'Kimlerin kullanabileceği yazılmadı. En az bir e-posta adresi ekleyince bağlantı açılır.',
+    },
+    state: {
+      off: 'Bağlı değil',
+      connecting: 'Bağlanıyor',
+      connected: 'Bağlı',
+      connectedTo: 'Bağlı · {workspace}',
+      problem: 'Bağlanamıyor',
+    },
+    body: {
+      off: 'Bağlanmak için iki belirteç gerekir. Nasıl alınacağı aşağıda yazıyor.',
+      half: 'Belirteçlerden biri eksik. İkisini birlikte yeniden gir.',
+      connecting: 'Slack’e bağlanılıyor.',
+      connected:
+        'Studio Slack’i dinliyor. Belirteçler güvenli depoda duruyor; değerleri gösterilmez.',
+      problem: 'Slack’e bağlanılamıyor. Studio aralıklarla yeniden dener.',
+    },
+    tokens: {
+      botLabel: 'Bot belirteci',
+      botHint:
+        'xoxb- ile başlar. İletileri gönderir. Gönderilince bu alandan silinir; Studio onu bir daha göstermez.',
+      botInvalid: 'Bot belirteci xoxb- ile başlar ve boşluk içermez.',
+      appLabel: 'Uygulama belirteci',
+      appHint: 'xapp- ile başlar. Yalnız bağlantıyı açar.',
+      appInvalid: 'Uygulama belirteci xapp- ile başlar ve boşluk içermez.',
+      save: 'Kaydet ve bağlan',
+      saved: 'Belirteçler kaydedildi. Bağlantı açılıyor.',
+      saveError: 'Belirteçler kaydedilemedi',
+      replace: 'Belirteçleri değiştir',
+      remove: 'Kaldır',
+      removeTitle: 'Slack bağlantısı kaldırılsın mı?',
+      removeBody:
+        'İki belirteç güvenli depodan silinir ve bağlantı kapanır. Süren işler Studio’da devam eder; Slack’e yazılmaz.',
+      removeConfirm: 'Kaldır',
+      removed: 'Slack bağlantısı kaldırıldı.',
+      removeError: 'Slack bağlantısı kaldırılamadı',
+    },
+    test: {
+      button: 'Bağlantıyı dene',
+      error: 'Bağlantı denenemedi',
+      ok: 'Çalışıyor',
+      okBody: 'Slack iki belirteci de kabul etti. Çalışma alanı: {workspace}. Botun adı: {bot}.',
+      failed: 'Çalışmıyor',
+      failedBody: 'Slack belirteçleri kabul etmedi.',
+      scopesMissing: 'Eksik izinler: {scopes}.',
+      scopesUnknown:
+        'Slack bot belirtecinin izinlerini bildirmedi. Eksik izin olup olmadığı bilinmiyor.',
+    },
+    allowed: {
+      title: 'Kimler kullanabilir',
+      body: 'Bu bilgisayardaki Studio senin hesabınla çalışır. Slack’ten kimlerin iş başlatabileceğini yaz; listede olmayan kişi geri çevrilir.',
+      label: 'E-posta adresleri',
+      hint: 'Her satıra bir adres. Kişinin Slack’teki e-posta adresi olmalı.',
+      invalid: '“{entry}” bir e-posta adresi değil.',
+      tooMany: 'En çok 100 adres yazılabilir.',
+      save: 'Listeyi kaydet',
+      saved: 'Liste kaydedildi.',
+      saveError: 'Liste kaydedilemedi',
+    },
+    steps: {
+      title: 'Kurulum adımları',
+      create:
+        'api.slack.com/apps sayfasında “Create New App” ve ardından “From a manifest” seç; çalışma alanını seç.',
+      manifest: 'Aşağıdaki bildirimi kopyala, JSON kutusuna yapıştır ve uygulamayı oluştur.',
+      appToken:
+        '“Basic Information” sayfasındaki “App-Level Tokens” bölümünde connections:write izniyle bir belirteç üret. Bu, uygulama belirtecidir (xapp-).',
+      install:
+        '“Install App” sayfasından uygulamayı çalışma alanına kur. Verilen “Bot User OAuth Token” bot belirtecidir (xoxb-).',
+      save: 'İki belirteci yukarıya gir ve kaydet.',
+      invite: 'Slack’te kullanacağın kanala botu çağır: /invite @JARQA Studio',
+    },
+    manifest: {
+      label: 'Uygulama bildirimi (JSON)',
+      copy: 'Bildirimi kopyala',
+      copyFailed: 'Kopyalanamadı. Metin seçildi; kendin kopyalayabilirsin.',
+      loadError: 'Bildirim okunamadı',
+    },
+  },
+  sources: {
+    connection: {
+      figma: {
+        title: 'Figma',
+        body: 'Bir Jira işindeki Figma bağlantısının görselini ve ölçülerini okumak için kullanılır. Studio Figma’yı yalnız okur.',
+        hint: 'Figma’da hesap menüsü, Settings, Security sekmesi, Personal access tokens. Kapsam olarak file_content:read ve current_user:read seç. Gönderilince bu alandan silinir ve güvenli depoya yazılır; Studio onu bir daha göstermez.',
+      },
+      zeplin: {
+        title: 'Zeplin',
+        body: 'Bir Jira işindeki Zeplin ekranının ya da bölümünün görsellerini ve ölçülerini okumak için kullanılır. Studio Zeplin’i yalnız okur.',
+        hint: 'Zeplin web uygulamasında profil, Developer sekmesi, Personal access tokens. Gönderilince bu alandan silinir ve güvenli depoya yazılır; Studio onu bir daha göstermez.',
+      },
+      loading: '{name} ayarı okunuyor',
+      loadError: '{name} ayarı okunamadı',
+      offline: 'Sunucuya ulaşılamadığı için {name} ayarı okunamıyor.',
+      noStoreTitle: 'Güvenli depo kullanılamıyor',
+      noStoreBody:
+        'Sunucunun güvenli deposuna erişilemiyor. Belirteç başka hiçbir yere yazılmadığı için kaydedilemez.',
+      token: {
+        label: '{name} belirteci',
+        invalid: 'Belirteç boşluk ya da özel karakter içeremez ve en çok 4000 karakter olabilir.',
+        stored: 'Belirteç kayıtlı',
+        storedBody: 'Belirteç güvenli depoda duruyor; değeri hiçbir yerde gösterilmez.',
+        missing: 'Belirteç yok',
+        missingBody:
+          'Belirteç girilene kadar testler bu kaynağı okuyamaz; raporda “{name} bağlı değil” yazar. Koşu durmaz.',
+        save: 'Kaydet',
+        saved: 'Belirteç kaydedildi. Çalıştığını Erişimi dene ile sına.',
+        saveError: 'Belirteç kaydedilemedi',
+        replace: 'Belirteci değiştir',
+        remove: 'Kaldır',
+        removeTitle: '{name} belirteci kaldırılsın mı?',
+        removeBody: 'Belirteç güvenli depodan silinir. Yenisi girilene kadar {name} okunamaz.',
+        removeConfirm: 'Kaldır',
+        removed: 'Belirteç kaldırıldı.',
+        removeError: 'Belirteç kaldırılamadı',
+      },
+      test: {
+        button: 'Erişimi dene',
+        error: 'Erişim denenemedi',
+        done: 'Erişim denendi: {time}',
+        code: {
+          tamam: 'Erişim var',
+          belirtec_yok: 'Belirteç yok',
+          belirtec_gecersiz: 'Belirteç reddedildi',
+          hiz_siniri: 'Hız sınırı',
+          ulasilamadi: 'Ulaşılamadı',
+        },
+        body: {
+          tamam: '{name} belirteci kabul etti.',
+          belirtec_yok: 'Güvenli depoda belirteç yok.',
+          belirtec_gecersiz:
+            '{name} belirteci kabul etmedi: geçersiz, süresi dolmuş ya da gereken kapsamı yok.',
+          hiz_siniri: '{name} şu an çok istek aldığını söyledi. Biraz sonra yeniden dene.',
+          ulasilamadi: '{name} yanıt vermedi. Ağ erişimini ve servisin durumunu denetle.',
+        },
+      },
+    },
+    report: {
+      title: 'Kaynaklar',
+      note: 'Testin baktığı ekler ve tasarımlar',
+    },
+  },
   modelPicker: {
     label: 'Model',
     placeholder: 'Model seç',
@@ -901,6 +1189,7 @@ export const tr = {
   },
   settings: {
     title: 'Ayarlar',
+    sections: 'Ayar bölümleri',
     body: 'Bu sürümdeki ayarlar. Sunucuya kaydedilir; sunucuya ulaşılamazsa bu tarayıcıda saklanır.',
     appearance: 'Görünüm',
     sidebarTitle: 'Kenar çubuğu',
@@ -977,13 +1266,22 @@ export const tr = {
       title: 'Yönetici anahtarları',
       body: "Bir betiğin, şirket girişi olmadan bu Studio'ya ulaşması için. Her anahtar tek iş yapar ve bir bitiş tarihi vardır.",
       empty: 'Anahtarın yok.',
-      scope: { 'vault:write': 'ortam kasasına yazma', 'runs:read': 'test koşularını okuma' },
+      scope: {
+        'vault:write': 'ortam kasasına yazma',
+        'runs:read': 'test koşularını okuma',
+        'tests:run': 'başka bir uygulamadan test başlatma',
+        'fixes:write': 'geliştirme ajanı',
+      },
       scopeLabel: 'Ne için',
       scopeNote: {
         'vault:write':
           'Kasa adlarını listeler, değer yazar ve siler. Hiçbir değeri okuyamaz; sohbetlere, koşulara ve ortam ayarlarına erişemez. Üretim ortamının kasasına yazamaz.',
         'runs:read':
           'Herkesin test koşularını, raporlarını, ekran görüntülerini ve ajan adımlarını yalnız okur. Sohbetleri, kasayı ve ayarları göremez, hiçbir şeyi değiştiremez. Bu anahtarı alan kişi koşuların hepsini görür.',
+        'tests:run':
+          "Şirketin bir başka uygulaması (portal, asistan, arka plan işi) MCP adresine bağlanır ve bildirdiği kişinin adına test başlatır, sorularını yanıtlar, raporunu gösterir. Kişinin son 90 günde Studio'ya kendisi girmiş olması gerekir; iş onun sohbetinde ve kendi Claude hesabıyla yürür. Bu anahtarı alan uygulama o kişilerin hepsinin adına çalışabilir; yalnız kendi kişisini doğrulayan bir uygulamaya ver.",
+        'fixes:write':
+          'Kodu düzelten arka plan ajanı için. Raporlardan ona gönderilen bulguları okur, düzeltmenin durumunu bildirir ve bildirdiği kişinin adına test başlatır. Aldığı isteği, anahtarı geçerli olduğu sürece başka bir anahtar okuyamaz ve değiştiremez. Ajanın sunucusundan başka yere verme.',
       },
       expiresAt: 'Bitiş: {time}',
       lastUsedAt: 'Son kullanım: {time}',
@@ -995,6 +1293,7 @@ export const tr = {
         updated: '{time}: {environment} kasasında {name} güncellendi',
         deleted: '{time}: {environment} kasasından {name} silindi',
         read: '{time}: "{name}" koşusu okundu',
+        act: '{time}: {name} adına çalıştı',
       },
       daysLabel: 'Geçerlilik',
       days: '{count} gün',
@@ -1002,6 +1301,8 @@ export const tr = {
       revoke: 'İptal et',
       keyLabel: 'Yeni anahtarın',
       once: 'Bu anahtar yalnız şimdi gösterilir; saklanmaz ve bir daha okunamaz. Betiğe ortam değişkeniyle ver (`STUDIO_ADMIN_KEY`); komut satırına yazma.',
+      onceSystem:
+        'Bu anahtar yalnız şimdi gösterilir; saklanmaz ve bir daha okunamaz. Öteki uygulamanın sunucusuna gizli değer olarak gir; tarayıcıya giden koda, depoya ya da bir mesaja yazma.',
       done: 'Tamam, kopyaladım',
       issued: 'Yönetici anahtarı üretildi',
       revoked: 'Yönetici anahtarı iptal edildi',
@@ -1082,6 +1383,7 @@ export const tr = {
       connected: 'Bağlı',
       notConnected: 'Bağlı değil',
       busy: 'Test sürüyor',
+      busyOn: { android: 'Android testi sürüyor', ios: 'iPhone testi sürüyor' },
       os: { macos: 'Mac', windows: 'Windows', linux: 'Linux' },
       devicesLabel: '{computer} üzerindeki cihazlar',
       noDevices: 'Bu bilgisayarda görünen cihaz yok.',
@@ -1234,6 +1536,7 @@ export const tr = {
       },
       testRun: {
         title: 'Test koşusu',
+        titleNamed: 'Test koşusu: {title}',
         open: 'Koşuyu aç',
         openNamed: 'Koşuyu aç: {title}',
         report: 'Raporu aç',
@@ -1293,12 +1596,6 @@ export const tr = {
     readOnly:
       'Bu sohbet {name} adlı kişinin. Yönetici olarak yalnız görüntülüyorsun; ileti yazamaz, koşu başlatamazsın.',
     list: {
-      archived: 'Arşiv',
-      showArchived: 'Arşivi göster',
-      showActive: 'Sohbetlere dön',
-      empty: 'Henüz sohbet yok.',
-      emptyArchived: 'Arşivde sohbet yok.',
-      loadError: 'Sohbetler okunamadı.',
       loadMore: 'Daha fazla yükle',
       replying: 'yanıt sürüyor',
       ownedBy: 'sahibi {name}',
@@ -1354,6 +1651,13 @@ export const tr = {
       streaming: 'Yanıt yazılıyor…',
       /* #653: sağlayıcı geçici yoğunlukta kendi içinde yeniden deniyor; yanıt sürüyor. */
       retrying: 'Model yoğun, bekleniyor (deneme {k} / {n})',
+      /*
+       * K-466: sırada bekleyen testin cümlesi sunucudan gelir ve ad içermez; cihazı kullanan öteki
+       * test ve bilgisayar yalnız sohbetin sahibine, cümlenin altında gösterilir.
+       */
+      holder: 'Süren test: {title}',
+      openHolder: 'Süren teste git',
+      holderComputer: 'Bilgisayar: {name}',
       cancelled: 'Durduruldu',
       failed: 'Yanıt tamamlanamadı',
       interrupted: 'Sunucu kapandığı için yanıt yarıda kaldı',
@@ -1463,6 +1767,14 @@ export const tr = {
       label: 'Skill listesi',
       search: 'Ara',
       searchPlaceholder: 'Ad, açıklama ya da etiket',
+      clearSearch: 'Aramayı temizle',
+      column: {
+        skill: 'Skill',
+        name: 'Ad ve sürüm',
+        status: 'Durum',
+        steps: 'Adım',
+        updated: 'Son değişiklik',
+      },
       source: 'Kaynak',
       sourceAll: 'Tümü',
       shelf: 'Durum',
@@ -1470,7 +1782,7 @@ export const tr = {
       shelfArchived: 'Arşivlenenler',
       count: '{shown} / {total} skill gösteriliyor',
       steps: '{n} adım',
-      updated: 'Son değişiklik: {time}',
+      updatedLabel: 'Son değişiklik',
       empty: 'Henüz skill yok',
       emptyBody:
         'Yeni bir skill oluşturabilir, bir SKILL.md dosyasını içe aktarabilir ya da sohbette Skill Architect ile birlikte yazabilirsin.',
@@ -1871,12 +2183,20 @@ export const tr = {
       emptyBody: 'Yeni bir ajan oluşturduğunda burada listelenir.',
       emptyFilterTitle: 'Bu durumda ajan yok',
       emptyFilterBody: 'Başka bir durum seçerek öteki ajanları görebilirsin.',
+      count: '{count} ajan',
       invalid: '{count} hata',
       default: 'yeni sohbetin ajanı',
       skillCount: '{count} skill atanmış',
       lastRun: 'Son çalıştırma:',
       neverRun: 'hiç çalıştırılmadı',
       lastRunUnknown: 'okunamadı',
+      column: {
+        agent: 'Ajan',
+        role: 'Rol ve kimlik',
+        status: 'Durum',
+        skills: 'Skill',
+        lastRun: 'Son çalıştırma',
+      },
     },
     actions: {
       menu: '{name} için eylemler',
@@ -2509,6 +2829,13 @@ export const tr = {
     loadError: 'Soru okunamadı.',
     answerFailed: 'Yanıt gönderilemedi.',
     notOpen: 'Bu soru artık açık değil; yanıt gönderilmedi.',
+    /* K-451: açık soru yazma alanının üstünde durur; akıştaki yerinde tek satır kalır. */
+    dockLabel: 'Yanıtını bekleyen soru',
+    docked: '{agent} bir soru sordu; soru yazma alanının üstünde yanıtını bekliyor.',
+    dockedGo: 'Soruya git',
+    /* K-451: kartı geç gelen soru panelde kalır; akışta tek satır, form ikinci kez çizilmez. */
+    inPanel: '{agent} bir soru sordu; soru çalışma alanındaki panelde yanıtını bekliyor.',
+    inPanelGo: 'Paneli aç',
     /* FAZ 8 (K-246): görev grafiğindeki bir alt ajanın sorusu (`task.needs_input`). */
     graph: {
       note: 'Bu soruyu görev grafiğindeki bir görev soruyor (görev kimliği: {task}). Yanıt yalnız bu kartla verilir; sohbete yazılan ileti yanıt sayılmaz. Yanıt gelince yalnız o görev yeniden başlar.',
@@ -2734,6 +3061,8 @@ export const tr = {
       active: '{count} süzgeç etkin',
       show: 'Süzgeçleri göster',
       hide: 'Süzgeçleri gizle',
+      // K-467: read out with the number on the button (the set filters it shows and hides).
+      foldActive: 'bu bölümde {count} süzgeç etkin',
     },
     list: {
       shown: '{count} koşu gösteriliyor',
@@ -2863,6 +3192,10 @@ export const tr = {
       agent: 'Bu sonuç ajanın kendi kararıdır (skill kipi, korumalar kapalı); sunucu doğrulamadı.',
       noneYet: 'Koşu bitmeden genel sonuç gösterilmez.',
       notCompleted: 'Koşu tamamlanmadığı için genel sonuç yok.',
+    },
+    wholeRequest: {
+      label: 'İsteğin bütünü:',
+      by: 'Kararı veren koşu:',
     },
     caseState: {
       pending: 'Sırada',
@@ -3583,6 +3916,11 @@ export const tr = {
       },
       removed: '{name} kasadan silindi.',
       removeFailed: 'Kasa girdisi silinemedi.',
+      /* K-467: girdi listesi tablo görünümünde; sütun adları. */
+      column: {
+        name: 'Ad',
+        access: 'Görünürlük',
+      },
     },
     saved: 'Ortam kaydedildi.',
     removed: 'Ortam silindi.',
@@ -3900,6 +4238,46 @@ export const tr = {
       body: 'Bu rapor kendini yeniler: biten testler eklendikçe burada görünür.',
       open: 'Canlı ekranı izle',
       panel: 'Koşu sürüyor. Raporu açarsan biten testler eklendikçe kendini yeniler.',
+    },
+    // K-446: kalan testlerin bulguları geliştirme ajanına gider, düzeltme aynı sohbette yeniden denenir.
+    fix: {
+      send: 'Geliştirme ajanına gönder',
+      dialog: {
+        title: 'Bulguları geliştirme ajanına gönder',
+        body: 'Ajan {key} işinin kodunu bu bulgularla düzeltir. Düzeltme test ortamına çıkınca kalan testler bu koşunun sohbetinde, senin adına yeniden koşar.',
+        goes: 'Gidecek testler ({count})',
+        goesNote:
+          'Beklenen ve görülen sonuç, adımlar ve ekran görüntüleri de gider; hassas işaretli kanıt gitmez.',
+        runs: 'Aynı testin {count} koşusunda kalanlar birlikte gider.',
+        note: 'Ajana not (isteğe bağlı)',
+        silent: 'Ajan {at} tarihinden beri bağlanmadı. İstek bekler, ajan bağlanınca alır.',
+        confirm: 'Gönder',
+      },
+      state: {
+        waiting: 'Bulgular geliştirme ajanına gönderildi',
+        taken: 'Geliştirme ajanı düzeltiyor',
+        ready: 'Düzeltme hazır',
+        deployed: 'Düzeltme test ortamında',
+        retesting: 'Düzeltme yeniden test ediliyor',
+        passed: 'Düzeltme yeniden testte geçti',
+        failed: 'Yeniden testte kalan test var',
+        unverified: 'Yeniden test sonuç vermedi',
+        declined: 'Geliştirme ajanı düzeltemedi',
+      },
+      hint: {
+        waiting: 'Ajan birazdan alır.',
+        waitingSilent: 'Ajan şu an bağlı değil; bağlanınca alır.',
+        ready: 'Test ortamına alınması bekleniyor.',
+        deployed: 'Yeniden test birazdan başlar.',
+      },
+      cancel: 'Geri al',
+      again: 'Yeniden gönder',
+      pullRequests: 'PR adresleri',
+      openChat: 'Sohbeti aç',
+      openRetest: 'Yeniden testin raporu',
+      retestOf: 'Bu koşu {key} düzeltmesinin yeniden testi.',
+      openFirst: 'Bulguların raporu',
+      elsewhere: 'Bu Jira işi için başka bir koşunun bulguları geliştirme ajanında.',
     },
     // Raporun en üstündeki ince başlık: solda JARQA, sağda kurumun logosu (`STUDIO_BRAND_LOGO`).
     brand: {
@@ -4703,6 +5081,7 @@ export const tr = {
       /* FAZ 7.2 (#192): kuralın bulduğu açık sorular sohbetteki odak kartında yanıtlanır. */
       ruleQuestions: {
         title: 'Kayıttan türeyen açık sorular ({count})',
+        conflicts: 'Kayıttaki olası çelişkiler ({count})',
         open: '{count} yanıt bekliyor',
         body: 'Bu soruları kural kayıttan çıkardı; ajan sormadı. Yanıtın bu konuşmaya iletin olarak gider.',
       },
@@ -5905,6 +6284,8 @@ export const tr = {
       },
     },
     settings: {
+      // The accessible name of the list of the settings tab's sections (K-467).
+      sectionsLabel: 'Bilgi ayarları bölümleri',
       installTitle: 'Kurulum',
       installNote:
         'Sunucu ortamından okunur (STUDIO_KNOWLEDGE_ROOTS, STUDIO_KNOWLEDGE_DUMP_ROOTS, STUDIO_KNOWLEDGE_GIT_ROOTS); buradan değiştirilmez.',

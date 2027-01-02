@@ -7,6 +7,7 @@ import { stepText } from '../lib/stepText';
 import { activeAgent, isLiveState, runProgress, runScopedSkills } from './model';
 import { ProxyNote, ResultLabel, RunDuration, RunStateLabel, VerdictSourceLabel } from './parts';
 import { RUN_STATE } from './status';
+import { brandCase } from '../lib/brandCase';
 
 function Cell({
   label,
@@ -26,7 +27,7 @@ function Cell({
       }
       data-testid={testId}
     >
-      <dt className="kicker">{label}</dt>
+      <dt className="kicker">{brandCase(label)}</dt>
       <dd className="min-w-0 text-sm text-fg-body">{children}</dd>
     </div>
   );
@@ -42,11 +43,14 @@ const muted = (text: string) => <span className="text-fg-muted">{text}</span>;
 export function RunStatusBar({
   run,
   cases,
+  waits,
   online,
   controls,
 }: {
   run: TestRun;
   cases: readonly TestCase[];
+  /** K-466: what a run that goes on with its second platform waits for, in the server's words. */
+  waits: string | null;
   /**
    * False while the state shown cannot be trusted to be current (the server is unreachable, or
    * the last read of the run failed): the clock and the pulse stop instead of pretending to be
@@ -59,6 +63,9 @@ export function RunStatusBar({
   const agent = activeAgent(run);
   const scoped = runScopedSkills(run);
   const skills = [...(agent?.skills ?? []), ...scoped];
+  // K-467: in half of the card a long list of skills stands one badge per line, a tall column
+  // beside one line of text. From four skills on, the agent and its skills each take a full row.
+  const manySkills = skills.length > 3;
   const currentCase = cases.find((testCase) => testCase.id === run.currentCaseId) ?? null;
   const progress = runProgress(run);
   const pendingPause = run.pausePending && live && run.state !== 'paused';
@@ -126,6 +133,15 @@ export function RunStatusBar({
           {t('run.status.pausePendingNote')}
         </p>
       ) : null}
+      {waits !== null && live ? (
+        <p
+          role="status"
+          className="rounded-sm border border-line px-3 py-2 text-sm text-pretty text-fg-body"
+          data-testid="run-waits"
+        >
+          {waits}
+        </p>
+      ) : null}
       {run.stateReason ? (
         <p className="text-sm text-pretty text-fg-body" data-testid="run-state-reason">
           {t('run.reason', { reason: run.stateReason })}
@@ -136,6 +152,7 @@ export function RunStatusBar({
         <Cell
           label={t(live ? 'run.status.agent' : 'run.status.lastAgent')}
           testId="run-active-agent"
+          wide={manySkills}
         >
           {agent ? (
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -161,7 +178,7 @@ export function RunStatusBar({
           )}
         </Cell>
         {agent === null && scoped.length === 0 ? null : (
-          <Cell label={t('run.status.skills')} testId="run-active-skills">
+          <Cell label={t('run.status.skills')} testId="run-active-skills" wide={manySkills}>
             {skills.length === 0 ? (
               muted(t('run.status.noSkills'))
             ) : (

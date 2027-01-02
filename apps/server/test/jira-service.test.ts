@@ -1054,13 +1054,14 @@ describe('İnceleme düzeltmeleri: okuma', () => {
   it('#11 odak değişimi bildirilir; Jira metnindeki adres onay kartında işaretlenir', async () => {
     const { w } = await setup();
     const conversationId = conversation(w);
-    const first = await read(w, { ref: 'DEMO-1', conversationId });
-    expect(first.focusChangedFrom).toBeNull();
     const context = {
       conversationId,
       signal: new AbortController().signal,
     } as unknown as ToolRunContext;
     const tools = buildJiraTools(context, w.app.studio.jira.service);
+    // Both by the agent: what the person opens in the panel is not taken from them (K-465).
+    const first = await tools['jira.issue.get']().run({ ref: 'DEMO-1' });
+    expect(first.text).not.toContain('ODAK');
     const second = await tools['jira.issue.get']().run({ ref: 'ODD-1' });
     expect(second.text).toContain('ODAK DEĞİŞTİ: bu konuşmanın Jira odağı DEMO-1 kaydından ODD-1');
     const changed = w.events.filter((e) => e.type === 'jira.context.changed').at(-1)!;

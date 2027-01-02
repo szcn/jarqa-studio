@@ -18,7 +18,8 @@ export function PinnedSkillBadge({ pin, className }: { pin: PinnedSkill; classNa
       title={`${pin.name} · sha256 ${pin.sha256.slice(0, 12)}`}
       aria-label={t('composition.pinned.label', { ref })}
       className={cx(
-        'inline-flex h-5 max-w-full min-w-0 items-center gap-1 rounded-xs border border-line bg-neutral-soft px-1.5 font-mono text-2xs text-fg-secondary',
+        // K-449: the ds pill's texture (no border, fully rounded); the reference stays machine text.
+        'inline-flex h-5 max-w-full min-w-0 items-center gap-1 rounded-full bg-neutral-soft px-2 font-mono text-xs text-fg-secondary',
         className,
       )}
     >

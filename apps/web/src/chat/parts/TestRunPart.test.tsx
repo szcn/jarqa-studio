@@ -48,6 +48,8 @@ describe('test run part', () => {
       testRunDetail({ run: testRun('run-1', { title: 'Giriş testleri', state: 'running' }) }),
     );
     const card = await mount();
+    // Two runs of one answer are told apart by name.
+    expect(card.getAttribute('aria-label')).toBe('Test koşusu: Giriş testleri');
     expect(card.getAttribute('data-state')).toBe('running');
     expect(card.getAttribute('data-result')).toBe('none');
     expect(within(card).getByTestId('test-run-title').textContent).toBe('Giriş testleri');
@@ -102,6 +104,58 @@ describe('test run part', () => {
       );
     },
   );
+
+  it('K-462: a passed run says what its request came to, and opens the run that decided it', async () => {
+    const run = finishedRun('run-1', 'passed', { title: 'API testleri' });
+    queryClient.setQueryData(
+      runKeys.detail('run-1'),
+      testRunDetail({
+        run,
+        request: {
+          verdict: 'failed',
+          verdictLabel: 'Başarısız',
+          verdictReason: '4 testten 1 tanesi başarısız oldu.',
+          run: { id: 'run-0', title: 'Arayüz testleri' },
+        },
+      }),
+    );
+    const card = await mount();
+    // The run's own result stays what it is.
+    expect(within(card).getByTestId('run-result').textContent).toBe(t('run.result.passed'));
+    const whole = within(card).getByTestId('request-result');
+    expect(whole.textContent).toBe(
+      'İsteğin bütünü: Başarısız 4 testten 1 tanesi başarısız oldu. Kararı veren koşu: Arayüz testleri',
+    );
+    expect(whole.getAttribute('data-verdict')).toBe('failed');
+    expect(within(whole).getByTestId('request-result-run').getAttribute('href')).toBe(
+      '/runs/run-0/report',
+    );
+  });
+
+  it('K-462: no other run to open, the reason says it; the same result is not said twice', async () => {
+    const run = finishedRun('run-1', 'passed');
+    const reason =
+      '"Arayüz" koşusu yarım kalan önceki istekte başarısızdı, aynı adla bir daha koşulmadı.';
+    queryClient.setQueryData(
+      runKeys.detail('run-1'),
+      testRunDetail({
+        run,
+        request: {
+          verdict: 'inconclusive',
+          verdictLabel: 'Belirsiz',
+          verdictReason: reason,
+          run: null,
+        },
+      }),
+    );
+    const card = await mount();
+    expect(within(card).getByTestId('request-result').textContent).toBe(
+      `İsteğin bütünü: Belirsiz ${reason}`,
+    );
+    cleanup();
+    queryClient.setQueryData(runKeys.detail('run-1'), testRunDetail({ run, request: null }));
+    expect(within(await mount()).queryByTestId('request-result')).toBeNull();
+  });
 
   it('keeps lifecycle and result apart for a finished run', async () => {
     queryClient.setQueryData(

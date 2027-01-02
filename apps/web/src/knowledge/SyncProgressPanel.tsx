@@ -2,7 +2,11 @@ import type { KnowledgeRunError, KnowledgeSyncRun } from '@studio/contracts';
 import { Badge, Button, Panel, StatusIndicator } from '../ds';
 import { t } from '../i18n';
 import { formatDateTime, formatNumber } from '../lib/format';
-import { cell, errorCodeText, head, LLM_PROFILE, SYNC_STATE } from './labels';
+import { History } from 'lucide-react';
+import { cx } from '../lib/cx';
+import { errorCodeText, LLM_PROFILE, SYNC_STATE } from './labels';
+import { QuietEmpty } from './parts';
+import { stackAt3xl as stack } from './table';
 
 /**
  * The errors of a run. The server sends a code, a document id and a time, and no message (so no
@@ -76,73 +80,83 @@ export function SyncHistory({
   return (
     <Panel flush title={t('knowledge.sync.history.title')} data-testid="knowledge-sync-history">
       {runs.length === 0 ? (
-        <p className="p-4 text-sm text-fg-secondary" data-testid="knowledge-sync-history-empty">
+        <QuietEmpty icon={<History />} testId="knowledge-sync-history-empty">
           {t('knowledge.sync.history.empty')}
-        </p>
+        </QuietEmpty>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[40rem] border-collapse text-left text-sm">
-            <caption className="sr-only">{t('knowledge.sync.history.title')}</caption>
-            <thead>
-              <tr className="border-b border-line bg-panel">
-                {(
-                  ['source', 'state', 'started', 'finished', 'processed', 'errorCount'] as const
-                ).map((column) => (
-                  <th key={column} scope="col" className={head}>
+        <table className={stack.table}>
+          <caption className="sr-only">{t('knowledge.sync.history.title')}</caption>
+          <thead className={stack.head}>
+            <tr className={stack.headRow}>
+              {(['source', 'state', 'started', 'finished', 'processed', 'errorCount'] as const).map(
+                (column) => (
+                  <th key={column} scope="col" className={stack.headCell}>
                     {t(`knowledge.sync.history.${column}`)}
                   </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {runs.map((run) => {
-                const state = SYNC_STATE[run.status];
-                return (
-                  <tr
-                    key={run.id}
-                    className="border-b border-line-subtle last:border-b-0"
-                    data-testid={`knowledge-sync-history-${run.id}`}
-                    data-history-row="true"
-                    data-state={run.status}
-                    data-mode={run.mode}
+                ),
+              )}
+            </tr>
+          </thead>
+          <tbody className={stack.body}>
+            {runs.map((run) => {
+              const state = SYNC_STATE[run.status];
+              return (
+                <tr
+                  key={run.id}
+                  className={stack.row}
+                  data-testid={`knowledge-sync-history-${run.id}`}
+                  data-history-row="true"
+                  data-state={run.status}
+                  data-mode={run.mode}
+                >
+                  <td className={cx(stack.cell, stack.full, 'font-medium break-words text-fg')}>
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      {nameOr(sourceName, run.sourceId)}
+                      {run.mode === 'purge' ? (
+                        <Badge tone="warning">{t('knowledge.sync.mode.purge')}</Badge>
+                      ) : null}
+                    </span>
+                  </td>
+                  <td className={cx(stack.cell, stack.full)}>
+                    <StatusIndicator tone={state.tone} label={t(state.labelKey)} />
+                  </td>
+                  <td
+                    className={cx(stack.cell, stack.label, 'text-xs leading-5 text-fg-secondary')}
+                    data-label={t('knowledge.sync.history.started')}
                   >
-                    <td className={`${cell} break-words text-fg`}>
-                      <span className="flex flex-wrap items-center gap-1.5">
-                        {nameOr(sourceName, run.sourceId)}
-                        {run.mode === 'purge' ? (
-                          <Badge tone="warning">{t('knowledge.sync.mode.purge')}</Badge>
-                        ) : null}
-                      </span>
-                    </td>
-                    <td className={cell}>
-                      <StatusIndicator tone={state.tone} label={t(state.labelKey)} />
-                    </td>
-                    <td className={`${cell} text-xs text-fg-secondary`}>
-                      <time dateTime={run.startedAt}>{formatDateTime(run.startedAt)}</time>
-                    </td>
-                    <td className={`${cell} text-xs text-fg-secondary`}>
-                      {run.finishedAt === null ? (
-                        t('knowledge.sync.history.notFinished')
-                      ) : (
-                        <time dateTime={run.finishedAt}>{formatDateTime(run.finishedAt)}</time>
-                      )}
-                    </td>
-                    <td className={`${cell} font-mono text-xs text-fg`}>
-                      {t('knowledge.sync.history.processedOf', {
-                        done: formatNumber(run.progress.done),
-                        total: formatNumber(run.progress.total),
-                      })}
-                    </td>
-                    <td className={`${cell} font-mono text-xs text-fg`}>
-                      {formatNumber(run.errors.length)}
-                      {run.errorsTruncated ? '+' : ''}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                    <time dateTime={run.startedAt}>{formatDateTime(run.startedAt)}</time>
+                  </td>
+                  <td
+                    className={cx(stack.cell, stack.label, 'text-xs leading-5 text-fg-secondary')}
+                    data-label={t('knowledge.sync.history.finished')}
+                  >
+                    {run.finishedAt === null ? (
+                      t('knowledge.sync.history.notFinished')
+                    ) : (
+                      <time dateTime={run.finishedAt}>{formatDateTime(run.finishedAt)}</time>
+                    )}
+                  </td>
+                  <td
+                    className={cx(stack.cell, stack.label, 'font-mono text-xs leading-5 text-fg')}
+                    data-label={t('knowledge.sync.history.processed')}
+                  >
+                    {t('knowledge.sync.history.processedOf', {
+                      done: formatNumber(run.progress.done),
+                      total: formatNumber(run.progress.total),
+                    })}
+                  </td>
+                  <td
+                    className={cx(stack.cell, stack.label, 'font-mono text-xs leading-5 text-fg')}
+                    data-label={t('knowledge.sync.history.errorCount')}
+                  >
+                    {formatNumber(run.errors.length)}
+                    {run.errorsTruncated ? '+' : ''}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       )}
     </Panel>
   );

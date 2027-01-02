@@ -286,6 +286,8 @@ describe('run snapshot', () => {
           app_versions_json: appVersions,
           // K-390: the devices a run drove; an old run has none.
           devices_json: devices,
+          // K-441: the documents and designs behind a run; an old run has none.
+          sources_json: sources,
           ...rest
         }) => {
           expect([
@@ -300,7 +302,8 @@ describe('run snapshot', () => {
             appBuilds,
             appVersions,
             devices,
-          ]).toEqual([null, null, null, null, null, null, null, null, null, null, null]);
+            sources,
+          ]).toEqual(Array.from({ length: 12 }, () => null));
           return rest;
         },
       ),

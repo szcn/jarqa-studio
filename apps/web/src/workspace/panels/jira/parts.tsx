@@ -7,6 +7,7 @@ import { cx } from '../../../lib/cx';
 import { JiraText as PlainJiraText } from '../../../jira/JiraText';
 import { formatDateTime } from '../../../lib/format';
 import { JIRA_ERROR_TEXT, jiraDate } from './model';
+import { brandCase } from '../../../lib/brandCase';
 
 /*
  * Jira text is untrusted DATA. Every piece of it the panel shows sits inside `JiraFrame`, which
@@ -37,7 +38,7 @@ export function JiraFrame({
       )}
     >
       <p className="kicker text-fg-muted">
-        {t('jira.panel.frame.label')}
+        {brandCase(t('jira.panel.frame.label'))}
         {label === undefined ? null : ` · ${label}`}
       </p>
       {children}
@@ -86,7 +87,7 @@ export function JiraDate({ value }: { value: string | null | undefined }) {
 export function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
-      <dt className="kicker text-fg-muted">{label}</dt>
+      <dt className="kicker text-fg-muted">{brandCase(label)}</dt>
       <dd className="min-w-0 text-sm break-words text-fg-body">{children}</dd>
     </div>
   );

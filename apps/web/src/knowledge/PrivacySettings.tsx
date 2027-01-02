@@ -13,17 +13,17 @@ import { readFailureText } from '../api/readFailure';
 import { Badge, Button, Input, Panel, Select, Skeleton, StatusIndicator } from '../ds';
 import { t } from '../i18n';
 import { formatDateTime, formatNumber } from '../lib/format';
+import { cx } from '../lib/cx';
 import {
   AGENT_ACCESS,
   AREAS,
   BANK_ORIGIN,
-  cell,
   CONTENT_POLICY,
-  head,
   PRIVACY_MODE,
   PRIVACY_MODES,
   radioLabel,
 } from './labels';
+import { stackAt3xl as stack } from './table';
 
 const MAX_DOMAINS = 20;
 const MAX_DOMAIN_LENGTH = 120;
@@ -256,7 +256,9 @@ export function PrivacySettingsForm({
           ))}
           {draft.privacyMode === 'company_and_code_derived' ? (
             <p
-              className="text-xs text-pretty text-fg-muted"
+              // The note names a server setting, one long word: it may break inside it, or it
+              // pushes the whole page sideways on a 320 px screen.
+              className="text-xs text-pretty wrap-anywhere text-fg-muted"
               data-testid="knowledge-settings-strip-note"
             >
               {t('knowledge.settings.stripNote')}
@@ -428,69 +430,84 @@ export function BankAccessPanel({ mode, savedMode, list, loading, error }: BankA
             {t('knowledge.settings.banksEmpty')}
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
-              <caption className="sr-only">{t('knowledge.settings.banksTitle')}</caption>
-              <thead>
-                <tr className="border-b border-line">
-                  {(
-                    [
-                      'bankColumn',
-                      'originColumn',
-                      'policyColumn',
-                      'accessColumn',
-                      'documentsColumn',
-                    ] as const
-                  ).map((column) => (
-                    <th key={column} scope="col" className={head}>
-                      {t(`knowledge.settings.${column}`)}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {list.items.map((bank) => {
-                  const access = AGENT_ACCESS[bank.agentAccess];
-                  return (
-                    <tr
-                      key={bank.bank}
-                      className="border-b border-line-subtle last:border-b-0"
-                      data-testid="knowledge-settings-bank"
-                      data-bank={bank.bank}
-                      data-access={bank.agentAccess}
-                      data-active={bank.active ? 'true' : 'false'}
+          <table className={cx(stack.table, 'border-t border-line-subtle')}>
+            <caption className="sr-only">{t('knowledge.settings.banksTitle')}</caption>
+            <thead className={stack.head}>
+              <tr className={stack.headRow}>
+                {(
+                  [
+                    'bankColumn',
+                    'originColumn',
+                    'policyColumn',
+                    'accessColumn',
+                    'documentsColumn',
+                  ] as const
+                ).map((column) => (
+                  <th key={column} scope="col" className={stack.headCell}>
+                    {t(`knowledge.settings.${column}`)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className={stack.body}>
+              {list.items.map((bank) => {
+                const access = AGENT_ACCESS[bank.agentAccess];
+                return (
+                  <tr
+                    key={bank.bank}
+                    className={stack.row}
+                    data-testid="knowledge-settings-bank"
+                    data-bank={bank.bank}
+                    data-access={bank.agentAccess}
+                    data-active={bank.active ? 'true' : 'false'}
+                  >
+                    <th
+                      scope="row"
+                      className={cx(
+                        stack.cell,
+                        stack.full,
+                        'font-mono text-xs leading-5 font-normal break-all text-fg',
+                      )}
                     >
-                      <th
-                        scope="row"
-                        className={`${cell} font-mono text-xs font-normal break-all text-fg`}
-                      >
-                        {bank.bank}
-                        {bank.active ? null : (
-                          <span className="block font-sans text-fg-muted">
-                            {t('knowledge.settings.inactive')}
-                          </span>
-                        )}
-                      </th>
-                      <td className={`${cell} text-xs text-fg-secondary`}>
-                        {t(BANK_ORIGIN[bank.origin].labelKey)}
-                      </td>
-                      <td className={`${cell} text-xs text-fg-secondary`}>
-                        {t(CONTENT_POLICY[bank.contentPolicy].labelKey)}
-                      </td>
-                      <td className={cell}>
-                        <StatusIndicator tone={access.tone} label={t(access.labelKey)} />
-                      </td>
-                      <td className={`${cell} font-mono text-xs text-fg`}>
-                        {bank.documentCount === null
-                          ? t('knowledge.settings.unknownCount')
-                          : formatNumber(bank.documentCount)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      {bank.bank}
+                      {bank.active ? null : (
+                        <span className="block font-sans text-fg-muted">
+                          {t('knowledge.settings.inactive')}
+                        </span>
+                      )}
+                    </th>
+                    <td
+                      className={cx(stack.cell, stack.label, 'text-xs leading-5 text-fg-secondary')}
+                      data-label={t('knowledge.settings.originColumn')}
+                    >
+                      {t(BANK_ORIGIN[bank.origin].labelKey)}
+                    </td>
+                    <td
+                      className={cx(stack.cell, stack.label, 'text-xs leading-5 text-fg-secondary')}
+                      data-label={t('knowledge.settings.policyColumn')}
+                    >
+                      {t(CONTENT_POLICY[bank.contentPolicy].labelKey)}
+                    </td>
+                    <td
+                      // The status does not wrap: below 24rem it takes the card's whole width.
+                      className={cx(stack.cell, stack.label, 'col-span-full @sm:col-span-1')}
+                      data-label={t('knowledge.settings.accessColumn')}
+                    >
+                      <StatusIndicator tone={access.tone} label={t(access.labelKey)} />
+                    </td>
+                    <td
+                      className={cx(stack.cell, stack.label, 'font-mono text-xs leading-5 text-fg')}
+                      data-label={t('knowledge.settings.documentsColumn')}
+                    >
+                      {bank.documentCount === null
+                        ? t('knowledge.settings.unknownCount')
+                        : formatNumber(bank.documentCount)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         )}
         {list && list.attachedPatterns.length > 0 ? (
           <p

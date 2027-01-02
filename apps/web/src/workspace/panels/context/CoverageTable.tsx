@@ -55,7 +55,7 @@ export function CoverageTable({
 }) {
   return (
     <div
-      className="overflow-x-auto rounded-sm border border-line"
+      className="overflow-x-auto rounded-md border border-line"
       data-testid="coverage-table"
       tabIndex={0}
       role="group"
@@ -86,7 +86,7 @@ export function CoverageTable({
               <tr
                 key={row.key}
                 data-coverage-row={row.key}
-                className="border-b border-line-subtle last:border-b-0"
+                className="border-b border-line-subtle transition-colors motion-fast last:border-b-0 hover:bg-hover"
               >
                 <td className={cell}>
                   {row.requirement === null ? (

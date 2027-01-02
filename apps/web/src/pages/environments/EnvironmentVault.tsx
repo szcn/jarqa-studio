@@ -25,8 +25,9 @@ import {
   useEnvironmentSecretNamesOf,
 } from '../../api/runQueries';
 import { useMayWriteVault } from '../../deploy/useDeploymentFacts';
-import { Badge, Button, Dialog, Input, toast } from '../../ds';
+import { Badge, Button, Dialog, Input, listCard, listHead, listRow, toast } from '../../ds';
 import { t } from '../../i18n';
+import { cx } from '../../lib/cx';
 
 /*
  * K-425 (#657): an environment's vault on the Environments page. The server gives NAMES only
@@ -44,6 +45,16 @@ import { t } from '../../i18n';
  *   limit is refused with a field error that names the limit, never the value, so a cut value is
  *   never saved as if it were the whole one.
  */
+
+/*
+ * K-467: the entries as a table (`ds/list.ts`): name, whether the agent sees the value, the
+ * row's buttons. The head and every row take the same columns; a person who does not write to
+ * vaults has no button column. Between a phone and the table a row keeps its buttons beside the
+ * name; on a phone they go under it, where a long name has the whole line.
+ */
+const COLUMNS_WRITE = '@3xl:grid-cols-[minmax(0,1fr)_7rem_10rem]';
+const COLUMNS_READ = '@3xl:grid-cols-[minmax(0,1fr)_7rem]';
+const ROW_NARROW = '@md:grid-cols-[minmax(0,1fr)_auto] @md:items-center';
 
 /** A vault with more entries than this starts with its list closed. */
 export const VAULT_LIST_OPEN_MAX = 8;
@@ -189,11 +200,12 @@ function VaultForm({
       noValidate
       autoComplete="off"
       aria-label={t('environments.vault.form.label', { environment: environment.name })}
-      className="flex min-w-0 flex-col gap-3 rounded-sm border border-line-subtle bg-raised p-3"
+      // Reading width: two short fields do not stretch across a wide vault.
+      className="flex w-full max-w-2xl min-w-0 flex-col gap-3 rounded-sm border border-line-subtle bg-raised p-3"
       onSubmit={(event) => void save(event)}
       data-testid="vault-form"
     >
-      <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+      <div className="grid min-w-0 grid-cols-1 gap-3 @2xl:grid-cols-2">
         <Input
           ref={nameRef}
           id={nameId}
@@ -485,6 +497,7 @@ export function EnvironmentVault({
    * environment deleted elsewhere answers 404 too; its row goes with the list's next read.
    */
   const unavailable = error instanceof ApiClientError && error.status === 404;
+  const columns = mayWrite ? COLUMNS_WRITE : COLUMNS_READ;
 
   /**
    * After a delete the button that opened the dialog is gone with its row. Once the dialog has
@@ -500,16 +513,17 @@ export function EnvironmentVault({
   return (
     <section
       aria-label={t('environments.vault.sectionLabel', { environment: environment.name })}
-      className="flex min-w-0 basis-full flex-col gap-2 border-t border-line-subtle pt-3"
+      // Its own cell of the environment's card: under the addresses, beside them on a wide page.
+      className="flex min-w-0 flex-col gap-2.5 border-t border-line-subtle px-4 py-3.5 @5xl:border-t-0 @5xl:border-l"
       data-testid="environment-vault"
       data-state={
         names !== undefined ? 'ready' : unavailable ? 'unavailable' : isError ? 'error' : 'loading'
       }
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-        <h3 className="text-sm font-medium text-fg">{t('environments.vault.title')}</h3>
+        <h3 className="kicker">{t('environments.vault.title')}</h3>
         {names !== undefined ? (
-          <span className="text-xs text-fg-muted" data-testid="vault-count">
+          <span className="text-xs text-fg-secondary" data-testid="vault-count">
             {t('environments.vault.count', { count: names.length })}
           </span>
         ) : null}
@@ -538,7 +552,7 @@ export function EnvironmentVault({
           </p>
         ) : isError ? (
           <div className="flex min-w-0 flex-col items-start gap-2" data-testid="vault-error">
-            <p role="alert" className="text-sm whitespace-pre-line text-failure">
+            <p role="alert" className="text-sm break-words whitespace-pre-line text-failure">
               {`${t('environments.vault.loadError')}\n${readFailureLine(error)}`}
             </p>
             <Button size="sm" loading={isFetching} onClick={() => void refetch()}>
@@ -597,7 +611,8 @@ export function EnvironmentVault({
               aria-expanded={listOpen}
               aria-controls={listId}
               onClick={() => setListOpen((open) => !open)}
-              className="self-start pointer-coarse:h-10"
+              // Pulled out by its own padding: its text starts where the lines above it start.
+              className="-ml-2.5 self-start pointer-coarse:h-10"
               data-testid="vault-list-toggle"
             >
               {t(listOpen ? 'environments.vault.hideAll' : 'environments.vault.showAll', {
@@ -607,55 +622,66 @@ export function EnvironmentVault({
           ) : null}
           <div id={listId} className="min-w-0 empty:hidden" data-testid="vault-list-region">
             {names.length === 0 || (names.length > VAULT_LIST_OPEN_MAX && !listOpen) ? null : (
-              <ul
-                aria-label={t('environments.vault.listLabel', { environment: environment.name })}
-                className="flex min-w-0 flex-col rounded-sm border border-line-subtle"
-                data-testid="vault-entries"
-              >
-                {names.map((name) => (
-                  <li
-                    key={name}
-                    className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line-subtle px-2.5 py-1.5 last:border-b-0"
-                    data-testid="vault-entry"
-                    data-name={name}
-                  >
-                    <span className="flex min-w-0 flex-1 basis-28 flex-wrap items-center gap-2">
-                      <span className="min-w-0 font-mono text-sm break-all text-fg">{name}</span>
-                      {isPublicEnvironmentSecret(name) ? (
-                        <Badge tone="warning">{t('environments.vault.publicBadge')}</Badge>
-                      ) : null}
-                    </span>
-                    {mayWrite ? (
-                      <span className="flex shrink-0 items-center gap-2">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={t('environments.vault.changeNamed', { name })}
-                          onClick={(event) => {
-                            openerRef.current = event.currentTarget;
-                            setForm({ key: Date.now(), name });
-                          }}
-                          className="pointer-coarse:h-10"
-                          data-testid="vault-entry-change"
-                        >
-                          {t('environments.vault.change')}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="danger"
-                          icon={<Trash2 className="size-3.5" aria-hidden="true" />}
-                          aria-label={t('environments.vault.removeNamed', { name })}
-                          onClick={() => setRemoving(name)}
-                          className="pointer-coarse:h-10"
-                          data-testid="vault-entry-remove"
-                        >
-                          {t('environments.vault.remove')}
-                        </Button>
+              <div className={listCard}>
+                <div aria-hidden="true" className={cx(listHead, columns)}>
+                  <span>{t('environments.vault.column.name')}</span>
+                  <span>{t('environments.vault.column.access')}</span>
+                  {mayWrite ? <span /> : null}
+                </div>
+                <ul
+                  aria-label={t('environments.vault.listLabel', { environment: environment.name })}
+                  className="flex min-w-0 flex-col"
+                  data-testid="vault-entries"
+                >
+                  {names.map((name) => (
+                    <li
+                      key={name}
+                      className={cx(listRow, ROW_NARROW, columns)}
+                      data-testid="vault-entry"
+                      data-name={name}
+                    >
+                      {/* One cell on a card; on the table its two parts are the first two cells. */}
+                      <span className="flex min-w-0 flex-wrap items-center gap-2 @3xl:contents">
+                        <span className="min-w-0 font-mono text-sm break-all text-fg">{name}</span>
+                        {isPublicEnvironmentSecret(name) ? (
+                          <span className="flex @3xl:col-start-2">
+                            <Badge tone="warning">{t('environments.vault.publicBadge')}</Badge>
+                          </span>
+                        ) : null}
                       </span>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
+                      {mayWrite ? (
+                        // Placed by name: a row without a badge has no second cell to push it.
+                        <span className="-ml-2.5 flex shrink-0 items-center gap-2 @md:ml-0 @md:justify-self-end @3xl:col-start-3">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t('environments.vault.changeNamed', { name })}
+                            onClick={(event) => {
+                              openerRef.current = event.currentTarget;
+                              setForm({ key: Date.now(), name });
+                            }}
+                            className="pointer-coarse:h-10"
+                            data-testid="vault-entry-change"
+                          >
+                            {t('environments.vault.change')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            icon={<Trash2 className="size-3.5" aria-hidden="true" />}
+                            aria-label={t('environments.vault.removeNamed', { name })}
+                            onClick={() => setRemoving(name)}
+                            className="pointer-coarse:h-10"
+                            data-testid="vault-entry-remove"
+                          >
+                            {t('environments.vault.remove')}
+                          </Button>
+                        </span>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
           </div>
         </>

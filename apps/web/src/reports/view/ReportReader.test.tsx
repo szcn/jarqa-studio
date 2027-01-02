@@ -158,7 +158,7 @@ describe('K-386: the head of the report', () => {
         [...fact.children].map((part) => part.textContent),
       );
     expect(facts().slice(1, 3)).toEqual([
-      ['iOS', 'iPhone 16 Pro'],
+      ['iOS', 'iPhone 16 Pro (simülatör)'],
       ['Android', '4.2.1 (902) · Pixel 8, Android 15'],
     ]);
     unmount();

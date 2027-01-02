@@ -24,6 +24,7 @@ import {
   pendingWrite,
   type DraftForm,
 } from './model';
+import { brandCase } from '../lib/brandCase';
 
 function Failed({ failure, testId }: { failure: DefectFailure; testId: string }) {
   return (
@@ -52,7 +53,7 @@ function Field({
       }
       data-testid={testId}
     >
-      <dt className="kicker">{label}</dt>
+      <dt className="kicker">{brandCase(label)}</dt>
       <dd className="min-w-0 text-sm break-words whitespace-pre-line text-fg-body">{children}</dd>
     </div>
   );

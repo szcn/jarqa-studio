@@ -1,6 +1,7 @@
 import type { KnowledgeBankStatesResponse } from '@studio/contracts';
 import { Panel, Skeleton, StatusIndicator } from '../ds';
 import { t } from '../i18n';
+import { cx } from '../lib/cx';
 import { formatDateTime, formatNumber } from '../lib/format';
 import { BANK_FILL } from './labels';
 
@@ -30,6 +31,8 @@ export interface AttachedBanksPanelProps {
   count: number;
   /** undefined while the counts are on their way; null when they could not be read. */
   states: KnowledgeBankStatesResponse | null | undefined;
+  /** Where the panel stands in its parent's layout. */
+  className?: string;
 }
 
 /**
@@ -37,7 +40,7 @@ export interface AttachedBanksPanelProps {
  * there are, how many documents they hold together, and each bank's state. Read-only. The
  * counts come apart from the status (their own read): until they arrive this says so.
  */
-export function AttachedBanksPanel({ count, states }: AttachedBanksPanelProps) {
+export function AttachedBanksPanel({ count, states, className }: AttachedBanksPanelProps) {
   const shown = states ? states.items.length : count;
   const state =
     states === undefined
@@ -53,6 +56,7 @@ export function AttachedBanksPanel({ count, states }: AttachedBanksPanelProps) {
       data-testid="knowledge-attached"
       data-state={state}
       aria-busy={states === undefined ? 'true' : undefined}
+      className={className}
     >
       <div className="flex flex-col gap-3">
         <p
@@ -69,35 +73,43 @@ export function AttachedBanksPanel({ count, states }: AttachedBanksPanelProps) {
           </p>
         ) : null}
         {states && states.items.length > 0 ? (
-          <ul
-            className="flex flex-col rounded-sm border border-line-subtle"
-            aria-label={t('knowledge.overview.attachedListLabel')}
-          >
-            {states.items.map((item) => {
-              const info = BANK_FILL[item.state];
-              return (
-                <li
-                  key={item.bank}
-                  className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line-subtle px-3 py-2 last:border-b-0"
-                  data-testid="knowledge-attached-bank"
-                  data-bank={item.bank}
-                  data-state={item.state}
-                >
-                  <span className="min-w-0 font-mono text-xs break-all text-fg">{item.bank}</span>
-                  <span className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1">
-                    {item.state === 'filled' && item.documents !== null ? (
-                      <span className="font-mono text-xs text-fg-secondary">
-                        {t('knowledge.overview.bankDocuments', {
-                          count: formatNumber(item.documents),
-                        })}
-                      </span>
-                    ) : null}
-                    <StatusIndicator tone={info.tone} label={t(info.labelKey)} />
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
+          // K-467: on a wide page the banks run in two columns, so a bank's count and state
+          // stay near its name instead of a page's width away. The frame clips the last row's
+          // hairline (the list is pulled down by it), whichever column ends the list.
+          <div className="overflow-clip rounded-sm border border-line-subtle">
+            <ul
+              className="-mb-px grid grid-cols-1 @4xl:grid-cols-2"
+              aria-label={t('knowledge.overview.attachedListLabel')}
+            >
+              {states.items.map((item) => {
+                const info = BANK_FILL[item.state];
+                return (
+                  <li
+                    key={item.bank}
+                    className={cx(
+                      'flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line-subtle px-3 py-2 transition-colors motion-fast hover:bg-hover',
+                      '@4xl:odd:border-r',
+                    )}
+                    data-testid="knowledge-attached-bank"
+                    data-bank={item.bank}
+                    data-state={item.state}
+                  >
+                    <span className="min-w-0 font-mono text-xs break-all text-fg">{item.bank}</span>
+                    <span className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1">
+                      {item.state === 'filled' && item.documents !== null ? (
+                        <span className="font-mono text-xs text-fg-secondary">
+                          {t('knowledge.overview.bankDocuments', {
+                            count: formatNumber(item.documents),
+                          })}
+                        </span>
+                      ) : null}
+                      <StatusIndicator tone={info.tone} label={t(info.labelKey)} />
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         ) : null}
         {states ? (
           <p className="text-xs text-pretty text-fg-muted">

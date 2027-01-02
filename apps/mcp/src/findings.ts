@@ -151,14 +151,22 @@ export function deriveFindings(runId: string, cases: Json[], ctx: FindingContext
 export const isSecurityRun = (run: Json): boolean =>
   SECURITY_RUN_RE.test(`${String(run.title ?? '')}\n${String(run.task ?? '').slice(0, 400)}`);
 
-export type Overall = 'failed' | 'unverified' | 'passed' | 'running' | 'empty';
+export type Overall = 'failed' | 'unverified' | 'passed' | 'running' | 'unread' | 'empty';
 
-/** Birden çok koşunun genel kararı: en kötü sonuç belirler; bitmemiş koşu varsa "sürüyor". */
+/**
+ * Birden çok koşunun genel kararı: en kötü sonuç belirler; bitmemiş koşu varsa "sürüyor", biten
+ * bir koşunun kararı okunamadıysa "okunamadı".
+ */
 export function overallVerdict(runs: Array<{ result?: unknown; final?: boolean }>): Overall {
   if (runs.length === 0) return 'empty';
   const results = runs.map((r) => String(r.result ?? ''));
-  if (results.some((r) => r === 'failed' || r === 'error')) return 'failed';
-  if (runs.some((r, i) => !results[i] || r.final === false)) return 'running';
+  // K-469: the values are the report's verdicts (K-453), where a run that broke is
+  // `technical_error`; it counts as failed here as it does on a single run's page. `error` is the
+  // old run result, kept for records read by an older Studio.
+  if (results.some((r) => r === 'failed' || r === 'technical_error' || r === 'error'))
+    return 'failed';
+  if (runs.some((r) => r.final === false)) return 'running';
+  if (results.includes('')) return 'unread';
   if (results.every((r) => r === 'passed')) return 'passed';
   return 'unverified';
 }

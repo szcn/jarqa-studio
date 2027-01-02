@@ -1,20 +1,27 @@
 import { expect, getJson, gotoConnected, test } from './helpers/fixtures.ts';
 
+/** `nav`: the test hook of the route's entry in the sidebar. */
 const ROUTES = [
-  { id: 'skill-mode', path: '/', heading: 'Bugün neyi test etmek istiyorsun?' },
-  { id: 'agents', path: '/agents', heading: 'Ajanlar' },
-  { id: 'skills', path: '/skills', heading: "Skill'ler" },
-  { id: 'runs', path: '/runs', heading: 'Koşular' },
-  { id: 'environments', path: '/environments', heading: 'Ortamlar' },
-  { id: 'reports', path: '/reports', heading: 'Raporlar' },
-  { id: 'knowledge', path: '/knowledge', heading: 'Bilgi kaynakları' },
-  { id: 'connections', path: '/connections', heading: 'Bağlantılar' },
-  { id: 'settings', path: '/settings', heading: 'Ayarlar' },
+  // K-468: the start page's entry is "Yeni sohbet"; it and "Skill Mode" are one entry.
+  { nav: 'new-chat', path: '/', heading: 'Bugün neyi test etmek istiyorsun?' },
+  // K-450: "Tüm sohbetler" opens the full-page conversation table, whose name is "Sohbetler".
+  { nav: 'nav-chats', path: '/chats', heading: 'Sohbetler' },
+  { nav: 'nav-agents', path: '/agents', heading: 'Ajanlar' },
+  { nav: 'nav-skills', path: '/skills', heading: "Skill'ler" },
+  { nav: 'nav-runs', path: '/runs', heading: 'Koşular' },
+  { nav: 'nav-environments', path: '/environments', heading: 'Ortamlar' },
+  { nav: 'nav-reports', path: '/reports', heading: 'Raporlar' },
+  { nav: 'nav-knowledge', path: '/knowledge', heading: 'Bilgi kaynakları' },
+  { nav: 'nav-connections', path: '/connections', heading: 'Bağlantılar' },
+  { nav: 'nav-settings', path: '/settings', heading: 'Ayarlar' },
 ] as const;
+
+/** The entries of the sidebar that say "you are here": the start page's entry is one of them. */
+const CURRENT_ENTRY = '[data-testid="sidebar"] [aria-current="page"]';
 
 type PrefValues = { values: Record<string, unknown> };
 
-test('6 sidebar navigation: all 9 routes set URL, aria-current and heading', async ({
+test('6 sidebar navigation: all 10 routes set URL, aria-current and heading', async ({
   page,
   studio,
   issues,
@@ -22,10 +29,10 @@ test('6 sidebar navigation: all 9 routes set URL, aria-current and heading', asy
   await gotoConnected(page, '/');
   // Visit in an order that starts away from "/" so the first click is a real navigation.
   for (const route of [...ROUTES.slice(1), ROUTES[0]]) {
-    await page.getByTestId(`nav-${route.id}`).click();
+    await page.getByTestId(route.nav).click();
     await expect(page).toHaveURL(studio.url + route.path);
-    await expect(page.getByTestId(`nav-${route.id}`)).toHaveAttribute('aria-current', 'page');
-    await expect(page.locator('[data-testid^="nav-"][aria-current="page"]')).toHaveCount(1);
+    await expect(page.getByTestId(route.nav)).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator(CURRENT_ENTRY)).toHaveCount(1);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(route.heading);
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   }
@@ -46,7 +53,7 @@ test('6b deep link and reload keep the route', async ({ page, studio }) => {
     await page.reload();
     await expect(page).toHaveURL(studio.url + route.path);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(route.heading);
-    await expect(page.getByTestId(`nav-${route.id}`)).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId(route.nav)).toHaveAttribute('aria-current', 'page');
   }
 });
 
@@ -55,7 +62,7 @@ test('6c unknown route shows the 404 page inside the shell', async ({ page, stud
   await expect(page.getByTestId('not-found')).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Sayfa bulunamadı');
   await expect(page.getByTestId('not-found')).toContainText('/boyle-bir-sayfa-yok');
-  await expect(page.locator('[data-testid^="nav-"][aria-current="page"]')).toHaveCount(0);
+  await expect(page.locator(CURRENT_ENTRY)).toHaveCount(0);
   // The shell still works: the way back is a real link.
   await page.getByTestId('not-found').getByRole('link').click();
   await expect(page).toHaveURL(studio.url + '/');
@@ -84,11 +91,18 @@ test('6d a conversation has its own address: deep link, reload and browser histo
   const second = await open('ikinci adres');
   expect(second).not.toBe(first);
 
-  // Exactly one thing in the sidebar is the current page: the open conversation.
-  const current = page.locator('[data-testid="sidebar"] [aria-current="page"]');
-  await expect(current).toHaveCount(1);
+  // Exactly one thing in the sidebar is the current page: the open conversation, which is one
+  // of the last conversations (K-450). "Tüm sohbetler" is not marked while its row is there.
+  const currentRow = page.locator('[data-testid="sidebar"] [aria-current="page"]');
+  await expect(currentRow).toHaveCount(1);
+  await expect(currentRow).toHaveAttribute('data-testid', 'recent-chat');
+  const current = currentRow.getByTestId('recent-chat-title');
   await expect(current).toHaveText('ikinci adres');
-  await expect(page.getByTestId('topbar-title')).toHaveText('ikinci adres');
+  await expect(page.getByTestId('nav-chats')).toHaveAttribute('data-active', 'false');
+  await expect(page.locator('[data-testid="sidebar"] [aria-current]')).toHaveCount(1);
+  // K-451: no top bar; the conversation's title is the page's visible heading.
+  await expect(page.getByTestId('chat-heading')).toHaveText('ikinci adres');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('ikinci adres');
 
   // History: the first message turns "/" into the conversation's address in place (no extra
   // entry to step through), so Back from the second conversation is the first one.
@@ -96,7 +110,8 @@ test('6d a conversation has its own address: deep link, reload and browser histo
   await expect(page).toHaveURL(first);
   await expect(replies).toContainText('yanıt: birinci adres');
   await expect(current).toHaveText('birinci adres');
-  await expect(page.getByTestId('nav-skill-mode')).not.toHaveAttribute('aria-current', 'page');
+  // The start page's entry ("Yeni sohbet"; it and "Skill Mode" are one entry since K-468).
+  await expect(page.getByTestId('new-chat')).not.toHaveAttribute('aria-current', 'page');
   await page.goForward();
   await expect(page).toHaveURL(second);
   await expect(replies).toContainText('yanıt: ikinci adres');
@@ -116,7 +131,16 @@ test('6d a conversation has its own address: deep link, reload and browser histo
   await page.goto('/c/boyle-bir-sohbet-yok');
   await expect(page.getByTestId('chat-unavailable')).toContainText('Sohbet bulunamadı');
   await expect(page.getByTestId('message')).toHaveCount(0);
+  // The two real conversations are still there: in the sidebar's last ones and in the table's
+  // count. An address that is no conversation of the last ones marks "Tüm sohbetler".
+  await expect(page.getByTestId('recent-chat')).toHaveCount(2);
+  await expect(page.getByTestId('chats-total')).toHaveText('2');
+  await expect(page.getByTestId('nav-chats')).toHaveAttribute('data-active', 'true');
+  await expect(page.locator('[data-testid="sidebar"] [aria-current="page"]')).toHaveCount(0);
+  await page.getByTestId('nav-chats').click();
   await expect(page.getByTestId('conversation-row')).toHaveCount(2);
+  await page.goBack();
+  await expect(page.getByTestId('chat-unavailable')).toContainText('Sohbet bulunamadı');
   await page.getByTestId('chat-not-found-new').click();
   await expect(page).toHaveURL(studio.url + '/');
   await expect(page.getByTestId('composer-input')).toBeVisible();
@@ -183,10 +207,11 @@ test('6d document title follows the route: "<Sayfa> · JARQA Studio", plain prod
   await gotoConnected(page, '/');
   await expect(page).toHaveTitle('JARQA Studio');
   for (const route of [...ROUTES.slice(1), ROUTES[0]]) {
-    await page.getByTestId(`nav-${route.id}`).click();
+    await page.getByTestId(route.nav).click();
     await expect(page, `title after navigating to ${route.path}`).toHaveTitle(titleFor(route));
     if (route.path !== '/') {
-      await expect(page.getByTestId('topbar-title')).toHaveText(route.heading);
+      // K-451: the title the top bar used to carry is the page's visible heading.
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(route.heading);
     }
   }
   await page.goBack();

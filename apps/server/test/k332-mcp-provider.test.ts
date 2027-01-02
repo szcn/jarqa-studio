@@ -370,4 +370,59 @@ describe('K-332: provider stream', () => {
       't3 fixture:echo completed',
     ]);
   });
+
+  it("K-464: the run's own variables (its mark) reach the process Claude Code is started as", async () => {
+    const dir = tempDir('studio-k332-');
+    const executable = path.join(dir, 'claude');
+    writeFileSync(executable, '#!/bin/sh\nexit 64\n');
+    chmodSync(executable, 0o755);
+    const seen: Array<Record<string, unknown>> = [];
+    sdk.play = async function* (options) {
+      seen.push(options);
+      yield {
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        stop_reason: 'end_turn',
+        result: '',
+        session_id: 's1',
+        usage: { input_tokens: 1, output_tokens: 1 },
+      };
+    };
+    const provider = new ClaudeCodeProvider({
+      workDir: path.join(dir, 'chat'),
+      appVersion: '0.0.0-test',
+      executablePath: executable,
+      env: { PATH: '/usr/bin:/bin' },
+    });
+    const turn = async (profile: TurnProfile) => {
+      for await (const event of provider.stream({
+        conversationId: 'c1',
+        prompt: 'x',
+        model: null,
+        session: { id: null, resumeAt: null },
+        history: [],
+        profile,
+        ephemeral: true,
+        signal: new AbortController().signal,
+      }))
+        void event;
+    };
+    const skillMode = {
+      cwd: dir,
+      mcpServers: {},
+      processEnv: { STUDIO_RUN_MARK: 'synthetic-mark' },
+    };
+    await turn({ systemPrompt: 'p', tools: [READ], skillMode });
+    // With external servers too (that branch builds the environment again).
+    await turn({ systemPrompt: 'p', tools: [READ], skillMode, externalMcp: external(['echo']) });
+    await turn({ systemPrompt: 'p', tools: [READ] });
+    const envs = seen.map((options) => options.env as Record<string, string>);
+    expect(envs.map((env) => env.STUDIO_RUN_MARK)).toEqual([
+      'synthetic-mark',
+      'synthetic-mark',
+      undefined,
+    ]);
+    expect(envs.every((env) => env.PATH === '/usr/bin:/bin')).toBe(true);
+  });
 });

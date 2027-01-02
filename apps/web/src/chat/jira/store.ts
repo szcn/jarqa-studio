@@ -1,4 +1,4 @@
-import type { ExecutionEvent, JiraIssueRead } from '@studio/contracts';
+import type { ExecutionEvent, JiraIssueRead, Message } from '@studio/contracts';
 import type { QueryClient } from '@tanstack/react-query';
 import { create } from 'zustand';
 import { describeJiraFailure, jiraApi, type JiraApi, type JiraFailure } from '../../api/jira';
@@ -408,24 +408,31 @@ export function jiraThread(
  * Where each entry stands among the loaded messages (oldest first): after the last message that
  * existed at its time, like a draft card (`''`: before every loaded message). A card read while
  * the conversation went on stays where it was read; newer messages and replies come after it.
+ *
+ * What an agent read while it wrote its answer stands before that answer: a finished conversation
+ * ends with what came of it, not with the issue it was about. What the person read themselves
+ * comes last, where they are looking.
  */
 export function jiraAnchors(
   entries: readonly JiraThreadEntry[],
   ids: readonly string[],
-  createdAt: (id: string) => string | undefined,
+  messageOf: (id: string) => Pick<Message, 'role' | 'createdAt' | 'completedAt'> | undefined,
 ): Map<string, JiraThreadEntry[]> {
-  const times = ids.map((id) => {
-    const created = createdAt(id);
-    return created === undefined ? Number.NaN : Date.parse(created);
-  });
+  const messages = ids.map(messageOf);
   const anchors = new Map<string, JiraThreadEntry[]>();
   for (const entry of entries) {
-    let anchor = '';
-    for (let index = 0; index < ids.length; index += 1) {
-      const time = times[index]!;
-      if (Number.isNaN(time) || time > entry.at) break;
-      anchor = ids[index]!;
-    }
+    const next = messages.findIndex(
+      (message) => message === undefined || !(Date.parse(message.createdAt) <= entry.at),
+    );
+    let index = (next === -1 ? messages.length : next) - 1;
+    const answer = messages[index];
+    if (
+      (entry.type === 'notice' || (entry.type === 'read' && entry.attemptId === null)) &&
+      answer?.role === 'assistant' &&
+      (answer.completedAt === null || Date.parse(answer.completedAt) >= entry.at)
+    )
+      index -= 1;
+    const anchor = ids[index] ?? '';
     anchors.set(anchor, [...(anchors.get(anchor) ?? []), entry]);
   }
   return anchors;

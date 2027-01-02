@@ -105,6 +105,9 @@
  *   [[run-login-fail-verified:<baseUrl>]]  the same, then test.verify of the failed test (it
  *                             is re-executed and classified `product_defect` / `consistent`)
  *                             and a second test.verify that writes the defect record.
+ *   "<KEY> için bir düzeltme test ortamına çıktı. …"  (K-448) Studio's own retest message:
+ *                             the test of `run-public-fail` again, under the name the message
+ *                             gives (K-456), with the heading the page has now; it passes.
  *   [[run-public-fail:<baseUrl>]]  (FAZ 7) run.start → test "Herkese açık ilan başlığı":
  *                             WITHOUT logging in, open /listings (public), observe, and
  *                             browser.assert that the heading (really "İlanlar") EQUALS
@@ -112,6 +115,8 @@
  *                             whole run, so the screenshot of the failed check is NOT
  *                             `sensitive`: a defect draft of that test carries it as shareable
  *                             evidence (`evidence[].shareable`).
+ *   [[run-two:<baseUrl>]]     (K-462) one answer, two runs: the one of `run-public-fail`, which
+ *                             fails, then the one of `run-api-auth`, which passes.
  *   [[run-compensated:<baseUrl>]]  (FAZ 7.2, K-136) run.start → test "Telafi edilen adım":
  *                             open /listings (public), browser.act click on a locator that is
  *                             not on the page (the step ends `failed`, a technical error; the
@@ -265,6 +270,7 @@ process.env.STUDIO_LIBRARY_DIR ??= writeFixtureLibrary({
   faz8: process.env.STUDIO_E2E_FAZ8 === '1',
   accountAgent: process.env.STUDIO_E2E_ACCOUNT_AGENT === '1',
   mobileAgent: process.env.STUDIO_E2E_MOBILE_AGENT === '1',
+  bridgeAgent: process.env.STUDIO_E2E_BRIDGE_AGENT === '1',
 });
 
 const MARKDOWN = [
@@ -897,7 +903,11 @@ async function* runLoginFail(input: TurnInput, base: string, verify: boolean): E
  * `[[run-public-fail]]`: one UI test on the public listing page whose deterministic assertion
  * fails. No login and no typed value in the run, so its evidence is shareable.
  */
-async function* runPublicFail(input: TurnInput, base: string): Events<void> {
+async function* runPublicFail(
+  input: TurnInput,
+  base: string,
+  heading = WRONG_HEADING,
+): Events<void> {
   yield* must(input, 'run.start', { title: 'Pazar herkese açık sayfa testi', baseUrl: base });
   yield { type: 'text', text: 'Koşu açıldı. ' };
   yield* beginCase(
@@ -905,17 +915,17 @@ async function* runPublicFail(input: TurnInput, base: string): Events<void> {
     'Herkese açık ilan başlığı',
     'ui',
     'positive',
-    `Giriş yapmadan açılan ilan sayfasının başlığı "${WRONG_HEADING}" olur.`,
+    `Giriş yapmadan açılan ilan sayfasının başlığı "${heading}" olur.`,
   );
   yield* must(input, 'browser.open', { url: `${base}/listings` });
   yield* must(input, 'browser.observe', {});
-  // Fails on purpose, every time: a failed assertion is a result, not a tool error.
+  // With the wrong heading it fails every time: a failed assertion is a result, not a tool error.
   yield* must(input, 'browser.assert', {
-    description: `Sayfa başlığı "${WRONG_HEADING}" olur`,
+    description: `Sayfa başlığı "${heading}" olur`,
     assertion: {
       type: 'text',
       target: { locator: { role: 'heading', name: 'İlanlar', exact: true } },
-      expected: WRONG_HEADING,
+      expected: heading,
       match: 'equals',
     },
   });
@@ -1452,7 +1462,9 @@ async function* runLong(input: TurnInput, base: string): Events<void> {
   yield* endCase(input);
 }
 
+/** The fixture application's own address (`TARGET_URL` of helpers/faz4.ts). */
 const UNKNOWN_ENV = `http://127.0.0.1:${process.env.STUDIO_E2E_TARGET_PORT ?? 8899}`;
+const FIX_DEPLOYED = 'için bir düzeltme test ortamına çıktı.';
 
 async function* runUnknownEnv(input: TurnInput, base: string): Events<'waiting' | 'started'> {
   const started = yield* call(input, 'run.start', { title: 'Kayıtsız ortam', baseUrl: base });
@@ -1511,7 +1523,7 @@ async function* runEnvAskAnswered(input: TurnInput): Events<void> {
 }
 
 const RUN_MARKER =
-  /\[\[run-(login-fail-verified|login-fail|login|public-fail|compensated|api-auth|api|ask|slow|hold|unknown-env|env-ask|mixed|long|planned|reader|no-browser)(?::(https?:\/\/[^\]\s]+))?\]\]/;
+  /\[\[run-(login-fail-verified|login-fail|login|public-fail|two|compensated|api-auth|api|ask|slow|hold|unknown-env|env-ask|mixed|long|planned|reader|no-browser)(?::(https?:\/\/[^\]\s]+))?\]\]/;
 
 interface RunMarker {
   name:
@@ -1519,6 +1531,8 @@ interface RunMarker {
     | 'login-fail'
     | 'login-fail-verified'
     | 'public-fail'
+    | 'public-fixed'
+    | 'two'
     | 'compensated'
     | 'api'
     | 'api-auth'
@@ -1559,6 +1573,9 @@ function runMarkerOf(input: TurnInput): RunMarker | 'malformed' | null {
     return base === null ? 'malformed' : { name: here.name, base, answered: false };
   }
   if (/\[\[run-[a-z-]*/.test(input.prompt)) return 'malformed';
+  // K-448: Studio's own message after a fix was deployed: the fixed application passes.
+  if (input.prompt.includes(FIX_DEPLOYED))
+    return { name: 'public-fixed', base: UNKNOWN_ENV, answered: false };
   const secretGiven = input.prompt.includes(`Gizli girdi verildi: ${SECRET_NAME}`);
   const secretDeclined = input.prompt.includes(SECRET_NOT_GIVEN);
   const approved = input.prompt.includes('Ortam onaylandı: ');
@@ -1599,6 +1616,8 @@ const NEEDS: Record<RunMarker['name'], string[]> = {
   'login-fail': ['run.start', 'run.case', 'run.finish', ...BROWSER_TOOLS],
   'login-fail-verified': ['run.start', 'run.case', 'run.finish', 'test.verify', ...BROWSER_TOOLS],
   'public-fail': ['run.start', 'run.case', 'run.finish', ...BROWSER_TOOLS],
+  'public-fixed': ['run.start', 'run.case', 'run.finish', ...BROWSER_TOOLS],
+  two: ['run.start', 'run.case', 'run.finish', 'http.request', ...BROWSER_TOOLS],
   compensated: ['run.start', 'run.case', 'run.finish', ...BROWSER_TOOLS],
   api: ['run.start', 'run.case', 'run.finish', 'http.openapi', 'http.request', 'test.verify'],
   'api-auth': ['run.start', 'run.case', 'run.finish', 'http.request'],
@@ -1650,9 +1669,14 @@ async function* runAnswer(input: TurnInput, marker: RunMarker): AsyncGenerator<R
     } else if (marker.name === 'login-fail' || marker.name === 'login-fail-verified') {
       started = true;
       yield* runLoginFail(input, base, marker.name === 'login-fail-verified');
-    } else if (marker.name === 'public-fail') {
+    } else if (marker.name === 'public-fail' || marker.name === 'public-fixed') {
+      started = true;
+      yield* runPublicFail(input, base, marker.name === 'public-fixed' ? 'İlanlar' : undefined);
+    } else if (marker.name === 'two') {
       started = true;
       yield* runPublicFail(input, base);
+      yield* finishRun(input, 'İlk koşu tamamlandı.');
+      yield* runApiAuth(input, base);
     } else if (marker.name === 'compensated') {
       started = true;
       yield* runCompensated(input, base);
@@ -2192,6 +2216,8 @@ if (process.env.STUDIO_E2E_JIRA === '1') {
     credentials,
     knowledge,
     environmentSecrets: new MemoryJiraSecrets(),
+    // K-448: a retest is over when its conversation is quiet on two looks.
+    fixTickMs: 500,
   });
 } else {
   await runServer({ providers, credentials, knowledge });

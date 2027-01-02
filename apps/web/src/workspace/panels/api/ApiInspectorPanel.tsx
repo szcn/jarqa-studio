@@ -58,11 +58,14 @@ function Headers({ headers, label }: { headers: Record<string, string>; label: s
   const entries = Object.entries(headers);
   if (entries.length === 0) return <Muted>{t('apiInspector.noHeaders')}</Muted>;
   return (
-    <div className="overflow-x-auto rounded-sm border border-line">
+    <div className="overflow-x-auto rounded-md border border-line">
       <table aria-label={label} className="w-full border-collapse text-left font-mono text-xs">
         <tbody>
           {entries.map(([name, value]) => (
-            <tr key={name} className="border-b border-line-subtle last:border-b-0">
+            <tr
+              key={name}
+              className="border-b border-line-subtle transition-colors motion-fast last:border-b-0 hover:bg-hover"
+            >
               <th
                 scope="row"
                 className="px-2.5 py-1.5 align-top font-normal whitespace-nowrap text-fg-secondary"
@@ -477,7 +480,10 @@ function Inspector({ target }: { target: WorkspacePanelProps['panel']['target'] 
               {visible.map(({ evidence, method: verb, url, status: code, durationMs }) => {
                 const current = evidence.id === currentId;
                 return (
-                  <li key={evidence.id} className="border-b border-line-subtle last:border-b-0">
+                  <li
+                    key={evidence.id}
+                    className="border-b border-line-subtle transition-colors motion-fast last:border-b-0 hover:bg-hover"
+                  >
                     <button
                       type="button"
                       aria-current={current ? 'true' : undefined}

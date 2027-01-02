@@ -35,6 +35,7 @@ import {
   useEvidenceJson,
   useEvidenceSlices,
 } from './shared';
+import { brandCase } from '../../../lib/brandCase';
 
 const ALL = 'all';
 type TypeFilter = EvidenceType | typeof ALL;
@@ -174,7 +175,7 @@ function DataTable({
   testId: string;
 }) {
   return (
-    <div className="overflow-x-auto rounded-sm border border-line">
+    <div className="overflow-x-auto rounded-md border border-line">
       <table
         aria-label={label}
         data-testid={testId}
@@ -184,7 +185,7 @@ function DataTable({
           <tr className="border-b border-line bg-panel">
             {head.map((title) => (
               <th key={title} scope="col" className={headCell}>
-                {title}
+                {brandCase(title)}
               </th>
             ))}
           </tr>
@@ -195,7 +196,8 @@ function DataTable({
   );
 }
 
-const row = 'border-b border-line-subtle last:border-b-0';
+const row =
+  'border-b border-line-subtle transition-colors motion-fast last:border-b-0 hover:bg-hover';
 const CONSOLE_TONE: Record<ConsoleContent['entries'][number]['level'], Tone> = {
   error: 'failure',
   warning: 'warning',

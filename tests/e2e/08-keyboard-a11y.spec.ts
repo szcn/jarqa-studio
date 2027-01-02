@@ -106,15 +106,15 @@ test('keyboard-only: the composer has focus on load; Tab order is skip link → 
 
   const expectedSubsequence = [
     SKIP_LINK,
+    // K-451: no top bar. The sidebar's head (logo, collapse), the navigation, the sidebar's
+    // foot (connection), then the page: the workspace button beside the heading, the composer.
     'home-link',
     'sidebar-toggle',
-    'connection-status',
-    'workspace-toggle',
-    'topbar-settings',
-    'nav-skill-mode',
-    // The conversations live right under Skill Mode: start one, switch to the archive.
+    // The start page's entry is "Yeni sohbet" (K-468: it and "Skill Mode" are one entry);
+    // then the table of all conversations (K-450: the archive is a chip there; the last
+    // conversations come between these two).
     'new-chat',
-    'conversation-filter',
+    'nav-chats',
     'nav-agents',
     'nav-skills',
     'nav-runs',
@@ -123,23 +123,32 @@ test('keyboard-only: the composer has focus on load; Tab order is skip link → 
     'nav-knowledge',
     'nav-connections',
     'nav-settings',
+    'connection-status',
+    'workspace-toggle',
     'composer-input',
     'composer-more',
     // Who answers, then with which model (FAZ 3 added the agent selector).
     'agent-picker',
     'model-picker',
     'composer-send',
+    // K-452: the composer card's own row, the three described starts, the five earlier ones,
+    // then the connection pills that lead somewhere.
+    'composer-add-jira',
     'quick-action-jira',
+    'quick-action-scenario',
+    'quick-action-knowledge',
     'quick-action-app',
     'quick-action-api',
     'quick-action-skill',
     'quick-action-agent',
     'quick-action-run-skill',
+    'connection-pill-link-jira',
+    'connection-pill-link-bitrise',
   ];
   expect(order.filter((id) => expectedSubsequence.includes(id))).toEqual(expectedSubsequence);
-  // Nothing comes before the skip link, and the quick actions are the end of the page.
+  // Nothing comes before the skip link, and the connection pills are the end of the page.
   expect(order[0]).toBe(SKIP_LINK);
-  expect(order.at(-1)).toBe('quick-action-run-skill');
+  expect(order.at(-1)).toBe('connection-pill-link-bitrise');
 });
 
 test('keyboard-only: skip link moves focus to main; a full task is possible without a mouse', async ({
@@ -158,13 +167,17 @@ test('keyboard-only: skip link moves focus to main; a full task is possible with
   await expect(page.locator('main#main')).toBeFocused();
   // The landmark holds the page: its scroller and the composer are inside it.
   await expect(page.locator('main#main').getByTestId('page-scroll')).toBeVisible();
-  // Next Tab lands in the composer, not back in the navigation.
+  // The next Tabs stay in the page, not back in the navigation: the workspace button beside
+  // the heading (K-451: it moved here from the top bar), then the composer.
+  await page.keyboard.press('Tab');
+  await expect(page.locator('main#main').getByTestId('workspace-toggle')).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(page.getByTestId('composer-input')).toBeFocused();
   await page.keyboard.type('yalnız klavye');
 
   // Tab does not get trapped in the textarea; a quick action is reachable and activatable.
-  for (let i = 0; i < 10; i += 1) {
+  // (K-452: the card's own row and the three described starts come before it.)
+  for (let i = 0; i < 16; i += 1) {
     await page.keyboard.press('Tab');
     if ((await focusInfo(page)).id === 'quick-action-api') break;
   }
@@ -258,19 +271,19 @@ test.describe('mobile 390x844', () => {
         true,
       );
     }
-    // 9 destinations + new conversation + archive switch + close
+    // 9 destinations ("Tüm sohbetler" among them, K-450) + "Yeni sohbet", which is the start
+    // page's entry + close
     expect([...seen].sort()).toEqual(
       [
         'button:', // the drawer's close button (icon only)
-        'conversation-filter',
         'nav-agents',
+        'nav-chats',
         'nav-connections',
         'nav-environments',
         'nav-knowledge',
         'nav-reports',
         'nav-runs',
         'nav-settings',
-        'nav-skill-mode',
         'nav-skills',
         'new-chat',
       ].sort(),

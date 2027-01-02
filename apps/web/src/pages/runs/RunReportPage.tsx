@@ -4,6 +4,7 @@ import type { RunReport } from '@studio/contracts';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Notice } from '../../agents/parts';
 import { useOrganisationBrand } from '../../api/brand';
+import { useTestRun } from '../../api/runQueries';
 import { useGenerateNarrative, useRunNarrative, useRunReport } from '../../api/runReport';
 import { isOnline } from '../../connection/machine';
 import { useConnection } from '../../connection/monitor';
@@ -24,6 +25,7 @@ import { ReportNarrative } from '../../reports/ReportNarrative';
 import { ReportSections } from '../../reports/ReportSections';
 import { ReportTraceability } from '../../reports/ReportTraceability';
 import { ReportVerdict } from '../../reports/ReportVerdict';
+import { FixStatus, SendFixButton, useReportFix } from '../../reports/fix/ReportFix';
 import { ReportBrandHeader } from '../../reports/view/ReportBrandHeader';
 import { ReportReader } from '../../reports/view/ReportReader';
 import { RerunButton } from '../../runs/rerun';
@@ -174,6 +176,8 @@ function Report({ report, online }: { report: RunReport; online: boolean }) {
   const [recordOpen, setRecordOpen] = useRecordOpen(run.id);
   const [recordAt, setRecordAt] = useState<{ caseId: string } | null>(null);
   const organisation = useOrganisationBrand();
+  const fix = useReportFix(report);
+  const detail = useTestRun(final ? run.id : null);
   // From a piece of evidence straight to a rerun of the test it belongs to (kabul 6). Evidence
   // that is not tied to a test offers no rerun here.
   const evidenceActions = useCallback(
@@ -229,6 +233,7 @@ function Report({ report, online }: { report: RunReport; online: boolean }) {
           </p>
         </Notice>
       )}
+      <FixStatus report={report} status={fix} />
       <ReportLookupContext.Provider value={lookup}>
         <ReportEvidenceProvider
           runId={run.id}
@@ -239,6 +244,8 @@ function Report({ report, online }: { report: RunReport; online: boolean }) {
         >
           <ReportReader
             report={report}
+            actions={<SendFixButton report={report} status={fix} />}
+            request={detail.data?.request}
             onOpenRecord={
               final
                 ? (caseId) => {
@@ -295,7 +302,7 @@ export default function RunReportPage() {
   return (
     <div className={frame} data-testid="report-page">
       <BackLinks runId={query.missing ? null : id} />
-      <h1 className="sr-only">{t('report.kicker')}</h1>
+      <h1 className="text-lg font-semibold tracking-tight text-fg">{t('report.kicker')}</h1>
       {!online ? (
         <Notice tone="warning" testId="report-offline">
           {t('report.offlineNoData')}

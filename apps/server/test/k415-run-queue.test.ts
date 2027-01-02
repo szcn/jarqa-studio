@@ -39,6 +39,12 @@ describe('K-415: a full house queues the next conversation', () => {
     const b = r.caller({ conversationId: conversation(r.app) });
     const third = conversation(r.app);
     const fourth = conversation(r.app);
+    // K-466: whoever watches a conversation is told when its place changes, and when it is over.
+    const told: [string, number | null][] = [];
+    r.app.studio.bus.subscribe((event) => {
+      if (event.type === 'run.queue')
+        told.push([event.payload.conversationId, event.payload.queue?.ahead ?? null]);
+    });
     const runA = await r.startRun(a);
     await r.startRun(b);
     expect(r.execution.runs.queueOf(third)).toBeNull();
@@ -74,6 +80,10 @@ describe('K-415: a full house queues the next conversation', () => {
     const run4 = await waiting4;
     expect(r.tools.active(fourth)?.id).toBe(run4);
     expect(r.execution.runs.queueOf(fourth)).toBeNull();
+    const of = (id: string) => told.filter(([who]) => who === id).map(([, ahead]) => ahead);
+    await waitFor(() => of(fourth).at(-1) === null);
+    expect(of(third)).toEqual([0, null]);
+    expect(of(fourth)).toEqual([1, 0, null]);
   });
 
   it('a newcomer does not overtake the queue when a slot frees', async () => {

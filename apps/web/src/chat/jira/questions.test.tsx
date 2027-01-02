@@ -1,4 +1,4 @@
-import { ConversationJiraContext } from '@studio/contracts';
+import { ConversationJiraContext, type JiraOpenQuestion } from '@studio/contracts';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,16 +30,27 @@ const answer = (
   supersededAt,
 });
 
-const question = (id: string, origin: 'agent' | 'server', text: string) => ({
+const question = (
+  id: string,
+  origin: 'agent' | 'server',
+  text: string,
+  kind: JiraOpenQuestion['kind'] = 'environment',
+) => ({
   id,
-  kind: 'environment' as const,
+  kind,
   text,
   criterionId: null,
   origin,
   quotes: [],
 });
 
-function seedContext(answers: object[] = []) {
+const QUESTIONS = [
+  question('q-env', 'agent', 'Hangi ortamda koşulsun?'),
+  question('q-rule', 'server', 'Kriter eksik: beklenen sonuç yazılmamış.'),
+  question('q-rule-2', 'server', 'Yorum kriterle çelişiyor.'),
+];
+
+function seedContext(answers: object[] = [], questions = QUESTIONS) {
   const read = jiraRead('jr-1', { conversationId: 'c1', issue: jiraIssue('DEMO-3') });
   queryClient.setQueryData(
     jiraKeys.conversation('c1'),
@@ -48,11 +59,7 @@ function seedContext(answers: object[] = []) {
       focus: { connectionId: 'jc-1', issueKey: 'DEMO-3', readId: 'jr-1', setAt: read.readAt },
       read,
       proposals: [],
-      questions: [
-        question('q-env', 'agent', 'Hangi ortamda koşulsun?'),
-        question('q-rule', 'server', 'Kriter eksik: beklenen sonuç yazılmamış.'),
-        question('q-rule-2', 'server', 'Yorum kriterle çelişiyor.'),
-      ],
+      questions,
       runs: [],
       analysis: null,
       answers,
@@ -282,6 +289,40 @@ describe('JiraRuleQuestions (#192)', () => {
     expect(block.textContent).not.toContain('Hangi ortamda koşulsun?');
     // The answered one says so from the server's record.
     expect(within(block).getByTestId('jira-rule-answered').textContent).toContain('yorum geçerli');
+  });
+
+  it('K-428: a possible conflict is measured and reported, so it waits for nobody', () => {
+    const conflict = question(
+      'q-c',
+      'server',
+      'Bir yorum bu kriterle çelişiyor olabilir.',
+      'conflict',
+    );
+    const shown = (questions: typeof QUESTIONS) => {
+      seedContext([], questions);
+      const view = render(<JiraRuleQuestions conversationId="c1" />);
+      const block = screen.getByTestId('jira-rule-questions');
+      const seen = {
+        open: block.dataset.open,
+        summary: block.querySelector('summary')!.textContent,
+        rows: within(block).getAllByTestId('jira-rule-answer-input').length,
+      };
+      view.unmount();
+      return seen;
+    };
+    // It is still listed and can still be answered.
+    expect(shown([conflict])).toEqual({
+      open: '0',
+      summary: t('jira.chat.ruleQuestions.conflicts', { count: 1 }),
+      rows: 1,
+    });
+    expect(shown([...QUESTIONS, conflict])).toEqual({
+      open: '2',
+      summary:
+        t('jira.chat.ruleQuestions.title', { count: 3 }) +
+        t('jira.chat.ruleQuestions.open', { count: 2 }),
+      rows: 3,
+    });
   });
 
   it("answers a rule question with the panel's control: the user's message, tied to the question", async () => {

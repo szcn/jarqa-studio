@@ -173,7 +173,7 @@ export function DuplicateAgentForm({
 
   return (
     <form
-      className="flex flex-col gap-3 rounded-sm border border-line bg-panel px-3 py-3"
+      className="flex max-w-xl flex-col gap-3 rounded-sm border border-line bg-panel px-3 py-3"
       onSubmit={(event) => void submit(event)}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {

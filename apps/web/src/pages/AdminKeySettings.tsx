@@ -1,8 +1,9 @@
+import { EXTERNAL_KEY_SCOPES } from '@studio/contracts';
 import type { AdminKey, AdminKeyAction, AdminKeyScope } from '@studio/contracts';
 import { useEffect, useState } from 'react';
 import { ApiClientError } from '../api/client';
 import { deploymentApi } from '../api/deployment';
-import { Button, Input, Panel, toast } from '../ds';
+import { Button, Chip, Input, Panel, toast } from '../ds';
 import { t } from '../i18n';
 import { formatDateTime } from '../lib/format';
 
@@ -11,12 +12,18 @@ const reasonOf = (error: unknown): string | undefined =>
 
 const DAYS = [7, 30, 90] as const;
 type Days = (typeof DAYS)[number];
-const SCOPES: readonly AdminKeyScope[] = ['vault:write', 'runs:read'];
+const SCOPES: readonly AdminKeyScope[] = ['vault:write', 'runs:read', 'tests:run', 'fixes:write'];
 
-/** One line of what a key did: a vault entry's name, or the run that was read. Never a value. */
+/**
+ * One line of what a key did: a vault entry's name, the run that was read or (K-436) the person an
+ * external system acted for. Never a value.
+ */
 const actionText = (action: AdminKeyAction): string =>
-  action.action === 'read'
-    ? t('settings.adminKey.action.read', { time: formatDateTime(action.at), name: action.name })
+  action.action === 'read' || action.action === 'act'
+    ? t(`settings.adminKey.action.${action.action}`, {
+        time: formatDateTime(action.at),
+        name: action.name,
+      })
     : t(`settings.adminKey.action.${action.action}`, {
         time: formatDateTime(action.at),
         environment: action.environmentName,
@@ -25,14 +32,17 @@ const actionText = (action: AdminKeyAction): string =>
 
 /**
  * K-375: "Yönetici anahtarları". An administrator issues a key for a script outside the sign-in:
- * it writes an environment's vault or (K-398) reads test runs, never both. The key is shown once
- * and kept nowhere; it always has an end. Rendered only where the server says so (a shared installation, an administrator).
+ * it writes an environment's vault, (K-398) reads test runs, (K-436) lets another system of the
+ * company start tests for people or (K-456) is the development agent's; each does one job. The key
+ * is shown once and kept nowhere; it always has an end. Rendered only where the server says so (a
+ * shared installation, an administrator).
  */
 export function AdminKeySettings() {
   const [keys, setKeys] = useState<AdminKey[] | null>(null);
   const [scope, setScope] = useState<AdminKeyScope>('vault:write');
   const [days, setDays] = useState<Days>(90);
   const [fresh, setFresh] = useState<string | null>(null);
+  const [freshScope, setFreshScope] = useState<AdminKeyScope>('vault:write');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
 
@@ -58,6 +68,7 @@ export function AdminKeySettings() {
       const { key, ...made } = await deploymentApi.issueAdminKey({ scope, days });
       setKeys([made, ...keys]);
       setFresh(key);
+      setFreshScope(made.scope);
       toast({ tone: 'success', title: t('settings.adminKey.issued') });
     } catch (failure) {
       const reason = reasonOf(failure);
@@ -168,7 +179,11 @@ export function AdminKeySettings() {
               data-testid="admin-key-value"
             />
             <p className="text-xs text-pretty text-fg-body" data-testid="admin-key-once">
-              {t('settings.adminKey.once')}
+              {t(
+                EXTERNAL_KEY_SCOPES.includes(freshScope)
+                  ? 'settings.adminKey.onceSystem'
+                  : 'settings.adminKey.once',
+              )}
             </p>
             <div>
               <Button
@@ -187,18 +202,20 @@ export function AdminKeySettings() {
               <span className="text-sm text-fg-secondary" id="admin-key-scope">
                 {t('settings.adminKey.scopeLabel')}
               </span>
-              <div className="flex flex-wrap gap-1" role="group" aria-labelledby="admin-key-scope">
+              <div
+                className="flex flex-wrap gap-1.5"
+                role="group"
+                aria-labelledby="admin-key-scope"
+              >
                 {SCOPES.map((option) => (
-                  <Button
+                  <Chip
                     key={option}
-                    type="button"
-                    aria-pressed={scope === option}
-                    {...(scope === option ? { variant: 'primary' as const } : {})}
+                    pressed={scope === option}
                     onClick={() => setScope(option)}
                     data-testid={'admin-key-scope-' + option.replace(':', '-')}
                   >
                     {t(`settings.adminKey.scope.${option}`)}
-                  </Button>
+                  </Chip>
                 ))}
               </div>
             </div>
@@ -209,24 +226,25 @@ export function AdminKeySettings() {
               <span className="text-sm text-fg-secondary" id="admin-key-days">
                 {t('settings.adminKey.daysLabel')}
               </span>
-              <div className="flex gap-1" role="group" aria-labelledby="admin-key-days">
+              <div className="flex gap-1.5" role="group" aria-labelledby="admin-key-days">
                 {DAYS.map((option) => (
-                  <Button
+                  <Chip
                     key={option}
-                    type="button"
-                    aria-pressed={days === option}
-                    {...(days === option ? { variant: 'primary' as const } : {})}
+                    pressed={days === option}
                     onClick={() => setDays(option)}
                     data-testid={'admin-key-days-' + String(option)}
                   >
                     {t('settings.adminKey.days', { count: option })}
-                  </Button>
+                  </Chip>
                 ))}
               </div>
+              {/* K-467: what is chosen is a pressed chip; the filled button is the action. */}
               <Button
                 type="button"
+                variant="primary"
                 loading={busy}
                 onClick={() => void issue()}
+                className="ml-auto"
                 data-testid="admin-key-issue"
               >
                 {t('settings.adminKey.issue')}

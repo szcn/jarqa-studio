@@ -186,7 +186,7 @@ export function AgentPicker({
 }
 
 const itemClass =
-  'grid cursor-pointer grid-cols-[1fr_auto] items-center gap-3 rounded-xs px-2 py-1.5 text-sm text-fg-body outline-none select-none data-highlighted:bg-hover data-highlighted:text-fg';
+  'grid cursor-pointer grid-cols-[1fr_auto] items-center gap-3 rounded-sm px-2 py-1.5 text-sm text-fg-body outline-none select-none data-highlighted:bg-hover data-highlighted:text-fg';
 
 function Indicator() {
   return (

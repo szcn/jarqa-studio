@@ -176,6 +176,8 @@ Hiçbiri temel kullanım için gerekmez.
 
 - **Bilgi deposu (Hindsight).** Ajanların gereksinim ve alan bilgisini hatırlaması için. Hindsight ayrı kurulur; Studio onu kurmaz ve paketlemez. Depoya konan veri tümüyle size aittir: kendi kaynaklarınızı siz içe alırsınız. Ayrıntı: `docs/KNOWLEDGE.md`.
 - **Jira.** Bağlantılar ekranından kendi Jira sitenizi ve API belirtecinizi tanımlarsınız; okuma, koşuyu işe bağlama ve onaya bağlı yazma. Ayrıntı: `docs/JIRA.md`.
+- **Slack.** Bir kanalda Studio'yu anarak test başlatırsınız; ilerleme, sorular ve sonuç aynı başlığa yazılır. Studio Slack'e kendisi bağlanır, dışarıya açık adres gerekmez. Ayrıntı: `docs/SLACK.md`.
+- **Tasarım kaynakları (Figma, Zeplin).** Jira işinin ekleri ve metnindeki Figma / Zeplin bağlantıları test için okunur; rapor hangisinin okunduğunu, hangisinin neden okunamadığını yazar. Belirteçler Bağlantılar ekranından girilir. Ayrıntı: `docs/SOURCES.md`.
 - **Dış MCP sunucuları.** Bağlantılar → "Dış MCP sunucuları" ile kendi MCP sunucularınızı (ör. bir veritabanı sorgu sunucusu) ajanlara verebilirsiniz. Ayrıntı: `docs/EXECUTION.md` → "Dış MCP bağlantıları".
 - **Mobil test.** `mobile-test-expert` ajanı iOS/Android uygulamasını bir mobil otomasyon MCP sunucusu üzerinden, bu makinede açık bir simülatör ya da emülatörde sürer. Mobil MCP sunucusunu ve test uygulamasını (simülatör derlemesi ya da APK) siz sağlarsınız; depo ikisini de içermez. Ortak kurulumda cihaz kişinin kendi bilgisayarındadır: [Android ve iPhone'da mobil test](#android-ve-iphoneda-mobil-test).
 - **Uzaktan kullanım (MCP sarmalayıcı).** `apps/mcp`, Studio'nun yerel API'sini bir MCP sunucusu olarak sunar; bir MCP istemcisinden koşu başlatıp raporu okuyabilirsiniz. İsteğe bağlı kişisel anahtarlarla her ekip arkadaşı kendi anahtarını ve kendi Claude hesabını kullanır (hesap sohbetteki karttan bağlanır); davet kodlu kayıt sayfasıyla kişi anahtarını kendisi alır ve sınırlı kullanıcı rolüyle çalışır. Belirteç, anahtarlar ve tünel kurulumu: `apps/mcp/README.md` (İngilizce).
@@ -217,6 +219,9 @@ Varsayılan kurulumda her şey yalnız 127.0.0.1'e bağlanır.
 | `docs/EVENTS.md`        | Olay envanteri                             |
 | `docs/REPORTS.md`       | Raporlar                                   |
 | `docs/JIRA.md`          | Jira bağlantısı                            |
+| `docs/SLACK.md`         | Slack bağlantısı                           |
+| `docs/SOURCES.md`       | Jira işinin ekleri ve tasarım kaynakları   |
+| `docs/EXTERNAL-APPS.md` | Studio'yu başka bir uygulamadan kullanma   |
 | `docs/KNOWLEDGE.md`     | Bilgi deposu (Hindsight)                   |
 | `docs/DESIGN_SYSTEM.md` | Tasarım sistemi                            |
 | `docs/TESTING.md`       | Testler                                    |

@@ -7,6 +7,7 @@ import type {
   KnowledgeSyncRun,
 } from '@studio/contracts';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
+import { FileText } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Notice } from '../../agents/parts';
 import { isKnowledgeDisabled, knowledgeApi, profileRefusalReason } from '../../api/knowledge';
@@ -37,6 +38,7 @@ import { ImportPreviewPanel, type ImportStart } from '../../knowledge/ImportPrev
 import { KnowledgeError, KnowledgeScreen } from '../../knowledge/KnowledgeScreen';
 import { MarkdownImportPanel } from '../../knowledge/MarkdownImportPanel';
 import { KnowledgeOverview } from '../../knowledge/Overview';
+import { QuietEmpty } from '../../knowledge/parts';
 import { DocumentSourcePicker, KnowledgeInstallPanel, RunErrors } from '../../knowledge/Sections';
 import { SyncHistory, SyncProgressPanel } from '../../knowledge/SyncProgressPanel';
 import { useKnowledgeGatewayStatus } from '../../api/knowledgeGateway';
@@ -344,8 +346,8 @@ export default function KnowledgePage() {
 
   const documentsSection =
     list === undefined ? null : selectedSource === null ? (
-      <Panel title={t('knowledge.documents.title')} data-testid="knowledge-documents-none">
-        <p className="text-sm text-fg-secondary">{t('knowledge.documents.noSources')}</p>
+      <Panel flush title={t('knowledge.documents.title')} data-testid="knowledge-documents-none">
+        <QuietEmpty icon={<FileText />}>{t('knowledge.documents.noSources')}</QuietEmpty>
       </Panel>
     ) : (
       <>
@@ -444,14 +446,16 @@ export default function KnowledgePage() {
         disabled={!online}
         attachedBanks={attachedBanks}
         healthCard={
-          <>
+          // K-467: on a wide page the two status cards stand side by side (the gateway's has
+          // more to say, so it is the wider one) and the banks take the row under them.
+          <div className="grid grid-cols-1 gap-4 @5xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
             <ProfileCard
               health={health.data ?? null}
               onRecheck={() => void health.refetch()}
               rechecking={health.isFetching}
             />
             <GatewayOverviewSection />
-          </>
+          </div>
         }
         overview={
           list === undefined ? null : (

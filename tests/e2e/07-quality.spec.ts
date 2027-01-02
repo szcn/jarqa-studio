@@ -34,6 +34,14 @@ const STATES = [
     keys: ['workspace', 'workspace-collapse'],
   },
   {
+    // K-450: the full-page conversation table (empty here; with rows in 65-chats-table).
+    name: 'chats',
+    path: '/chats',
+    workspace: false,
+    conversation: false,
+    keys: ['chats-search', 'chats-views', 'chats-count', 'conversation-list-empty'],
+  },
+  {
     name: 'connections',
     path: '/connections',
     workspace: false,
@@ -132,22 +140,27 @@ for (const viewport of VIEWPORTS) {
           // The workspace belongs to Skill Mode; other pages have no toggle.
           ...(state.path === '/' ? ['workspace-toggle'] : []),
           ...(isDesktop
-            ? ['sidebar', 'sidebar-toggle', 'nav-skill-mode', 'nav-settings']
+            ? ['sidebar', 'sidebar-toggle', 'new-chat', 'nav-settings']
             : ['mobile-menu-button']),
         ];
         for (const id of [...shell, ...state.keys]) await expectInViewport(page, id);
-        // In a conversation the page title is the top bar's; headings belong to the replies.
+        // K-451: every page has exactly one h1, a conversation too: its title, at every width
+        // (the replies' own headings start below it). Narrow, the strip repeats the title.
+        await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
         if (state.conversation) {
           await expect(page).toHaveURL(/\/c\/[^/]+$/);
-          // The top bar has room for the title from 768px up.
-          if (isDesktop) {
+          await expect(page.getByTestId('chat-heading')).toHaveText(
+            '[[markdown]] Sepet akışı için test planı yaz',
+          );
+          await expectInViewport(page, 'chat-heading');
+          if (!isDesktop) {
             await expect(page.getByTestId('topbar-title')).toHaveText(
               '[[markdown]] Sepet akışı için test planı yaz',
             );
           }
-        } else {
-          await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
         }
+        // No top bar on a desktop; below 768 px a thin strip.
+        await expect(page.getByRole('banner')).toHaveCount(isDesktop ? 0 : 1);
         if (state.path !== '/') await expect(page.getByTestId('workspace-toggle')).toHaveCount(0);
         if (!isDesktop) await expect(page.getByTestId('sidebar')).toHaveCount(0);
         expect(await clippedControls(page)).toEqual([]);
@@ -202,11 +215,13 @@ test('fresh install: first-ever page load has no console errors and no failed re
   expect(issues.all()).toEqual([]);
 
   // The other routes on a fresh install are just as quiet.
-  for (const id of ['connections', 'settings', 'agents', 'skill-mode']) {
-    await page.getByTestId(`nav-${id}`).click();
-    await expect(page.getByTestId(`nav-${id}`)).toHaveAttribute('aria-current', 'page');
+  // K-468: the start page's entry is "Yeni sohbet" (`new-chat`).
+  for (const entry of ['nav-connections', 'nav-settings', 'nav-agents', 'new-chat']) {
+    await page.getByTestId(entry).click();
+    await expect(page.getByTestId(entry)).toHaveAttribute('aria-current', 'page');
     // Leaving cuts a read nobody waits for, and this one asks the keychain: it takes longer.
-    if (id === 'connections') await expect(page.getByTestId('bitrise-disabled')).toBeVisible();
+    if (entry === 'nav-connections')
+      await expect(page.getByTestId('bitrise-disabled')).toBeVisible();
     await page.waitForTimeout(200);
   }
   expect(issues.all()).toEqual([]);
@@ -235,20 +250,21 @@ test('a session of normal use produces no console errors and no failed requests'
   await page.getByTestId('workspace-toggle').click();
   await page.getByTestId('workspace-resize-handle').focus();
   await page.keyboard.press('ArrowLeft');
-  for (const id of [
-    'agents',
-    'skills',
-    'runs',
-    'environments',
-    'reports',
-    'connections',
-    'settings',
-    'skill-mode',
+  for (const entry of [
+    'nav-agents',
+    'nav-skills',
+    'nav-runs',
+    'nav-environments',
+    'nav-reports',
+    'nav-connections',
+    'nav-settings',
+    'new-chat',
   ]) {
-    await page.getByTestId(`nav-${id}`).click();
-    await expect(page.getByTestId(`nav-${id}`)).toHaveAttribute('aria-current', 'page');
+    await page.getByTestId(entry).click();
+    await expect(page.getByTestId(entry)).toHaveAttribute('aria-current', 'page');
     // Leaving cuts a read nobody waits for, and this one asks the keychain: it takes longer.
-    if (id === 'connections') await expect(page.getByTestId('bitrise-disabled')).toBeVisible();
+    if (entry === 'nav-connections')
+      await expect(page.getByTestId('bitrise-disabled')).toBeVisible();
   }
   // Back in the conversation (browser history), its draft is still there; clear it.
   await page.goto(conversation);

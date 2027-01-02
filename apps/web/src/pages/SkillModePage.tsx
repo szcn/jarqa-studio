@@ -1,18 +1,23 @@
 import { Link, useNavigate, useParams, useRouter } from '@tanstack/react-router';
-import { MessageSquareOff, SquarePen } from 'lucide-react';
+import { MessageSquareOff, SquarePen, Ticket } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { ServerFactsProvider } from '../api/queries';
 import { ChatComposer } from '../chat/ChatComposer';
+import { ChatHeading } from '../chat/ChatHeading';
+import { ConnectionPills } from '../chat/ConnectionPills';
 import { MessageList } from '../chat/MessageList';
+import { QuestionDock, QuestionDockProvider } from '../chat/questionDock';
 import { WorkingNow } from '../chat/WorkingNow';
 import { useChat } from '../chat/store';
 import { useDraft } from '../chat/useDraft';
 import type { ComposerHandle } from '../composer/Composer';
-import { quickActions } from '../composer/quickActions';
+import { otherQuickActions, primaryQuickActions, quickActions } from '../composer/quickActions';
 import { Button, buttonClass, EmptyState, ErrorState } from '../ds';
 import { t } from '../i18n';
+import { brandCase } from '../lib/brandCase';
 import { cx } from '../lib/cx';
 import { MEDIA_FINE_POINTER } from '../lib/hooks';
+import { WorkspaceToggle } from '../shell/WorkspaceToggle';
 
 /**
  * A block that folds away without being unmounted: the landing page's heading and quick
@@ -105,6 +110,7 @@ function ChatScreen() {
   }, [activeId, draft]);
 
   const welcome = activeId === null;
+  const WelcomeHeading = welcome ? 'h1' : 'div';
   const unavailable = !welcome && (detailStatus === 'not_found' || detailStatus === 'error');
 
   if (unavailable) {
@@ -128,6 +134,7 @@ function ChatScreen() {
           />
         ) : (
           <ErrorState
+            headingLevel={1}
             title={t('chat.loadErrorTitle')}
             description={detailError ? t(detailError.key, detailError.params) : undefined}
             detail={detailError?.detail ?? undefined}
@@ -151,65 +158,97 @@ function ChatScreen() {
       data-testid="chat-screen"
       data-mode={welcome ? 'welcome' : 'conversation'}
     >
-      {/* #100: an open conversation is the page; its title is the page heading (screen readers). */}
+      {/* #100, K-451: an open conversation is the page; its title is the page's visible heading,
+          with the workspace button (⌘J) at its right. */}
       {welcome ? null : (
-        <h1 className="sr-only" data-testid="chat-heading">
-          {title?.trim() ? title : t('chat.untitled')}
-        </h1>
+        <ChatHeading conversationId={activeId} title={title?.trim() ? title : t('chat.untitled')} />
       )}
+      {/* K-452 (design 11b): the new-chat screen. A mono line, the large heading, then the
+          composer's card; the workspace button (⌘J) at the right of the heading. */}
       <Fold open={welcome}>
-        <header className="mx-auto flex w-full max-w-(--layout-content-w) flex-col items-center gap-2 px-4 pt-[clamp(2.5rem,12vh,6rem)] pb-6 text-center @2xl:px-6 @2xl:pt-[clamp(6rem,22vh,16.25rem)]">
-          <h1 className="text-xl font-semibold tracking-tight text-balance text-fg">
-            {t('skillMode.heading')}
-          </h1>
-          <p className="text-base text-pretty text-fg-secondary">{t('skillMode.subheading')}</p>
+        <header className="mx-auto flex w-full max-w-(--layout-content-w) items-start gap-3 px-4 pt-4 pb-4 @2xl:px-6 @2xl:pt-[clamp(3rem,16vh,9rem)] @2xl:pb-5">
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <p className="kicker" data-testid="new-chat-kicker">
+              <span lang="en">{t('skillMode.kicker')}</span> · {t('skillMode.kickerNew')}
+            </p>
+            {/* Folded away inside a conversation, it is not a heading: that page's h1 is its title. */}
+            <WelcomeHeading className="text-lg font-semibold tracking-tight text-balance text-fg @2xl:text-xl">
+              {t('skillMode.heading')}
+            </WelcomeHeading>
+            <p className="text-base text-pretty text-fg-secondary">{t('skillMode.subheading')}</p>
+          </div>
+          {welcome ? <WorkspaceToggle /> : null}
         </header>
       </Fold>
 
-      <MessageList
+      {/* K-451: an open question is docked above the composer; without a composer (somebody
+          else's conversation) it stays a card in the flow. */}
+      <QuestionDockProvider
+        enabled={!welcome && !owner}
         conversationId={activeId}
-        onRetryPending={() => void retryPending()}
-        onDiscardPending={discardPending}
-        className={cx('transition-[flex-grow] motion-slow', welcome ? 'grow-0' : 'grow basis-0')}
-      />
-
-      <div
-        className={cx(
-          'mx-auto w-full max-w-(--layout-content-w) shrink-0 px-4 @2xl:px-6',
-          !welcome && 'pb-4',
-        )}
+        ready={detailStatus === 'ready'}
       >
-        {owner ? (
-          <p
-            role="note"
-            data-testid="chat-read-only"
-            className="rounded-md border border-line bg-raised px-3 py-2 text-sm text-pretty text-fg-secondary"
-          >
-            {t('chat.readOnly', { name: owner.name })}
-          </p>
-        ) : (
-          <ChatComposer
-            ref={composer}
-            conversationId={activeId}
-            draft={draft}
-            onOpened={onOpened}
-            templates={templates}
-            autoFocus={finePointer}
-          />
-        )}
-      </div>
+        <MessageList
+          conversationId={activeId}
+          onRetryPending={() => void retryPending()}
+          onDiscardPending={discardPending}
+          className={cx('transition-[flex-grow] motion-slow', welcome ? 'grow-0' : 'grow basis-0')}
+        />
+
+        <div
+          className={cx(
+            'mx-auto w-full max-w-(--layout-content-w) shrink-0 px-4 @2xl:px-6',
+            !welcome && 'pb-4',
+          )}
+        >
+          {owner ? (
+            <p
+              role="note"
+              data-testid="chat-read-only"
+              className="rounded-md border border-line bg-raised px-3 py-2 text-sm text-pretty text-fg-secondary"
+            >
+              {t('chat.readOnly', { name: owner.name })}
+            </p>
+          ) : (
+            <ChatComposer
+              ref={composer}
+              conversationId={activeId}
+              draft={draft}
+              onOpened={onOpened}
+              templates={templates}
+              autoFocus={finePointer}
+              footer={
+                welcome ? (
+                  <Button
+                    size="sm"
+                    onClick={() => composer.current?.applyTemplate(t('quickActions.jira.template'))}
+                    data-testid="composer-add-jira"
+                  >
+                    <Ticket className="size-3.5" aria-hidden="true" />
+                    {t('skillMode.addJira')}
+                  </Button>
+                ) : undefined
+              }
+              above={welcome ? null : <QuestionDock />}
+            />
+          )}
+        </div>
+      </QuestionDockProvider>
 
       <Fold open={welcome}>
         {welcome ? <WorkingNow /> : null}
         <section
           aria-labelledby="quick-start-heading"
-          className="mx-auto w-full max-w-(--layout-content-w) px-4 pt-6 pb-10 @2xl:px-6"
+          className="mx-auto w-full max-w-(--layout-content-w) px-4 pt-5 @2xl:px-6 @2xl:pt-6"
         >
           <h2 id="quick-start-heading" className="kicker mb-2 px-1">
-            {t('skillMode.quickStart')}
+            {brandCase(t('skillMode.quickStart'))}
           </h2>
-          <ul className="grid grid-cols-1 gap-2 @min-[20rem]:grid-cols-2 @2xl:grid-cols-3">
-            {quickActions.map((action) => {
+          <ul
+            className="grid grid-cols-1 gap-2 @2xl:grid-cols-3 @2xl:gap-3"
+            data-testid="quick-starts"
+          >
+            {primaryQuickActions.map((action) => {
               const Icon = action.icon;
               return (
                 <li key={action.id} className="flex min-w-0">
@@ -217,20 +256,62 @@ function ChatScreen() {
                     type="button"
                     data-testid={`quick-action-${action.id}`}
                     onClick={() => composer.current?.applyTemplate(t(action.templateKey))}
-                    className="group flex min-h-10 w-full items-center gap-2.5 rounded-md border border-line bg-transparent px-3 py-1.5 text-left text-sm leading-4 text-fg-body transition-colors motion-fast hover:border-line-strong hover:bg-hover hover:text-fg active:bg-raised"
+                    className="group flex w-full flex-col gap-1 rounded-md border border-line bg-panel px-3.5 py-2.5 text-left @2xl:py-3 transition-colors motion-fast hover:border-line-strong hover:bg-hover active:bg-raised"
                   >
+                    <span className="flex min-w-0 items-center gap-2 text-sm font-semibold text-fg">
+                      <Icon className="size-4 shrink-0 text-fg-muted" aria-hidden="true" />
+                      <span className="min-w-0 text-balance" data-testid="quick-start-label">
+                        {t(action.labelKey)}
+                      </span>
+                    </span>
+                    {action.descriptionKey ? (
+                      <span className="text-sm text-pretty text-fg-secondary">
+                        {t(action.descriptionKey)}
+                      </span>
+                    ) : null}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {/* The five starts that were here before K-452: quieter, nothing lost. */}
+          <h3
+            id="other-starts-heading"
+            className="mt-3 mb-1.5 px-1 text-xs text-fg-secondary @2xl:mt-4"
+          >
+            {t('skillMode.otherStarts')}
+          </h3>
+          <ul
+            aria-labelledby="other-starts-heading"
+            className="flex flex-wrap gap-1.5"
+            data-testid="other-starts"
+          >
+            {otherQuickActions.map((action) => {
+              const Icon = action.icon;
+              return (
+                <li key={action.id} className="flex min-w-0">
+                  <button
+                    type="button"
+                    data-testid={`quick-action-${action.id}`}
+                    onClick={() => composer.current?.applyTemplate(t(action.templateKey))}
+                    className="group inline-flex min-h-7 items-center gap-1.5 rounded-sm border border-line-subtle px-2 py-0.5 text-left text-xs text-fg-secondary transition-colors motion-fast hover:border-line-strong hover:bg-hover hover:text-fg active:bg-raised pointer-coarse:min-h-10"
+                  >
+                    {/* On a phone the icons would push the five onto a third row. */}
                     <Icon
-                      className="size-4 shrink-0 text-fg-muted transition-colors motion-fast group-hover:text-fg-secondary"
+                      className="hidden size-3.5 shrink-0 text-fg-muted @2xl:block"
                       aria-hidden="true"
                     />
-                    {/* Narrow columns wrap the label onto two balanced lines instead of cutting it. */}
-                    <span className="min-w-0 text-balance">{t(action.labelKey)}</span>
+                    <span className="min-w-0" data-testid="quick-start-label">
+                      {t(action.labelKey)}
+                    </span>
                   </button>
                 </li>
               );
             })}
           </ul>
         </section>
+        {welcome ? <ConnectionPills /> : null}
+        <div className="h-10 shrink-0" />
       </Fold>
     </div>
   );

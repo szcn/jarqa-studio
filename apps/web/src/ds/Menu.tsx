@@ -48,7 +48,7 @@ export function Menu({ trigger, items, align = 'end', finalFocus }: MenuProps) {
                   disabled={item.disabled}
                   onClick={item.onSelect}
                   className={cx(
-                    'flex cursor-pointer items-center gap-2 rounded-xs px-2 py-1.5 text-sm outline-none select-none',
+                    'flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none select-none',
                     'data-highlighted:bg-hover data-disabled:cursor-not-allowed data-disabled:text-fg-muted',
                     item.danger ? 'text-failure' : 'text-fg-body data-highlighted:text-fg',
                   )}

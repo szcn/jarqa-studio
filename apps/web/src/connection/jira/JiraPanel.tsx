@@ -119,7 +119,8 @@ function AddForm({
   return (
     <form
       ref={form}
-      className="flex flex-col gap-3 border-b border-line-subtle bg-sunken px-4 py-4"
+      // K-467: at the cards' left edge (past their icon column), so the form and the list read as one.
+      className="flex flex-col gap-3 border-b border-line-subtle bg-sunken px-4 py-4 @2xl:pl-16"
       aria-labelledby={titleId}
       onSubmit={(event) => void submit(event)}
       autoComplete="off"

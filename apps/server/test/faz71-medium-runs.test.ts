@@ -232,6 +232,22 @@ describe('C-06 (K-142): environment changes reach a live run', () => {
 });
 
 describe('A-02 (K-143): one shutdown budget', () => {
+  /** The run was told of, and written down as, ended by the shutdown. */
+  async function closedByShutdown(r: Rig, runId: string): Promise<void> {
+    const states = r.events
+      .filter((event) => event.type === 'run.state')
+      .map((event) => (event.payload as { state: string }).state);
+    expect(states.at(-1)).toBe('error');
+    const db = openDatabase(r.dataDir);
+    try {
+      expect(
+        db.sqlite.prepare('SELECT state, state_reason FROM test_runs WHERE id = ?').get(runId),
+      ).toEqual({ state: 'error', state_reason: 'Sunucu kapandı; koşu tamamlanamadı.' });
+    } finally {
+      await db.close();
+    }
+  }
+
   it('the hard exit comes after the whole graceful budget', () => {
     expect(SHUTDOWN_HARD_EXIT_MS).toBeGreaterThan(SHUTDOWN_GRACE_MS);
   });
@@ -260,19 +276,23 @@ describe('A-02 (K-143): one shutdown budget', () => {
     await r.app.close();
     expect(Date.now() - started).toBeLessThan(1000 + 1500);
     expect(r.browser.shutdowns).toBe(1);
-    const states = r.events
-      .filter((event) => event.type === 'run.state')
-      .map((event) => (event.payload as { state: string }).state);
-    expect(states.at(-1)).toBe('error');
-    const db = openDatabase(r.dataDir);
-    try {
-      expect(
-        db.sqlite.prepare('SELECT state, state_reason FROM test_runs WHERE id = ?').get(runId),
-      ).toEqual({ state: 'error', state_reason: 'Sunucu kapandı; koşu tamamlanamadı.' });
-    } finally {
-      await db.close();
-    }
+    await closedByShutdown(r, runId);
   });
+
+  it('a fix request or Slack waiting for the network does not hold it: the run is closed too', async () => {
+    const r = await rig({ shutdownGraceMs: 1000 });
+    const caller = r.caller();
+    const runId = await r.startRun(caller);
+    await r.tools.beginCase(runId, CASE, caller);
+    const { fixes } = r.app.studio;
+    fixes.advance = () => new Promise<void>(() => undefined);
+    fixes.start();
+    const started = Date.now();
+    await r.app.close();
+    // A part of the one budget, not a wait of its own before it.
+    expect(Date.now() - started).toBeLessThan(1500);
+    await closedByShutdown(r, runId);
+  }, 10_000);
 });
 
 describe('D-06 (K-144): edit and retry close what the superseded answers left open', () => {

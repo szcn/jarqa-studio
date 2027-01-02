@@ -151,7 +151,11 @@ export function registerJiraRoutes(app: FastifyInstance, ctx: StudioContext): vo
 
   app.post(`${JIRA}/issues/read`, async (request, reply) => {
     const body = parseOrThrow(JiraReadIssueRequest, request.body, 'body');
-    const read: JiraIssueRead = await service.readIssue({ ...body, signal: signalOf(reply) });
+    const read: JiraIssueRead = await service.readIssue({
+      ...body,
+      byPerson: true,
+      signal: signalOf(reply),
+    });
     return reply.code(201).send(read);
   });
 

@@ -9,13 +9,16 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import type { AgentQuestion } from '@studio/contracts';
 import {
   AgentRunVerdict,
@@ -33,11 +36,11 @@ import {
   isExecutable,
   outFiles,
   playwrightMcp,
-  playwrightPipeReaders,
   prepareSkillWorkspace,
   secretsPipe,
   workspaceSkills,
 } from '../src/agents/skill-workspace.ts';
+import { lsofSource, RUN_MARK_ENV, serverPipeReaders } from '../src/agents/pipe-readers.ts';
 import { agentModeRunResult, verdictResult } from '../src/execution/engine.ts';
 import { nameWords, productionForms } from '../src/execution/environment-names.ts';
 import { externalToolName, profileOptions } from '../src/providers/claude-code.ts';
@@ -67,18 +70,39 @@ const cat = (file: string) =>
     execFile('cat', [file], (err, out) => (err ? reject(err) : resolve(out))),
   );
 
-/** #509: reads a vault pipe the way Playwright MCP does: a process started with `--secrets <pipe>`. */
-const readAsServer = (file: string) =>
+/**
+ * K-464: a stand-in for the browser server's cli, a real script file that reads its `--secrets`
+ * file once. (`tempDir` is emptied after every test; this one lasts for the file.)
+ */
+const SERVER_DIR = mkdtempSync(path.join(tmpdir(), 'studio-test-k330-'));
+afterAll(() => rmSync(SERVER_DIR, { recursive: true, force: true }));
+const SERVER_CLI = path.join(SERVER_DIR, 'cli.js');
+writeFileSync(
+  SERVER_CLI,
+  'process.stdout.write(require("fs").readFileSync(process.argv[process.argv.indexOf("--secrets") + 1]));\n',
+);
+const MARK = 'k330-synthetic-mark';
+/** The command a test's `skillModePlaywright` configures for the server of a pipe. */
+const serverCommand = (file: string) => ({
+  command: process.execPath,
+  args: [SERVER_CLI, '--secrets', file],
+});
+/** The product's check for that stand-in (unit tests; a run makes its own). */
+const serverCheck = (file: string) =>
+  serverPipeReaders({ server: () => serverCommand(file), mark: MARK });
+
+/**
+ * #509: reads a vault pipe the way Playwright MCP does. K-464: not "a process with `--secrets
+ * <pipe>` in its command line" any more (that shape is refused, see k464), but the configured
+ * command itself, started with the run's mark the way the provider starts the agent process
+ * (`env`: the run's `skillMode.processEnv`).
+ */
+const readAsServer = (file: string, env: Record<string, string> = { [RUN_MARK_ENV]: MARK }) =>
   new Promise<string>((resolve, reject) =>
     execFile(
       process.execPath,
-      [
-        '-e',
-        'process.stdout.write(require("fs").readFileSync(process.argv[1]))',
-        file,
-        '--secrets',
-        file,
-      ],
+      serverCommand(file).args,
+      { env: { ...process.env, ...env } },
       (err, out) => (err ? reject(err) : resolve(out)),
     ),
   );
@@ -591,7 +615,9 @@ describe('#508: the K-330b fast path starts Playwright MCP with the environment 
           mobile: input.mobile,
           session: input.session,
         });
-        return { command: 'true', args: [] };
+        return input.secretsFile !== undefined
+          ? serverCommand(input.secretsFile)
+          : { command: 'true', args: [] };
       },
       execution: {
         browser: new FakeBrowser(),
@@ -634,7 +660,10 @@ describe('#508: the K-330b fast path starts Playwright MCP with the environment 
       // The two servers start together: both read at the same moment.
       if (seen.file && launched[1]?.secretsFile)
         seen.reads.push(
-          ...(await Promise.all([readAsServer(seen.file), readAsServer(launched[1].secretsFile)])),
+          ...(await Promise.all([
+            readAsServer(seen.file, input.profile!.skillMode!.processEnv),
+            readAsServer(launched[1].secretsFile, input.profile!.skillMode!.processEnv),
+          ])),
         );
       // #509: any other reader (the agent's Bash) gets nothing.
       if (seen.file) seen.cat = await cat(seen.file);
@@ -1059,7 +1088,10 @@ describe('#508: the K-330b fast path starts Playwright MCP with the environment 
     provider.script = async function* (input): AsyncGenerator<RuntimeEvent> {
       yield { type: 'session', sessionId: null, mode: 'new' };
       seen.prompt = input.profile!.systemPrompt;
-      seen.read = await readAsServer(launched[0]!.secretsFile!);
+      seen.read = await readAsServer(
+        launched[0]!.secretsFile!,
+        input.profile!.skillMode!.processEnv,
+      );
       seen.accounts = readFileSync(path.join(input.profile!.skillMode!.cwd, 'hesaplar.md'), 'utf8');
       yield { type: 'text', text: 'tamam' };
       yield { type: 'done', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
@@ -1181,7 +1213,9 @@ describe('#514: the fast path chooses the vault by the work, not by the skill', 
       config: { guards: 'off' },
       skillModePlaywright: (input) => {
         launched.push({ secretsFile: input.secretsFile });
-        return { command: 'true', args: [] };
+        return input.secretsFile !== undefined
+          ? serverCommand(input.secretsFile)
+          : { command: 'true', args: [] };
       },
       execution: {
         browser: new FakeBrowser(),
@@ -1226,7 +1260,9 @@ describe('#514: the fast path chooses the vault by the work, not by the skill', 
     provider.script = async function* (input): AsyncGenerator<RuntimeEvent> {
       yield { type: 'session', sessionId: null, mode: 'new' };
       seen.prompt = input.profile!.systemPrompt;
-      seen.reads.push(await readAsServer(launched.at(-2)!.secretsFile!));
+      seen.reads.push(
+        await readAsServer(launched.at(-2)!.secretsFile!, input.profile!.skillMode!.processEnv),
+      );
       yield { type: 'text', text: 'tamam' };
       yield { type: 'done', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
     };
@@ -1293,7 +1329,10 @@ describe('#514: the fast path chooses the vault by the work, not by the skill', 
         baseUrl: 'https://crm-test.example.test',
       });
       seen.result = result?.text;
-      seen.read = await readAsServer(launched.at(-2)!.secretsFile!);
+      seen.read = await readAsServer(
+        launched.at(-2)!.secretsFile!,
+        input.profile!.skillMode!.processEnv,
+      );
       yield* callTool(input, 'run.finish', { summary: 'bitti', verdict: 'passed' });
       yield { type: 'text', text: 'tamam' };
       yield { type: 'done', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
@@ -1323,7 +1362,10 @@ describe('#514: the fast path chooses the vault by the work, not by the skill', 
       yield { type: 'session', sessionId: null, mode: 'new' };
       const turn: (typeof turns)[number] = {
         prompt: input.profile!.systemPrompt,
-        read: await readAsServer(launched.at(-2)!.secretsFile!),
+        read: await readAsServer(
+          launched.at(-2)!.secretsFile!,
+          input.profile!.skillMode!.processEnv,
+        ),
       };
       turns.push(turn);
       if (turns.length === 1) {
@@ -1383,7 +1425,10 @@ describe('#514: the fast path chooses the vault by the work, not by the skill', 
         title: 'Vitrin',
         baseUrl: 'https://test.example.test',
       });
-      read = await readAsServer(launched.at(-2)!.secretsFile!);
+      read = await readAsServer(
+        launched.at(-2)!.secretsFile!,
+        input.profile!.skillMode!.processEnv,
+      );
       yield* callTool(input, 'run.finish', { summary: 'bitti', verdict: 'passed' });
       yield { type: 'text', text: 'tamam' };
       yield { type: 'done', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
@@ -1406,7 +1451,10 @@ describe('#509: a vault pipe serves every start of its server and nobody else', 
       { names: [], values: Promise.resolve([['crm_admin', SECRET]] as Array<[string, string]>) },
       1,
       '.playwright-secrets',
-      { check: playwrightPipeReaders, onRefused: () => (refused += 1) },
+      {
+        check: serverCheck(path.join(dir, '.playwright-secrets')),
+        onRefused: () => (refused += 1),
+      },
     )!;
     const expected = `crm_admin='${SECRET}'\n`;
     expect(await readAsServer(pipe.path)).toBe(expected);
@@ -1422,12 +1470,161 @@ describe('#509: a vault pipe serves every start of its server and nobody else', 
     expect(existsSync(pipe.path)).toBe(false);
   });
 
-  it('without a way to tell readers apart it falls back to one hand-over per server', async () => {
+  it('K-464: without a way to tell readers apart nothing is handed over (it used to fall back to one hand-over)', async () => {
     const dir = tempDir();
+    const causes: string[] = [];
     const pipe = secretsPipe(dir, [['a', SECRET]], 1, '.playwright-secrets', {
       check: async () => 'unknown',
+      onUnidentified: (cause) => causes.push(cause),
+      lookAgain: [5],
     })!;
-    expect(await cat(pipe.path)).toBe(`a='${SECRET}'\n`);
-    await waitFor(() => !existsSync(pipe.path));
+    expect(await cat(pipe.path)).toBe('');
+    expect(causes).toEqual(['unknown']);
+    expect(pipe.stats()).toEqual({ served: 0, refused: 0 });
+    expect(existsSync(pipe.path)).toBe(true);
+    pipe.close();
+  });
+});
+
+describe('K-461: a reader that is not seen yet keeps its pipe; a cut listing is no answer', () => {
+  const expected = `crm_admin='${SECRET}'\n`;
+  /** A reader the test can kill (the checks of these tests are scripted; K-464 refuses this shape). */
+  const serverReader = (file: string) =>
+    execFile(process.execPath, [
+      '-e',
+      'require("fs").readFileSync(process.argv[1])',
+      file,
+      '--secrets',
+      file,
+    ]);
+
+  it('hands the vault to the server when the first two looks do not see it', async () => {
+    let looks = 0;
+    const pipe = secretsPipe(tempDir(), [['crm_admin', SECRET]], 1, '.playwright-secrets', {
+      check: async () => ((looks += 1) <= 2 ? 'gone' : 'ok'),
+      lookAgain: [5, 5, 5],
+    })!;
+    expect(await readAsServer(pipe.path)).toBe(expected);
+    expect(looks).toBe(3);
+    expect(pipe.stats()).toEqual({ served: 1, refused: 0 });
+    pipe.close();
+  });
+
+  it('does not read the half output of a killed lsof (or ps) as an answer', async () => {
+    const file = path.join(tempDir(), '.playwright-secrets');
+    const command = serverCommand(file);
+    const line = [command.command, ...command.args].join(' ');
+    const seen = `p4242\nn${file}\n`;
+    let listings = 0;
+    // K-464: the same rule on the new look (`lsofSource`): the listing, the program, the command
+    // line, the environment and the parents each come from a command that may be cut short.
+    const check = (lsof: { out: string; cut: boolean } | null, cutPs: string | null = null) =>
+      serverPipeReaders({
+        server: () => command,
+        mark: MARK,
+        source: lsofSource(async (name, args) => {
+          if (name === 'lsof' && args.includes('-d'))
+            return { out: `p4242\nftxt\nn${command.command}\n`, cut: false };
+          if (name === 'lsof') {
+            listings += 1;
+            return lsof;
+          }
+          const kind = args.includes('-ax') ? 'table' : args.includes('-E') ? 'env' : 'line';
+          return {
+            out:
+              kind === 'table'
+                ? `4242 ${process.pid}\n`
+                : kind === 'env'
+                  ? `${line} PATH=/usr/bin ${RUN_MARK_ENV}=${MARK}\n`
+                  : `${process.pid} ${line}\n`,
+            cut: cutPs === kind,
+          };
+        }),
+      });
+    expect(await check({ out: seen, cut: false })(file)).toBe('ok');
+    // The listing stopped after the server: a second reader further down was never printed.
+    expect(await check({ out: seen, cut: true })(file)).toBe('gone');
+    for (const kind of ['line', 'env', 'table'])
+      expect(await check({ out: seen, cut: false }, kind)(file), kind).toBe('gone');
+    // One look per call: the caller decides how long to go on (no 3 × 10 s in here).
+    listings = 0;
+    expect(await check({ out: '', cut: true })(file)).toBe('gone');
+    expect(listings).toBe(1);
+    // Only a system without the command cannot tell.
+    expect(await check(null)(file)).toBe('unknown');
+  });
+
+  it('looks again after a cut listing and then serves the real server, still not cat', async () => {
+    let cuts = 2;
+    let refused = 0;
+    const dir = tempDir();
+    const real = serverCheck(path.join(dir, '.playwright-secrets'));
+    const cutFirst = serverPipeReaders({
+      server: () => null,
+      mark: MARK,
+      source: lsofSource(async () => ({ out: '', cut: true })),
+    });
+    const pipe = secretsPipe(dir, [['crm_admin', SECRET]], 1, '.playwright-secrets', {
+      check: (file) => ((cuts -= 1) >= 0 ? cutFirst(file) : real(file)),
+      onRefused: () => (refused += 1),
+      lookAgain: [5, 5, 5],
+    })!;
+    expect(await readAsServer(pipe.path)).toBe(expected);
+    cuts = 2;
+    expect(await cat(pipe.path)).toBe('');
+    expect(refused).toBe(1);
+    expect(pipe.stats()).toEqual({ served: 1, refused: 1 });
+    pipe.close();
+  });
+
+  it('gives up after its last look: the reader gets end of file, nothing is handed over', async () => {
+    let looks = 0;
+    let unseen = 0;
+    const pipe = secretsPipe(tempDir(), [['crm_admin', SECRET]], 1, '.playwright-secrets', {
+      check: async () => ((looks += 1), 'gone'),
+      onUnidentified: () => (unseen += 1),
+      lookAgain: [5, 5, 5],
+    })!;
+    expect(await readAsServer(pipe.path)).toBe('');
+    expect(looks).toBe(4);
+    expect(unseen).toBe(1);
+    expect(pipe.stats()).toEqual({ served: 0, refused: 0 });
+    pipe.close();
+  });
+
+  it('close() during the wait lets the reader go at once', async () => {
+    let looks = 0;
+    const pipe = secretsPipe(tempDir(), [['crm_admin', SECRET]], 1, '.playwright-secrets', {
+      check: async () => ((looks += 1), 'gone'),
+      lookAgain: [60_000],
+    })!;
+    const reading = readAsServer(pipe.path);
+    await waitFor(() => looks === 1);
+    const at = Date.now();
+    pipe.close();
+    expect(await reading).toBe('');
+    expect(Date.now() - at).toBeLessThan(5_000);
+    expect(looks).toBe(1);
+    expect(existsSync(pipe.path)).toBe(false);
+  });
+
+  it('stops looking when the reader left during the wait, and serves the next one', async () => {
+    let looks = 0;
+    let answer: 'gone' | 'ok' = 'gone';
+    const pipe = secretsPipe(tempDir(), [['crm_admin', SECRET]], 1, '.playwright-secrets', {
+      check: async () => ((looks += 1), answer),
+      lookAgain: Array.from({ length: 400 }, () => 20),
+    })!;
+    const reader = serverReader(pipe.path);
+    await waitFor(() => looks >= 2);
+    const left = new Promise((resolve) => reader.once('exit', resolve));
+    reader.kill('SIGKILL');
+    await left;
+    // The wait ends (nobody holds the read end); the pipe is there for the next start.
+    answer = 'ok';
+    const before = looks;
+    expect(await readAsServer(pipe.path)).toBe(expected);
+    expect(looks).toBeLessThanOrEqual(before + 2);
+    pipe.close();
   });
 });

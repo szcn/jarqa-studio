@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import path from 'node:path';
 import type {
   AgentDefinition,
   AgentQuestion,
@@ -78,12 +79,12 @@ import { PausableTimer } from './clock-holds.ts';
 import { ExternalToolWatch, hungToolMessage } from './tool-watch.ts';
 import type { ClockHolds } from './clock-holds.ts';
 import { namedSkill } from './skill-pass-through.ts';
+import { RUN_MARK_ENV, serverPipeReaders } from './pipe-readers.ts';
 import {
   changedSkills,
   outFiles,
   parseSkillResult,
   playwrightMcp,
-  playwrightPipeReaders,
   secretsPipe,
   prepareSkillWorkspace,
   removeSkillWorkspace,
@@ -101,7 +102,12 @@ import {
 import { VAULT_FIRST_TOOLS, withVaultFirst, type VaultFirstPort } from './vault-first.ts';
 import { DEFAULT_SKILL_DENY_PATHS } from '../providers/credential-guard.ts';
 import type { SkillSessionControl } from '../providers/types.ts';
-import type { SecretsPipe, SkillModeSettings, SkillWorkspace } from './skill-workspace.ts';
+import type {
+  McpCommand,
+  SecretsPipe,
+  SkillModeSettings,
+  SkillWorkspace,
+} from './skill-workspace.ts';
 import type { ExternalMcpPort, McpRunRole, RunExternalMcp } from '../mcp/service.ts';
 import { BRIDGE_SERVER } from '../device-bridge/index.ts';
 import type { RunBridge } from '../device-bridge/index.ts';
@@ -182,6 +188,14 @@ function withBridge(own: RunExternalMcp | null, bridge: RunBridge | null): RunEx
 export const DEFAULT_AGENT_ID = 'qa-orchestrator';
 
 /** How long a stopped provider gets to release its process before the run is recorded. */
+/** K-464: why a browser of the run has no vault, as the run's record says it. */
+const VAULT_NOT_HANDED: Record<'refused' | 'unseen' | 'unknown', string> = {
+  refused:
+    'Kasa borusunu bu çalıştırmanın tarayıcı sunucusundan başka bir süreç açtı; hesap bilgisi kimseye verilmedi.',
+  unseen: 'Kasa borusunu açan süreç görülemedi; hesap bilgisi verilmedi, tarayıcı kasasız başladı.',
+  unknown:
+    'Bu sistemde kasa borusunu kimin okuduğu doğrulanamıyor; hesap bilgisi verilmedi, tarayıcı kasasız başladı.',
+};
 const PROVIDER_DRAIN_MS = 4000;
 const CANCEL_WAIT_MS = 10_000;
 const BLOCKING_STATES = new Set([
@@ -473,6 +487,8 @@ interface ActiveRun {
   stoppedByParent: boolean;
   /** K-429: stopped by an administrator who is not the owner of the work (roles on). */
   stoppedByAdministrator?: boolean;
+  /** K-419: what the memory of its process is set aside under. */
+  seat: object;
   done: Promise<AgentRun>;
 }
 
@@ -549,6 +565,11 @@ export class AgentRuntime implements AgentTurns {
   readonly #memoryWaitMs: number;
   /** Runs that hold a slot but are not in `#active` yet (still being prepared). */
   #starting = 0;
+  /**
+   * K-466: runs whose device is being made ready. They have no provider process yet, and one that
+   * waits in line for its device is not counted as if it had.
+   */
+  readonly #unstarted = new Map<string, RunBridge>();
   /**
    * Per conversation (FAZ 8, K-265: per graph task inside a graph, each task has its own test
    * run): the tail of the delegations to executing agents (K-125).
@@ -686,7 +707,7 @@ export class AgentRuntime implements AgentTurns {
 
   /** K-419: runs in flight (with the ones being prepared) and the count setting. */
   load(): { active: number; limit: number } {
-    return { active: this.#active.size + this.#starting, limit: this.#maxRuns };
+    return { active: this.#running(), limit: this.#maxRuns };
   }
 
   /** K-330: the guards in force (`STUDIO_GUARDS`); `on` without skill-mode settings. */
@@ -768,6 +789,19 @@ export class AgentRuntime implements AgentTurns {
   /** K-342: whether a token belongs to a live skill-mode run (`bin/hindsight-ara` through Studio). */
   skillTokenLive(token: string): boolean {
     return this.#skillTokens.has(token);
+  }
+
+  /**
+   * K-441: the live skill-mode run a token belongs to, with its workspace: where `bin/kaynaklar`
+   * has the issue's sources written. Null for an unknown token.
+   */
+  skillRun(
+    token: string,
+  ): { runId: string; conversationId: string | null; workspace: string } | null {
+    const owner = this.#skillTokens.get(token);
+    const root = this.#skillMode?.workspaceRoot;
+    if (!owner || root === undefined) return null;
+    return { ...owner, workspace: path.join(root, owner.runId) };
   }
 
   async skillJira(token: string, key: string, signal?: AbortSignal): Promise<string | null> {
@@ -918,6 +952,24 @@ export class AgentRuntime implements AgentTurns {
   }
 
   begin(input: BeginRunInput): RunHandle {
+    // A run whose set-up throws leaves nothing behind: no vault pipe (file, timer, text; K-464,
+    // K6), and no device that the person's next test would wait for (K-466).
+    const pipes: SecretsPipe[] = [];
+    const held: { bridge: RunBridge | null } = { bridge: null };
+    try {
+      return this.#begin(input, pipes, held);
+    } catch (err) {
+      for (const pipe of pipes) pipe.close();
+      held.bridge?.release();
+      throw err;
+    }
+  }
+
+  #begin(
+    input: BeginRunInput,
+    pipes: SecretsPipe[],
+    held: { bridge: RunBridge | null },
+  ): RunHandle {
     const prepared = input.agent as PreparedAgent;
     const { definition } = prepared;
     const runId = input.runId ?? randomUUID();
@@ -1236,9 +1288,11 @@ export class AgentRuntime implements AgentTurns {
             };
           })().catch((): SkillVaultPlan => ({ source: 'none', environments: [], entries: [] }))
         : null;
-    const pipes: SecretsPipe[] = [];
-    const pipeReaders =
-      skillSettings?.pipeReaders === undefined ? playwrightPipeReaders : skillSettings.pipeReaders;
+    // K-464: the run's agent process is started with this mark; only a reader below it is the
+    // run's own browser server (`serverPipeReaders`).
+    const runMark = randomBytes(16).toString('hex');
+    /** K-464: set once the run's record exists; why a browser has no vault, for a person. */
+    let noteVault: ((pipe: string, cause: 'refused' | 'unseen' | 'unknown') => void) | null = null;
     // K-351 (`STUDIO_SKILL_STORAGE_STATE`, default off): the browser starts with the stored session
     // of the run's environment and keeps saving it. The environment is the live test run's, else
     // the ONE environment the request targets; with none or several, the shared session.
@@ -1286,6 +1340,17 @@ export class AgentRuntime implements AgentTurns {
     const browserServer = (mobile: boolean) => {
       if (workspace === null || skillSettings === undefined) return null;
       const pipeName = mobile ? '.playwright-secrets-mobil' : '.playwright-secrets';
+      // K-464: the command of this pipe's server, known once it is built (the pipe comes first).
+      let command: McpCommand | null = null;
+      let reason: string | null = null;
+      const check =
+        skillSettings.pipeReaders === undefined
+          ? serverPipeReaders({
+              server: () => command,
+              mark: runMark,
+              onRefusal: (why) => (reason = why),
+            })
+          : (skillSettings.pipeReaders ?? undefined);
       const pipe =
         vaultPlan !== null
           ? secretsPipe(
@@ -1294,15 +1359,28 @@ export class AgentRuntime implements AgentTurns {
               1,
               pipeName,
               {
-                check: pipeReaders ?? undefined,
-                onRefused: () =>
+                check,
+                onRefused: () => {
                   this.#logger.warn(
-                    { runId, agentId: definition.id, pipe: pipeName },
+                    { runId, agentId: definition.id, pipe: pipeName, reason },
                     'a reader other than its browser server opened a vault pipe; nothing was handed over',
-                  ),
+                  );
+                  noteVault?.(pipeName, 'refused');
+                },
+                // K-461: the reader was there but never identified; its server has no vault.
+                // K-464: `unknown` = nothing on this system can tell who reads.
+                onUnidentified: (cause) => {
+                  this.#logger.warn(
+                    { runId, agentId: definition.id, pipe: pipeName, cause },
+                    'the reader of a vault pipe could not be identified; nothing was handed over',
+                  );
+                  noteVault?.(pipeName, cause);
+                },
               },
             )
           : null;
+      // K-464 (K6): known to the run before anything else can throw.
+      if (pipe !== null) pipes.push(pipe);
       const server = (skillSettings.playwright ?? playwrightMcp)({
         workspace: workspace.dir,
         proxy: liveAtStart?.environment.proxy ?? skillSettings.defaultProxy?.() ?? null,
@@ -1311,9 +1389,10 @@ export class AgentRuntime implements AgentTurns {
         ...(session !== null ? { session } : {}),
         ...(framePlan(mobile) !== null ? { frames: framePlan(mobile)! } : {}),
       });
-      if (pipe !== null) {
-        if (server === null) pipe.close();
-        else pipes.push(pipe);
+      command = server;
+      if (pipe !== null && server === null) {
+        pipe.close();
+        pipes.splice(pipes.indexOf(pipe), 1);
       }
       return server;
     };
@@ -1505,6 +1584,7 @@ export class AgentRuntime implements AgentTurns {
             },
           })
         : null;
+    held.bridge = bridge;
     const externalMcp = withBridge(ownExternalMcp, bridge);
     // Düzeltme 8: the agent that hands the work out is told what the person chose for the
     // mobile test, or which test apps exist, so that an app's name is not taken for a web page.
@@ -1612,6 +1692,28 @@ export class AgentRuntime implements AgentTurns {
     let structured: unknown = null;
     const calls: ToolCallRecord[] = [];
     let finished: AgentRun | null = null;
+    // K-464: a browser that got no vault is on the run's own record, once per pipe and cause.
+    const vaultNoted = new Set<string>();
+    noteVault = (pipe, cause) => {
+      if (finished !== null || vaultNoted.has(pipe + ' ' + cause)) return;
+      vaultNoted.add(pipe + ' ' + cause);
+      const at = new Date().toISOString();
+      calls.push({
+        id: `vault-${randomUUID()}`,
+        tool: 'vault.pipe',
+        status: 'failed',
+        summary: `Kasa tarayıcıya verilmedi (${pipe.endsWith('-mobil') ? 'playwright-mobil' : 'playwright'})`,
+        detail: VAULT_NOT_HANDED[cause],
+        code: `vault_pipe_${cause}`,
+        startedAt: at,
+        finishedAt: at,
+      });
+      try {
+        this.#runs.saveProgress(runId, calls, model);
+      } catch (err) {
+        this.#logger.warn({ err, runId }, 'could not save run progress');
+      }
+    };
 
     const closeCall = (
       call: ToolCallRecord,
@@ -1802,6 +1904,9 @@ export class AgentRuntime implements AgentTurns {
 
     const finish = (outcome: RunOutcome): AgentRun => {
       if (finished) return finished;
+      // K-464 (K6): first, so that nothing below can throw past it (it used to follow the
+      // store's write).
+      for (const pipe of pipes) pipe.close();
       for (const call of calls)
         if (call.status === 'running')
           closeCall(call, 'failed', 'Çalıştırma bitti; araç tamamlanmadı');
@@ -1819,7 +1924,6 @@ export class AgentRuntime implements AgentTurns {
       });
       finished = this.#runs.get(runId) ?? run;
       const endRef = { ...runRef, testRunId: liveTestRun() ?? seenTestRun };
-      for (const pipe of pipes) pipe.close();
       // K-391: a bridged run that could not go on (the computer did not come back, the test app
       // was not installed) ends its test run as blocked, with the sentence for the person.
       const stopped = bridge?.blocked() ?? null;
@@ -1890,6 +1994,8 @@ export class AgentRuntime implements AgentTurns {
         ? {
             skillMode: {
               cwd: workspace.dir,
+              // K-464: the agent process carries the run's mark (`serverPipeReaders`).
+              processEnv: { [RUN_MARK_ENV]: runMark },
               mcpServers: {
                 ...(playwright !== null ? { playwright } : {}),
                 ...(playwrightMobile !== null ? { 'playwright-mobil': playwrightMobile } : {}),
@@ -2031,7 +2137,7 @@ export class AgentRuntime implements AgentTurns {
             return briefingDocuments !== undefined ? briefingDocuments(base, signal) : base;
           }
         : undefined;
-    const contextualize =
+    const gather =
       skillContextualize ??
       (contributors && contributors.size > 0 && workspace === null
         ? async (signal: AbortSignal): Promise<TurnProfile> => {
@@ -2047,6 +2153,13 @@ export class AgentRuntime implements AgentTurns {
             }
           }
         : undefined);
+    const contextualize =
+      bridge !== null
+        ? async (signal: AbortSignal): Promise<TurnProfile> => {
+            await this.#readyDevice(runId, bridge, signal);
+            return gather ? gather(signal) : profile;
+          }
+        : gather;
     return {
       runId,
       agentId: definition.id,
@@ -2159,21 +2272,23 @@ export class AgentRuntime implements AgentTurns {
     await this.#awaitMemory(request.signal);
     // Each run is a provider process of its own. One over the cap is refused with the reason,
     // never queued: a queued run would look like it is running while nothing happens.
-    if (this.#active.size + this.#starting >= this.#maxRuns)
+    // K-466: a run that waits for its owner's device has no process and keeps nobody else out.
+    if (this.#running() >= this.#maxRuns)
       throw runConflict(
         'run_limit',
         `Aynı anda en çok ${this.#maxRuns} ajan çalıştırması yürütülebilir ve hepsi dolu. Süren bir çalıştırmanın bitmesini bekleyin ya da birini durdurun, sonra yeniden deneyin.`,
       );
     this.#starting += 1;
     // K-419: the new process has not grown into its memory yet; the next start counts it already.
-    this.#capacity?.reserve('agent');
+    const seat = {};
+    this.#capacity?.reserve('agent', seat);
     let held = true;
     const release = (): void => {
       if (held) this.#starting -= 1;
       held = false;
     };
     try {
-      return await this.#start(request, release);
+      return await this.#start(request, seat, release);
     } finally {
       // The run never started (it was refused while being prepared).
       release();
@@ -2186,10 +2301,10 @@ export class AgentRuntime implements AgentTurns {
    * reason, as a full house is. Between the last look and the reservation nothing is awaited, so
    * two starts cannot both take the last place.
    */
-  async #awaitMemory(signal: AbortSignal | undefined): Promise<void> {
+  async #awaitMemory(signal: AbortSignal | undefined, self?: string): Promise<void> {
     const capacity = this.#capacity;
     if (!capacity) return;
-    const fits = (): boolean => this.#active.size + this.#starting === 0 || capacity.fits('agent');
+    const fits = (): boolean => this.#running(self) === 0 || capacity.fits('agent');
     if (fits()) return;
     const until = Date.now() + this.#memoryWaitMs;
     this.#logger.info({ active: this.#active.size }, 'agent run waits for memory');
@@ -2212,9 +2327,51 @@ export class AgentRuntime implements AgentTurns {
     }
   }
 
+  /** The runs that have (or are about to have) a provider process, without `self`. */
+  #running(self?: string): number {
+    return (
+      [...this.#active.keys()].filter(
+        (id) => id !== self && this.#unstarted.get(id)?.waiting() !== true,
+      ).length + this.#starting
+    );
+  }
+
+  /**
+   * The device of a mobile run, before its provider process starts and while its time limits
+   * stand still: an emulator that has to be started, or an app that has to be installed, takes
+   * longer than a provider may be silent. K-466: while another test of the same person has the
+   * device the run waits for its turn here. There is no upper limit, as in the line for a run
+   * slot (K-415): it ends with the turn, with the sentence why there will be none (`blocked`), or
+   * when the run is stopped.
+   */
+  async #readyDevice(runId: string, bridge: RunBridge, signal: AbortSignal): Promise<void> {
+    this.#unstarted.set(runId, bridge);
+    let waited: boolean;
+    try {
+      waited = await bridge.prepare(signal);
+    } finally {
+      this.#unstarted.delete(runId);
+    }
+    if (!waited || signal.aborted || bridge.blocked() !== null) return;
+    // K-419: its process starts only now. The device is its own already, so a server that stays
+    // full does not send it away.
+    try {
+      await this.#awaitMemory(signal, runId);
+    } catch (err) {
+      // Stopped while it waited: there is no process to set memory aside for.
+      if (signal.aborted) return;
+      this.#logger.warn(
+        { runId, errorName: err instanceof Error ? err.name : typeof err },
+        'a run that waited for its device starts although memory is short',
+      );
+    }
+    this.#capacity?.reserve('agent', this.#active.get(runId)?.seat);
+  }
+
   /** `entered` is called at the moment the run is counted in `#active` instead. */
   async #start(
     request: StandaloneRunRequest,
+    seat: object,
     entered: () => void,
   ): Promise<{ run: AgentRun; done: Promise<AgentRun> }> {
     const saved = this.#agents.load(request.agentId);
@@ -2267,6 +2424,7 @@ export class AgentRuntime implements AgentTurns {
       controller,
       stopReason: null,
       stoppedByParent: false,
+      seat,
       done: Promise.resolve(run),
     };
     entered();
@@ -2424,6 +2582,9 @@ export class AgentRuntime implements AgentTurns {
           timer.follow(this.#clocks?.isHeld(clockKey) ?? false);
         }
       }
+      // K-419: its process starts only now, perhaps long after it was let in (an emulator takes
+      // minutes to start): what is set aside for it stands from here until it has grown.
+      if (!signal.aborted) this.#capacity?.reserve('agent', active.seat);
       const stream = provider.stream({
         conversationId: `run-${handle.runId}`,
         prompt: request.input,

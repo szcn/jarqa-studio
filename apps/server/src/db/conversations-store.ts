@@ -21,6 +21,15 @@ export interface ConversationRecord {
   providerSessionId: string | null;
 }
 
+/** K-450: a conversation as the list's search and derived filters read it. */
+export interface ConversationHead {
+  id: string;
+  title: string;
+  updatedAt: string;
+  /** Never leaves the server as it is. */
+  createdBy: string | null;
+}
+
 export interface MessageRecord {
   message: Message;
   ordinal: number;
@@ -157,6 +166,43 @@ export class ConversationStore {
     return row ? toConversation(row) : undefined;
   }
 
+  /** The list's own conditions: archived or not, and (K-373) only what the viewer may see. */
+  #listed(options: { archived: boolean; viewer?: Viewer }): { where: string[]; params: unknown[] } {
+    const where = [`c.archived_at IS ${options.archived ? 'NOT NULL' : 'NULL'}`];
+    const params: unknown[] = [];
+    if (options.viewer !== undefined) {
+      const mine = visibleConversations('c', options.viewer);
+      where.push(mine.sql);
+      params.push(...mine.params);
+    }
+    return { where, params };
+  }
+
+  /**
+   * K-450: every listed conversation in the list's order, with only what a search or a derived
+   * filter reads. The same conditions as `listConversations`, no cursor and no limit.
+   */
+  listConversationHeads(options: { archived: boolean; viewer?: Viewer }): ConversationHead[] {
+    const { where, params } = this.#listed(options);
+    return this.#sqlite
+      .prepare(
+        `SELECT c.id, c.title, c.updated_at AS updatedAt, c.created_by AS createdBy
+         FROM conversations c WHERE ${where.join(' AND ')}
+         ORDER BY c.updated_at DESC, c.id DESC`,
+      )
+      .all(...params) as ConversationHead[];
+  }
+
+  /** K-450: these conversations in the order asked, in one query; a missing one is left out. */
+  getConversations(ids: readonly string[]): Conversation[] {
+    if (ids.length === 0) return [];
+    const rows = this.#sqlite
+      .prepare(`${CONVERSATION_SELECT} WHERE c.id IN (SELECT value FROM json_each(?))`)
+      .all(JSON.stringify(ids)) as ConversationRow[];
+    const byId = new Map(rows.map((row) => [row.id, toConversation(row).conversation]));
+    return ids.flatMap((id) => byId.get(id) ?? []);
+  }
+
   /** Newest first by (updated_at, id). `cursor` is the pair of the last item already seen. */
   listConversations(options: {
     archived: boolean;
@@ -165,13 +211,7 @@ export class ConversationStore {
     /** K-373: only what this viewer may see (shared installation); absent: everything. */
     viewer?: Viewer;
   }): Conversation[] {
-    const where = [`c.archived_at IS ${options.archived ? 'NOT NULL' : 'NULL'}`];
-    const params: unknown[] = [];
-    if (options.viewer !== undefined) {
-      const mine = visibleConversations('c', options.viewer);
-      where.push(mine.sql);
-      params.push(...mine.params);
-    }
+    const { where, params } = this.#listed(options);
     if (options.cursor) {
       where.push('(c.updated_at, c.id) < (?, ?)');
       params.push(options.cursor.updatedAt, options.cursor.id);

@@ -24,6 +24,8 @@ export interface LiveReportInput {
   reportUrl: string;
   statusUrl: string;
   watchUrl: string;
+  /** Salt okunur adresten açıldı: canlı ekran gösterilmez, soru yanıtlanamaz. */
+  readOnly?: boolean | undefined;
   /** Koşunun Studio'daki sohbeti; Studio'nun adresi bilinmiyorsa null (düğme çizilmez). */
   studioUrl: string | null;
   mediaUrl(evidenceId: string): string;
@@ -136,7 +138,7 @@ const SCRIPT = `
     const c = s.counts || {};
     $('canli').dataset.durum = asking ? 'yanit' : 'suruyor';
     $('canli-durum').textContent = s.final ? 'Koşu bitti' : asking ? 'Test yanıt bekliyor' : s.state === 'paused' ? 'Koşu duraklatıldı' : 'Koşu sürüyor';
-    $('canli-adim').textContent = s.final ? 'Kesin rapor yükleniyor…' : asking ? 'Yanıtı canlı ekrandan verebilirsin.' : (s.now || (steps[0] && steps[0].text) || 'Hazırlanıyor…');
+    $('canli-adim').textContent = s.final ? 'Kesin rapor yükleniyor…' : asking ? cfg.askedText : (s.now || (steps[0] && steps[0].text) || 'Hazırlanıyor…');
     $('canli-sayi').textContent = c.total > 0 ? (c.total - (c.open || 0)) + ' / ' + c.total + ' test bitti. ' : '';
   }
 
@@ -166,7 +168,11 @@ const SCRIPT = `
 `;
 
 const band = (input: LiveReportInput): string =>
-  `\n<section class="canli" id="canli" data-durum="suruyor" aria-label="Süren koşu"><div><b id="canli-durum" role="status">Koşu sürüyor</b> <span class="adim" id="canli-adim"></span><p class="dip"><span id="canli-sayi"></span>Bu rapor kendini yeniler: biten testler eklendikçe burada görünür. <span id="canli-saat"></span></p></div><p><a class="btn" href="${esc(input.watchUrl)}">Canlı ekranı izle</a>${
+  `\n<section class="canli" id="canli" data-durum="suruyor" aria-label="Süren koşu"><div><b id="canli-durum" role="status">Koşu sürüyor</b> <span class="adim" id="canli-adim"></span><p class="dip"><span id="canli-sayi"></span>Bu rapor kendini yeniler: biten testler eklendikçe burada görünür. <span id="canli-saat"></span></p></div><p>${
+    input.readOnly === true
+      ? ''
+      : `<a class="btn" href="${esc(input.watchUrl)}">Canlı ekranı izle</a>`
+  }${
     input.studioUrl === null
       ? ''
       : `<a class="btn" href="${esc(input.studioUrl)}" target="_blank" rel="noopener noreferrer">Studio’da izle</a>`
@@ -192,6 +198,10 @@ export function renderLiveReport(input: LiveReportInput): { html: string; nonce:
     statusUrl: input.statusUrl,
     pollMs: input.pollMs ?? LIVE_REPORT_POLL_MS,
     stepGapMs: LIVE_REPORT_STEP_GAP_MS,
+    askedText:
+      input.readOnly === true
+        ? 'Testi başlatan kişi JARQA Studio’da yanıtlar.'
+        : 'Yanıtı canlı ekrandan verebilirsin.',
   }).replace(/</g, '\\u003c');
   const top = input.html
     .slice(0, head)

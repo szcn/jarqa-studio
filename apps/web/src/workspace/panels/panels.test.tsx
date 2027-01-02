@@ -9,7 +9,7 @@ import {
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentType } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { definitionKeys } from '../../api/definitionQueries';
 import { queryClient } from '../../api/queries';
 import { initialConnectionState } from '../../connection/machine';
@@ -32,6 +32,7 @@ import {
   testPlan,
 } from '../../test/definitions';
 import { apiError, conflict, fakeFetch, json } from '../../test/fetch';
+import { asRole, ROLE_KINDS } from '../../test/roles';
 import { panelRegistry, type WorkspacePanelProps } from '../registry';
 import { createWorkspaceStore, WorkspaceStoreContext } from '../store';
 import AgentActivityPanel from './AgentActivityPanel';
@@ -390,6 +391,44 @@ describe('agent draft panel', () => {
     expect(within(saved).getByRole('link').getAttribute('href')).toBe('/agents/ornek-ajan');
     expect(screen.queryByRole('button', { name: t('drafts.actions.save') })).toBeNull();
     expect(screen.queryByRole('button', { name: t('drafts.edit.start') })).toBeNull();
+  });
+
+  // K-433: a Test mühendisi is not told to edit or duplicate what only an administrator changes.
+  it.each(ROLE_KINDS)('%s: the note under a saved agent', async (kind) => {
+    const me = asRole(kind);
+    onTestFinished(() => me.mockRestore());
+    useConnection.setState({ socket: 'open' });
+    serve({ 'GET /api/agents/ornek-ajan': () => json(agentDetail()) });
+    mount(AgentEditorPanel, 'agent_editor', { agentId: 'ornek-ajan' });
+    const note = await screen.findByTestId('saved-definition-note');
+    expect(note.textContent).toBe(
+      kind === 'tester'
+        ? 'Kayıtlı tanım. Değişikliği yönetici yapar.'
+        : 'Kayıtlı tanım. Düzenlemek için kütüphanedeki sayfasını aç.',
+    );
+    expect(note.textContent).toBe(
+      t(kind === 'tester' ? 'roles.savedNote' : 'drafts.savedView.note'),
+    );
+  });
+
+  it.each(ROLE_KINDS)('%s: the note under a saved built-in agent', async (kind) => {
+    const me = asRole(kind);
+    onTestFinished(() => me.mockRestore());
+    useConnection.setState({ socket: 'open' });
+    serve({
+      'GET /api/agents/ornek-ajan': () =>
+        json(agentDetail('ornek-ajan', { agent: { source: 'builtin' } })),
+    });
+    mount(AgentEditorPanel, 'agent_editor', { agentId: 'ornek-ajan' });
+    const note = await screen.findByTestId('saved-definition-note');
+    expect(note.textContent).toBe(
+      kind === 'tester'
+        ? 'Yerleşik tanım salt okunur. Değişikliği yönetici yapar.'
+        : 'Yerleşik tanım salt okunur. Düzenlemek için kütüphanede çoğalt.',
+    );
+    expect(note.textContent).toBe(
+      t(kind === 'tester' ? 'roles.savedBuiltinNote' : 'drafts.savedView.builtinNote'),
+    );
   });
 });
 

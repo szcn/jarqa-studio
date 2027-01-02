@@ -126,6 +126,11 @@ export interface SkillModeProfile {
   /** Extra stdio MCP servers by name (e.g. `playwright`). */
   mcpServers: Record<string, { command: string; args: string[]; env?: Record<string, string> }>;
   /**
+   * K-464: variables the agent process of this run is started with, on top of the provider's
+   * own (the run's mark, by which a vault pipe knows the processes below it). No secret.
+   */
+  processEnv?: Record<string, string> | undefined;
+  /**
    * Masks a recorded text on top of the provider's own `redact` (the live test run's vault).
    * Read when a call is recorded: the run the agent works in may open later.
    */

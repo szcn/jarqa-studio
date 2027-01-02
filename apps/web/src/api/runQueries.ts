@@ -324,6 +324,8 @@ export function useEnvironmentSecretNames(environmentId: string) {
  * - `run.assertion.recorded`: the assertion lists and the detail (test counts)
  * - `run.evidence.added`: the evidence lists, and steps and assertions (their `evidenceIds`)
  * - `run.instruction`: the run's instructions
+ * - `run.queue`: the details (`queue`). The event names the conversation, not the run; places in
+ *   the line change seldom
  * - `environment.changed`: the environments
  * - `report.narrative.updated`: the narrative of the run's report (FAZ 6)
  * - `app.build.changed`: the details (`appBuilds`). The event does not name the test run, so every
@@ -331,6 +333,9 @@ export function useEnvironmentSecretNames(environmentId: string) {
  * - `question.asked` / `question.answered`: the detail (`questionId`, `waiting_for_input`) of
  *   the run the event names in `testRunId`, and the lists; nothing when it names no run. The
  *   question itself is refreshed by `startDefinitionSync`.
+ * - work on a request that began or ended (an answer: `message.started` / `completed` / `failed` /
+ *   `cancelled`; a task graph: `graph.updated` with its end), K-462: the open details. What the
+ *   whole request came to (`request`) is there only while nothing more of it can come
  *
  * `run.frame` never reaches here (`monitor.onFrame`). The old draft events at the end of
  * `ExecutionEvent` (`run.paused`, `run.completed`, `assertion.*`, `evidence.created`,
@@ -382,6 +387,8 @@ export function staleRunKeysForEvent(event: ExecutionEvent): QueryKey[] {
       ];
     case 'run.instruction':
       return [runKeys.instructions(event.payload.runId)];
+    case 'run.queue':
+      return [runKeys.details];
     case 'environment.changed':
       return [runKeys.environments];
     case 'report.narrative.updated':
@@ -397,6 +404,15 @@ export function staleRunKeysForEvent(event: ExecutionEvent): QueryKey[] {
       return event.payload.testRunId === null
         ? []
         : [runKeys.detail(event.payload.testRunId), runKeys.lists];
+    case 'message.started':
+    case 'message.completed':
+    case 'message.failed':
+    case 'message.cancelled':
+      return [runKeys.details];
+    case 'graph.updated':
+      return ['completed', 'cancelled', 'failed'].includes(event.payload.status)
+        ? [runKeys.details]
+        : [];
     default:
       return [];
   }

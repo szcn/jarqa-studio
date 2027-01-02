@@ -106,6 +106,29 @@ describe('/runs/$runId — status bar', () => {
     expect(within(bar).getByTestId('run-duration').textContent).toMatch(/\d+ (sn|dk|sa|g)/);
   });
 
+  it('K-466: a run that waits for its second platform says so in the server’s words, while it is live', async () => {
+    const message =
+      'Testin iPhone bölümü sırada: Ayşe Mac üzerinde iPhone’da başka bir testin sürüyor.';
+    const queue = { ahead: 0, running: 1, limit: 1, since: '2027-01-01T05:00:00.000Z', message };
+    mockRunReads({
+      details: [
+        testRunDetail({ queue }),
+        // Not this one's any more: the line is the conversation's.
+        testRunDetail({ run: finishedRun('run-2'), queue }),
+        testRunDetail({ run: testRun('run-3') }),
+      ],
+    });
+    const { router } = await mount('run-1');
+    const line = await screen.findByTestId('run-waits');
+    expect(line.textContent).toBe(message);
+    expect(line.getAttribute('role')).toBe('status');
+    for (const runId of ['run-2', 'run-3']) {
+      await router.navigate({ to: '/runs/$runId', params: { runId } });
+      await waitFor(() => expect(screen.getByTestId('run-page').dataset.runId).toBe(runId));
+      expect(screen.queryByTestId('run-waits')).toBeNull();
+    }
+  });
+
   it('shows no percentage for an agent run and a measured one for a replay', async () => {
     const counts = runCounts({ total: 4, passed: 1, open: 3 });
     mockRunReads({

@@ -22,7 +22,12 @@ export interface DialogProps {
   size?: 'md' | 'wide';
 }
 
-/** Modal dialog: focus is trapped, Esc and backdrop click close, focus returns to the opener. */
+/**
+ * Modal dialog: focus is trapped, Esc and backdrop click close, focus returns to the opener.
+ *
+ * It never grows past the window (K-467): the title and the action row stay in view and what is
+ * between them scrolls, so a long form can be finished on a phone and in a low window.
+ */
 export function Dialog({
   open,
   onOpenChange,
@@ -40,12 +45,13 @@ export function Dialog({
         <Base.Popup
           className={cx(
             'fixed top-1/2 left-1/2 z-overlay -translate-x-1/2 -translate-y-1/2',
+            'flex max-h-[calc(100dvh-2rem)] flex-col',
             size === 'wide' ? 'w-max max-w-[calc(100vw-2rem)]' : 'w-[calc(100vw-2rem)] max-w-md',
             'rounded-lg border border-line-strong bg-panel shadow-popup outline-none',
             'transition-[opacity,scale] motion-base data-starting-style:scale-[0.98] data-starting-style:opacity-0 data-ending-style:scale-[0.98] data-ending-style:opacity-0',
           )}
         >
-          <div className="flex items-start gap-3 px-5 pt-4">
+          <div className="flex shrink-0 items-start gap-3 px-5 pt-4">
             <div className="min-w-0 flex-1">
               <Base.Title className="text-base font-semibold text-fg">{title}</Base.Title>
               {description ? (
@@ -58,8 +64,17 @@ export function Dialog({
               <X className="size-4" aria-hidden="true" />
             </Base.Close>
           </div>
-          {children ? <div className="px-5 pt-3 text-sm text-fg-body">{children}</div> : null}
-          <div className="flex justify-end gap-2 px-5 pt-5 pb-4">{footer}</div>
+          {children ? (
+            // The bottom padding keeps the focus ring of the last field inside the scrolling box.
+            <div className="min-h-0 overflow-y-auto px-5 pt-3 pb-1 text-sm text-fg-body">
+              {children}
+            </div>
+          ) : null}
+          <div
+            className={cx('flex shrink-0 justify-end gap-2 px-5 pb-4', children ? 'pt-4' : 'pt-5')}
+          >
+            {footer}
+          </div>
         </Base.Popup>
       </Base.Portal>
     </Base.Root>

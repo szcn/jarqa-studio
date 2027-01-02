@@ -1,5 +1,5 @@
 import { JIRA_AUTH_NEEDS_EMAIL, type JiraConnection } from '@studio/contracts';
-import { KeyRound, RefreshCw, Trash2 } from 'lucide-react';
+import { KeyRound, RefreshCw, Ticket, Trash2 } from 'lucide-react';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { isJiraConnected, isJiraUnsettled, jiraApi } from '../../api/jira';
 import { applyJiraConnection, dropJiraConnection } from '../../api/jiraQueries';
@@ -7,6 +7,7 @@ import { Badge, Button, Input, StatusIndicator } from '../../ds';
 import { t } from '../../i18n';
 import { cx } from '../../lib/cx';
 import { formatDateTime } from '../../lib/format';
+import { card, cardHead, cardIcon, fact, factLabel, facts, factValue } from '../card';
 import { JiraContentPolicy } from './JiraContentPolicy';
 import { JiraFieldMapping } from './JiraFieldMapping';
 import { JiraProjects } from './JiraProjects';
@@ -250,15 +251,18 @@ export function JiraConnectionItem({
 
   return (
     <li
-      className="flex flex-col gap-4 border-b border-line-subtle px-4 py-4 last:border-b-0"
+      className={card}
       aria-labelledby={titleId}
       data-testid={testId}
       data-state={status.state}
       data-connected={connected}
       data-writes={connection.writes}
     >
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0 flex-1 basis-64">
+      <div className={cardHead}>
+        <div className={cardIcon}>
+          <Ticket aria-hidden="true" />
+        </div>
+        <div className="min-w-0 flex-1 basis-56">
           <div className="flex flex-wrap items-center gap-2">
             <h3 id={titleId} className="text-sm font-medium break-words text-fg">
               {connection.accountLabel}
@@ -315,65 +319,6 @@ export function JiraConnectionItem({
           </details>
         ) : null}
       </div>
-
-      <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm @2xl:grid-cols-2">
-        {(
-          [
-            [
-              'api',
-              t('jira.connection.facts.api'),
-              t('jira.connection.facts.apiValue', {
-                deployment: t(`jira.connection.deployment.${connection.deployment}`),
-                version: connection.apiVersion,
-              }),
-            ],
-            [
-              'method',
-              t('jira.connection.facts.method'),
-              kind === null ? connection.authMethod : t(kind.labelKey),
-            ],
-            ['route', t('jira.connection.facts.route'), t(route.labelKey)],
-            ...(route.cloudId === null
-              ? []
-              : ([['cloud-id', t('jira.connection.facts.cloudId'), route.cloudId]] as const)),
-            [
-              'credential',
-              t('jira.connection.facts.credential'),
-              t(
-                connection.credentialStored
-                  ? 'jira.connection.facts.credentialStored'
-                  : 'jira.connection.facts.credentialMissing',
-              ),
-            ],
-            [
-              'account',
-              t('jira.connection.facts.account'),
-              connected && status.remoteDisplayName !== null
-                ? status.remoteDisplayName
-                : t('common.notAvailable'),
-            ],
-            [
-              'checked',
-              t('jira.connection.facts.checkedAt'),
-              status.checkedAt === null
-                ? t('jira.connection.facts.neverChecked')
-                : formatDateTime(status.checkedAt),
-            ],
-            [
-              'last-connected',
-              t('jira.connection.facts.lastConnectedAt'),
-              status.lastConnectedAt === null
-                ? t('jira.connection.facts.never')
-                : formatDateTime(status.lastConnectedAt),
-            ],
-          ] as const
-        ).map(([key, name, value]) => (
-          <div key={key} className="flex min-w-0 flex-col" data-testid={`${testId}-fact-${key}`}>
-            <dt className="text-xs text-fg-muted">{name}</dt>
-            <dd className="break-words text-fg-body">{value}</dd>
-          </div>
-        ))}
-      </dl>
 
       <div className="flex flex-wrap items-center gap-2">
         <Button
@@ -460,6 +405,66 @@ export function JiraConnectionItem({
           </pre>
         </div>
       ) : null}
+
+      {/* After the buttons and what they open, as on a provider card. */}
+      <dl className={facts}>
+        {(
+          [
+            [
+              'api',
+              t('jira.connection.facts.api'),
+              t('jira.connection.facts.apiValue', {
+                deployment: t(`jira.connection.deployment.${connection.deployment}`),
+                version: connection.apiVersion,
+              }),
+            ],
+            [
+              'method',
+              t('jira.connection.facts.method'),
+              kind === null ? connection.authMethod : t(kind.labelKey),
+            ],
+            ['route', t('jira.connection.facts.route'), t(route.labelKey)],
+            ...(route.cloudId === null
+              ? []
+              : ([['cloud-id', t('jira.connection.facts.cloudId'), route.cloudId]] as const)),
+            [
+              'credential',
+              t('jira.connection.facts.credential'),
+              t(
+                connection.credentialStored
+                  ? 'jira.connection.facts.credentialStored'
+                  : 'jira.connection.facts.credentialMissing',
+              ),
+            ],
+            [
+              'account',
+              t('jira.connection.facts.account'),
+              connected && status.remoteDisplayName !== null
+                ? status.remoteDisplayName
+                : t('common.notAvailable'),
+            ],
+            [
+              'checked',
+              t('jira.connection.facts.checkedAt'),
+              status.checkedAt === null
+                ? t('jira.connection.facts.neverChecked')
+                : formatDateTime(status.checkedAt),
+            ],
+            [
+              'last-connected',
+              t('jira.connection.facts.lastConnectedAt'),
+              status.lastConnectedAt === null
+                ? t('jira.connection.facts.never')
+                : formatDateTime(status.lastConnectedAt),
+            ],
+          ] as const
+        ).map(([key, name, value]) => (
+          <div key={key} className={fact} data-testid={`${testId}-fact-${key}`}>
+            <dt className={factLabel}>{name}</dt>
+            <dd className={factValue}>{value}</dd>
+          </div>
+        ))}
+      </dl>
 
       <form className="flex flex-wrap items-start gap-2" onSubmit={saveLabel} noValidate>
         <div className="min-w-0 flex-1 basis-64">

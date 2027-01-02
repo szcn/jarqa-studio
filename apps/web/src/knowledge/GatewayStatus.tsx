@@ -127,7 +127,8 @@ export function GatewayStatusPanel({
       data-state={availability}
       actions={recheck}
     >
-      <div className="flex flex-col gap-4">
+      {/* A container of its own: the facts follow the card's width (see `ProfileCard`). */}
+      <div className="@container flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
           <StatusIndicator
             tone={AVAILABILITY[availability].tone}
@@ -156,7 +157,7 @@ export function GatewayStatusPanel({
             {t('knowledge.overview.unavailableNote')}
           </p>
         ) : null}
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 @2xl:grid-cols-3">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 @xl:grid-cols-3">
           <Item label={t('knowledge.overview.localModel')} testId="knowledge-gateway-local">
             <span className="flex flex-wrap items-center gap-1.5">
               {t(LLM_PROFILE[status.profile].labelKey)}

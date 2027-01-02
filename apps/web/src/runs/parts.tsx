@@ -12,6 +12,7 @@ import { cx } from '../lib/cx';
 import { formatDuration } from '../lib/format';
 import { elapsedMs, isLiveState } from './model';
 import { caseInfo, resultInfo, runStateInfo } from './status';
+import { brandCase } from '../lib/brandCase';
 
 /**
  * Lifecycle of a run: where the work is. Never a result: `completed` is neutral, and a pending
@@ -247,7 +248,7 @@ export function RunSection({
           <h2 id={id} className="text-sm font-semibold text-fg">
             {title}
           </h2>
-          {kicker ? <span className="kicker">{kicker}</span> : null}
+          {kicker ? <span className="kicker">{brandCase(kicker)}</span> : null}
         </div>
         {actions ? <div className="flex shrink-0 items-center gap-1.5">{actions}</div> : null}
       </header>

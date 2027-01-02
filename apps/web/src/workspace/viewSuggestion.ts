@@ -166,7 +166,8 @@ const toNotice = (event: ViewSuggestionNotice): ViewNotice => ({
 /**
  * The suggestion the follow machine is given for the conversation on screen: the server's view
  * while it is fresh (or on screen and not overtaken by events), else the deterministic view
- * (`view.ts`). `focus`: the view model's suggestion (`useWatchedFocus`).
+ * (`view.ts`). `focus`: the view model's suggestion (`useWatchedFocus`); it holds no question
+ * while the conversation's questions are pinned in the chat (`questionsPinnedInChat`, K-451).
  */
 export function useWorkspaceView(
   store: WorkspaceStoreApi,

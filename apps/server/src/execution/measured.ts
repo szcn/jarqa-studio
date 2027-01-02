@@ -9,23 +9,75 @@
  */
 import type { AssertionStatus, Json } from '@studio/contracts';
 
-export const MEASURE_TOOLS = {
-  evaluate: 'playwright:browser_evaluate',
-  network: 'playwright:browser_network_requests',
+export type MeasureSource = 'evaluate' | 'network' | 'screen';
+
+/** The browser of skill mode that measured: `playwright` (1440×900) or `playwright-mobil`. */
+export type MeasureBrowser = 'desktop' | 'mobile';
+
+export interface MeasureTool {
+  source: MeasureSource;
+  /** null: not a browser (a device's screen). */
+  browser: MeasureBrowser | null;
+}
+
+const MEASURE_TOOLS: Readonly<Record<string, MeasureTool>> = {
+  'playwright:browser_evaluate': { source: 'evaluate', browser: 'desktop' },
+  'playwright:browser_network_requests': { source: 'network', browser: 'desktop' },
+  /** K-434: the mobile browser measures as well; until then only the desktop one was counted. */
+  'playwright-mobil:browser_evaluate': { source: 'evaluate', browser: 'mobile' },
+  'playwright-mobil:browser_network_requests': { source: 'network', browser: 'mobile' },
   /** K-379: a device's screen as its mobile tool lists it (text only: contains / notContains). */
-  screen: 'mobile:mobile_list_elements_on_screen',
-} as const;
+  'mobile:mobile_list_elements_on_screen': { source: 'screen', browser: null },
+};
 
 /** The recorded output of an external tool is cut at this length (`redactKeepLines`). */
 const RECORD_LIMIT = 20_000;
 const ELLIPSIS = String.fromCharCode(8230);
-export type MeasureSource = keyof typeof MEASURE_TOOLS;
 
-export function measureSourceOf(tool: string): MeasureSource | null {
-  if (tool === MEASURE_TOOLS.evaluate) return 'evaluate';
-  if (tool === MEASURE_TOOLS.network) return 'network';
-  if (tool === MEASURE_TOOLS.screen) return 'screen';
-  return null;
+export function measureToolOf(tool: string): MeasureTool | null {
+  return Object.hasOwn(MEASURE_TOOLS, tool) ? MEASURE_TOOLS[tool]! : null;
+}
+
+/** The one browser a check's description names; null when it names none, or both. */
+export function browserNamedIn(description: string): MeasureBrowser | null {
+  const text = description.toLocaleLowerCase('tr');
+  const mobile = text.includes('mobil');
+  const desktop = text.includes('masaüst') || text.includes('desktop');
+  if (mobile === desktop) return null;
+  return mobile ? 'mobile' : 'desktop';
+}
+
+/**
+ * K-434: which of the open test's measurements a check judges: the newest one it may mean.
+ * When both browsers measured and neither the check nor its description says which, the answer
+ * is `'both'` and nothing is judged: a claim about the mobile page that is held against the
+ * desktop measurement would be false evidence.
+ *
+ * K-469: a device's screen belongs to no browser (K-434), so a check that GIVES a browser never
+ * means it, however new the listing is. Without `browser` the listing is picked as before: a
+ * sentence about the app says "mobil" too, and the word alone must not send it elsewhere.
+ */
+export function pickMeasurement<T extends MeasureTool>(
+  /** Oldest first. */
+  measurements: readonly T[],
+  ask: {
+    source?: MeasureSource | undefined;
+    browser?: MeasureBrowser | undefined;
+    description: string;
+  },
+): T | 'both' | null {
+  const asked = measurements.filter(
+    (one) =>
+      (ask.source === undefined || one.source === ask.source) &&
+      (ask.browser === undefined || one.browser === ask.browser),
+  );
+  const newest = asked.at(-1);
+  if (newest === undefined) return null;
+  const other = asked.some((one) => one.browser !== null && one.browser !== newest.browser);
+  if (newest.browser === null || !other) return newest;
+  const named = browserNamedIn(ask.description);
+  if (named === null) return 'both';
+  return asked.findLast((one) => one.browser === named) ?? 'both';
 }
 
 export type MeasureExpect =

@@ -1,7 +1,7 @@
 import { messageText, type ProviderStatus } from '@studio/contracts';
 import { Link } from '@tanstack/react-router';
 import { Puzzle, Split } from 'lucide-react';
-import { useEffect, useMemo, useState, type Ref } from 'react';
+import { useEffect, useMemo, useState, type ReactNode, type Ref } from 'react';
 import { ApiClientError } from '../api/client';
 import { compositionsApi } from '../api/compositions';
 import { useAgents } from '../api/definitionQueries';
@@ -107,6 +107,13 @@ export interface ChatComposerProps {
   onOpened(conversationId: string): void;
   templates?: readonly string[];
   autoFocus?: boolean;
+  /** K-451: drawn right above the text field, after the notices (the open question's card). */
+  above?: ReactNode;
+  /**
+   * K-452: more controls for the row inside the composer's card (the new-chat screen's "Jira
+   * kaydı ekle"). With it the device choice of a new conversation stands in that row too.
+   */
+  footer?: ReactNode;
   ref?: Ref<ComposerHandle>;
 }
 
@@ -120,6 +127,8 @@ export function ChatComposer({
   onOpened,
   templates,
   autoFocus,
+  above,
+  footer,
   ref,
 }: ChatComposerProps) {
   const { value, status } = useSynced(draft);
@@ -316,7 +325,10 @@ export function ChatComposer({
           provider banner (→ Connections), which would only confuse. */}
       {tokenMissing ? <TokenNotice /> : provider ? <ProviderNotice provider={provider} /> : null}
       <JiraMentionBar conversationId={conversationId} text={value} />
-      {conversationId === null ? <DeviceChoiceControl state={deviceChoice} /> : null}
+      {conversationId === null && footer === undefined ? (
+        <DeviceChoiceControl state={deviceChoice} />
+      ) : null}
+      {above}
       <Composer
         ref={ref}
         value={value}
@@ -332,6 +344,16 @@ export function ChatComposer({
         compact={conversationId !== null}
         templates={templates}
         autoFocus={autoFocus}
+        footer={
+          footer === undefined ? undefined : (
+            <>
+              {conversationId === null ? (
+                <DeviceChoiceControl state={deviceChoice} className="" />
+              ) : null}
+              {footer}
+            </>
+          )
+        }
         toolbar={
           <>
             <AgentPicker

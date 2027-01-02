@@ -121,14 +121,17 @@ function PendingMessage({
       data-status={pending.status}
       className="flex min-w-0 flex-col gap-1.5"
     >
-      <span className="sr-only">{t('chat.roleUser')}: </span>
       <div
         className={cx(
-          'ml-auto max-w-[85%] rounded-lg border bg-raised px-3.5 py-2 text-base break-words whitespace-pre-wrap',
-          failed ? 'border-failure text-fg' : 'border-line-subtle text-fg-secondary',
+          'ml-auto flex max-w-[86%] flex-col rounded-lg border bg-raised px-3.5 py-2',
+          failed ? 'border-failure text-fg' : 'border-line text-fg-secondary',
         )}
       >
-        {pending.text}
+        <span className="kicker">
+          {t('chat.roleUser')}
+          <span className="sr-only">: </span>
+        </span>
+        <span className="text-base break-words whitespace-pre-wrap">{pending.text}</span>
       </div>
       {failed ? (
         <div
@@ -229,7 +232,7 @@ export function MessageList({
   // of them: a later message or reply comes after the card.
   const jira = useJiraThread(conversationId);
   const jiraCards = useMemo(
-    () => jiraAnchors(jira.entries, ids, (id) => useChat.getState().messages[id]?.createdAt),
+    () => jiraAnchors(jira.entries, ids, (id) => useChat.getState().messages[id]),
     [jira.entries, ids],
   );
   const cardsAfter = (anchor: string) => (

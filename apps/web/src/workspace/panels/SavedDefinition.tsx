@@ -1,5 +1,6 @@
 import type { DefinitionIssue, DefinitionSource } from '@studio/contracts';
 import { useAgent, useSkill } from '../../api/definitionQueries';
+import { useMayWriteShared } from '../../deploy/useDeploymentFacts';
 import { Badge, StatusIndicator } from '../../ds';
 import { t } from '../../i18n';
 import { DefinitionDocument } from './DefinitionDocument';
@@ -24,6 +25,8 @@ export function SavedDefinition({ kind, id }: { kind: 'skill' | 'agent'; id: str
   const skill = useSkill(kind === 'skill' ? id : null);
   const agent = useAgent(kind === 'agent' ? id : null);
   const query = kind === 'skill' ? skill : agent;
+  // K-433: "edit it on its page" / "duplicate it" is not a Test mühendisi's to do.
+  const mayWrite = useMayWriteShared();
 
   let saved: Saved | null = null;
   if (kind === 'skill' && skill.data) {
@@ -72,8 +75,16 @@ export function SavedDefinition({ kind, id }: { kind: 'skill' | 'agent'; id: str
               : t('drafts.validation.invalid', { errors, warnings })
           }
         />
-        <p className="text-xs text-fg-muted">
-          {t(saved.source === 'builtin' ? 'drafts.savedView.builtinNote' : 'drafts.savedView.note')}
+        <p className="text-xs text-fg-muted" data-testid="saved-definition-note">
+          {t(
+            saved.source === 'builtin'
+              ? mayWrite
+                ? 'drafts.savedView.builtinNote'
+                : 'roles.savedBuiltinNote'
+              : mayWrite
+                ? 'drafts.savedView.note'
+                : 'roles.savedNote',
+          )}
         </p>
       </header>
       <IssueList issues={saved.issues} />

@@ -9,6 +9,7 @@
 import { z } from 'zod';
 
 import { RunAppBuild } from './app-build.ts';
+import { RunSourceNotes, RunSources } from './run-source.ts';
 import { GraphTaskId, Id, Json, Timestamp, WorkOwner } from './common.ts';
 import { DefinitionName } from './definition.ts';
 import { Verdict } from './status.ts';
@@ -787,6 +788,17 @@ export const TestRun = z.object({
    * çağrılmadığı koşuda ve eski kayıtlarda yok.
    */
   appBuilds: z.array(RunAppBuild).max(20).optional(),
+  /**
+   * K-441 (eklemeli): koşunun işi için okunan kaynaklar (Jira ekleri, Figma, Zeplin) ve
+   * okunamayanlar. Kaynağa bakılmayan koşuda ve eski kayıtlarda yok.
+   */
+  sources: RunSources.optional(),
+  /**
+   * K-441 (eklemeli): bir işin kaynakları için iş düzeyindeki not: okuma denendi ve olmadı,
+   * eksik kaldı ya da hiç çağrılmadı (`RunSourceNote`). Söylenecek bir şey yoksa ve eski
+   * kayıtlarda yok.
+   */
+  sourceNotes: RunSourceNotes.optional(),
   /** K-385 (eklemeli): denenen uygulamanın sürümleri; bilinmiyorsa alan yoktur. */
   appVersions: z.array(AppVersion).max(TestPlatform.options.length).optional(),
   /** K-390 (eklemeli): koşunun cihazları, platform başına bir; cihaz yoksa alan yoktur. */

@@ -1,7 +1,7 @@
 import { RunState, type TestRunFacets } from '@studio/contracts';
-import { Search, SlidersHorizontal, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Button, IconButton, Input, Select, type SelectOption } from '../../ds';
+import { SlidersHorizontal } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Button, Input, SearchField, Select, type SelectOption } from '../../ds';
 import { t } from '../../i18n';
 import { cx } from '../../lib/cx';
 import { RESULT_ORDER, TEST_RESULT } from '../status';
@@ -22,15 +22,19 @@ export const SEARCH_DEBOUNCE_MS = 300;
 /** "No choice" in a select of ids; no agent, skill or environment id can be `*`. */
 const ANY = '*';
 
-function Labeled({ label, children }: { label: string; children: (labelId: string) => ReactNode }) {
-  const id = useId();
+/**
+ * The height of a control in the tool section, and a select that fills its cell of the grid. A
+ * long option (a skill name with its count) is cut inside the select, not drawn over its arrow.
+ */
+const TOOL_HEIGHT = 'h-9 pointer-coarse:h-10';
+const TOOL_SELECT = cx(TOOL_HEIGHT, 'w-full min-w-0 [&>span:first-child>span:last-child]:truncate');
+
+/** The name of a field, written inside the field in front of its value (as a select's prefix). */
+function InsideLabel({ htmlFor, children }: { htmlFor: string; children: string }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <span id={id} className="text-xs font-medium text-fg-secondary">
-        {label}
-      </span>
-      {children(id)}
-    </div>
+    <label htmlFor={htmlFor} className="text-xs whitespace-nowrap text-fg-muted">
+      {children}
+    </label>
   );
 }
 
@@ -59,6 +63,15 @@ function idOptions(
   return options;
 }
 
+/**
+ * One choice drawn as a chip (the pill of `ds/Chip`). It stays a checkbox: the box itself is
+ * not hidden away but laid over the whole pill without its own drawing, so a click, a tap and
+ * the focus ring all belong to the real control.
+ */
+const CHOICE =
+  'relative inline-flex h-7 items-center rounded-full border border-line px-2.5 text-xs font-semibold whitespace-nowrap text-fg-secondary transition-colors motion-fast ' +
+  'hover:bg-hover hover:text-fg has-checked:border-line-strong has-checked:bg-raised has-checked:text-fg pointer-coarse:h-9';
+
 /** Several values of one filter, any of which may match: a group of checkboxes. */
 function Choices<T extends string>({
   legend,
@@ -76,14 +89,14 @@ function Choices<T extends string>({
   testId: string;
 }) {
   return (
-    <fieldset className="flex min-w-0 flex-col gap-1.5" data-testid={testId}>
-      <legend className="mb-1.5 text-xs font-medium text-fg-secondary">{legend}</legend>
-      <div className="flex flex-wrap gap-x-4 gap-y-2">
+    <fieldset className="col-span-full min-w-0" data-testid={testId}>
+      <legend className="mb-1.5 text-xs text-fg-muted">{legend}</legend>
+      <div className="flex flex-wrap gap-1.5">
         {values.map((value) => (
-          <label key={value} className="inline-flex items-center gap-1.5 text-sm text-fg-body">
+          <label key={value} className={CHOICE}>
             <input
               type="checkbox"
-              className="size-3.5 shrink-0 accent-brand"
+              className="absolute inset-0 cursor-pointer appearance-none rounded-full"
               checked={selected.includes(value)}
               onChange={(event) =>
                 onChange(
@@ -153,51 +166,76 @@ export function RunListFilters({
     { value: 'ended', label: t('runs.filter.phase.ended') },
   ];
   const active = activeFilterCount({ ...filter, q: text });
-  // On a narrow screen the controls would fill the first screen: they fold away there.
-  const [open, setOpen] = useState(false);
+  // The filters behind the button: the two dates, the Jira key and the two groups of choices.
+  const foldActive = activeFilterCount({
+    ...EMPTY_FILTER,
+    from: filter.from,
+    to: filter.to,
+    jira: filter.jira,
+    state: filter.state,
+    result: filter.result,
+  });
+  const selectActive =
+    filter.phase !== null ||
+    filter.environmentId !== null ||
+    filter.agentId !== null ||
+    filter.skill !== null;
+  // Closed until asked for, so the list starts high on the page. A filter that is set is never
+  // out of sight on arrival: the block opens with the page, and again whenever its filters
+  // change to something set while it is closed, which only a link or the address can do (a
+  // Jira key chosen in a row, back and forward). Closed by hand it stays closed until then.
+  const [open, setOpen] = useState(foldActive > 0);
+  const foldValues = [
+    filter.from,
+    filter.to,
+    filter.jira,
+    filter.state.join(),
+    filter.result.join(),
+  ].join('|');
+  const foldSeen = useRef(foldValues);
+  useEffect(() => {
+    if (foldSeen.current === foldValues) return;
+    foldSeen.current = foldValues;
+    if (foldActive > 0) setOpen(true);
+  }, [foldValues, foldActive]);
   const fieldsId = useId();
+  const fromId = useId();
+  const toId = useId();
   const inverted = isRangeInverted(filter);
 
   return (
+    // One grid for the whole tool section: the search box over two columns with the button
+    // beside it, the four selects as the one row that is always there (from the container
+    // width of 48rem on), and the folding block below them on the same columns.
     <section
       aria-label={t('runs.filter.groupLabel')}
-      className="flex flex-col gap-3 rounded-md border border-line bg-panel p-4"
+      className="grid grid-cols-1 gap-x-2 gap-y-3 @md:grid-cols-2 @3xl:grid-cols-4"
       data-testid="runs-filters"
     >
-      <Input
-        type="text"
-        role="searchbox"
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        aria-label={t('runs.filter.searchLabel')}
-        placeholder={t('runs.filter.searchPlaceholder')}
-        hint={t('runs.filter.searchHint')}
-        leading={<Search aria-hidden="true" />}
-        trailing={
-          text === '' ? null : (
-            <IconButton
-              size="sm"
-              variant="ghost"
-              label={t('runs.filter.clearSearch')}
-              onClick={() => {
-                settled.current = '';
-                setText('');
-                onChange({ ...filter, q: '' });
-              }}
-              data-testid="runs-search-clear"
-            >
-              <X aria-hidden="true" />
-            </IconButton>
-          )
-        }
-        maxLength={200}
-        autoComplete="off"
-        data-testid="runs-search"
-      />
+      <div className="min-w-0 @md:col-span-2">
+        <SearchField
+          role="searchbox"
+          value={text}
+          onValueChange={setText}
+          aria-label={t('runs.filter.searchLabel')}
+          placeholder={t('runs.filter.searchPlaceholder')}
+          hint={t('runs.filter.searchHint')}
+          clearLabel={t('runs.filter.clearSearch')}
+          clearTestId="runs-search-clear"
+          onClear={() => {
+            settled.current = '';
+            setText('');
+            onChange({ ...filter, q: '' });
+          }}
+          maxLength={200}
+          autoComplete="off"
+          data-testid="runs-search"
+        />
+      </div>
 
-      <div className="flex @md:hidden">
+      <div className="flex min-w-0">
         <Button
-          size="sm"
+          className={TOOL_HEIGHT}
           icon={<SlidersHorizontal className="size-3.5" aria-hidden="true" />}
           aria-expanded={open}
           aria-controls={fieldsId}
@@ -205,121 +243,149 @@ export function RunListFilters({
           data-testid="runs-filters-toggle"
         >
           {t(open ? 'runs.filter.hide' : 'runs.filter.show')}
+          {foldActive > 0 ? (
+            // How many of the filters behind the button are set (not the selects beside it, which
+            // are in sight anyway); read out as a phrase, as the count of a chip is.
+            <>
+              <span
+                aria-hidden="true"
+                className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-raised px-1 font-mono text-2xs font-normal text-fg"
+                data-testid="runs-filters-toggle-count"
+              >
+                {foldActive}
+              </span>
+              <span className="sr-only">
+                , {t('runs.filter.foldActive', { count: foldActive })}
+              </span>
+            </>
+          ) : null}
         </Button>
       </div>
 
-      <div id={fieldsId} className={cx('flex-col gap-3 @md:flex', open ? 'flex' : 'hidden')}>
-        <div className="grid grid-cols-1 gap-3 @md:grid-cols-2 @3xl:grid-cols-4">
+      <div id={fieldsId} className="contents">
+        {/* A narrow page has no room for a row of four: there the selects fold away too,
+            unless one of them is set. */}
+        <div
+          className={cx(
+            'col-span-full grid-cols-1 gap-2 @md:grid-cols-2 @3xl:grid-cols-4',
+            open || selectActive ? 'grid' : 'hidden @3xl:grid',
+          )}
+        >
+          <Select
+            value={filter.phase ?? ANY}
+            onValueChange={(value) => set({ phase: value === ANY ? null : value })}
+            options={phaseOptions}
+            prefix={t('runs.filter.phaseLabel')}
+            aria-label={t('runs.filter.phaseLabel')}
+            className={TOOL_SELECT}
+            data-testid="runs-filter-phase"
+          />
+          <Select
+            value={filter.environmentId ?? ANY}
+            onValueChange={(value) => set({ environmentId: value === ANY ? null : value })}
+            options={idOptions(
+              t('runs.filter.environmentAll'),
+              facets?.environments ?? null,
+              filter.environmentId,
+            )}
+            prefix={t('runs.filter.environmentLabel')}
+            aria-label={t('runs.filter.environmentLabel')}
+            className={TOOL_SELECT}
+            data-testid="runs-filter-environment"
+          />
+          <Select
+            value={filter.agentId ?? ANY}
+            onValueChange={(value) => set({ agentId: value === ANY ? null : value })}
+            options={idOptions(t('runs.filter.agentAll'), facets?.agents ?? null, filter.agentId)}
+            prefix={t('runs.filter.agentLabel')}
+            aria-label={t('runs.filter.agentLabel')}
+            className={TOOL_SELECT}
+            data-testid="runs-filter-agent"
+          />
+          <Select
+            value={filter.skill ?? ANY}
+            onValueChange={(value) => set({ skill: value === ANY ? null : value })}
+            options={idOptions(
+              t('runs.filter.skillAll'),
+              facets?.skills.map((skill) => ({ ...skill, id: skill.name })) ?? null,
+              filter.skill,
+            )}
+            prefix={t('runs.filter.skillLabel')}
+            aria-label={t('runs.filter.skillLabel')}
+            className={TOOL_SELECT}
+            data-testid="runs-filter-skill"
+          />
+        </div>
+
+        <div
+          className={cx(
+            'col-span-full grid-cols-1 gap-x-2 gap-y-3 @md:grid-cols-2 @3xl:grid-cols-4',
+            open ? 'grid' : 'hidden',
+          )}
+        >
           <Input
             type="date"
-            label={t('runs.filter.fromLabel')}
+            id={fromId}
+            leading={<InsideLabel htmlFor={fromId}>{t('runs.filter.fromLabel')}</InsideLabel>}
             value={filter.from ?? ''}
             max={filter.to ?? undefined}
             onChange={(event) =>
               set({ from: event.target.value === '' ? null : event.target.value })
             }
+            className={TOOL_HEIGHT}
             data-testid="runs-filter-from"
           />
           <Input
             type="date"
-            label={t('runs.filter.toLabel')}
+            id={toId}
+            leading={<InsideLabel htmlFor={toId}>{t('runs.filter.toLabel')}</InsideLabel>}
             value={filter.to ?? ''}
             min={filter.from ?? undefined}
             error={inverted ? t('runs.filter.rangeInverted') : undefined}
             onChange={(event) => set({ to: event.target.value === '' ? null : event.target.value })}
+            className={TOOL_HEIGHT}
             data-testid="runs-filter-to"
           />
-          <Labeled label={t('runs.filter.phaseLabel')}>
-            {(labelId) => (
-              <Select
-                value={filter.phase ?? ANY}
-                onValueChange={(value) => set({ phase: value === ANY ? null : value })}
-                options={phaseOptions}
-                aria-labelledby={labelId}
-                className="w-full"
-                data-testid="runs-filter-phase"
-              />
-            )}
-          </Labeled>
-          <Labeled label={t('runs.filter.environmentLabel')}>
-            {(labelId) => (
-              <Select
-                value={filter.environmentId ?? ANY}
-                onValueChange={(value) => set({ environmentId: value === ANY ? null : value })}
-                options={idOptions(
-                  t('runs.filter.environmentAll'),
-                  facets?.environments ?? null,
-                  filter.environmentId,
-                )}
-                aria-labelledby={labelId}
-                className="w-full"
-                data-testid="runs-filter-environment"
-              />
-            )}
-          </Labeled>
-          <Labeled label={t('runs.filter.agentLabel')}>
-            {(labelId) => (
-              <Select
-                value={filter.agentId ?? ANY}
-                onValueChange={(value) => set({ agentId: value === ANY ? null : value })}
-                options={idOptions(
-                  t('runs.filter.agentAll'),
-                  facets?.agents ?? null,
-                  filter.agentId,
-                )}
-                aria-labelledby={labelId}
-                className="w-full"
-                data-testid="runs-filter-agent"
-              />
-            )}
-          </Labeled>
-          <Labeled label={t('runs.filter.skillLabel')}>
-            {(labelId) => (
-              <Select
-                value={filter.skill ?? ANY}
-                onValueChange={(value) => set({ skill: value === ANY ? null : value })}
-                options={idOptions(
-                  t('runs.filter.skillAll'),
-                  facets?.skills.map((skill) => ({ ...skill, id: skill.name })) ?? null,
-                  filter.skill,
-                )}
-                aria-labelledby={labelId}
-                className="w-full"
-                data-testid="runs-filter-skill"
-              />
-            )}
-          </Labeled>
           {/* FAZ 7: runs linked to a Jira issue carry its key; the filter matches it exactly. */}
-          <JiraKeyFilter value={filter.jira} onCommit={(jira) => set({ jira })} />
+          <div className="min-w-0 @md:col-span-2">
+            <JiraKeyFilter value={filter.jira} onCommit={(jira) => set({ jira })} />
+          </div>
+          <Choices
+            legend={t('runs.filter.stateLabel')}
+            values={RunState.options}
+            selected={filter.state}
+            label={(value) => t(`run.state.${value}`)}
+            onChange={(state) => set({ state })}
+            testId="runs-filter-state"
+          />
+          <Choices
+            legend={t('runs.filter.resultLabel')}
+            values={RESULT_CHOICES}
+            selected={filter.result}
+            label={(value) =>
+              value === 'none' ? t('runs.filter.resultNone') : t(TEST_RESULT[value].labelKey)
+            }
+            onChange={(result) =>
+              set({ result: RESULT_VALUES.filter((value) => result.includes(value)) })
+            }
+            testId="runs-filter-result"
+          />
         </div>
-        <Choices
-          legend={t('runs.filter.stateLabel')}
-          values={RunState.options}
-          selected={filter.state}
-          label={(value) => t(`run.state.${value}`)}
-          onChange={(state) => set({ state })}
-          testId="runs-filter-state"
-        />
-        <Choices
-          legend={t('runs.filter.resultLabel')}
-          values={RESULT_CHOICES}
-          selected={filter.result}
-          label={(value) =>
-            value === 'none' ? t('runs.filter.resultNone') : t(TEST_RESULT[value].labelKey)
-          }
-          onChange={(result) =>
-            set({ result: RESULT_VALUES.filter((value) => result.includes(value)) })
-          }
-          testId="runs-filter-result"
-        />
       </div>
 
       {active > 0 ? (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        // Last in the document as before; beside the button on a wide page, where the first
+        // row has a free cell, so a set filter does not push the list down.
+        <div className="col-span-full flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 @3xl:col-span-1 @3xl:col-start-4 @3xl:row-start-1 @3xl:min-h-9 @3xl:self-start @3xl:justify-end">
           <span className="text-xs text-fg-secondary" data-testid="runs-filter-active">
             {t('runs.filter.active', { count: active })}
           </span>
-          <Button size="sm" onClick={clear} data-testid="runs-filter-clear">
+          <Button
+            size="sm"
+            className="pointer-coarse:h-10"
+            onClick={clear}
+            data-testid="runs-filter-clear"
+          >
             {t('runs.clearFilter')}
           </Button>
         </div>

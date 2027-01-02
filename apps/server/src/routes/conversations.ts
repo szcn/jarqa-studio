@@ -18,6 +18,7 @@ import type {
   Conversation,
   ConversationDetail,
   ConversationListResponse,
+  ConversationOutcome,
   Message,
   MessageListResponse,
 } from '@studio/contracts';
@@ -31,6 +32,7 @@ import {
   ValidationError,
 } from '../errors.ts';
 import { isDeviceRef } from '../device-bridge/index.ts';
+import { ConversationListing } from '../conversations/listing.ts';
 import { withOwner } from '../identity/ownership.ts';
 
 const ConversationParams = z.object({ id: Id });
@@ -56,6 +58,7 @@ function decodeCursor(raw: string): { updatedAt: string; id: string } {
 export function registerConversationRoutes(app: FastifyInstance, ctx: StudioContext): void {
   const { conversations: store } = ctx.stores;
   const engine = ctx.engine;
+  const listing = new ConversationListing(ctx.database.sqlite, store, ctx.reports.store);
   const deleteWorkspacePreferences = ctx.database.sqlite.prepare(
     'DELETE FROM preferences WHERE scope = ?',
   );
@@ -75,20 +78,33 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: StudioCont
     return record.conversation;
   };
 
+  /**
+   * K-450: search, scope, status, totals and row summaries are additive; a call with none of them
+   * answers as it always did (`ConversationListing`).
+   */
   app.get(BASE, async (request): Promise<ConversationListResponse> => {
     const query = parseOrThrow(ListConversationsQuery, request.query, 'query');
-    const viewer = ctx.ownership.viewer(request);
-    const items = store.listConversations({
+    const seen = ctx.ownership.viewer(request);
+    // K-450: `scope=mine` narrows an administrator to their own; nothing widens anybody
+    // (`scope=all` is the viewer as K-373 / K-374 made it, and locally there is no viewer).
+    const viewer = seen !== null && query.scope === 'mine' ? { id: seen.id, all: false } : seen;
+    const { items, hasMore, total, counts } = listing.page({
       archived: query.archived === 'true',
-      limit: query.limit + 1,
-      ...(query.cursor !== undefined ? { cursor: decodeCursor(query.cursor) } : {}),
-      ...(viewer !== null ? { viewer } : {}),
+      limit: query.limit,
+      cursor: query.cursor !== undefined ? decodeCursor(query.cursor) : undefined,
+      viewer,
+      q: query.q,
+      ownerSearch: seen?.all === true,
+      status: query.status,
+      total: query.includeTotal === '1',
+      counts: query.includeCounts === '1',
+      summary: query.include === 'summary',
     });
-    const hasMore = items.length > query.limit;
-    if (hasMore) items.pop();
     return {
       items: items.map((item) => withOwner(request, 'conversation', item)),
       nextCursor: hasMore ? encodeCursor(items[items.length - 1]!) : null,
+      ...(total !== undefined ? { total } : {}),
+      ...(counts !== undefined ? { counts } : {}),
     };
   });
 
@@ -156,7 +172,22 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: StudioCont
     const { limit } = parseOrThrow(DetailQuery, request.query, 'query');
     const conversation = withOwner(request, 'conversation', requireConversation(id));
     const page = store.listMessages(id, { limit });
-    return { conversation, messages: page.items.map((r) => engine.live(r)), hasMore: page.hasMore };
+    return {
+      conversation,
+      messages: page.items.map((r) => engine.live(r)),
+      hasMore: page.hasMore,
+      queue: ctx.line.shown(id, ctx.ownership.mine(request, 'conversation', id)),
+    };
+  });
+
+  /** K-453: what the last request to test has come to, over every run it opened. */
+  app.get(`${BASE}/:id/outcome`, async (request): Promise<ConversationOutcome> => {
+    const { id } = parseOrThrow(ConversationParams, request.params, 'params');
+    requireConversation(id);
+    return {
+      ...ctx.reports.outcome(id),
+      queue: ctx.line.shown(id, ctx.ownership.mine(request, 'conversation', id)),
+    };
   });
 
   app.patch(`${BASE}/:id`, async (request): Promise<Conversation> => {

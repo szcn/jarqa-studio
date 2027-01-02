@@ -18,8 +18,10 @@ import { isPlausibleApiKey, providersApi } from '../api/providers';
 import { readFailureLine } from '../api/readFailure';
 import { ServerFactsProvider, useProviders, useServerFacts } from '../api/queries';
 import { BitrisePanel } from '../connection/bitrise/BitrisePanel';
+import { DesignPanel } from '../connection/design/DesignPanel';
 import { JiraPanel } from '../connection/jira/JiraPanel';
 import { McpPanel } from '../connection/mcp/McpPanel';
+import { SlackPanel } from '../connection/slack/SlackPanel';
 import { deriveStatus } from '../connection/machine';
 import { connectionMonitor, useConnection } from '../connection/monitor';
 import {
@@ -31,9 +33,10 @@ import { AdminOnlyPage } from '../deploy/RoleNotes';
 import { useMayWriteShared } from '../deploy/useDeploymentFacts';
 import { Badge, Button, ErrorState, Input, Panel, Skeleton, StatusIndicator } from '../ds';
 import { t, type MessageKey } from '../i18n';
+import { cx } from '../lib/cx';
 import { formatDateTime, formatDuration, formatNumber, formatTime } from '../lib/format';
 import { statusLabelKey, statusTone } from '../shell/ConnectionStatus';
-import { Fact, FactList, PageFrame } from './PageFrame';
+import { Fact, FactList, PageFrame, PageSections } from './PageFrame';
 
 const channelKey: Record<string, MessageKey> = {
   open: 'connections.channelOpen',
@@ -352,11 +355,16 @@ function ProviderModels({ status }: { status: ProviderStatus }) {
       {status.models.length === 0 ? (
         <p className="mt-1 text-sm text-fg-muted">{t('providers.modelsEmpty')}</p>
       ) : (
-        <ul aria-labelledby={headingId} className="mt-1.5 flex flex-col gap-1">
+        // Two columns where there is room: fifteen one-line models made the card a page long.
+        // Text columns, not a grid: the provider's order reads down the first, then the second.
+        <ul aria-labelledby={headingId} className="mt-2 gap-x-6 @2xl:columns-2">
           {status.models.map((model) => (
-            <li key={model.id} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
+            <li
+              key={model.id}
+              className="mb-1.5 flex min-w-0 break-inside-avoid flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm"
+            >
               <span className="text-fg">{model.displayName}</span>
-              <span className="font-mono text-xs text-fg-muted">
+              <span className="min-w-0 font-mono text-xs break-all text-fg-muted">
                 {model.resolvedModel ?? model.id}
               </span>
               {model.id === status.defaultModel ? (
@@ -405,6 +413,9 @@ function TestOutcome({ kind, result }: { kind: ProviderKind; result: ProviderTes
 }
 
 type Apply = (status: ProviderStatus) => Promise<void>;
+
+/** The left edge of a provider's blocks on a wide card: under its title, past the icon (32 + 16). */
+const BODY = '@2xl:ml-12';
 
 /** Replaces every occurrence of a secret in text that is about to be shown. */
 function withoutSecret(text: string, secret: string): string {
@@ -626,11 +637,13 @@ function ProviderCard({
 
   return (
     <li
-      className="flex flex-col gap-4 border-b border-line-subtle px-4 py-4 last:border-b-0"
+      // Below the header everything starts at the title's left edge (`BODY`), so the icon
+      // stands alone in its column and the blocks of a provider read as one.
+      className="flex flex-col gap-4 border-b border-line-subtle px-4 py-5 last:border-b-0"
       data-testid={`provider-${kind}`}
       data-state={status.state}
     >
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
         {/* Violet marks AI affordances, and only those. */}
         <div className="flex size-8 shrink-0 items-center justify-center rounded-sm border border-ai-line bg-ai-soft text-ai">
           <Icon className="size-4" aria-hidden="true" />
@@ -657,7 +670,7 @@ function ProviderCard({
 
       <div
         id={stateId}
-        className="flex flex-col gap-1.5 text-sm"
+        className={cx('flex flex-col gap-1.5 text-sm', BODY)}
         data-testid={`provider-${kind}-state`}
       >
         <p className="text-pretty text-fg-body">{t(info.bodyKey)}</p>
@@ -707,7 +720,7 @@ function ProviderCard({
         ) : null}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={cx('flex flex-wrap items-center gap-2', BODY)}>
         <Button
           size="sm"
           loading={checking}
@@ -741,36 +754,45 @@ function ProviderCard({
         ) : null}
       </div>
 
-      {confirmingTest ? (
-        <InlineConfirm
-          title={t('providers.testConfirmTitle')}
-          body={
-            kind === 'anthropic-api'
-              ? t('providers.testConfirmApi')
-              : t('providers.testConfirmSubscription')
-          }
-          confirmLabel={t('providers.testConfirm')}
-          onConfirm={() => void runTest()}
-          onCancel={() => {
-            setConfirmingTest(false);
-            restoreFocus(testRef);
-          }}
-          testId={`provider-${kind}-test-confirm`}
-        />
-      ) : null}
-      {checkError !== null ? (
-        <ErrorState compact title={t('providers.recheckError')} detail={checkError} />
-      ) : null}
-      {testError !== null ? (
-        <ErrorState compact title={t('providers.testError')} detail={testError} />
-      ) : null}
-      {testResult ? <TestOutcome kind={kind} result={testResult} /> : null}
+      {/* What a check or a trial answered; nothing is drawn (no gap either) while there is none. */}
+      <div className={cx('flex flex-col gap-4 empty:hidden', BODY)}>
+        {confirmingTest ? (
+          <InlineConfirm
+            title={t('providers.testConfirmTitle')}
+            body={
+              kind === 'anthropic-api'
+                ? t('providers.testConfirmApi')
+                : t('providers.testConfirmSubscription')
+            }
+            confirmLabel={t('providers.testConfirm')}
+            onConfirm={() => void runTest()}
+            onCancel={() => {
+              setConfirmingTest(false);
+              restoreFocus(testRef);
+            }}
+            testId={`provider-${kind}-test-confirm`}
+          />
+        ) : null}
+        {checkError !== null ? (
+          <ErrorState compact title={t('providers.recheckError')} detail={checkError} />
+        ) : null}
+        {testError !== null ? (
+          <ErrorState compact title={t('providers.testError')} detail={testError} />
+        ) : null}
+        {testResult ? <TestOutcome kind={kind} result={testResult} /> : null}
+      </div>
 
-      <div className="overflow-hidden rounded-sm border border-line-subtle">
+      <div className={cx('overflow-hidden rounded-sm border border-line-subtle', BODY)}>
         <ProviderFacts status={status} />
       </div>
-      <ProviderModels status={status} />
-      {kind === 'anthropic-api' ? <CredentialForm status={status} apply={apply} /> : null}
+      <div className={BODY}>
+        <ProviderModels status={status} />
+      </div>
+      {kind === 'anthropic-api' ? (
+        <div className={BODY}>
+          <CredentialForm status={status} apply={apply} />
+        </div>
+      ) : null}
     </li>
   );
 }
@@ -838,11 +860,16 @@ export function ProvidersPanel() {
 function ConnectionsPageContent() {
   return (
     <PageFrame title={t('connections.title')} description={t('connections.body')}>
-      <ServerPanel />
-      <ProvidersPanel />
-      <JiraPanel />
-      <BitrisePanel />
-      <McpPanel />
+      <PageSections label={t('connections.sections')}>
+        <ServerPanel />
+        <ProvidersPanel />
+        <JiraPanel />
+        <BitrisePanel />
+        <SlackPanel />
+        <DesignPanel provider="figma" />
+        <DesignPanel provider="zeplin" />
+        <McpPanel />
+      </PageSections>
     </PageFrame>
   );
 }

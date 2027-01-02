@@ -10,6 +10,7 @@ import { Badge, Button } from '../../ds';
 import { t, type MessageKey } from '../../i18n';
 import { selectSendBlock, useChat } from '../store';
 import { answersDirectly } from './graph';
+import { QuestionActions, QuestionBody } from './layout';
 import {
   applyQuestion,
   questionFailureText,
@@ -466,72 +467,76 @@ export function EnvironmentApprovalCard({ question }: QuestionCardProps) {
     <div
       ref={card}
       tabIndex={-1}
-      className="flex min-w-0 flex-col gap-3 rounded-sm outline-offset-4"
+      className="flex min-h-0 min-w-0 flex-col gap-3 rounded-sm outline-offset-4"
       role="group"
       aria-label={t('questions.environment.title')}
       data-testid="environment-approval"
       data-write-option={option}
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge tone="warning">{t('questions.environment.badge')}</Badge>
-        <span className="text-sm font-medium text-fg">{t('questions.environment.title')}</span>
-      </div>
-      <EnvironmentAddress item={item} option={option} />
-      {existing ? <ExistingEnvironment existing={existing} offered={offered} /> : null}
-      <ProxyLaterNote known={known} existing={existing} mayWriteShared={mayWriteShared} />
-      {error ? (
-        <p className="text-xs text-failure" role="alert" data-testid="question-error">
-          {error}
-        </p>
-      ) : blocked === 'busy' ? (
-        <p className="text-xs text-fg-muted" role="status" data-testid="question-busy">
-          {t('questions.busy')}
-        </p>
-      ) : null}
-      <div className="flex flex-wrap items-center gap-2">
-        {offered.includes('allow') ? (
+      <QuestionBody>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone="warning">{t('questions.environment.badge')}</Badge>
+          <span className="text-sm font-medium text-fg">{t('questions.environment.title')}</span>
+        </div>
+        <EnvironmentAddress item={item} option={option} />
+        {existing ? <ExistingEnvironment existing={existing} offered={offered} /> : null}
+        <ProxyLaterNote known={known} existing={existing} mayWriteShared={mayWriteShared} />
+      </QuestionBody>
+      <QuestionActions>
+        {error ? (
+          <p className="text-xs text-failure" role="alert" data-testid="question-error">
+            {error}
+          </p>
+        ) : blocked === 'busy' ? (
+          <p className="text-xs text-fg-muted" role="status" data-testid="question-busy">
+            {t('questions.busy')}
+          </p>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {offered.includes('allow') ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={busy === 'allow'}
+              disabled={disabled}
+              onClick={() => void decide('allow')}
+              data-testid="environment-allow"
+              className="pointer-coarse:h-10"
+            >
+              {t('questions.environment.allowWrites')}
+            </Button>
+          ) : null}
+          {offered.includes('allow_read_only') ? (
+            <Button
+              size="sm"
+              variant="primary"
+              loading={busy === 'allow_read_only'}
+              disabled={disabled}
+              onClick={() => void decide('allow_read_only')}
+              data-testid="environment-allow-read-only"
+              className="pointer-coarse:h-10"
+            >
+              {decisionLabel('allow_read_only', existing)}
+            </Button>
+          ) : null}
           <Button
             size="sm"
-            variant="secondary"
-            loading={busy === 'allow'}
+            variant="danger"
+            loading={busy === 'deny'}
             disabled={disabled}
-            onClick={() => void decide('allow')}
-            data-testid="environment-allow"
+            onClick={() => void decide('deny')}
+            data-testid="environment-deny"
             className="pointer-coarse:h-10"
           >
-            {t('questions.environment.allowWrites')}
+            {t('questions.environment.deny')}
           </Button>
-        ) : null}
-        {offered.includes('allow_read_only') ? (
-          <Button
-            size="sm"
-            variant="primary"
-            loading={busy === 'allow_read_only'}
-            disabled={disabled}
-            onClick={() => void decide('allow_read_only')}
-            data-testid="environment-allow-read-only"
-            className="pointer-coarse:h-10"
-          >
-            {decisionLabel('allow_read_only', existing)}
-          </Button>
-        ) : null}
-        <Button
-          size="sm"
-          variant="danger"
-          loading={busy === 'deny'}
-          disabled={disabled}
-          onClick={() => void decide('deny')}
-          data-testid="environment-deny"
-          className="pointer-coarse:h-10"
-        >
-          {t('questions.environment.deny')}
-        </Button>
-      </div>
-      <p className="text-xs text-fg-muted" data-testid="environment-deny-note">
-        {question.testRunId !== null
-          ? t('questions.environment.denyClosesRun')
-          : t('questions.environment.denyNote')}
-      </p>
+        </div>
+        <p className="text-xs text-fg-muted" data-testid="environment-deny-note">
+          {question.testRunId !== null
+            ? t('questions.environment.denyClosesRun')
+            : t('questions.environment.denyNote')}
+        </p>
+      </QuestionActions>
     </div>
   );
 }

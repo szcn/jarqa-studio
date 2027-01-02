@@ -3,7 +3,7 @@ import { ArrowRight } from 'lucide-react';
 import { t } from '../i18n';
 import { useChat, type ChatState } from './store';
 
-/** More than this many working conversations at once: the sidebar has the rest. */
+/** More than this many working conversations at once: the table (`/chats`, "Sürüyor") has the rest. */
 const SHOWN = 5;
 
 /**

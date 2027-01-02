@@ -9,7 +9,6 @@ import {
   Ellipsis,
   FileUp,
   Plus,
-  Search,
   SquareArrowOutUpRight,
   Trash2,
 } from 'lucide-react';
@@ -22,10 +21,16 @@ import {
   EmptyState,
   ErrorState,
   IconButton,
-  Input,
+  listCard,
+  listHeadWide,
+  listMono,
+  listRowWide,
+  ListSkeleton,
+  listText,
+  listTitleWide,
   Menu,
+  SearchField,
   Select,
-  Skeleton,
   StatusIndicator,
   toast,
   type MenuEntry,
@@ -33,6 +38,7 @@ import {
 import { SharedReadOnlyNote } from '../../deploy/RoleNotes';
 import { useMayWriteShared } from '../../deploy/useDeploymentFacts';
 import { t } from '../../i18n';
+import { cx } from '../../lib/cx';
 import { formatDateTime } from '../../lib/format';
 import { exportSkill, setSkillArchived } from '../../skills/actions';
 import {
@@ -41,7 +47,7 @@ import {
   ImportSkillDialog,
   NewSkillDialog,
 } from '../../skills/SkillDialogs';
-import { PageFrame } from '../PageFrame';
+import { PageCount, PageFrame, PageToolbar } from '../PageFrame';
 
 type SourceFilter = 'all' | SkillSummary['source'];
 type Shelf = 'active' | 'archived';
@@ -68,6 +74,12 @@ export function skillStatus(skill: SkillSummary): {
     return { tone: 'warning', label: t('skills.status.warnings', { n: skill.warningCount }) };
   return { tone: 'success', label: t('skills.status.valid') };
 }
+
+/**
+ * The columns of the list: head and rows share them. Six columns need room, so the list is a
+ * table from the container width of 64rem on (the `…Wide` recipes) and stacks below that.
+ */
+const COLUMNS = '@5xl:grid-cols-[minmax(0,1fr)_12rem_8.5rem_4.5rem_8.5rem_2rem]';
 
 function SkillRow({
   skill,
@@ -131,39 +143,49 @@ function SkillRow({
 
   return (
     <li
-      className="flex items-start gap-3 px-4 py-3"
+      className={cx(listRowWide, 'grid-cols-[minmax(0,1fr)_2rem]', COLUMNS)}
       data-testid={`skill-row-${skill.name}`}
       data-source={skill.source}
     >
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <Link
-            to="/skills/$name"
-            params={{ name: skill.name }}
-            className="text-sm font-semibold break-words text-fg underline-offset-2 hover:underline"
-          >
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <Link to="/skills/$name" params={{ name: skill.name }} className={listTitleWide}>
             {skill.title}
           </Link>
           {builtin ? <Badge>{t('skills.source.builtin')}</Badge> : null}
           {skill.source === 'imported' ? <Badge>{t('skills.source.imported')}</Badge> : null}
         </div>
-        <p className="line-clamp-2 text-sm text-pretty text-fg-secondary">{skill.description}</p>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">
-          <span className="font-mono">{skill.name}</span>
-          <span className="font-mono">v{skill.version}</span>
-          <StatusIndicator tone={status.tone} label={status.label} />
-          <span>{t('skills.list.steps', { n: skill.workflowStepCount })}</span>
-          <span>{t('skills.list.updated', { time: formatDateTime(skill.updatedAt) })}</span>
-        </div>
+        <p className="line-clamp-2 text-sm text-pretty text-fg-secondary @5xl:line-clamp-1">
+          {skill.description}
+        </p>
       </div>
-      <Menu
-        items={items}
-        trigger={
-          <IconButton label={t('skills.actions.menu', { title: skill.title })} tooltip={false}>
-            <Ellipsis aria-hidden="true" />
-          </IconButton>
-        }
-      />
+      <div className="col-start-2 row-start-1 flex justify-end @5xl:order-last @5xl:col-auto @5xl:row-auto">
+        <Menu
+          items={items}
+          trigger={
+            <IconButton label={t('skills.actions.menu', { title: skill.title })} tooltip={false}>
+              <Ellipsis aria-hidden="true" />
+            </IconButton>
+          }
+        />
+      </div>
+      <div className="col-span-2 flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 @5xl:contents">
+        <span className={cx(listMono, 'flex items-baseline gap-2')}>
+          <span className="truncate" title={skill.name}>
+            {skill.name}
+          </span>
+          <span className="shrink-0 text-fg-muted">v{skill.version}</span>
+        </span>
+        <span className="min-w-0">
+          <StatusIndicator tone={status.tone} label={status.label} />
+        </span>
+        <span className={listText}>{t('skills.list.steps', { n: skill.workflowStepCount })}</span>
+        <span className={listText}>
+          {/* K-469: the head of the table is not read out (`aria-hidden`); the name stays for a screen reader. */}
+          <span className="@5xl:sr-only">{t('skills.list.updatedLabel')}: </span>
+          {formatDateTime(skill.updatedAt)}
+        </span>
+      </div>
     </li>
   );
 }
@@ -200,87 +222,82 @@ export default function SkillsPage() {
   const filtered = query.trim() !== '' || source !== 'all';
 
   return (
-    <PageFrame title={t('skills.title')} description={t('skills.list.intro')}>
+    <PageFrame
+      title={t('skills.title')}
+      description={t('skills.list.intro')}
+      count={
+        !skills.isPending && !skills.isError && shown.length > 0 ? (
+          <PageCount role="status" data-testid="skills-count">
+            {t('skills.list.count', { shown: shown.length, total: all?.length ?? 0 })}
+          </PageCount>
+        ) : null
+      }
+      actions={
+        mayWrite ? (
+          <>
+            <Button
+              icon={<FileUp className="size-3.5" aria-hidden="true" />}
+              onClick={() => setImporting(true)}
+              data-testid="skills-import"
+            >
+              {t('skills.actions.import')}
+            </Button>
+            <Button
+              variant="primary"
+              icon={<Plus className="size-3.5" aria-hidden="true" />}
+              onClick={() => setCreating(true)}
+              data-testid="skills-new"
+            >
+              {t('skills.actions.new')}
+            </Button>
+          </>
+        ) : (
+          <SharedReadOnlyNote />
+        )
+      }
+    >
       <div className="flex flex-col gap-4" data-testid="skills-page">
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="min-w-48 flex-1">
-            <Input
-              type="search"
-              label={t('skills.list.search')}
+        <PageToolbar>
+          <div className="w-full @2xl:w-72">
+            <SearchField
+              aria-label={t('skills.list.search')}
               placeholder={t('skills.list.searchPlaceholder')}
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              leading={<Search aria-hidden="true" />}
+              onValueChange={setQuery}
+              clearLabel={t('skills.list.clearSearch')}
               data-testid="skills-search"
             />
           </div>
-          <div className="flex flex-col gap-1.5">
-            <span id="skills-source-label" className="text-xs font-medium text-fg-secondary">
-              {t('skills.list.source')}
-            </span>
-            <Select<SourceFilter>
-              aria-labelledby="skills-source-label"
-              data-testid="skills-source"
-              value={source}
-              onValueChange={setSource}
-              options={[
-                { value: 'all', label: t('skills.list.sourceAll') },
-                { value: 'builtin', label: t('skills.source.builtin') },
-                { value: 'user', label: t('skills.source.user') },
-                { value: 'imported', label: t('skills.source.imported') },
-              ]}
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <span id="skills-shelf-label" className="text-xs font-medium text-fg-secondary">
-              {t('skills.list.shelf')}
-            </span>
-            <Select<Shelf>
-              aria-labelledby="skills-shelf-label"
-              data-testid="skills-shelf"
-              value={shelf}
-              onValueChange={setShelf}
-              options={[
-                { value: 'active', label: t('skills.list.shelfActive') },
-                { value: 'archived', label: t('skills.list.shelfArchived') },
-              ]}
-            />
-          </div>
-          {mayWrite ? (
-            <div className="flex gap-2">
-              <Button
-                icon={<FileUp className="size-3.5" aria-hidden="true" />}
-                onClick={() => setImporting(true)}
-                data-testid="skills-import"
-              >
-                {t('skills.actions.import')}
-              </Button>
-              <Button
-                variant="primary"
-                icon={<Plus className="size-3.5" aria-hidden="true" />}
-                onClick={() => setCreating(true)}
-                data-testid="skills-new"
-              >
-                {t('skills.actions.new')}
-              </Button>
-            </div>
-          ) : (
-            <SharedReadOnlyNote className="pb-1.5" />
-          )}
-        </div>
+          <Select<SourceFilter>
+            aria-label={t('skills.list.source')}
+            prefix={t('skills.list.source')}
+            data-testid="skills-source"
+            className="h-9 pointer-coarse:h-10"
+            value={source}
+            onValueChange={setSource}
+            options={[
+              { value: 'all', label: t('skills.list.sourceAll') },
+              { value: 'builtin', label: t('skills.source.builtin') },
+              { value: 'user', label: t('skills.source.user') },
+              { value: 'imported', label: t('skills.source.imported') },
+            ]}
+          />
+          <Select<Shelf>
+            aria-label={t('skills.list.shelf')}
+            prefix={t('skills.list.shelf')}
+            data-testid="skills-shelf"
+            className="h-9 pointer-coarse:h-10"
+            value={shelf}
+            onValueChange={setShelf}
+            options={[
+              { value: 'active', label: t('skills.list.shelfActive') },
+              { value: 'archived', label: t('skills.list.shelfArchived') },
+            ]}
+          />
+        </PageToolbar>
 
         {skills.isPending ? (
-          <div
-            className="flex flex-col gap-3 rounded-md border border-line bg-panel p-4"
-            aria-busy="true"
-            aria-label={t('common.loading')}
-            data-testid="skills-loading"
-          >
-            <Skeleton className="h-5 w-1/3" />
-            <Skeleton className="h-4 w-2/3" />
-            <Skeleton className="h-5 w-1/4" />
-            <Skeleton className="h-4 w-1/2" />
-          </div>
+          <ListSkeleton label={t('common.loading')} data-testid="skills-loading" />
         ) : skills.isError ? (
           <ErrorState
             compact
@@ -310,15 +327,16 @@ export default function SkillsPage() {
             />
           </div>
         ) : (
-          <>
-            <p className="text-xs text-fg-muted" role="status" data-testid="skills-count">
-              {t('skills.list.count', { shown: shown.length, total: all?.length ?? 0 })}
-            </p>
-            <ul
-              className="flex flex-col divide-y divide-line-subtle rounded-md border border-line bg-panel"
-              aria-label={t('skills.list.label')}
-              data-testid="skills-list"
-            >
+          <div className={listCard}>
+            <div aria-hidden="true" className={cx(listHeadWide, COLUMNS)}>
+              <span>{t('skills.list.column.skill')}</span>
+              <span>{t('skills.list.column.name')}</span>
+              <span>{t('skills.list.column.status')}</span>
+              <span>{t('skills.list.column.steps')}</span>
+              <span>{t('skills.list.column.updated')}</span>
+              <span />
+            </div>
+            <ul aria-label={t('skills.list.label')} data-testid="skills-list">
               {shown.map((skill) => (
                 <SkillRow
                   key={skill.name}
@@ -329,7 +347,7 @@ export default function SkillsPage() {
                 />
               ))}
             </ul>
-          </>
+          </div>
         )}
       </div>
 

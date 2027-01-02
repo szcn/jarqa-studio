@@ -18,14 +18,19 @@ import {
   WRITER_KINDS,
   type RoleKind,
 } from '../test/roles';
+import { chatsApi } from '../chats/queries';
 import { resetChat } from '../test/chat';
 import { Sidebar } from './Sidebar';
-import { TopBar } from './TopBar';
+import { SidebarPerson } from './SidebarPerson';
 
 const SYSTEM = ['environments', 'knowledge', 'connections', 'settings'];
-const PRIMARY = ['skill-mode', 'agents', 'skills', 'runs', 'reports'];
+// K-450: "Tüm sohbetler" sits under the start page's entry, for every role. That entry is
+// "Yeni sohbet" (K-468: it and "Skill Mode" are one), hooked as `new-chat`, not `nav-…`.
+const PRIMARY = ['chats', 'agents', 'skills', 'runs', 'reports'];
+const startEntry = () => within(screen.getByTestId('sidebar')).getByTestId('new-chat');
 
 async function mountAt(path: string) {
+  vi.spyOn(chatsApi, 'list').mockResolvedValue({ items: [], nextCursor: null, total: 0 });
   const root = createRootRoute({
     component: () => (
       <TooltipProvider>
@@ -52,37 +57,9 @@ const navIds = () =>
     .map((link) => link.getAttribute('data-testid')!.slice(4))
     .filter((id) => !id.startsWith('dev-'));
 
-const topBar = (kind: RoleKind) =>
-  render(
-    <TooltipProvider>
-      <TopBarAt user={roleFacts(kind).identity.user ?? null} />
-    </TooltipProvider>,
-  );
-
-function TopBarAt({ user }: { user: Parameters<typeof TopBar>[0]['user'] }) {
-  // The top bar's links need a router around them.
-  const root = createRootRoute({
-    component: () => (
-      <TopBar
-        isDesktop
-        sidebarCollapsed={false}
-        title="Sayfa"
-        onToggleSidebar={() => {}}
-        onOpenMobileMenu={() => {}}
-        user={user}
-        workspace={null}
-      />
-    ),
-  });
-  const router = createRouter({
-    routeTree: root.addChildren([
-      createRoute({ getParentRoute: () => root, path: '/' }),
-      createRoute({ getParentRoute: () => root, path: '/settings' }),
-    ]),
-    history: createMemoryHistory({ initialEntries: ['/'] }),
-  });
-  return <RouterProvider router={router} />;
-}
+// K-451: the label moved with the person from the top bar to the foot of the sidebar.
+const foot = (kind: RoleKind) =>
+  render(<SidebarPerson user={roleFacts(kind).identity.user ?? null} />);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -95,6 +72,7 @@ describe('K-429: the navigation', () => {
     asRole('tester');
     await mountAt('/');
     expect(navIds()).toEqual([...PRIMARY, ...SYSTEM.filter((id) => id !== 'connections')]);
+    expect(startEntry().textContent).toBe(t('chat.newChat'));
     expect(screen.queryByTestId('nav-connections')).toBeNull();
   });
 
@@ -103,6 +81,7 @@ describe('K-429: the navigation', () => {
     asRole(kind);
     await mountAt('/');
     expect(navIds()).toEqual([...PRIMARY, ...SYSTEM]);
+    expect(startEntry().textContent).toBe(t('chat.newChat'));
     expect(screen.getByTestId('nav-connections').textContent).toBe(t('nav.connections'));
   });
 
@@ -110,59 +89,47 @@ describe('K-429: the navigation', () => {
     resetChat();
     await mountAt('/');
     expect(navIds()).toEqual([...PRIMARY, ...SYSTEM]);
+    expect(startEntry().textContent).toBe(t('chat.newChat'));
   });
 });
 
-describe('K-429: the top bar’s label', () => {
-  it('a Test mühendisi is called that', async () => {
-    await act(async () => void topBar('tester'));
-    const label = await screen.findByTestId('topbar-role');
+describe('K-429: the label at the foot of the sidebar (K-451: it was the top bar’s)', () => {
+  it('a Test mühendisi is called that', () => {
+    foot('tester');
+    const label = screen.getByTestId('sidebar-role');
     expect(label.getAttribute('data-role')).toBe('tester');
     expect(label.textContent).toContain('Test mühendisi');
-    expect(screen.queryByTestId('topbar-admin')).toBeNull();
-    expect(screen.getByTestId('topbar-user').textContent).toContain('ayse');
+    expect(screen.getAllByTestId('sidebar-role')).toHaveLength(1);
+    expect(screen.getByTestId('sidebar-user').textContent).toContain('ayse');
   });
 
-  it('an administrator of an installation with roles is called "Yönetici", once', async () => {
-    await act(async () => void topBar('admin'));
-    const label = await screen.findByTestId('topbar-role');
+  it('an administrator of an installation with roles is called "Yönetici", once', () => {
+    foot('admin');
+    const label = screen.getByTestId('sidebar-role');
     expect(label.getAttribute('data-role')).toBe('admin');
     expect(label.textContent).toContain('Yönetici');
-    expect(screen.queryByTestId('topbar-admin')).toBeNull();
+    expect(screen.getByTestId('sidebar-person').textContent?.split('Yönetici')).toHaveLength(2);
   });
 
-  it('without roles: no role label; an administrator keeps the label they had', async () => {
-    await act(async () => void topBar('none'));
-    await screen.findByTestId('topbar-user');
-    expect(screen.queryByTestId('topbar-role')).toBeNull();
-    expect(screen.queryByTestId('topbar-admin')).toBeNull();
+  it('without roles: no role label; the person is still named', () => {
+    foot('none');
+    expect(screen.getByTestId('sidebar-user').textContent).toContain('biri');
+    expect(screen.queryByTestId('sidebar-role')).toBeNull();
   });
 
-  it('without roles an administrator (admin: true, no role) is labelled as before', async () => {
-    await act(
-      async () =>
-        void render(
-          <TooltipProvider>
-            <TopBarAt user={{ name: 'sahip', admin: true }} />
-          </TooltipProvider>,
-        ),
-    );
-    expect((await screen.findByTestId('topbar-admin')).textContent).toBe(t('topbar.admin'));
-    expect(screen.queryByTestId('topbar-role')).toBeNull();
+  it('without roles an administrator (admin: true, no role) is labelled as before', () => {
+    render(<SidebarPerson user={{ name: 'sahip', admin: true }} />);
+    const label = screen.getByTestId('sidebar-role');
+    expect(label.textContent).toBe(`${t('roles.label')} ${t('topbar.admin')}`);
+    // Not a role of the roles feature: the marker says so.
+    expect(label.getAttribute('data-role')).toBe('admin');
   });
 
-  it('locally (nobody signed in) there is no person and no label', async () => {
-    await act(
-      async () =>
-        void render(
-          <TooltipProvider>
-            <TopBarAt user={null} />
-          </TooltipProvider>,
-        ),
-    );
-    await screen.findByTestId('topbar-title');
-    expect(screen.queryByTestId('topbar-user')).toBeNull();
-    expect(screen.queryByTestId('topbar-role')).toBeNull();
+  it('locally (nobody signed in) there is no person and no label', () => {
+    render(<SidebarPerson user={null} />);
+    expect(screen.getByTestId('sidebar-person')).toBeTruthy();
+    expect(screen.queryByTestId('sidebar-user')).toBeNull();
+    expect(screen.queryByTestId('sidebar-role')).toBeNull();
   });
 });
 

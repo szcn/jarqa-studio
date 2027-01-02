@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { GraphTaskId, Id, JiraIssueKey, Timestamp } from './common.ts';
-import { DraftId, PreferenceKey, PreferenceScope } from './api.ts';
+import { DraftId, PreferenceKey, PreferenceScope, RunQueueState } from './api.ts';
 import {
   GraphCounts,
   GraphStatus,
@@ -32,6 +32,7 @@ import { KnowledgeActivity } from './knowledge-gateway.ts';
 import { ToolErrorCode } from './agent.ts';
 import { AccountAcquireCode } from './account.ts';
 import { AppAcquireCode, AppBuildState } from './app-build.ts';
+import { RunSourceReadPayload } from './run-source.ts';
 import { ProviderKind } from './provider.ts';
 import { NarrativeStatus } from './report.ts';
 
@@ -257,6 +258,11 @@ export const ExecutionEvent = z.discriminatedUnion('type', [
       partialPass: z.boolean().optional(),
     }),
   ),
+  /**
+   * K-466: konuşmanın testi sıraya girdi, sıradaki yeri değişti ya da bekleme bitti (`queue` null).
+   * Başlamayı bekleyen testin koşu kaydı henüz yoktur. İlk okuma `ConversationDetail.queue`.
+   */
+  event('run.queue', z.object({ conversationId: Id, queue: RunQueueState.nullable() })),
   event(
     'run.case.updated',
     z.object({
@@ -357,6 +363,11 @@ export const ExecutionEvent = z.discriminatedUnion('type', [
       code: AppAcquireCode.nullable(),
     }),
   ),
+  /**
+   * K-441: bir Jira işinin bir kaynağı (ek, Figma, Zeplin) okundu ya da okunamadı. Yük ad, adres
+   * ve içerik taşımaz: iş anahtarı, tür, boyut, süre, sonuç.
+   */
+  event('run.source.read', RunSourceReadPayload),
 
   /*
    * FAZ 7: Jira (`docs/JIRA.md`). Yükler yalnız kimlik taşır: kayıt metni, belirteç ve hesap

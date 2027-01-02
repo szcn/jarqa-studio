@@ -71,9 +71,10 @@ function sequences(messages: ServerMessage[]): number[] {
 /**
  * The server's own subscribers: the run snapshot recorder (FAZ 6), the Jira run linker (FAZ 7),
  * the review's reviewer-run watcher (FAZ 8 §12), the graph scheduler's task run watcher
- * (FAZ 8, K-265) and the Workspace Agent (FAZ 8 E, K-256). Gone after close.
+ * (FAZ 8, K-265), the Workspace Agent (FAZ 8 E, K-256) and Slack's thread follower (K-438).
+ * Gone after close.
  */
-const INTERNAL = 5;
+const INTERNAL = 6;
 
 describe('event stream WebSocket', () => {
   it('sends hello first, then live events', async () => {

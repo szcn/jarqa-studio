@@ -275,6 +275,14 @@ export class Ownership {
   }
 
   /**
+   * Is it the caller's own? On a local Studio everything is; for Studio's own MCP server showing
+   * what a signed link names nothing is (whoever holds the link reads it).
+   */
+  mine(request: FastifyRequest, scope: OwnedScope, id: string): boolean {
+    return !this.enforced || (request.actor !== null && this.owns(request.actor.id, scope, id));
+  }
+
+  /**
    * The person whose view a list or an answer is narrowed to; null when nothing is narrowed
    * (locally, and for Studio's own MCP server showing what a signed link names).
    */
@@ -385,7 +393,8 @@ export function withOwner<T extends { id: string }>(
  * - a scope name: the route's `:id` names such a thing. `scope@p.x`, `scope@q.x`,
  *   `scope@b.x`: the id is the path parameter, query field or body field `x`; a trailing `?`
  *   means the field may be absent.
- * - `adminKey`, `adminRead`: the door of an administrator's key (K-375, K-398); no person's.
+ * - `adminKey`, `adminRead`, `fixesKey`: the door of an administrator's key (K-375, K-398) or
+ *   of an external system's (K-446); no person's.
  * - `eventLog`: `?scope=…&id=…` names what is read.
  * - leading `user`: an ordinary user (K-360) may call it; every other route is the installation
  *   owner's.
@@ -450,6 +459,7 @@ export const ROUTE_SCOPES: Record<string, string> = {
   'GET /api/conversations/:id/messages/:messageId': 'conversation',
   'POST /api/conversations/:id/messages/:messageId/edit': 'conversation tester',
   'POST /api/conversations/:id/messages/:messageId/retry': 'conversation tester',
+  'GET /api/conversations/:id/outcome': 'user conversation',
   'GET /api/conversations/:id/workspace': 'user conversation',
   'GET /api/conversations/:id/workspace-view': 'conversation',
   'GET /api/device-bridge': 'user shared',
@@ -583,6 +593,7 @@ export const ROUTE_SCOPES: Record<string, string> = {
   'DELETE /api/providers/anthropic-api/credential': 'shared admin',
   'POST /api/providers/:kind/check': 'shared tester',
   'POST /api/providers/:kind/test': 'shared tester',
+  'GET /api/external/person': 'shared',
   'GET /api/questions/:id': 'user question',
   'POST /api/questions/:id/answer': 'user question tester',
   'POST /api/questions/:id/dismiss': 'question tester',
@@ -592,6 +603,13 @@ export const ROUTE_SCOPES: Record<string, string> = {
   'DELETE /api/skill-sessions': 'shared admin',
   'GET /api/skill-sessions': 'shared',
   'DELETE /api/skill-sessions/:key': 'shared admin',
+  // K-438: one Slack connection for the installation; every write is an administrator's.
+  'GET /api/slack': 'shared',
+  'PUT /api/slack/allowed': 'shared admin',
+  'GET /api/slack/manifest': 'shared',
+  'POST /api/slack/test': 'shared admin',
+  'DELETE /api/slack/tokens': 'shared admin',
+  'PUT /api/slack/tokens': 'shared admin',
   'GET /api/skills': 'shared',
   'POST /api/skills': 'shared admin',
   'DELETE /api/skills/:name': 'shared admin',
@@ -608,6 +626,10 @@ export const ROUTE_SCOPES: Record<string, string> = {
   'POST /api/skills/preview-edit': 'shared tester',
   'POST /api/skills/standard-proposals': 'shared tester',
   'POST /api/skills/validate': 'shared tester',
+  'GET /api/sources': 'shared',
+  'POST /api/sources/:provider/test': 'shared admin',
+  'DELETE /api/sources/:provider/token': 'shared admin',
+  'PUT /api/sources/:provider/token': 'shared admin',
   'GET /api/test-apps': 'user shared',
   'DELETE /api/test-apps/:id': 'shared tester',
   'POST /api/test-apps/uploads': 'shared tester',
@@ -619,6 +641,9 @@ export const ROUTE_SCOPES: Record<string, string> = {
   'POST /api/test-runs/:id/cases/:caseId/retract': 'run tester',
   'GET /api/test-runs/:id/compare/:other': 'run run@p.other',
   'GET /api/test-runs/:id/evidence': 'user run',
+  'GET /api/test-runs/:id/fix': 'user run',
+  'POST /api/test-runs/:id/fix': 'user run tester',
+  'POST /api/test-runs/:id/fix/cancel': 'user run tester',
   'GET /api/test-runs/:id/frame': 'run',
   'GET /api/test-runs/:id/instructions': 'run',
   'POST /api/test-runs/:id/instructions': 'run tester',
@@ -690,6 +715,22 @@ for (const path of ADMIN_READ)
   ROUTE_SCOPES[`GET ${ADMIN_READ_PREFIX}${path}`] =
     `adminRead ${ROUTE_SCOPES[`GET ${API_PREFIX}${path}`]!.replace(/^user /, '')}`;
 
+/**
+ * K-446: where the company's development agent reads fix requests with its key (`fixes:write`):
+ * the requests sent to it and their findings, never another run. A key that only starts tests has
+ * no business here (K-456).
+ */
+export const FIXES_PREFIX = `${API_PREFIX}/external/fixes`;
+for (const route of [
+  `GET ${FIXES_PREFIX}`,
+  `POST ${FIXES_PREFIX}`,
+  `GET ${FIXES_PREFIX}/:id`,
+  `POST ${FIXES_PREFIX}/:id`,
+  `GET ${FIXES_PREFIX}/:id/brief`,
+  `GET ${FIXES_PREFIX}/:id/evidence/:evidenceId`,
+])
+  ROUTE_SCOPES[route] = 'fixesKey';
+
 interface Check {
   scope: OwnedScope;
   from: 'params' | 'query' | 'body';
@@ -733,6 +774,7 @@ function parseRule(spec: string): Rule {
     else if (word === 'eventLog') rule.eventLog = true;
     else if (word === 'adminKey') rule.adminKey = 'vault:write';
     else if (word === 'adminRead') rule.adminKey = 'runs:read';
+    else if (word === 'fixesKey') rule.adminKey = 'fixes:write';
     else if (word === 'door') rule.door = true;
     else if (word === 'tester' || word === 'admin') rule.role = word;
     else if (word === 'tester:preference') {
@@ -896,8 +938,13 @@ export function adminKeyRefusal(
 ): Error | null {
   const rule = RULES.get(`${request.method} ${request.routeOptions.url ?? ''}`);
   if (rule === undefined || rule.adminKey !== key.scope)
-    return new ForbiddenError('Bu işlem yönetici anahtarına kapalı.');
-  if (key.scope === 'vault:write') return null;
+    return new ForbiddenError(
+      rule?.adminKey === 'fixes:write' && key.scope === 'tests:run'
+        ? 'Bu anahtar yalnız test başlatır; düzeltme istekleri için "geliştirme ajanı" amacıyla üretilmiş bir anahtar gerekir.'
+        : 'Bu işlem yönetici anahtarına kapalı.',
+    );
+  // Their doors name no work of a person's in the route: a vault, or a fix request (K-446).
+  if (key.scope === 'vault:write' || key.scope === 'fixes:write') return null;
   if (rule.eventLog && field(request, 'query', 'scope') === 'conversation')
     return new ForbiddenError('Sohbet olayları yönetici anahtarına kapalı.');
   return workRefusal(ownership, request, rule, { id: key.userId, all: true }, false, null);

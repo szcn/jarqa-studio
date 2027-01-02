@@ -94,8 +94,24 @@ export interface JiraMock {
   setProjects(projects: unknown[] | null): void;
   /** Bytes the HUGE-1 answer had written when the client stopped reading. */
   readonly hugeBytesSent: number;
+  /**
+   * K-442: the bytes of an attachment (`/attachment/content/<id>`, and on the site
+   * `/secure/attachment/<id>/<name>`) until the next `reset()`. `bytes`: answered directly when
+   * `redirect=false`, otherwise a 303 to the media address. `media`: always that 303. `elsewhere`:
+   * a 303 to another host, which no client may follow.
+   */
+  setAttachmentFile(id: string, data: Buffer, mode?: AttachmentMode): void;
+  /** K-441: the issue's web links (`/issue/<KEY>/remotelink`) until the next `reset()`. */
+  setRemoteLinks(key: string, links: { url: string; title: string }[]): void;
+  /** K-442: the requests the media address got, and whether one carried a credential. */
+  readonly mediaRequests: { id: string; authorization: boolean }[];
   close(): Promise<void>;
 }
+
+export type AttachmentMode = 'bytes' | 'media' | 'elsewhere';
+
+/** The signature in the mock's media address: must never appear in a log, an event or a report. */
+export const MOCK_MEDIA_SIGNATURE = 'mock-media-signature-9f3c1b7e';
 
 const FIELD_NAMES: Record<string, string> = {
   [NOTE_FIELD]: 'Test ortamı notu',
@@ -186,8 +202,12 @@ export async function startJiraMock(options: JiraMockOptions): Promise<JiraMock>
   let nextId = 30000;
   let nextIssue = 100;
   let origin = '';
+  let mediaOrigin = '';
   let hugeBytes = 0;
   let projects: unknown[] | null = null;
+  const attachmentFiles = new Map<string, { data: Buffer; mode: AttachmentMode }>();
+  const remoteLinks = new Map<string, { url: string; title: string }[]>();
+  const mediaRequests: { id: string; authorization: boolean }[] = [];
   const projectList = (): unknown[] =>
     projects ??
     [...new Set([...issues.keys()].map((key) => key.split('-')[0]!))]
@@ -331,6 +351,26 @@ export async function startJiraMock(options: JiraMockOptions): Promise<JiraMock>
         route,
       });
 
+    /* ---- K-442: the media address of an attachment; signed, takes no credential ---- */
+    const media = /^\/__mock\/media\/(\d+)$/.exec(url.pathname);
+    if (media && req.method === 'GET') {
+      mediaRequests.push({ id: media[1]!, authorization: req.headers.authorization !== undefined });
+      const file = attachmentFiles.get(media[1]!);
+      if (!file || url.searchParams.get('sig') !== MOCK_MEDIA_SIGNATURE)
+        return send(res, 403, errorBody('Forbidden'));
+      res.writeHead(200, { 'content-type': 'application/octet-stream' });
+      return void res.end(file.data);
+    }
+    /* ---- K-442: Data Center's own attachment address (the credential is required) ---- */
+    const secure = /^\/secure\/attachment\/(\d+)\/[^/]+$/.exec(url.pathname);
+    if (secure && req.method === 'GET') {
+      const file = attachmentFiles.get(secure[1]!);
+      if (auth.status !== 'valid') return send(res, 401, errorBody('You are not authenticated.'));
+      if (!file) return send(res, 404, errorBody('Not found'));
+      res.writeHead(200, { 'content-type': 'application/octet-stream' });
+      return void res.end(file.data);
+    }
+
     /* ---- control (no auth; tests and E2E only) ---- */
     if (url.pathname === '/__mock/reset' && req.method === 'POST') {
       api.reset();
@@ -410,6 +450,37 @@ export async function startJiraMock(options: JiraMockOptions): Promise<JiraMock>
         emailAddress: MOCK_EMAIL,
         active: true,
       });
+    }
+    const content = /^\/attachment\/content\/(\d+)$/.exec(path);
+    if (content && req.method === 'GET') {
+      const file = attachmentFiles.get(content[1]!);
+      if (!file) return send(res, 404, errorBody('Attachment not found'));
+      if (file.mode === 'elsewhere') {
+        res.writeHead(303, { location: 'https://evil.example.test/media/1?sig=x' });
+        return void res.end();
+      }
+      if (file.mode === 'media' || url.searchParams.get('redirect') !== 'false') {
+        res.writeHead(303, {
+          location: `${mediaOrigin}/__mock/media/${content[1]}?sig=${MOCK_MEDIA_SIGNATURE}`,
+        });
+        return void res.end();
+      }
+      res.writeHead(200, { 'content-type': 'application/octet-stream' });
+      return void res.end(file.data);
+    }
+    const remote = /^\/issue\/([^/]+)\/remotelink$/.exec(path);
+    if (remote && req.method === 'GET') {
+      const key = decodeURIComponent(remote[1]!);
+      if (!issues.has(key)) return send(res, 404, errorBody('Issue does not exist'));
+      return send(
+        res,
+        200,
+        (remoteLinks.get(key) ?? []).map((link, i) => ({
+          id: 40000 + i,
+          self: `${origin}/rest/api/${version}/issue/${key}/remotelink/${40000 + i}`,
+          object: { url: link.url, title: link.title },
+        })),
+      );
     }
     if (path === '/field' && req.method === 'GET')
       return send(res, 200, [
@@ -728,6 +799,17 @@ export async function startJiraMock(options: JiraMockOptions): Promise<JiraMock>
   });
   const port = (server.address() as AddressInfo).port;
   origin = `http://${host}:${port}`;
+  // K-442: the media address is ANOTHER origin, as it is at Atlassian: a second port.
+  const mediaServer = createServer((req, res) => {
+    handler(req, res).catch(() => {
+      if (!res.headersSent) send(res, 500, errorBody('mock failure'));
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    mediaServer.once('error', reject);
+    mediaServer.listen(0, host, () => resolve());
+  });
+  mediaOrigin = `http://${host}:${(mediaServer.address() as AddressInfo).port}`;
 
   const api: JiraMock = {
     url: origin,
@@ -742,9 +824,19 @@ export async function startJiraMock(options: JiraMockOptions): Promise<JiraMock>
       writeMode = 'ok';
       tenantMode = 'ok';
       projects = null;
+      attachmentFiles.clear();
+      remoteLinks.clear();
+      mediaRequests.length = 0;
       for (const res of hanging) res.destroy();
       hanging.clear();
     },
+    setAttachmentFile(id, data, mode = 'bytes') {
+      attachmentFiles.set(id, { data, mode });
+    },
+    setRemoteLinks(key, links) {
+      remoteLinks.set(key, links);
+    },
+    mediaRequests,
     update(key) {
       const issue = issues.get(key);
       if (!issue) return;
@@ -792,6 +884,8 @@ export async function startJiraMock(options: JiraMockOptions): Promise<JiraMock>
       for (const res of hanging) res.destroy();
       hanging.clear();
       server.closeAllConnections();
+      mediaServer.closeAllConnections();
+      mediaServer.close();
       return new Promise((resolve) => server.close(() => resolve()));
     },
   };

@@ -318,6 +318,10 @@ describe('staleRunKeysForEvent', () => {
     expect(keys({ type: 'environment.changed', payload: { environmentId: 'e' } })).toEqual([
       runKeys.environments,
     ]);
+    // K-466: the event knows the conversation only.
+    expect(keys({ type: 'run.queue', payload: { conversationId: 'c', queue: null } })).toEqual([
+      runKeys.details,
+    ]);
   });
 
   it('refreshes only the run a question event names, and no run when it names none', () => {
@@ -339,6 +343,54 @@ describe('staleRunKeysForEvent', () => {
         payload: { questionId: 'q', conversationId: 'c', messageId: 'm', testRunId: null },
       }),
     ).toEqual([]);
+  });
+
+  it('K-462: an answer or a task graph that ended, or a new answer: what the request came to', () => {
+    const answer = { conversationId: 'c', messageId: 'm', agentId: null, agentRunId: null };
+    const error = { code: 'network' as const, message: 'Bağlantı koptu.', retryable: true };
+    const over = [runKeys.details];
+    expect(
+      keys({
+        type: 'message.started',
+        payload: { ...answer, replyTo: null, providerKind: 'claude-local' },
+      }),
+    ).toEqual(over);
+    expect(
+      keys({ type: 'message.completed', payload: { ...answer, stopReason: null, usage: null } }),
+    ).toEqual(over);
+    expect(keys({ type: 'message.failed', payload: { ...answer, error } })).toEqual(over);
+    expect(keys({ type: 'message.cancelled', payload: { ...answer, reason: 'user' } })).toEqual(
+      over,
+    );
+    expect(
+      keys({
+        type: 'message.created',
+        payload: { conversationId: 'c', messageId: 'm', role: 'user' },
+      }),
+    ).toEqual([]);
+    const counts = {
+      total: 1,
+      pending: 0,
+      ready: 0,
+      running: 0,
+      waitingForInput: 0,
+      completed: 0,
+      failed: 0,
+      cancelled: 0,
+      skipped: 0,
+      blocked: 0,
+    };
+    const graph = (
+      status: 'running' | 'waiting_for_input' | 'completed' | 'cancelled' | 'failed',
+    ) =>
+      keys({
+        type: 'graph.updated',
+        payload: { graphId: 'g', conversationId: 'c', status, revision: 1, counts },
+      });
+    for (const status of ['completed', 'cancelled', 'failed'] as const)
+      expect(graph(status), status).toEqual(over);
+    for (const status of ['running', 'waiting_for_input'] as const)
+      expect(graph(status), status).toEqual([]);
   });
 
   it('ignores the old draft events, which are never published, and unrelated events', () => {
@@ -423,6 +475,26 @@ describe('startRunSync', () => {
     );
     expect(stale()).toContainEqual(runKeys.detail('r2'));
     expect(stale()).not.toContainEqual(runKeys.steps('r2'));
+  });
+
+  it('K-462: reads every open run again, and nothing else, when an answer ends', () => {
+    const { client, stale } = seeded();
+    const { monitor, emit } = fakeMonitor();
+    startRunSync(monitor, client);
+    emit(
+      runEvent({
+        type: 'message.completed',
+        payload: {
+          conversationId: 'c',
+          messageId: 'm',
+          agentId: null,
+          agentRunId: null,
+          stopReason: null,
+          usage: null,
+        },
+      }),
+    );
+    expect(stale()).toEqual([runKeys.detail('r1'), runKeys.detail('r2')]);
   });
 
   it('invalidates everything but evidence files on a resync and on a new server process', () => {

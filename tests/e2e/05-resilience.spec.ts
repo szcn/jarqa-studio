@@ -117,7 +117,7 @@ test('13 backend down: status shows unreachable and the app stays usable (draft 
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Bağlantılar');
   await expect(page.getByTestId('server-status')).toHaveAttribute('data-state', 'unreachable');
   await expect(page.getByTestId('server-panel')).toContainText('Sunucuya ulaşılamıyor');
-  await page.getByTestId('nav-skill-mode').click();
+  await page.getByTestId('new-chat').click();
   await expect(input).toHaveValue(offlineText);
 
   await page.mouse.move(700, 800); // no hover state, and let the nav indicator settle

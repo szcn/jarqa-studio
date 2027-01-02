@@ -44,6 +44,8 @@ const unique = <T>(values: readonly T[]): T[] => [...new Set(values)];
 export interface TraceRequirementSet {
   issueKey: string;
   criteria: readonly { id: string; text: string }[];
+  /** K-441: how many attachments the issue had when the run was linked; absent: not known. */
+  attachments?: number | undefined;
 }
 
 /** Status of one requirement from the cases linked to it; shared with the Jira run link. */

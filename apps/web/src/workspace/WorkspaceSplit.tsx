@@ -27,6 +27,13 @@ export interface WorkspaceSplitProps {
   onViewChange(view: NarrowView): void;
   /** Goes back to the page and returns focus to the control that opened the workspace. */
   onCloseLayer(): void;
+  /**
+   * K-451: the workspace button (⌘J) while the workspace is a layer (below 1024px). It is drawn
+   * in the view row above the page, outside what the layer makes inert, so it stays reachable
+   * and takes the focus back when the layer closes. Null on wide screens (the page draws it
+   * beside its heading) and on pages without a workspace.
+   */
+  toggle?: ReactNode;
   children: ReactNode;
 }
 
@@ -51,7 +58,7 @@ function ViewSelector({
       role="group"
       aria-label={t('layout.viewSelector')}
       data-testid="view-selector"
-      className="flex shrink-0 items-stretch gap-1 border-b border-line bg-panel px-2 py-1"
+      className="flex min-w-0 flex-1 items-stretch gap-1"
     >
       {views.map((item) => (
         <button
@@ -101,6 +108,7 @@ export function WorkspaceSplit({
   view,
   onViewChange,
   onCloseLayer,
+  toggle = null,
   children,
 }: WorkspaceSplitProps) {
   const isWide = useMediaQuery(MEDIA_LG);
@@ -162,14 +170,24 @@ export function WorkspaceSplit({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {selector ? (
-        <ViewSelector
-          ref={selectorRef}
-          view={shown}
-          views={scope === null ? NARROW_VIEWS.slice(0, 2) : NARROW_VIEWS}
-          onViewChange={onViewChange}
-          panelNews={panelNews}
-        />
+      {selector || toggle !== null ? (
+        // The view row: the workspace button, then Skill Mode's view selector. The button comes
+        // first, as it did in the top bar: from the selector, Tab goes on into the layer.
+        <div
+          data-testid="view-row"
+          className="flex shrink-0 items-center gap-1 border-b border-line bg-panel px-2 py-1"
+        >
+          {toggle}
+          {selector ? (
+            <ViewSelector
+              ref={selectorRef}
+              view={shown}
+              views={scope === null ? NARROW_VIEWS.slice(0, 2) : NARROW_VIEWS}
+              onViewChange={onViewChange}
+              panelNews={panelNews}
+            />
+          ) : null}
+        </div>
       ) : null}
       <p className="sr-only" aria-live="polite" data-testid="follow-announcement">
         {announcement}

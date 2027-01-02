@@ -5,6 +5,7 @@ import { ClientMessage, EVENTS_WS_PATH } from '@studio/contracts';
 import type { ExecutionEvent, ServerMessage } from '@studio/contracts';
 import type { StudioContext } from '../context.ts';
 import { BadRequestError, NotReadyError, parseOrThrow } from '../errors.ts';
+import { queueEventFor } from '../execution/run-line.ts';
 import { currentActor } from '../identity/actor.ts';
 import type { Viewer } from '../identity/ownership.ts';
 import { ClientChannel, DEFAULT_FRAME_EVENTS_PER_SECOND } from './channel.ts';
@@ -117,6 +118,10 @@ export function registerEventsSocket(
         );
       };
 
+      // K-466: the line names the owner's computer and other conversation, to the owner only.
+      const shown = (event: ExecutionEvent): ExecutionEvent =>
+        queueEventFor(event, (id) => ctx.ownership.mine(request, 'conversation', id));
+
       // Everything below is synchronous, so no event can slip between replay and subscribe.
       let replay: ExecutionEvent[] = [];
       let resyncRequired = false;
@@ -133,12 +138,13 @@ export function registerEventsSocket(
         lastSequence: ctx.bus.lastSequence,
         resyncRequired,
       });
-      for (const event of replay) if (mine(event, false)) send({ kind: 'event', event });
+      for (const event of replay)
+        if (mine(event, false)) send({ kind: 'event', event: shown(event) });
 
       const unsubscribeBus = ctx.bus.subscribe((event, delivery) => {
         if (socket.readyState !== socket.OPEN || !mine(event, true)) return;
         if (delivery.ephemeral) channel.offerFrame(event);
-        else channel.send({ kind: 'event', event });
+        else channel.send({ kind: 'event', event: shown(event) });
       });
       clients.add(send);
       viewers.set(send, viewer);

@@ -470,6 +470,37 @@ export class JiraStore {
       .reverse();
   }
 
+  /** The newest read of an issue in a conversation, by its key or the key it was asked with. */
+  latestReadIn(conversationId: string, key: string): JiraIssueRead | undefined {
+    return this.#toRead(
+      this.#get(
+        `SELECT * FROM jira_issue_reads WHERE conversation_id = ?
+           AND (issue_key = ? OR read_json ->> '$.askedKey' = ?)
+         ORDER BY read_at DESC, rowid DESC LIMIT 1`,
+        conversationId,
+        key,
+        key,
+      ),
+    );
+  }
+
+  /**
+   * What the person wrote in a conversation, and the keys of the issues they opened in its Jira
+   * panel, newest first; replaced messages are left out.
+   */
+  personWords(conversationId: string): string[] {
+    return this.#all(
+      `SELECT parts_json ->> '$[0].text' AS words, created_at AS at FROM messages
+         WHERE conversation_id = ? AND role = 'user' AND superseded_at IS NULL
+       UNION ALL
+       SELECT issue_key || ' ' || coalesce(read_json ->> '$.askedKey', ''), read_at
+         FROM jira_issue_reads WHERE conversation_id = ? AND read_json ->> '$.byPerson' = 1
+       ORDER BY at DESC`,
+      conversationId,
+      conversationId,
+    ).map((row) => text(row.words) ?? '');
+  }
+
   /* ---------------------------- question answers --------------------------- */
 
   /**

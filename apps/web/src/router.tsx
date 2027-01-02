@@ -33,6 +33,11 @@ const chatRoutes = chatRoute.addChildren([
 
 const productRoutes = [
   chatRoutes,
+  // K-450: every conversation in a full-page table; its filter lives in the address.
+  route(
+    '/chats',
+    lazyRouteComponent(() => import('./pages/chats/ChatsPage')),
+  ),
   // Library pages. A detail page is a sibling of its list, not a child: each fills the page.
   route(
     '/agents',

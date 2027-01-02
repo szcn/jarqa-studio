@@ -83,6 +83,7 @@ function port(read: JiraIssueRead, policy: JiraContentPolicy): JiraToolPort {
     contentPolicy: () => policy,
     regressionCandidatesFor: () => [],
     vaultNames: async () => null,
+    focusedIssueKey: () => read.issueKey,
   } as unknown as JiraToolPort;
 }
 

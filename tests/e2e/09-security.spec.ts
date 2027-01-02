@@ -485,6 +485,10 @@ test('security: /api responses carry the boot id and sequence watermark; documen
     if ((await page.getByTestId('sidebar').getAttribute('data-collapsed')) === 'true') {
       await page.getByTestId('sidebar-toggle').click();
     }
+    // K-450: the list is the full-page table now; the sidebar keeps the last conversations.
+    await expect(page.getByTestId('recent-chat')).toHaveCount(1);
+    await page.getByTestId('nav-chats').click();
+    await expect(page.getByTestId('conversation-row')).toHaveCount(1);
     await page.getByTestId('conversation-row').hover();
     await page.getByTestId('conversation-menu').click();
     await expect(page.getByRole('menu')).toBeVisible();
@@ -492,8 +496,17 @@ test('security: /api responses carry the boot id and sequence watermark; documen
     await page.getByTestId('conversation-rename-input').fill('CSP turu');
     await page.getByTestId('conversation-rename-input').press('Enter');
     await expect(page.getByTestId('conversation-link')).toHaveText('CSP turu');
-    await page.getByTestId('conversation-filter').click();
-    await page.getByTestId('conversation-filter').click();
+    await expect(page.getByTestId('recent-chat-title')).toHaveText('CSP turu');
+    // Search, the archive chip and back: the table's controls under the CSP.
+    await page.getByTestId('chats-search').fill('CSP');
+    await expect(page).toHaveURL(/[?&]q=CSP/);
+    await expect(page.getByTestId('conversation-row')).toHaveCount(1);
+    await page.getByTestId('chats-view-archived').click();
+    await expect(page.getByTestId('chats-page')).toHaveAttribute('data-view', 'archived');
+    await expect(page.getByTestId('chats-no-match')).toBeVisible();
+    await page.getByTestId('chats-view-all').click();
+    await expect(page.getByTestId('chats-page')).toHaveAttribute('data-view', 'all');
+    await expect(page.getByTestId('conversation-row')).toHaveCount(1);
     at('connections: provider card');
     await page.getByTestId('nav-connections').click();
     await page.getByTestId('provider-claude-local-check').click();

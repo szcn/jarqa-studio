@@ -59,8 +59,11 @@ export function JiraRuleQuestions({ conversationId }: { conversationId: string }
   if (!context || context.focus === null) return null;
   const questions = context.questions.filter((question) => question.origin === 'server');
   if (questions.length === 0) return null;
+  // K-428: a possible conflict is measured and reported; only the other questions wait.
+  const waiting = questions.filter((question) => question.kind !== 'conflict');
   // K-180: only an answer that is not superseded answers a question.
-  const { open, superseded } = answerCounts(questions, context.answers);
+  const { open } = answerCounts(waiting, context.answers);
+  const { superseded } = answerCounts(questions, context.answers);
   return (
     <details
       className="min-w-0"
@@ -69,7 +72,14 @@ export function JiraRuleQuestions({ conversationId }: { conversationId: string }
       data-superseded={superseded}
     >
       <summary className="flex cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 py-1 text-xs text-fg-secondary hover:text-fg">
-        <span>{t('jira.chat.ruleQuestions.title', { count: questions.length })}</span>
+        <span>
+          {t(
+            waiting.length === 0
+              ? 'jira.chat.ruleQuestions.conflicts'
+              : 'jira.chat.ruleQuestions.title',
+            { count: questions.length },
+          )}
+        </span>
         {open > 0 ? (
           <Badge tone="warning">{t('jira.chat.ruleQuestions.open', { count: open })}</Badge>
         ) : null}

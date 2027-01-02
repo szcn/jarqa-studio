@@ -6,6 +6,7 @@ import { ApiClientError } from '../../api/client';
 import { Badge, Button, EmptyState, ErrorState, Skeleton } from '../../ds';
 import { t } from '../../i18n';
 import { cx } from '../../lib/cx';
+import { brandCase } from '../../lib/brandCase';
 
 /** Pieces the workspace panels share: empty, loading and error bodies, sections, issue lists. */
 
@@ -101,8 +102,8 @@ export function Section({
   const Heading = `h${level}` as const;
   return (
     <section className={cx('flex min-w-0 flex-col gap-2', className)}>
-      <Heading className="flex items-center gap-2 text-xs font-medium text-fg-secondary">
-        {title}
+      <Heading className="kicker flex items-center gap-2">
+        {brandCase(title)}
         {count === undefined ? null : <span className="font-mono text-fg-muted">{count}</span>}
       </Heading>
       {children}

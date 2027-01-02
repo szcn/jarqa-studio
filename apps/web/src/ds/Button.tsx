@@ -6,7 +6,7 @@ export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 export type ButtonSize = 'sm' | 'md';
 
 const base =
-  'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-sm border text-sm font-medium whitespace-nowrap select-none ' +
+  'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-sm border text-sm font-semibold whitespace-nowrap select-none ' +
   'transition-colors motion-fast ' +
   'disabled:cursor-not-allowed disabled:border-line-subtle disabled:bg-hover disabled:text-fg-muted ' +
   'aria-disabled:cursor-not-allowed aria-disabled:border-line-subtle aria-disabled:bg-hover aria-disabled:text-fg-muted';

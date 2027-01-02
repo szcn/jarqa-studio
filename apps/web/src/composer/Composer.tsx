@@ -58,6 +58,8 @@ export interface ComposerProps {
   error?: string | null;
   /** Controls on the left of the toolbar (the agent and model pickers). */
   toolbar?: ReactNode;
+  /** K-452: a row inside the card, under the toolbar (the new-chat screen's device and Jira). */
+  footer?: ReactNode;
   /** Working entries of the "add" menu, listed before the inputs that do not exist yet. */
   actions?: readonly MenuEntry[];
   /** Two-line field for a conversation in progress; the landing page uses the taller one. */
@@ -117,6 +119,7 @@ export function Composer({
   stopping = false,
   error = null,
   toolbar,
+  footer,
   actions = NO_ACTIONS,
   compact = false,
   maxLength = DRAFT_MAX_LENGTH,
@@ -459,6 +462,14 @@ export function Composer({
             )}
           </div>
         </div>
+        {footer ? (
+          <div
+            className="flex min-w-0 flex-wrap items-start gap-2 border-t border-line-subtle p-2"
+            data-testid="composer-footer"
+          >
+            {footer}
+          </div>
+        ) : null}
       </div>
 
       {/* Always in the DOM (it is a live region); takes no room while it has nothing to say. */}

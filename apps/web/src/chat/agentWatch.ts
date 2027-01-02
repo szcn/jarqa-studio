@@ -69,15 +69,38 @@ function useWatchScope(conversationId: string | null): ViewScope {
   return useMemo(() => watchScope(conversationId, watched), [conversationId, watched]);
 }
 
+const NONE_RELEASED: readonly string[] = [];
+
 /**
  * The focus suggestion of the conversation, narrowed to the followed agent when there is one.
  * A question is never narrowed away: whoever asked it (the orchestrator's `user.ask`, an
  * environment approval, another run), it waits for the user, so it stays a candidate even
  * while one agent is followed.
  */
-export function useWatchedFocus(conversationId: string | null): FocusSuggestion | null {
-  const whole = useFocusSuggestion(useMemo(() => ({ conversationId }), [conversationId]));
-  const watched = useFocusSuggestion(useWatchScope(conversationId));
+export function useWatchedFocus(
+  conversationId: string | null,
+  /**
+   * K-451: the conversation's questions are pinned above its composer (`questionsPinnedInChat`).
+   * They are answered there, so no question is suggested for the panel: it keeps what it shows.
+   */
+  questionsInChat = false,
+  /** Except these: no card came for them in time, so the panel has them (`questionGrace.ts`). */
+  releasedQuestions: readonly string[] = NONE_RELEASED,
+): FocusSuggestion | null {
+  const scope = useWatchScope(conversationId);
+  const inChat = useMemo(
+    () =>
+      questionsInChat
+        ? { questionsInChat, ...(releasedQuestions.length > 0 ? { releasedQuestions } : {}) }
+        : null,
+    [questionsInChat, releasedQuestions],
+  );
+  const whole = useFocusSuggestion(
+    useMemo(() => ({ conversationId, ...inChat }), [conversationId, inChat]),
+  );
+  const watched = useFocusSuggestion(
+    useMemo(() => (inChat === null ? scope : { ...scope, ...inChat }), [scope, inChat]),
+  );
   return watchedFocus(watched, whole);
 }
 

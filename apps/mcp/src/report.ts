@@ -4,6 +4,7 @@
  * kanıt için bağlantı üretilmez. Sayfa başka alan adına başvurmaz (tek istisna: Geist yazı tipi).
  */
 import { randomBytes } from 'node:crypto';
+import { runDevicesText } from './device-text.js';
 import { LOGO_DATA_URI } from './logo.js';
 import {
   BACKDROP_CSS,
@@ -18,6 +19,7 @@ import type { LinkMaker } from './links.js';
 import {
   preparationOf,
   preparationSentence,
+  CUT_SAID,
   queueSentence,
   runQueueOf,
   type Preparation,
@@ -232,11 +234,39 @@ export const PARTIAL_PASS_LABEL = 'Kısmen geçti';
 export const isPartialPassRun = (run: unknown): boolean =>
   typeof run === 'object' && run !== null && (run as Json).partialPass === true;
 
-/** Koşunun sonucu, insana yazıldığı adla: "Kısmen geçti" ise o, değilse `resultInfo`. */
+/** Raporun kararının rengi; burada olmayan karar (engelli, belirsiz, iptal, test yok) uyarıdır. */
+const VERDICT_TONE: Record<string, Tone> = {
+  passed: 'ok',
+  failed: 'fail',
+  technical_error: 'fail',
+};
+
+/** K-453: raporun kararı (`verdict`); koşu sürüyorsa ya da kayıt onu taşımıyorsa null. */
+export const verdictOf = (run: Json): string | null =>
+  typeof run.verdict === 'string' && run.verdict !== 'in_progress' ? run.verdict : null;
+
+/** `error`: altyapı arızası (sunucu yeniden başladı, tarayıcı çöktü); o koşu da bitmiştir. */
+export const RUN_STATE_FINAL = new Set([
+  'completed',
+  'cancelled',
+  'failed',
+  'error',
+  'interrupted',
+]);
+const isOver = (run: Json): boolean => RUN_STATE_FINAL.has(String(run.state ?? ''));
+
+/**
+ * Koşunun sonucu, insana yazıldığı adla. Karar raporundur. `run.result` ajanın beyanı olabilir ve
+ * burada hiç okunmaz: biten koşunun kararı okunamadıysa o söylenir.
+ */
 export function runResultInfo(run: Json): { label: string; tone: Tone } {
-  return isPartialPassRun(run)
-    ? { label: PARTIAL_PASS_LABEL.toLocaleUpperCase('tr'), tone: 'warn' }
-    : resultInfo(run.result, run.state);
+  const verdict = verdictOf(run);
+  if (verdict !== null && typeof run.verdictLabel === 'string')
+    return {
+      label: run.verdictLabel.toLocaleUpperCase('tr'),
+      tone: VERDICT_TONE[verdict] ?? 'warn',
+    };
+  return isOver(run) ? { label: 'KARAR OKUNAMADI', tone: 'warn' } : resultInfo(null, run.state);
 }
 
 export function resultInfo(result: unknown, state: unknown): { label: string; tone: Tone } {
@@ -312,7 +342,13 @@ export async function loadRun(opts: ReportOptions, runId: string): Promise<RunDa
     soft(`/api/test-runs/${rid}/steps`),
     soft(`/api/test-runs/${rid}/evidence`),
   ]);
-  const run: Json = detail.run ?? summary.run ?? detail;
+  const run: Json = {
+    ...(detail.run ?? summary.run ?? detail),
+    // K-453: kararı özet taşır, koşu kaydı değil.
+    ...(typeof summary.verdict === 'string'
+      ? { verdict: summary.verdict, verdictLabel: summary.verdictLabel }
+      : {}),
+  };
   const detailCases: Json[] = Array.isArray(detail.cases) ? detail.cases : [];
   const summaryCaseById = new Map<string, Json>(
     (Array.isArray(summary.cases) ? (summary.cases as Json[]) : []).map((c) => [c.id, c]),
@@ -350,7 +386,7 @@ export async function loadRun(opts: ReportOptions, runId: string): Promise<RunDa
       assertions: aItems,
       securityRun: isSecurityRun(run),
     }),
-    final: summary.final === true,
+    final: summary.unavailable === true ? isOver(run) : summary.final === true,
     partial:
       [summary, steps, evidence, assertions].some((x) => x.unavailable) ||
       steps.hasMore === true ||
@@ -1043,7 +1079,7 @@ function renderRun(d: RunData, opts: ReportOptions): ReportResult {
         .map((x) => x.split(':')[0]),
     ),
   ];
-  const isFinal = summary.final === true;
+  const isFinal = d.final;
 
   const caseSources = [...new Set(cases.map((c) => c.verdictSource).filter(Boolean))] as string[];
   const verdictSource: string | null =
@@ -1054,7 +1090,7 @@ function renderRun(d: RunData, opts: ReportOptions): ReportResult {
 
   const agentNotes: string =
     typeof run.agentVerdict?.notes === 'string' ? run.agentVerdict.notes : '';
-  const { app, device } = sniffAppDevice([
+  const { app, device: sniffedDevice } = sniffAppDevice([
     String(run.summary ?? ''),
     agentNotes,
     ...cases.flatMap((c) => [String(c.reason ?? c.resultReason ?? ''), String(c.expected ?? '')]),
@@ -1062,6 +1098,8 @@ function renderRun(d: RunData, opts: ReportOptions): ReportResult {
     // Özetlerde yoksa cihaz adı çoğu kez adım başlıklarında (araç argümanı) geçer.
     ...sItems.slice(0, 40).map((s) => String(s.title ?? '')),
   ]);
+  // K-433: koşunun kayıtlı cihazı varsa metin oradan (türüyle: simülatör / emülatör); yoksa özetlerden.
+  const device = runDevicesText(run.devices) ?? sniffedDevice;
 
   // --- tip rozetleri -----------------------------------------------------
   const badge = (kind: unknown, extra = ''): string => {
@@ -1099,8 +1137,13 @@ function renderRun(d: RunData, opts: ReportOptions): ReportResult {
   const partialPass = isPartialPassRun(run);
   const verdict = runResultInfo(run);
   const verdictBits: string[] = [];
-  if (!run.result)
-    verdictBits.push(`Koşu hükmü henüz yok (durum: ${t(run.state ?? 'bilinmiyor')}).`);
+  const decided = verdictOf(run);
+  if (decided === null)
+    verdictBits.push(
+      isFinal
+        ? 'Koşunun kararı okunamadı; sayfayı biraz sonra yenileyin.'
+        : `Koşu hükmü henüz yok (durum: ${t(run.state ?? 'bilinmiyor')}).`,
+    );
   if (verdictSource === 'agent') {
     verdictBits.push(
       'Koşu-seviyesi hüküm <b>ajan beyanı</b> (verdictSource=agent) — sunucu-deterministik değil.',
@@ -1110,7 +1153,7 @@ function renderRun(d: RunData, opts: ReportOptions): ReportResult {
       `Hüküm kaynağı: <b>${t(srcLabel(verdictSource))}</b> (verdictSource=${t(verdictSource)}).`,
     );
   }
-  if (run.result === 'inconclusive' && !partialPass) {
+  if (decided === 'inconclusive' && !partialPass) {
     verdictBits.push(
       assertionTotal === 0
         ? 'Sayılan (deterministik) doğrulama yok; kriter sonucu koşu hükmüne dönüşmedi.'
@@ -1128,7 +1171,7 @@ function renderRun(d: RunData, opts: ReportOptions): ReportResult {
   if (agentNotes.trim()) {
     const av =
       typeof run.agentVerdict?.verdict === 'string'
-        ? ` (${t(partialPass ? verdict.label : (RESULT_LABEL[run.agentVerdict.verdict]?.label ?? run.agentVerdict.verdict))})`
+        ? ` (${t(partialPass ? PARTIAL_PASS_LABEL.toLocaleUpperCase('tr') : (RESULT_LABEL[run.agentVerdict.verdict]?.label ?? run.agentVerdict.verdict))})`
         : '';
     reviewParts.push(`<div class="obs"><b>Ajan notu${av}:</b> ${rich(agentNotes.trim())}</div>`);
   }
@@ -1534,6 +1577,11 @@ const OVERALL: Record<string, { label: string; tone: Tone; text: string }> = {
   },
   passed: { label: 'GEÇTİ', tone: 'ok', text: 'Bütün koşular geçti.' },
   running: { label: 'SÜRÜYOR', tone: 'run', text: 'En az bir koşu henüz bitmedi.' },
+  unread: {
+    label: 'KARAR OKUNAMADI',
+    tone: 'warn',
+    text: 'En az bir koşunun kararı okunamadı; sayfayı biraz sonra yenileyin.',
+  },
   empty: { label: 'KOŞU YOK', tone: 'run', text: 'Kayıtlı koşu yok.' },
 };
 
@@ -1682,7 +1730,12 @@ export function renderWaitingPage(id: string, opts: ReportOptions, wait: WaitInp
     // Başlık "Test sırada" der; cümlenin aynı sözle başlayan başı yinelenmez.
     const said = queueSentence(queue).replace(/^Test sırada:\s*/, '');
     const sentence = said.charAt(0).toLocaleUpperCase('tr') + said.slice(1);
-    const body = `  <div class="errbox kart" data-wait="queued" data-ahead="${queue.ahead}" data-running="${queue.running}" data-limit="${queue.limit}"><div class="durum sira"><i></i><span>Sırada bekliyor</span></div><h1>Test sırada</h1><p>${t(sentence)}</p><p>Bu sayfa açık kalabilir; test başlayınca kendiliğinden canlı izlemeye geçer.</p><dl class="say"><div><dt>Önündeki test</dt><dd>${queue.ahead}</dd></div><div><dt>Süren koşu</dt><dd>${queue.running}</dd></div><div><dt>Aynı anda en çok</dt><dd>${queue.limit}</dd></div></dl></div>`;
+    // K-466: cihaz beklerken sunucunun koşu sayıları bir şey anlatmaz; cümle yeter.
+    const numbers =
+      queue.reason === 'device'
+        ? ''
+        : `<dl class="say"><div><dt>Önündeki test</dt><dd>${queue.ahead}</dd></div><div><dt>Süren koşu</dt><dd>${queue.running}</dd></div><div><dt>Aynı anda en çok</dt><dd>${queue.limit}</dd></div></dl>`;
+    const body = `  <div class="errbox kart" data-wait="queued" data-ahead="${queue.ahead}" data-running="${queue.running}" data-limit="${queue.limit}"><div class="durum sira"><i></i><span>Sırada bekliyor</span></div><h1>Test sırada</h1><p>${t(sentence)}</p><p>Bu sayfa açık kalabilir; test başlayınca kendiliğinden canlı izlemeye geçer.</p>${numbers}</div>`;
     const html = page('JARQA · Test sırada', body, nonce, { brand, head: refresh(nowSec) });
     return { status: 200, html, nonce };
   }
@@ -1700,11 +1753,13 @@ export function renderWaitingPage(id: string, opts: ReportOptions, wait: WaitInp
   if (prep?.state === 'ended') {
     const FIRST = 'Ajan koşu açmadan yanıtını bitirdi.';
     const said =
-      prep.reply !== null
-        ? `<p>${FIRST} Yanıtı:</p><div class="yanit">${t(prep.reply)}</div>`
-        : prep.error !== null
-          ? `<p>${FIRST} Yanıtı hata ile bitti:</p><div class="yanit">${t(prep.error)}</div>`
-          : `<p>${FIRST} Sohbetteki yanıta bak.</p>`;
+      prep.cut !== undefined
+        ? `<p>${CUT_SAID[prep.cut]}</p>`
+        : prep.reply !== null
+          ? `<p>${FIRST} Yanıtı:</p><div class="yanit">${t(prep.reply)}</div>`
+          : prep.error !== null
+            ? `<p>${FIRST} Yanıtı hata ile bitti:</p><div class="yanit">${t(prep.error)}</div>`
+            : `<p>${FIRST} Sohbetteki yanıta bak.</p>`;
     const body = `  <div class="errbox kart" data-wait="ended"><h1>Test başlamadı</h1>${said}</div>`;
     const html = page('JARQA · Test başlamadı', body, nonce, { brand, head: refresh(since) });
     return { status: 200, html, nonce };
@@ -1790,7 +1845,7 @@ function renderCombined(
     { total: 0, passed: 0, failed: 0, other: 0 },
   );
   const overall =
-    OVERALL[overallVerdict(runs.map((d) => ({ result: d.run.result, final: d.final })))];
+    OVERALL[overallVerdict(runs.map((d) => ({ result: verdictOf(d.run), final: d.final })))];
   const findings = runs.flatMap((d) => d.findings);
   const sevOrder: Record<string, number> = { crit: 0, high: 1, med: 2, unverified: 3 };
   findings.sort(

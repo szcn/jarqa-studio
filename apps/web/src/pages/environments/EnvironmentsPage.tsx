@@ -30,7 +30,7 @@ import { formatDateTime } from '../../lib/format';
 import { SharedReadOnlyNote } from '../../deploy/RoleNotes';
 import { useMayWriteShared } from '../../deploy/useDeploymentFacts';
 import { ProxyNote } from '../../runs/parts';
-import { PageFrame } from '../PageFrame';
+import { PageCount, PageFrame } from '../PageFrame';
 import { EnvironmentVault } from './EnvironmentVault';
 
 type Kind = Environment['kind'];
@@ -324,7 +324,11 @@ function EnvironmentDialog({
       <form
         id={formId}
         noValidate
-        className="flex flex-col gap-4"
+        // The dialog has no height limit of its own: on a phone or a low window this form was
+        // taller than the screen and its title and Save were out of reach. The fields scroll
+        // here instead, edge to edge of the dialog (its 20 px padding is taken over), and the
+        // form is the container its option rows ask about (a dialog is outside the page's).
+        className="@container -mx-5 flex max-h-[calc(100dvh-11rem)] flex-col gap-4 overflow-y-auto px-5 pb-1"
         onSubmit={(event) => void save(event)}
         data-testid="environment-form"
       >
@@ -358,7 +362,8 @@ function EnvironmentDialog({
           <legend className="mb-1.5 text-xs font-medium text-fg-secondary">
             {t('environments.field.kind')}
           </legend>
-          <div className="flex flex-wrap gap-1.5">
+          {/* Two by two on a phone: three and a stray fourth looked like a mistake. */}
+          <div className="grid grid-cols-2 gap-1.5 @sm:flex @sm:flex-wrap">
             {KINDS.map((kind) => (
               <label
                 key={kind}
@@ -425,7 +430,7 @@ function EnvironmentDialog({
           data-testid="environment-extra-origins"
         />
         <fieldset
-          className="flex min-w-0 flex-col gap-1.5"
+          className="flex min-w-0 flex-col gap-2.5"
           disabled={saving}
           data-testid="environment-proxy-group"
           data-proxy-on={draft.proxyOn}
@@ -433,7 +438,7 @@ function EnvironmentDialog({
           <legend className="mb-1.5 text-xs font-medium text-fg-secondary">
             {t('environments.field.proxy')}
           </legend>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="grid grid-cols-1 gap-1.5 @sm:flex @sm:flex-wrap">
             {(
               [
                 [false, 'environments.field.proxyNone', 'environment-proxy-none'],
@@ -605,16 +610,18 @@ function EnvironmentRow({
 }) {
   const production = environment.kind === 'production';
   return (
+    // One card per environment: its name and its own buttons in the head; below, the addresses
+    // beside the vault where the page is wide enough for both, above it where it is not.
     <li
-      className="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-3 border-b border-line-subtle px-4 py-3.5 last:border-b-0"
+      className="flex min-w-0 flex-col overflow-clip rounded-md border border-line bg-panel"
       data-testid={`environment-row-${environment.id}`}
       data-kind={environment.kind}
       data-allow-writes={environment.allowWrites}
     >
-      <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1.5">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-line-subtle px-4 py-2.5">
+        <div className="flex min-w-0 flex-1 basis-56 flex-wrap items-center gap-2">
           {/* #100: the page has only its h1 above; an item heading is the next level. */}
-          <h2 className="min-w-0 text-sm font-medium break-words text-fg">{environment.name}</h2>
+          <h2 className="min-w-0 text-sm font-semibold break-words text-fg">{environment.name}</h2>
           <Badge tone={KIND_TONE[environment.kind]}>
             {t(`environments.kind.${environment.kind}`)}
           </Badge>
@@ -624,62 +631,66 @@ function EnvironmentRow({
               : t('environments.writes.readOnly')}
           </Badge>
         </div>
-        {/* An address is text here, never a link: nothing on this page opens it. */}
-        <p className="font-mono text-sm break-all text-fg-body" data-testid="environment-url">
-          {environment.baseUrl}
-        </p>
-        {environment.extraOrigins.length > 0 ? (
-          <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-xs text-fg-muted">{t('environments.field.extraOrigins')}</span>
-            <ul className="flex flex-col gap-0.5">
-              {environment.extraOrigins.map((origin) => (
-                <li key={origin} className="font-mono text-xs break-all text-fg-secondary">
-                  {origin}
-                </li>
-              ))}
-            </ul>
+        {mayWrite ? (
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              size="sm"
+              icon={<Pencil className="size-3.5" aria-hidden="true" />}
+              aria-label={t('environments.editNamed', { name: environment.name })}
+              onClick={onEdit}
+              data-testid="environment-edit"
+              className="pointer-coarse:h-10"
+            >
+              {t('environments.edit')}
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              icon={<Trash2 className="size-3.5" aria-hidden="true" />}
+              aria-label={t('environments.removeNamed', { name: environment.name })}
+              onClick={onRemove}
+              data-testid="environment-remove"
+              className="pointer-coarse:h-10"
+            >
+              {t('environments.remove')}
+            </Button>
           </div>
         ) : null}
-        <ProxyNote proxy={environment.proxy} />
-        {(environment.authOrigins ?? []).length > 0 ? (
-          <p
-            className="font-mono text-xs break-all text-fg-secondary"
-            data-testid="environment-auth-line"
-          >
-            {t('environments.authVia', { origins: (environment.authOrigins ?? []).join(', ') })}
-          </p>
-        ) : null}
-        <p className="text-xs text-fg-muted">
-          {production ? `${t('environments.writes.productionLocked')} ` : null}
-          {t('environments.updatedAt', { time: formatDateTime(environment.updatedAt) })}
-        </p>
       </div>
-      {mayWrite ? (
-        <div className="flex shrink-0 items-center gap-2">
-          <Button
-            size="sm"
-            icon={<Pencil className="size-3.5" aria-hidden="true" />}
-            aria-label={t('environments.editNamed', { name: environment.name })}
-            onClick={onEdit}
-            data-testid="environment-edit"
-            className="pointer-coarse:h-10"
-          >
-            {t('environments.edit')}
-          </Button>
-          <Button
-            size="sm"
-            variant="danger"
-            icon={<Trash2 className="size-3.5" aria-hidden="true" />}
-            aria-label={t('environments.removeNamed', { name: environment.name })}
-            onClick={onRemove}
-            data-testid="environment-remove"
-            className="pointer-coarse:h-10"
-          >
-            {t('environments.remove')}
-          </Button>
+      <div className="grid min-w-0 grid-cols-1 @5xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-col gap-2 px-4 py-3.5">
+          {/* An address is text here, never a link: nothing on this page opens it. */}
+          <p className="font-mono text-sm break-all text-fg" data-testid="environment-url">
+            {environment.baseUrl}
+          </p>
+          {environment.extraOrigins.length > 0 ? (
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-xs text-fg-muted">{t('environments.field.extraOrigins')}</span>
+              <ul className="flex flex-col gap-0.5">
+                {environment.extraOrigins.map((origin) => (
+                  <li key={origin} className="font-mono text-xs break-all text-fg-secondary">
+                    {origin}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          <ProxyNote proxy={environment.proxy} />
+          {(environment.authOrigins ?? []).length > 0 ? (
+            <p
+              className="font-mono text-xs break-all text-fg-secondary"
+              data-testid="environment-auth-line"
+            >
+              {t('environments.authVia', { origins: (environment.authOrigins ?? []).join(', ') })}
+            </p>
+          ) : null}
+          <p className="text-xs text-fg-muted">
+            {production ? `${t('environments.writes.productionLocked')} ` : null}
+            {t('environments.updatedAt', { time: formatDateTime(environment.updatedAt) })}
+          </p>
         </div>
-      ) : null}
-      <EnvironmentVault environment={environment} others={others} />
+        <EnvironmentVault environment={environment} others={others} />
+      </div>
     </li>
   );
 }
@@ -703,10 +714,35 @@ export default function EnvironmentsPage() {
       ? (data?.find((environment) => environment.id === open.id) ?? null)
       : null;
 
+  // The count and the page's own button stand in the header, and only while there is a list:
+  // an empty page keeps its one button in the empty state, as before.
+  const listed = data !== undefined && data.length > 0;
+
   return (
     <PageFrame
       title={t('environments.title')}
       description={t(mayWrite ? 'environments.description' : 'roles.environmentsDescription')}
+      count={
+        listed ? (
+          <PageCount data-testid="environments-count">
+            {t('environments.count', { count: data.length })}
+          </PageCount>
+        ) : undefined
+      }
+      actions={
+        !listed ? undefined : mayWrite ? (
+          <Button
+            variant="primary"
+            icon={<Plus className="size-3.5" aria-hidden="true" />}
+            onClick={() => setOpen({ mode: 'add' })}
+            data-testid="environment-add"
+          >
+            {t('environments.add')}
+          </Button>
+        ) : (
+          <SharedReadOnlyNote />
+        )
+      }
     >
       {data === undefined ? (
         isError ? (
@@ -725,11 +761,12 @@ export default function EnvironmentsPage() {
           <div
             role="status"
             aria-label={t('environments.loading')}
-            className="flex flex-col gap-2"
+            className="flex flex-col gap-3"
             data-testid="environments-loading"
           >
-            <Skeleton className="h-16 w-full" />
-            <Skeleton className="h-16 w-full" />
+            {/* The size and the corners of the cards that are coming. */}
+            <Skeleton className="h-36 w-full rounded-md" />
+            <Skeleton className="h-36 w-full rounded-md" />
           </div>
         )
       ) : data.length === 0 ? (
@@ -752,28 +789,8 @@ export default function EnvironmentsPage() {
           }
         />
       ) : (
-        <section className="flex min-w-0 flex-col gap-3" aria-label={t('environments.listLabel')}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs text-fg-muted" data-testid="environments-count">
-              {t('environments.count', { count: data.length })}
-            </p>
-            {mayWrite ? (
-              <Button
-                variant="primary"
-                icon={<Plus className="size-3.5" aria-hidden="true" />}
-                onClick={() => setOpen({ mode: 'add' })}
-                data-testid="environment-add"
-              >
-                {t('environments.add')}
-              </Button>
-            ) : (
-              <SharedReadOnlyNote />
-            )}
-          </div>
-          <ul
-            className="flex min-w-0 flex-col rounded-md border border-line bg-panel"
-            data-testid="environments-list"
-          >
+        <section className="min-w-0" aria-label={t('environments.listLabel')}>
+          <ul className="flex min-w-0 flex-col gap-3" data-testid="environments-list">
             {data.map((environment) => (
               <EnvironmentRow
                 key={environment.id}

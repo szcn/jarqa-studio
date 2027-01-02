@@ -5,6 +5,8 @@
  */
 import {
   HttpExchangeContent,
+  isRunTerminal,
+  JiraIssueKey,
   RUN_REPORT_SCHEMA_VERSION,
   TEST_SUMMARY_MAX,
   textPoints,
@@ -23,6 +25,7 @@ import type {
   ReportWarning,
   RunReport,
   RunSnapshot,
+  RunSourceNote,
   RunState,
   RunStep,
   TestCase,
@@ -59,6 +62,30 @@ export interface ReportDeps {
   openEvidence(evidence: Evidence): EvidenceContent;
   /** FAZ 7: the criteria the run was linked with (its requirement list when it has no plan). */
   requirementSet?(runId: string): TraceRequirementSet | null;
+}
+
+/**
+ * K-441: what the report says about an issue's sources as a whole: the notes on the run's record,
+ * and "not read" when the agent's run ended without ever asking for the sources of an issue that
+ * is KNOWN to have attachments (the read the run was linked with counted them). When that is not
+ * known, nothing is said: nothing is made up.
+ */
+function sourceNotesOf(run: TestRun, linked: TraceRequirementSet | null): RunSourceNote[] {
+  const notes = [...(run.sourceNotes ?? [])];
+  const key = run.jiraKey ?? null;
+  if (
+    key !== null &&
+    run.mode === 'agent' &&
+    isRunTerminal(run.state) &&
+    linked !== null &&
+    linked.issueKey === key &&
+    (linked.attachments ?? 0) > 0 &&
+    JiraIssueKey.safeParse(key).success &&
+    !(run.sources ?? []).some((source) => source.issueKey === key) &&
+    !notes.some((note) => note.issueKey === key)
+  )
+    notes.push({ issueKey: key, state: 'not_read', reason: null });
+  return notes;
 }
 
 export async function readEvidenceBytes(
@@ -403,6 +430,8 @@ export async function buildReport(deps: ReportDeps, runId: string): Promise<RunR
   const steps = allSteps.slice(0, REPORT_MAX_ITEMS);
   const evidence = allEvidence.slice(0, REPORT_MAX_ITEMS);
   const snapshot = deps.snapshot(run);
+  const requirementSet = deps.requirementSet?.(runId) ?? null;
+  const sourceNotes = sourceNotesOf(run, requirementSet);
   const history = group(deps.store.listHistory(runId), (row) => row.caseId);
   const sources = deps.store.sourceCaseIds(runId);
 
@@ -719,7 +748,7 @@ export async function buildReport(deps: ReportDeps, runId: string): Promise<RunR
       evidenceIds: c.evidenceIds,
       soundPass: outcomeById.get(c.id)?.unsound === null,
     })),
-    deps.requirementSet?.(runId) ?? null,
+    requirementSet,
   );
   const metrics = [...outcome.metrics];
   if (traceability.coverage !== null)
@@ -802,6 +831,8 @@ export async function buildReport(deps: ReportDeps, runId: string): Promise<RunR
       ...(run.devices !== undefined ? { devices: run.devices } : {}),
       jiraKey: run.jiraKey ?? null,
       ...(run.appBuilds ? { appBuilds: run.appBuilds } : {}),
+      ...(run.sources ? { sources: run.sources } : {}),
+      ...(sourceNotes.length > 0 ? { sourceNotes } : {}),
       createdAt: run.createdAt,
       startedAt: run.startedAt,
       finishedAt: run.finishedAt,

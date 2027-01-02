@@ -199,6 +199,7 @@ export function ReportExportBar({ report }: ReportExportBarProps) {
                   <dd>
                     <Badge
                       tone={mode.startsWith('omitted') && count(mode) > 0 ? 'warning' : 'neutral'}
+                      dot={false}
                     >
                       {t('report.export.count', { count: count(mode) })}
                     </Badge>

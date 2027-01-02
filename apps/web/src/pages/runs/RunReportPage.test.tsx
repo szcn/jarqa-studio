@@ -13,6 +13,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { brandApi } from '../../api/brand';
 import { evidenceApi } from '../../api/evidence';
+import { fixApi } from '../../api/fixes';
 import { reportExportApi } from '../../api/reportExport';
 import { rerunApi } from '../../api/rerun';
 import { runReportApi } from '../../api/runReport';
@@ -56,8 +57,19 @@ function serve(
       if (report === null) throw notFound();
       return report;
     }),
+    // K-462: only what the whole request came to is taken from it.
+    detail: vi.spyOn(testRunsApi, 'get').mockResolvedValue(testRunDetail()),
     narrative: vi.spyOn(runReportApi, 'narrative').mockResolvedValue(narrative),
     generate: vi.spyOn(runReportApi, 'generateNarrative'),
+    // K-446: no development agent here (`reports/fix/ReportFix.test.tsx`).
+    fix: vi.spyOn(fixApi, 'status').mockResolvedValue({
+      agent: { state: 'absent', seenAt: null },
+      blocker: 'no_agent',
+      failed: [],
+      runIds: [],
+      fix: null,
+      retestOf: null,
+    }),
     // The export bar measures both files; no test here depends on the sizes.
     exportInfo: vi.spyOn(reportExportApi, 'info').mockImplementation(async (_runId, format) => ({
       format,
@@ -112,11 +124,50 @@ const count = (result: string) => {
 };
 const metric = (id: string) => screen.getByTestId(`report-metric-${id}`);
 
+describe('K-462: what the whole request came to', () => {
+  const request = {
+    verdict: 'inconclusive' as const,
+    verdictLabel: 'Belirsiz',
+    verdictReason:
+      '"Arayüz" koşusu yarım kalan önceki istekte başarısızdı, aynı adla bir daha koşulmadı.',
+    run: null,
+  };
+
+  it('stands under the run’s own result at the head of the report', async () => {
+    const reads = serve(runReport('run-1'));
+    reads.detail.mockResolvedValue(testRunDetail({ request }));
+    await mount('run-1', { record: false });
+    const line = await screen.findByTestId('request-result');
+    expect(line.textContent).toBe(`İsteğin bütünü: Belirsiz ${request.verdictReason}`);
+    expect(
+      screen.getByTestId('report-outcome').compareDocumentPosition(line) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(reads.detail).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not there when it is the run’s own, and not read while the run goes on', async () => {
+    const same = serve(runReport('run-1'));
+    await mount('run-1', { record: false });
+    expect(await screen.findByTestId('report-outcome')).toBeTruthy();
+    await waitFor(() => expect(same.detail).toHaveBeenCalled());
+    expect(screen.queryByTestId('request-result')).toBeNull();
+    cleanup();
+    same.detail.mockClear();
+    const working = runReport('run-2', {
+      technical: { state: 'running', final: false, endedNormally: false, label: 'Çalışıyor' },
+    });
+    same.report.mockResolvedValue(working);
+    await mount('run-2', { record: false });
+    expect(await screen.findByTestId('report-live')).toBeTruthy();
+    expect(same.detail).not.toHaveBeenCalled();
+  });
+});
+
 describe('/runs/$runId/report — one read, nothing derived', () => {
   it('reads the server’s report once and none of the run’s raw records', async () => {
     const reads = serve(defectReportExample());
     const raw = [
-      vi.spyOn(testRunsApi, 'get'),
       vi.spyOn(testRunsApi, 'summary'),
       vi.spyOn(testRunsApi, 'steps'),
       vi.spyOn(testRunsApi, 'assertions'),

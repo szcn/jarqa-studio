@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Input } from '../../ds';
 import { t } from '../../i18n';
 import { jiraKeyOf } from './filters';
@@ -41,9 +41,17 @@ export function JiraKeyFilter({
   }, [key]);
 
   const incomplete = text.trim() !== '' && key === null;
+  const id = useId();
   return (
     <Input
-      label={t('runs.filter.jiraLabel')}
+      id={id}
+      // The name stands inside the field, in front of the key, as in the fields beside it.
+      leading={
+        <label htmlFor={id} className="text-xs whitespace-nowrap text-fg-muted">
+          {t('runs.filter.jiraLabel')}
+        </label>
+      }
+      className="h-9 pointer-coarse:h-10"
       value={text}
       onChange={(event) => setText(event.target.value)}
       placeholder={t('runs.filter.jiraPlaceholder')}

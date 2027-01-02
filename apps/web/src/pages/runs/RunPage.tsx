@@ -25,20 +25,25 @@ import { runControls } from '../../runs/status';
 import { clearRunPanels, openRunPanel, RUN_PANEL_KINDS, seedRunPanels } from '../../runs/workspace';
 import { panelRegistry } from '../../workspace/registry';
 import { runWorkspace } from '../../workspace/store';
+import { WorkspaceToggle } from '../../shell/WorkspaceToggle';
 
 const frame =
   'mx-auto flex w-full max-w-(--layout-page-w) flex-col gap-4 px-4 py-6 @2xl:px-8 @2xl:py-8';
 
+/** The way back and, at the end of the same line, the workspace button (K-451: it was in the top bar). */
 function BackLink() {
   return (
-    <Link
-      to="/runs"
-      className="inline-flex items-center gap-1.5 self-start rounded-xs text-sm text-fg-secondary underline-offset-2 hover:text-fg hover:underline"
-      data-testid="run-back"
-    >
-      <ArrowLeft className="size-3.5" aria-hidden="true" />
-      {t('run.backToRuns')}
-    </Link>
+    <div className="flex min-h-8 items-center justify-between gap-3">
+      <Link
+        to="/runs"
+        className="inline-flex items-center gap-1.5 rounded-xs text-sm text-fg-secondary underline-offset-2 hover:text-fg hover:underline"
+        data-testid="run-back"
+      >
+        <ArrowLeft className="size-3.5" aria-hidden="true" />
+        {t('run.backToRuns')}
+      </Link>
+      <WorkspaceToggle />
+    </div>
   );
 }
 
@@ -122,6 +127,7 @@ function RunScreen({
   run,
   cases,
   questionId,
+  waits,
   online: reachable,
   stale,
   onRetry,
@@ -130,6 +136,7 @@ function RunScreen({
   run: TestRun;
   cases: readonly TestCase[];
   questionId: string | null;
+  waits: string | null;
   online: boolean;
   /**
    * The last read of the run failed: `run` is the last state that could be read and may be
@@ -178,6 +185,7 @@ function RunScreen({
       <RunStatusBar
         run={run}
         cases={cases}
+        waits={waits}
         online={online}
         controls={can.stop ? <RunControls run={run} online={online} /> : null}
       />
@@ -300,6 +308,7 @@ export default function RunPage() {
         run={detail.data.run}
         cases={detail.data.cases}
         questionId={detail.data.questionId}
+        waits={detail.data.queue?.message ?? null}
         online={online}
         stale={detail.isError}
         onRetry={() => void detail.refetch()}
@@ -311,7 +320,7 @@ export default function RunPage() {
   return (
     <div className={frame} data-testid="run-page">
       <BackLink />
-      <h1 className="sr-only">{t('run.title')}</h1>
+      <h1 className="text-lg font-semibold tracking-tight text-fg">{t('run.title')}</h1>
       {!online ? (
         <Notice tone="warning" testId="run-offline">
           {t('run.offlineNoData')}

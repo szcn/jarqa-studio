@@ -83,14 +83,14 @@ görünüm modeli test koşusunu yalnız olayın söylediğinden bilir:
 
 ## Odak önceliği (`selectFocus`)
 
-| Öncelik | Tür                           | Panel                            | Ne zaman aday                                                                  |
-| ------- | ----------------------------- | -------------------------------- | ------------------------------------------------------------------------------ |
-| 100     | `question`                    | `user_input_request`             | soru açıkken; birden çoksa ilk sorulan                                         |
-| 80      | `failed_assertion`            | `failure_analysis`               | bitmemiş koşuda, testi hâlâ açık olan başarısız doğrulama                      |
-| 60      | `ui_step` · `api_step`        | `live_browser` · `api_inspector` | bitmemiş koşunun süren adımı, yoksa son tarayıcı/HTTP adımı ya da araç çağrısı |
-| 50      | `skill_draft` · `agent_draft` | `skill_editor` · `agent_editor`  | taslak `draft` durumunda                                                       |
-| 40      | `plan` · `selection`          | `test_plan` · `task_selection`   | taslak `draft` durumunda                                                       |
-| 30      | `run_summary`                 | `run_summary`                    | kapsamın en yeni koşusu bittiğinde                                             |
+| Öncelik | Tür                           | Panel                            | Ne zaman aday                                                                                                                                                |
+| ------- | ----------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 100     | `question`                    | `user_input_request`             | soru açıkken; birden çoksa ilk sorulan; sohbette sabitliyken (K-451, `questionsInChat`) aday değil; kartı süresinde gelmeyen (`releasedQuestions`) yine aday |
+| 80      | `failed_assertion`            | `failure_analysis`               | bitmemiş koşuda, testi hâlâ açık olan başarısız doğrulama                                                                                                    |
+| 60      | `ui_step` · `api_step`        | `live_browser` · `api_inspector` | bitmemiş koşunun süren adımı, yoksa son tarayıcı/HTTP adımı ya da araç çağrısı                                                                               |
+| 50      | `skill_draft` · `agent_draft` | `skill_editor` · `agent_editor`  | taslak `draft` durumunda                                                                                                                                     |
+| 40      | `plan` · `selection`          | `test_plan` · `task_selection`   | taslak `draft` durumunda                                                                                                                                     |
+| 30      | `run_summary`                 | `run_summary`                    | kapsamın en yeni koşusu bittiğinde                                                                                                                           |
 
 - 50, 40 ve 30 yalnız **bu turun haberi** ise adaydır (konuşmanın son kullanıcı iletisinden sonra
   yazıldıysa). Eski, kaydedilmemiş bir taslak yeni biten koşunun özetini örtmez.

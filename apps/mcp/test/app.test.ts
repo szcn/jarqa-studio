@@ -9,22 +9,30 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { READER_BACKDROP_STYLE } from '../src/shell.js';
 import type { Json } from '../src/findings.js';
+import { outcome } from './outcome.js';
 
 const TOKEN = 'test-ana-belirtec-0123456789abcdef';
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
 const VIDEO = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 251));
 
 const env = { id: 'e1', name: 'deneme ortamı', baseUrl: 'https://test.ornek.invalid', kind: 'web' };
-const mkRun = (id: string, conv: string, jiraKey: string | null, result: string, at: string) => ({
+const VERDICT_LABEL: Json = { passed: 'Geçti', failed: 'Başarısız', inconclusive: 'Belirsiz' };
+/**
+ * `verdict` raporun kararıdır (K-453). Ajan her koşuda "geçti" demiş olsun: hiçbir yüz onun
+ * beyanını (`result`) göstermez.
+ */
+const mkRun = (id: string, conv: string, jiraKey: string | null, verdict: string, at: string) => ({
   id,
   conversationId: conv,
   jiraKey,
   title: `${id} başlığı`,
   task: 'görev',
   state: 'completed',
-  result,
+  result: 'passed',
+  verdict,
+  verdictLabel: VERDICT_LABEL[verdict] as string,
   verdictSource: 'agent',
-  agentVerdict: { verdict: result, notes: 'not', evidenceRefs: [] },
+  agentVerdict: { verdict: 'passed', notes: 'not', evidenceRefs: [] },
   agents: [{ id: 'ui-test-expert', name: 'UI', version: '1' }],
   skills: [],
   environment: env,
@@ -45,10 +53,17 @@ const PARTIAL = {
   ...mkRun('run-p', 'conv-p', null, 'inconclusive', '2026-12-24T13:00:00.000Z'),
   agentVerdict: { verdict: 'partial', notes: 'iPhone yoktu', evidenceRefs: [] },
   counts: { total: 2, passed: 1, failed: 0, blocked: 1, inconclusive: 0, error: 0 },
+  verdictLabel: 'Kısmen geçti',
   partialPass: true,
 };
 /** Aynı koşu, Studio adı vermeden (başarısız testi olan kısmi koşu böyle gelir). */
-const PLAIN = { ...PARTIAL, id: 'run-q', conversationId: 'conv-q', partialPass: undefined };
+const PLAIN = {
+  ...PARTIAL,
+  id: 'run-q',
+  conversationId: 'conv-q',
+  verdictLabel: 'Belirsiz',
+  partialPass: undefined,
+};
 const CASES = [
   { id: 'c1', index: 0, title: 'geçen kriter', kind: 'ui', result: 'passed', state: 'completed' },
   {
@@ -175,10 +190,35 @@ const ASSERTIONS = [
 /** K-387: Studio'nun kendi raporundan `get_report`'a geçenler (yalnız run-a; ötekinde uç yok). */
 const SUMMARY_TEXT =
   'run-a başlığı\nOrtam: deneme ortamı\n\nBAŞARISIZ TESTLER (1)\n\n1. [Web] yetkisiz kullanıcı kaydı görebiliyor';
+/** K-445: koşunun baktığı kaynaklar, Studio'nun raporundaki haliyle. */
+const REPORT_SOURCES = [
+  {
+    id: 'a-31001',
+    issueKey: 'SRC-1',
+    kind: 'sheet',
+    origin: 'attachment',
+    name: 'fiyat-tablosu.xlsx',
+    state: 'read',
+    reason: null,
+    format: 'xlsx',
+    sizeBytes: 5120,
+  },
+  {
+    id: 'f-1',
+    issueKey: 'SRC-1',
+    kind: 'figma',
+    origin: 'description',
+    name: 'Odeme Akisi',
+    state: 'unreadable',
+    reason: 'not_connected',
+    sizeBytes: null,
+  },
+];
 const REPORT = {
   run: {
     appVersions: [{ platform: 'ios', version: '4.2.0 (318)', source: 'device' }],
     devices: [{ platform: 'ios', name: 'iPhone 17', osVersion: '26.1', kind: 'simulator' }],
+    sources: REPORT_SOURCES,
   },
   failureSummaryText: SUMMARY_TEXT,
   // K-396: said once by Studio; the server hands the sentence on.
@@ -211,6 +251,8 @@ const READER_FILE =
 const READER_SERVED = READER_FILE.replace('</head>', () => `${READER_BACKDROP_STYLE}</head>`);
 /** null: Studio bu raporu sayfa olarak vermiyor (eski sahte davranış). */
 let reader: { final: boolean; video: boolean } | null = null;
+/** Özet (kararı o taşır) o an okunamıyor. */
+let summaryDown = false;
 
 /**
  * K-395: doluysa sahte Studio ortak kurulumdaki gibi davranır: kişisiz hizmet başlığı (ya da
@@ -251,6 +293,8 @@ beforeAll(async () => {
         nextCursor: null,
       });
     }
+    const asked = /^\/api\/conversations\/([^/]+)\/outcome$/.exec(p);
+    if (asked) return json(outcome(RUNS.filter((r) => r.conversationId === asked[1])));
     if (p === '/api/test-runs/run-a/report.json') return json(REPORT);
     if (p === '/api/test-runs/run-p/report.json')
       return json({ verdict: { overall: 'inconclusive', label: 'Kısmen geçti' }, cases: [] });
@@ -274,11 +318,17 @@ beforeAll(async () => {
       const run = [...RUNS, PARTIAL, PLAIN].find((r) => r.id === m[1]);
       if (!run) return json({ error: { message: 'yok' } }, 404);
       const mine = run.id === 'run-a';
-      if (!m[2]) return json({ run, cases: mine ? CASES : [CASES[0]] });
+      // Kararı koşu kaydı değil, liste ve özet taşır.
+      const { verdict, verdictLabel, ...record } = run;
+      if (m[2] === '/summary' && summaryDown) return json({ error: { message: 'kapalı' } }, 503);
+      if (!m[2]) return json({ run: record, cases: mine ? CASES : [CASES[0]] });
       if (m[2] === '/summary')
         return json({
+          verdict: reader?.final === false ? 'in_progress' : verdict,
+          verdictLabel: reader?.final === false ? 'Koşu sürüyor' : verdictLabel,
+          verdictReason: null,
           // K-395: a run on its way says so in its state too (what the live page looks at).
-          run: reader?.final === false ? { ...run, state: 'running' } : run,
+          run: reader?.final === false ? { ...record, state: 'running' } : record,
           final: reader?.final ?? true,
           counts: run.counts,
           durationMs: run.durationMs,
@@ -427,6 +477,11 @@ describe('araç dönüşleri', () => {
       expect(byId.c1).not.toHaveProperty(key);
   });
 
+  it('K-445 get_report: koşunun baktığı kaynaklar Studio raporundan aynen gelir', async () => {
+    const d = await tool('get_report', { runId: 'run-a' });
+    expect(d.sources).toEqual(REPORT_SOURCES);
+  });
+
   it('K-387 get_report: Studio raporu veremezse dönüş onsuz, eskisi gibi kalır', async () => {
     const d = await tool('get_report', { runId: 'run-b' });
     expect(d).toMatchObject({
@@ -434,6 +489,7 @@ describe('araç dönüşleri', () => {
       failureSummaryText: null,
       appVersions: [],
       devices: [],
+      sources: [],
     });
     expect(d.cases).toHaveLength(1);
     expect(d.reportUrl).toContain('/r/run-b?');
@@ -452,15 +508,42 @@ describe('araç dönüşleri', () => {
     expect(html).not.toContain('KOŞULLU');
     expect(html).not.toContain('Kanıt koşu hükmü için yeterli bulunmadı');
 
-    // Studio ad vermediyse (ör. başarısız testi olan kısmi koşu) bugünkü gibi.
+    // Studio o adı vermediyse (ör. başarısız testi olan kısmi koşu) kararın kendi adı.
     const plain = await tool('get_report', { runId: 'run-q' });
-    expect(plain).toMatchObject({ verdict: 'inconclusive', verdictLabel: null });
-    expect((await tool('get_run_status', { runId: 'run-q' })).verdictLabel).toBeNull();
+    expect(plain).toMatchObject({ verdict: 'inconclusive', verdictLabel: 'Belirsiz' });
+    expect((await tool('get_run_status', { runId: 'run-q' })).verdictLabel).toBe('Belirsiz');
     const plainHtml = await (await fetch(local(plain.reportUrl))).text();
-    expect(plainHtml).toContain('SONUÇSUZ');
+    expect(plainHtml).toContain('BELİRSİZ');
     expect(plainHtml).not.toContain('KISMEN GEÇTİ');
-    // Raporunda ad olmayan (eski Studio) ve Studio'nun ad vermediği koşuda ad yoktur.
-    expect((await tool('get_report', { runId: 'run-a' })).verdictLabel).toBeNull();
+  });
+
+  it('K-453: ajanın "geçti" beyanı hiçbir yüzde sonuç olmaz; karar raporundur', async () => {
+    const d = await tool('get_report', { runId: 'run-a' });
+    expect(d).toMatchObject({ verdict: 'failed', verdictLabel: 'Başarısız' });
+    const html = await (await fetch(local(d.reportUrl))).text();
+    expect(html).toContain(
+      'Koşu hükmü</div><span class="pill fail"><span class="dot"></span>BAŞARISIZ</span>',
+    );
+  });
+
+  it('K-453: karar okunamadığında rapor sayfası bunu söyler, ajanın beyanını göstermez', async () => {
+    const { reportUrl } = await tool('get_report', { runId: 'run-a' });
+    const { conversationReportUrl } = await tool('get_run_status', { runId: 'run-a' });
+    summaryDown = true;
+    try {
+      const html = await (await fetch(local(reportUrl))).text();
+      expect(html).toContain(
+        'Koşu hükmü</div><span class="pill warn"><span class="dot"></span>KARAR OKUNAMADI</span>',
+      );
+      expect(html).toContain('kararı okunamadı');
+      expect(html).not.toContain('Koşu sürüyor');
+      const all = await (await fetch(local(conversationReportUrl) + '&gorunum=kayit')).text();
+      expect(all).toContain('En az bir koşunun kararı okunamadı');
+      expect(all).not.toContain('Bütün koşular geçti');
+      expect(all).not.toContain('SÜRÜYOR');
+    } finally {
+      summaryDown = false;
+    }
   });
 
   it('get_run_status: aynı adresler ve sorular; Jira işine bağlı olmayan koşuda soru yok', async () => {

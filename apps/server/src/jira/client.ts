@@ -60,6 +60,31 @@ export interface GetOptions {
 
 const REDIRECTS_MAX = 3;
 
+/** K-442: why an attachment's bytes were not handed over, when Jira itself did not refuse. */
+export class AttachmentRefused extends Error {
+  readonly reason: 'too_large' | 'redirect_refused';
+
+  constructor(reason: 'too_large' | 'redirect_refused') {
+    super(reason);
+    this.name = 'AttachmentRefused';
+    this.reason = reason;
+  }
+}
+
+export interface DownloadOptions {
+  query?: Record<string, string | number | undefined>;
+  signal?: AbortSignal | undefined;
+  /** The body is read up to this many bytes; a longer one is `too_large`. */
+  maxBytes: number;
+  /** The whole download, body included. Default 60 s. */
+  timeoutMs?: number | undefined;
+  /**
+   * Whether a redirect that leaves the connection's site may be followed WITHOUT the credential
+   * (Atlassian's media address). Absent: such a redirect is refused.
+   */
+  mediaAllowed?: ((url: URL) => boolean) | undefined;
+}
+
 export function authHeader(auth: JiraAuth): string {
   return auth.kind === 'basic'
     ? `Basic ${Buffer.from(`${auth.email}:${auth.token}`, 'utf8').toString('base64')}`
@@ -369,6 +394,122 @@ export class JiraReadClient {
         );
       url = next!;
     }
+  }
+
+  /**
+   * K-442: GET the bytes of an attachment (`/attachment/content/<id>`, or on Data Center the
+   * attachment's own address under the site). Still GET only, one attempt, no retry.
+   *
+   * The credential goes only to the connection's own site (under its base path). A redirect that
+   * leaves it is followed only when `mediaAllowed` accepts the address, and then WITHOUT the
+   * `Authorization` header (the address is signed); from there on the credential is never sent
+   * again, wherever the next hop leads. Any other redirect is refused before it is followed.
+   */
+  async download(target: string | URL, options: DownloadOptions): Promise<Buffer> {
+    const first =
+      typeof target === 'string'
+        ? this.urlFor(`${this.apiBase}${target}`, options.query)
+        : this.#siteUrl(target);
+    const { signal } = options;
+    const timeoutMs = options.timeoutMs ?? 60_000;
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const failed = (): JiraError =>
+      signal?.aborted
+        ? unavailable('cancelled', 'Jira isteği iptal edildi.')
+        : timeout.aborted
+          ? unavailable('timeout', `Jira ${Math.round(timeoutMs / 1000)} sn içinde yanıt vermedi.`)
+          : unavailable('network', "Jira'ya ulaşılamadı (ağ hatası).");
+    let url = first;
+    let withCredential = true;
+    for (let hop = 0; ; hop += 1) {
+      if (signal?.aborted) throw failed();
+      let response: Response;
+      try {
+        response = await this.#fetch(url.href, {
+          method: 'GET',
+          redirect: 'manual',
+          signal: combined,
+          headers: withCredential
+            ? {
+                accept: '*/*',
+                authorization: authHeader(this.#auth),
+                'x-atlassian-token': 'no-check',
+              }
+            : { accept: '*/*' },
+        });
+      } catch {
+        throw failed();
+      }
+      if (response.status >= 300 && response.status < 400) {
+        await response.body?.cancel().catch(() => undefined);
+        const location = response.headers.get('location');
+        let next: URL | null;
+        try {
+          next = location ? new URL(location, url) : null;
+        } catch {
+          next = null;
+        }
+        if (next === null || hop >= REDIRECTS_MAX) throw new AttachmentRefused('redirect_refused');
+        if (withCredential && this.#underBase(next)) {
+          url = next;
+          continue;
+        }
+        if (options.mediaAllowed?.(next) !== true) throw new AttachmentRefused('redirect_refused');
+        withCredential = false;
+        url = next;
+        continue;
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        // A signed address that answers 401/403 says nothing about the connection's credential.
+        if (!withCredential) throw unavailable('server', 'Jira eki indirilemedi.');
+        throw errorForStatus(
+          response.status,
+          response.headers,
+          'resource',
+          parseRetryAfter(response.headers.get('retry-after')),
+          this.route,
+        );
+      }
+      const declared = Number(response.headers.get('content-length') ?? '0');
+      if (declared > options.maxBytes) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new AttachmentRefused('too_large');
+      }
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      const reader = response.body?.getReader();
+      if (reader)
+        for (;;) {
+          let part: Awaited<ReturnType<typeof reader.read>>;
+          try {
+            part = await reader.read();
+          } catch {
+            throw failed();
+          }
+          if (part.done) break;
+          size += part.value.byteLength;
+          if (size > options.maxBytes) {
+            await reader.cancel().catch(() => undefined);
+            throw new AttachmentRefused('too_large');
+          }
+          chunks.push(part.value);
+        }
+      return Buffer.concat(chunks);
+    }
+  }
+
+  /** An address Jira itself gave (an attachment's `content`): only inside the connection's site. */
+  #siteUrl(url: URL): URL {
+    if (!this.#underBase(url) || url.pathname.includes('..'))
+      throw new AttachmentRefused('redirect_refused');
+    return url;
+  }
+
+  /** The issue's "web links" (`/issue/<KEY>/remotelink`): an array; each has `object.url`. */
+  remoteLinks(key: string, signal?: AbortSignal): Promise<unknown> {
+    return this.get(`/issue/${encodeURIComponent(key)}/remotelink`, { signal, notFound: 'issue' });
   }
 
   async #json<T>(response: Response): Promise<T> {

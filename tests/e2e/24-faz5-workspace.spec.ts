@@ -1,6 +1,15 @@
 import type { Page, Request } from '@playwright/test';
 import type { TargetApp } from '../fixtures/target-app/server.ts';
-import { conversationId, exchange, expectReply, send, serverConversation } from './helpers/chat.ts';
+import {
+  chatRow,
+  conversationId,
+  exchange,
+  expectReply,
+  openChats,
+  recentChat,
+  send,
+  serverConversation,
+} from './helpers/chat.ts';
 import {
   draftEditor,
   expectNoSidewaysScroll,
@@ -95,10 +104,8 @@ async function stopFromPanel(page: Page): Promise<void> {
 }
 
 const SKILL = 'login-checks';
-const conversationLink = (page: Page, id: string) =>
-  page
-    .locator(`[data-testid="conversation-row"][data-conversation-id="${id}"]`)
-    .getByTestId('conversation-link');
+/** K-450: a conversation is reopened from the sidebar's last conversations. */
+const conversationLink = (page: Page, id: string) => recentChat(page, id);
 const RUN_END = 60_000;
 
 test('F5-1 a rule added in the conversation: the difference on screen is the saved revision', async ({
@@ -364,7 +371,7 @@ test('F5-2 a run the agent planned first: plan → browser → failure → its s
   await expect(workspace(page).getByTestId('run-summary-facts')).toBeVisible();
 });
 
-test('F5-5 a question answered in the panel does not keep the summary of its run behind a pill', async ({
+test('F5-5 a question answered from its card above the composer does not keep the summary of its run behind a pill', async ({
   page,
   studio,
 }) => {
@@ -377,9 +384,14 @@ test('F5-5 a question answered in the panel does not keep the summary of its run
     (item) => item.state === 'waiting_for_input',
   );
   await expectReply(page, 1, 'completed', RUN_END);
-  const card = workspace(page).getByTestId('secret-question');
+  // K-451: the question is answered in the chat, above the composer; the workspace does not
+  // draw the same form a second time and keeps the run's live screen meanwhile.
+  const card = page.getByTestId('chat-pane').getByTestId('secret-question');
+  await expect(card).toBeVisible();
+  await expect(workspace(page).getByTestId('secret-question')).toHaveCount(0);
+  await expect(selectedTab(page)).toHaveAttribute('data-tab-id', 'live-browser');
   await card.getByTestId('secret-input').fill(TARGET_PASSWORD);
-  // A double click: the second click lands on the panel where the button was.
+  // A double click: the second click lands where the button was.
   await card.getByTestId('question-answer').dblclick();
   await waitForRunState(studio.url, run.id, isTerminal);
   // The run's end brings its summary by itself; the answered question does not hold the panel.
@@ -493,7 +505,7 @@ test('F5-5 two runs of two agents: stopping one leaves the other as it was, and 
   const first = await conversationId(page);
   const runA = await waitForRun(studio.url, first, (run) => run.state === 'waiting_for_input');
   await expectReply(page, 1, 'completed', RUN_END);
-  await expect(workspace(page).getByTestId('secret-input')).toBeVisible();
+  await expect(page.getByTestId('chat-pane').getByTestId('secret-input')).toBeVisible();
 
   // Run B (API Test Expert), in its own conversation, while A still waits.
   await page.getByTestId('new-chat').click();
@@ -518,7 +530,7 @@ test('F5-5 two runs of two agents: stopping one leaves the other as it was, and 
   // Switch to the other agent's conversation and back: both are as the server says.
   await conversationLink(page, first).click();
   await expect(page).toHaveURL(new RegExp(`/c/${first}$`));
-  await expect(workspace(page).getByTestId('secret-input')).toBeVisible();
+  await expect(page.getByTestId('chat-pane').getByTestId('secret-input')).toBeVisible();
   await expect(page.getByTestId('test-run')).toHaveAttribute('data-run-id', runA.id);
   await expect(page.getByTestId('test-run')).toHaveAttribute('data-state', 'waiting_for_input');
   await conversationLink(page, other).click();
@@ -542,10 +554,19 @@ test('F5-5 two runs of two agents: stopping one leaves the other as it was, and 
   );
   expect(logA.filter((event) => event.type === 'question.answered')).toEqual([]);
 
-  // Back at A: its question is still open. Answer it with a double click; the first request
-  // is lost on the way (it never reaches the server), so the user sends again.
-  await conversationLink(page, first).click();
-  const card = workspace(page).getByTestId('secret-question');
+  // Back at A, this time through the table of all conversations (K-450): its question is still
+  // open, and the table says that it waits for an answer. Answer it with a double click; the
+  // first request is lost on the way (it never reaches the server), so the user sends again.
+  await openChats(page);
+  await expect(chatRow(page, first).getByTestId('chat-status')).toHaveAttribute(
+    'data-status',
+    'waiting',
+  );
+  await chatRow(page, first).getByTestId('conversation-link').click();
+  await expect(page).toHaveURL(new RegExp(`/c/${first}$`));
+  // K-451: its card stands above the composer, and only there.
+  const card = page.getByTestId('chat-pane').getByTestId('secret-question');
+  await expect(workspace(page).getByTestId('secret-question')).toHaveCount(0);
   await expect(card.getByTestId('secret-input')).toBeVisible();
   const sent = trackAnswers(page);
   let attempts = 0;

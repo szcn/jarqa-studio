@@ -98,7 +98,7 @@ describe('message list', () => {
   it('places a Jira card among the messages where it happened: later messages and replies come after it', () => {
     seedConversation([
       userMessage('u1', 'Merhaba', { createdAt: at(0) }),
-      assistantMessage('a1', 'Selam', { createdAt: at(10) }),
+      assistantMessage('a1', 'Selam', { createdAt: at(10), completedAt: at(12) }),
     ]);
     useJiraChat.setState({
       conversations: {
@@ -124,7 +124,7 @@ describe('message list', () => {
     mount();
     append(
       userMessage('u2', 'Testi başlat', { createdAt: at(30) }),
-      assistantMessage('a2', 'Başladım', { createdAt: at(31) }),
+      assistantMessage('a2', 'Başladım', { createdAt: at(31), completedAt: at(33) }),
       userMessage('u3', 'Sonra', { createdAt: at(50) }),
     );
     const order = [

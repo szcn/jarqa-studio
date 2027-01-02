@@ -166,6 +166,54 @@ describe('following one agent', () => {
     expect(seen.at(-1)).toEqual({ conversationId: 'c1', runId: 'run-b', agentId: 'api-ajani' });
   });
 
+  it('K-451: asks for a focus without questions while they are pinned in the chat, and only then', () => {
+    const seen: ViewScope[] = [];
+    model.focus = (scope) => {
+      seen.push(scope);
+      return null;
+    };
+    function Probe({ pinned }: { pinned: boolean }) {
+      useWatchedFocus('c1', pinned);
+      return null;
+    }
+    useAgentWatch.getState().watch('c1', { agentId: 'api-ajani', runId: 'run-b' });
+    const { rerender } = render(<Probe pinned />);
+    // Both reads: the conversation's and the followed agent's.
+    expect(seen).toEqual([
+      { conversationId: 'c1', questionsInChat: true },
+      { conversationId: 'c1', runId: 'run-b', agentId: 'api-ajani', questionsInChat: true },
+    ]);
+    seen.length = 0;
+    rerender(<Probe pinned={false} />);
+    expect(seen).toEqual([
+      { conversationId: 'c1' },
+      { conversationId: 'c1', runId: 'run-b', agentId: 'api-ajani' },
+    ]);
+  });
+
+  it('K-451: names the questions that got no card in the chat, so the view model suggests those', () => {
+    const seen: ViewScope[] = [];
+    model.focus = (scope) => {
+      seen.push(scope);
+      return null;
+    };
+    function Probe({ released }: { released: string[] }) {
+      useWatchedFocus('c1', true, released);
+      return null;
+    }
+    const { rerender } = render(<Probe released={['q2']} />);
+    expect(seen).toEqual([
+      { conversationId: 'c1', questionsInChat: true, releasedQuestions: ['q2'] },
+      { conversationId: 'c1', questionsInChat: true, releasedQuestions: ['q2'] },
+    ]);
+    seen.length = 0;
+    rerender(<Probe released={[]} />);
+    expect(seen).toEqual([
+      { conversationId: 'c1', questionsInChat: true },
+      { conversationId: 'c1', questionsInChat: true },
+    ]);
+  });
+
   it("keeps another agent's question in front while one agent is followed", () => {
     const question: FocusSuggestion = {
       kind: 'question',

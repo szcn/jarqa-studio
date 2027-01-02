@@ -2,9 +2,13 @@ import type { Page } from '@playwright/test';
 import { blocking, scan } from './helpers/axe.ts';
 import {
   assistantMessages,
+  chatRow as row,
+  chatRowMenu as rowMenu,
   conversationId,
   exchange,
   expectReply,
+  openChats,
+  recentChat,
   send,
   serverConversation,
   serverConversations,
@@ -15,18 +19,8 @@ import { expect, getJson, gotoConnected, test } from './helpers/fixtures.ts';
 
 /**
  * What a reader does with a conversation besides sending: edit, copy, scroll, the keyboard,
- * the sidebar's list, a phone-sized window. Scripted model runtime, like 12-chat.spec.ts.
+ * the conversation table and the sidebar's last conversations (K-450), a phone-sized window. Scripted model runtime, like 12-chat.spec.ts.
  */
-
-const row = (page: Page, id: string) =>
-  page.locator(`[data-testid="conversation-row"][data-conversation-id="${id}"]`);
-
-/** Opens a conversation row's menu and picks an entry by its visible name. */
-async function rowMenu(page: Page, id: string, entry: string): Promise<void> {
-  await row(page, id).hover();
-  await row(page, id).getByTestId('conversation-menu').click();
-  await page.getByRole('menuitem', { name: entry, exact: true }).click();
-}
 
 /** Waits until no message's actions are in the middle of their opacity transition. */
 async function fadesDone(page: Page): Promise<void> {
@@ -214,7 +208,8 @@ test('keyboard: Enter sends, Shift+Enter breaks the line, Esc stops a reply, and
     'satır bir\nsatır iki',
   );
   // The line break is kept on screen.
-  expect(await userMessages(page).first().locator('div').first().innerText()).toBe(
+  // (K-451: the bubble also carries its "Sen" kicker; the text is its own element.)
+  expect(await userMessages(page).first().getByTestId('message-text').innerText()).toBe(
     'satır bir\nsatır iki',
   );
 
@@ -266,7 +261,7 @@ test('keyboard: Enter sends, Shift+Enter breaks the line, Esc stops a reply, and
     .toBe(true);
 });
 
-test('sidebar: a conversation is renamed, archived, restored and deleted; each change is the server’s', async ({
+test('conversation table: a conversation is renamed, archived, restored and deleted; each change is the server’s and the sidebar follows', async ({
   page,
   studio,
 }) => {
@@ -278,20 +273,21 @@ test('sidebar: a conversation is renamed, archived, restored and deleted; each c
   await exchange(page, 'İkinci sohbet konusu', 1);
   const second = await conversationId(page);
 
-  // Newest first; the title comes from the first message; the open one is marked.
+  // Newest first; the title comes from the first message; the open one is marked. In the
+  // sidebar's last conversations (K-450) ...
+  const recentTitles = page.getByTestId('recent-chat-title');
+  await expect(page.getByTestId('recent-chat')).toHaveCount(2);
+  await expect(recentTitles).toHaveText(['İkinci sohbet konusu', 'Birinci sohbet konusu']);
+  await expect(recentChat(page, second)).toHaveAttribute('aria-current', 'page');
+  await expect(recentChat(page, first)).not.toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('chats-total')).toHaveText('2');
+  // ... and in the table, where a row's menu is.
+  await openChats(page);
   await expect(page.getByTestId('conversation-row')).toHaveCount(2);
   await expect(page.getByTestId('conversation-link')).toHaveText([
     'İkinci sohbet konusu',
     'Birinci sohbet konusu',
   ]);
-  await expect(row(page, second).getByTestId('conversation-link')).toHaveAttribute(
-    'aria-current',
-    'page',
-  );
-  await expect(row(page, first).getByTestId('conversation-link')).not.toHaveAttribute(
-    'aria-current',
-    'page',
-  );
 
   // Rename: Esc cancels, Enter saves.
   await rowMenu(page, first, 'Yeniden adlandır');
@@ -310,6 +306,10 @@ test('sidebar: a conversation is renamed, archived, restored and deleted; each c
   await expect(row(page, first).getByTestId('conversation-link')).toHaveText(
     'Ödeme akışı testleri',
   );
+  // The sidebar's row has the new title without a reload.
+  await expect(recentChat(page, first).getByTestId('recent-chat-title')).toHaveText(
+    'Ödeme akışı testleri',
+  );
   await expect
     .poll(async () => (await serverConversation(studio.url, first)).conversation.title)
     .toBe('Ödeme akışı testleri');
@@ -320,17 +320,25 @@ test('sidebar: a conversation is renamed, archived, restored and deleted; each c
   await expect(row(page, first)).toHaveCount(0);
   await expect(page.getByTestId('conversation-row')).toHaveCount(1);
   expect((await serverConversation(studio.url, first)).conversation.archivedAt).not.toBeNull();
-  await page.getByTestId('conversation-filter').click();
-  await expect(page.getByTestId('conversation-list')).toHaveAttribute('data-filter', 'archived');
+  // Archived is not one of the last conversations, and not counted among them.
+  await expect(recentChat(page, first)).toHaveCount(0);
+  await expect(page.getByTestId('chats-total')).toHaveText('1');
+  await page.getByTestId('chats-view-archived').click();
+  await expect(page.getByTestId('chats-page')).toHaveAttribute('data-view', 'archived');
+  await expect(page).toHaveURL(/\/chats\?archived=1$/);
   await expect(page.getByTestId('conversation-link')).toHaveText(['Ödeme akışı testleri']);
-  // An archived conversation can still be read.
+  // An archived conversation can still be read; its place in the sidebar is "Tüm sohbetler".
   await row(page, first).getByTestId('conversation-link').click();
   await expect(userMessages(page)).toHaveText(['Sen: Birinci sohbet konusu']);
+  await expect(page.getByTestId('nav-chats')).toHaveAttribute('data-active', 'true');
+  await page.goBack();
+  await expect(page.getByTestId('chats-page')).toHaveAttribute('data-view', 'archived');
   await rowMenu(page, first, 'Arşivden çıkar');
-  await expect(page.getByTestId('conversation-list-empty')).toHaveText('Arşivde sohbet yok.');
-  await page.getByTestId('conversation-filter').click();
-  await expect(page.getByTestId('conversation-list')).toHaveAttribute('data-filter', 'active');
+  await expect(page.getByTestId('chats-no-match')).toContainText('Arşivde sohbet yok');
+  await page.getByTestId('chats-view-all').click();
+  await expect(page.getByTestId('chats-page')).toHaveAttribute('data-view', 'all');
   await expect(page.getByTestId('conversation-row')).toHaveCount(2);
+  await expect(page.getByTestId('recent-chat')).toHaveCount(2);
   expect((await serverConversation(studio.url, first)).conversation.archivedAt).toBeNull();
 
   // Delete asks first; cancelling keeps it.
@@ -342,13 +350,16 @@ test('sidebar: a conversation is renamed, archived, restored and deleted; each c
   await expect(confirm).toHaveCount(0);
   await expect(page.getByTestId('conversation-row')).toHaveCount(2);
 
-  // Deleting the open conversation goes back to the new-conversation screen.
-  await expect(page).toHaveURL(new RegExp(`/c/${first}$`));
+  // Deleting: the row is gone from the table and from the sidebar; the table stays on screen
+  // (K-450: the conversation being deleted is never the open one any more, so there is no
+  // conversation screen to leave).
   await rowMenu(page, first, 'Sil');
   await row(page, first).getByTestId('conversation-delete-confirm-action').click();
   await expect(row(page, first)).toHaveCount(0);
-  await expect(page).toHaveURL(studio.url + '/');
-  await expect(page.getByTestId('chat-screen')).toHaveAttribute('data-mode', 'welcome');
+  await expect(page.getByTestId('conversation-row')).toHaveCount(1);
+  await expect(recentChat(page, first)).toHaveCount(0);
+  await expect(page.getByTestId('chats-total')).toHaveText('1');
+  await expect(page).toHaveURL(studio.url + '/chats');
   expect((await getJson(`${studio.url}/api/conversations/${first}`)).status).toBe(404);
   expect((await serverConversations(studio.url)).items.map((c) => c.id)).toEqual([second]);
 
@@ -358,6 +369,8 @@ test('sidebar: a conversation is renamed, archived, restored and deleted; each c
   await page.getByTestId('chat-not-found-new').click();
   await expect(page.getByTestId('chat-screen')).toHaveAttribute('data-mode', 'welcome');
   await page.reload();
+  await expect(page.getByTestId('recent-chat-title')).toHaveText(['İkinci sohbet konusu']);
+  await openChats(page);
   await expect(page.getByTestId('conversation-link')).toHaveText(['İkinci sohbet konusu']);
 });
 
@@ -453,6 +466,11 @@ test('a11y (axe) conversation: Markdown reply, failed reply, edit field, streami
   await showActions();
   expect(blocking(await scan(page, 'chat-provider-blocked'))).toEqual([]);
 
+  // The row menu and the delete confirmation are the table's (K-450). The sidebar with its
+  // last conversation is on the page in every scan above and below.
+  await expect(recentChat(page, id)).toBeVisible();
+  await openChats(page);
+  expect(blocking(await scan(page, 'chats-table'))).toEqual([]);
   await row(page, id).hover();
   await row(page, id).getByTestId('conversation-menu').click();
   await expect(page.getByRole('menu')).toBeVisible();
@@ -520,7 +538,7 @@ test.describe('mobile 390x844', () => {
     // The drawer holds the conversations: start a new one, come back to the first.
     await page.getByTestId('mobile-menu-button').tap();
     const drawer = page.getByRole('dialog', { name: 'Gezinme menüsü' });
-    await expect(drawer.getByTestId('conversation-row')).toHaveCount(1);
+    await expect(drawer.getByTestId('recent-chat')).toHaveCount(1);
     await drawer.getByTestId('new-chat').tap();
     await expect(drawer).toHaveCount(0);
     await expect(page.getByTestId('chat-screen')).toHaveAttribute('data-mode', 'welcome');
@@ -528,15 +546,24 @@ test.describe('mobile 390x844', () => {
     await page.getByTestId('composer-send').tap();
     await expectReply(page, 1);
     await page.getByTestId('mobile-menu-button').tap();
-    await expect(drawer.getByTestId('conversation-row')).toHaveCount(2);
-    await row(page, first).getByTestId('conversation-link').tap();
+    await expect(drawer.getByTestId('recent-chat')).toHaveCount(2);
+    await recentChat(drawer, first).tap();
     await expect(drawer).toHaveCount(0);
     await expect(page).toHaveURL(new RegExp(`/c/${first}$`));
     await expect(assistantMessages(page)).toHaveCount(3);
     await noOverflow('reopened conversation');
 
-    // Rename from the drawer: the field keeps the focus when the menu closes.
+    // The drawer as a whole is scanned with its last conversations in it.
     await page.getByTestId('mobile-menu-button').tap();
+    await expect(drawer.getByTestId('recent-chat')).toHaveCount(2);
+    await fadesDone(page);
+    expect(blocking(await scan(page, 'mobile-chat-drawer'))).toEqual([]);
+    // Rename (K-450): from the drawer to the table, which is cards at this width; the field
+    // keeps the focus when the menu closes.
+    await drawer.getByTestId('nav-chats').tap();
+    await expect(drawer).toHaveCount(0);
+    await expect(page.getByTestId('conversation-row')).toHaveCount(2);
+    await noOverflow('conversation cards');
     await row(page, first).getByTestId('conversation-menu').tap();
     await page.getByRole('menuitem', { name: 'Yeniden adlandır', exact: true }).tap();
     const rename = page.getByTestId('conversation-rename-input');
@@ -546,10 +573,19 @@ test.describe('mobile 390x844', () => {
     await rename.fill('Telefon sohbeti');
     await rename.press('Enter');
     await expect(row(page, first).getByTestId('conversation-link')).toHaveText('Telefon sohbeti');
-    await fadesDone(page);
-    expect(blocking(await scan(page, 'mobile-chat-drawer'))).toEqual([]);
+    await noOverflow('renamed card');
+    expect(blocking(await scan(page, 'mobile-chats-cards'))).toEqual([]);
+    // Back in the conversation from its card; the drawer shows the new title.
+    await row(page, first).getByTestId('conversation-link').tap();
+    await expect(page).toHaveURL(new RegExp(`/c/${first}$`));
+    await expect(assistantMessages(page)).toHaveCount(3);
+    await page.getByTestId('mobile-menu-button').tap();
+    await expect(recentChat(drawer, first).getByTestId('recent-chat-title')).toHaveText(
+      'Telefon sohbeti',
+    );
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0);
+    await fadesDone(page);
     expect(blocking(await scan(page, 'mobile-chat'))).toEqual([]);
     expect(issues.all()).toEqual([]);
   });

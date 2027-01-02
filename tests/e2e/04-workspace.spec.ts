@@ -448,7 +448,7 @@ test.describe('workspace scoping', () => {
       expect(await serverLayout(studio.url)).toEqual(stored);
 
       // Back on Skill Mode the stored workspace is there again, untouched.
-      await page.getByTestId('nav-skill-mode').click();
+      await page.getByTestId('new-chat').click();
       await expect(page.getByTestId('workspace-toggle')).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByTestId('workspace')).toHaveAttribute('data-panel-count', '3');
       await expect(page.getByTestId('workspace-pane')).toBeVisible();

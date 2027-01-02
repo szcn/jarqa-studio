@@ -142,7 +142,10 @@ export function SkillWorkspace({
     <Tabs
       value={tab}
       onValueChange={(value) => setTab(value as SkillTab)}
-      className="flex min-h-0 min-w-0 flex-col gap-4"
+      // A container of its own: the views put their blocks in two columns by the width of the
+      // workspace, which is the whole page on `/skills/$name` and a narrow panel beside a
+      // conversation (where the page's container would say "wide").
+      className="@container flex min-h-0 min-w-0 flex-col gap-4"
       data-testid="skill-workspace"
       data-mode={mode}
     >

@@ -235,7 +235,9 @@ describe('/runs', () => {
     expect(ended.getAttribute('data-opens')).toBe('report');
     expect(within(ended).getByTestId('run-link').getAttribute('href')).toBe('/runs/run-api/report');
     expect(within(ended).getByTestId('run-screen-link').getAttribute('href')).toBe('/runs/run-api');
-    // K-391 (2): the row's actions are "Raporu aç" first (primary), "Koşuyu aç" second.
+    // K-391 (2): the row's actions are "Raporu aç" first, "Koşuyu aç" second. K-467: a page has
+    // one filled button at most and this is a list of rows, so the first is the bordered
+    // default button and the second the quiet one.
     const report = within(ended).getByTestId('run-report-link');
     const screenLink = within(ended).getByTestId('run-screen-link');
     expect(report.getAttribute('href')).toBe('/runs/run-api/report');
@@ -248,7 +250,9 @@ describe('/runs', () => {
     expect(report.compareDocumentPosition(screenLink) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(
       0,
     );
-    expect(report.className).toContain('bg-brand-fill');
+    expect(report.className).toContain('bg-panel');
+    expect(report.className).not.toContain('bg-brand-fill');
+    expect(screenLink.className).toContain('bg-transparent');
     expect(screenLink.className).not.toContain('bg-brand-fill');
     // Stopped without a result: ended all the same, so it opens on the report.
     expect(
@@ -429,9 +433,10 @@ describe('/runs', () => {
     await mountRuns('/runs?agentId=silinmis-ajan');
     expect(await screen.findByTestId('runs-empty-filter')).toBeTruthy();
     expect(lastQuery(reads)).toMatchObject({ agentId: 'silinmis-ajan' });
+    // The select carries its name inside, in front of the value (K-467).
     await waitFor(() =>
       expect(screen.getByTestId('runs-filter-agent').textContent).toBe(
-        t('runs.filter.unknownOption', { value: 'silinmis-ajan' }),
+        t('runs.filter.agentLabel') + t('runs.filter.unknownOption', { value: 'silinmis-ajan' }),
       ),
     );
   });
@@ -475,6 +480,45 @@ describe('/runs', () => {
     await user.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     expect(document.getElementById(toggle.getAttribute('aria-controls')!)).toBeTruthy();
+  });
+
+  // K-467: the dates, the Jira key and the two groups of choices are behind the button at every
+  // width. A filter that is set must not be out of sight.
+  it('arrives with the folded filters open when the address sets one of them, and counts them on the button', async () => {
+    serve(() => [apiRun]);
+    await mountRuns('/runs?result=failed&phase=ended');
+    await row('run-api');
+    const toggle = screen.getByTestId('runs-filters-toggle');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(box('runs-filter-result', t('run.result.failed')).checked).toBe(true);
+    // Two filters are set; the button counts the one behind it, not the select beside it.
+    expect(screen.getByTestId('runs-filters-toggle-count').textContent).toBe('1');
+    expect(toggle.textContent).toBe(
+      `${t('runs.filter.hide')}1, ${t('runs.filter.foldActive', { count: 1 })}`,
+    );
+    expect(screen.getByTestId('runs-filter-active').textContent).toBe(
+      t('runs.filter.active', { count: 2 }),
+    );
+  });
+
+  it('opens the folded filters when a link sets one of them, also after they were closed by hand', async () => {
+    serve(() => [{ ...apiRun, jiraKey: 'QA-1' }]);
+    // A select is beside the button: it opens nothing and the button counts nothing.
+    const { user } = await mountRuns('/runs?phase=ended');
+    const toggle = screen.getByTestId('runs-filters-toggle');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByTestId('runs-filters-toggle-count')).toBeNull();
+    // A choice of the block, then closed by hand: it stays closed and keeps its count.
+    await user.click(toggle);
+    await user.click(box('runs-filter-result', t('run.result.failed')));
+    await user.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByTestId('runs-filters-toggle-count').textContent).toBe('1');
+    // The Jira key of a row replaces the filters with one of the block: it opens again.
+    await user.click(within(await row('run-api')).getByTestId('run-jira'));
+    await waitFor(() => expect(toggle.getAttribute('aria-expanded')).toBe('true'));
+    expect((screen.getByTestId('runs-filter-jira') as HTMLInputElement).value).toBe('QA-1');
+    expect(screen.getByTestId('runs-filters-toggle-count').textContent).toBe('1');
   });
 
   it('pages with the server’s cursor: more on request, and a new filter starts at its first page', async () => {
@@ -594,8 +638,11 @@ describe('/runs', () => {
     reads.facets.mockRejectedValue(new Error('bozuk'));
     await mountRuns('/runs?agentId=api-ajani');
     expect(await row('run-api')).toBeTruthy();
-    // Without options the control shows the value the address carries, as it is.
-    expect(screen.getByTestId('runs-filter-agent').textContent).toBe('api-ajani');
+    // Without options the control shows the value the address carries, as it is (after its
+    // own name, which the select carries inside since K-467).
+    expect(screen.getByTestId('runs-filter-agent').textContent).toBe(
+      t('runs.filter.agentLabel') + 'api-ajani',
+    );
   });
 
   it('says the server is unreachable: nothing to list, or the last list read', async () => {

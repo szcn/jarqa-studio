@@ -6,6 +6,7 @@ import { resolved, useReportLookup } from '../lookup';
 import { CaseName, EvidenceList } from '../parts';
 import { countByStatus, CRITERION_KIND, CRITERION_STATUS, orderedCriteria } from './model';
 import { JiraText } from './ReportJiraSource';
+import { brandCase } from '../../lib/brandCase';
 
 const cell = 'px-2.5 py-2 align-top';
 const head = 'kicker px-2.5 py-2 font-normal whitespace-nowrap';
@@ -31,7 +32,9 @@ export function ReportJiraCriteria({ runId, jiraKey }: { runId: string; jiraKey:
       data-issue={link.issueKey}
       data-not-in-plan={outside}
     >
-      <h3 className="kicker">{t('jira.report.criteriaTitle', { key: link.issueKey })}</h3>
+      <h3 className="kicker">
+        {brandCase(t('jira.report.criteriaTitle', { key: link.issueKey }))}
+      </h3>
       {outside > 0 ? (
         <p className="text-sm text-pretty text-warning" data-testid="report-jira-not-in-plan">
           {t('jira.report.notInPlan', { count: outside })}
@@ -43,7 +46,7 @@ export function ReportJiraCriteria({ runId, jiraKey }: { runId: string; jiraKey:
         </p>
       ) : (
         <div
-          className="overflow-x-auto rounded-sm border border-line"
+          className="overflow-x-auto rounded-md border border-line"
           tabIndex={0}
           role="group"
           aria-label={t('jira.report.criteriaTitle', { key: link.issueKey })}
@@ -73,7 +76,7 @@ export function ReportJiraCriteria({ runId, jiraKey }: { runId: string; jiraKey:
                 return (
                   <tr
                     key={criterion.criterionId}
-                    className="border-b border-line-subtle last:border-b-0"
+                    className="border-b border-line-subtle transition-colors motion-fast last:border-b-0 hover:bg-hover"
                     data-testid={`report-jira-criterion-${criterion.criterionId}`}
                     data-status={criterion.status}
                     data-kind={criterion.kind}

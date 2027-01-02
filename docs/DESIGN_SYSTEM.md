@@ -30,6 +30,7 @@ Kaynak: `apps/web/src/styles/tokens.css` (belirteçler), `theme.css` (Tailwind 4
 | `--brand-text`                                         | `#F5606D`                                     | Marka renkli metin                           |
 | `--focus-ring`                                         | `#8FB0FF`                                     | Klavye odağı                                 |
 | `--ai`                                                 | `#A78BFA`                                     | Yalnız yapay zekâ öğeleri                    |
+| `--ai-surface` / `--ai-strong`                         | `#17142A` / `#C4B5FD`                         | Ajanın açık sorusunun kartı ve vurgusu       |
 | `--status-running` / `success` / `warning` / `failure` | `#6CB4EE` / `#4CC38A` / `#E8AD55` / `#FF7482` | Durum; her birinin `-soft` zemini var        |
 
 ### Kontrast
@@ -55,7 +56,8 @@ Geist (arayüz) ve Geist Mono (makine metni, kısayol, küçük başlık). İkis
 
 | Belirteç                           | Değer                                    |
 | ---------------------------------- | ---------------------------------------- |
-| Üst çubuk yüksekliği               | 48 px                                    |
+| İnce şerit (yalnız 768 px altında) | 48 px                                    |
+| Köşe: denetim / kart, panel        | 8 px / 12 px (kbd ve küçük çip 3 px)     |
 | Kenar çubuğu, açık / dar           | 224 px / 52 px                           |
 | Okuma ve oluşturucu sütunu         | 720 px                                   |
 | Ayar benzeri sayfa genişliği       | 880 px                                   |
@@ -71,13 +73,19 @@ Her etkileşimli bileşen varsayılan, üzerine gelme, basılı, odak ve devre d
 
 Kural: bir bileşen ancak üründe ya da örnek sayfasında gerçekten kullanılıyorsa eklenir.
 
+**Rozet (`Badge`, `StatusIndicator`).** Hap biçimindedir: 12 px / 600, tam yuvarlak, kenarlıksız, yumuşak durum zemini üstünde durum rengi. `tone` verilen rozet bir durumdur ve 6 px nokta taşır; `tone` verilmeyen düz etikettir, noktasızdır; sayı rozetlerinde `dot={false}`. Nokta ayrı bir öğe değil arka plan çizimidir; erişilebilir ad değişmez.
+
+**Küçük başlık (`kicker`).** Geist Mono, büyük harf, harf aralığı 0,08 em. Sayfa Türkçe olduğundan stille büyütülen marka adları (`Jira`, `Skill`, `iOS` …) `lang="en"` ile işaretlenir (`lib/brandCase.tsx`); yoksa "JİRA" olur.
+
+**Kabuk.** Masaüstünde üst çubuk yoktur: logo ve daralt düğmesi kenar çubuğunun başında, kişi, rol ve bağlantı durumu dibindedir; çalışma alanı düğmesi sayfanın içindedir; her sayfada tek ve görünür bir `h1` bulunur. Dar / masaüstü kararı kabukta tek değişkenden (`AppShell` içindeki `isDesktop`) okunur.
+
 ## Duyarlı davranış
 
 | Genişlik  | Davranış                                                                 |
 | --------- | ------------------------------------------------------------------------ |
 | ≥ 1024 px | Kenar çubuğu + sohbet + (açıksa) yeniden boyutlanan çalışma alanı        |
 | < 1024 px | Çalışma alanı tam genişlikte katman olur; yalnız açıkça açılınca görünür |
-| < 768 px  | Kenar çubuğu, menü düğmesiyle açılan çekmeceye dönüşür                   |
+| < 768 px  | Kenar çubuğu, ince şeritteki menü düğmesiyle açılan çekmeceye dönüşür    |
 
 Denetlenen boyutlar: 1920×1080, 1440×900, 1280×800, 1024×768, 390×844.
 

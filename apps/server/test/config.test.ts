@@ -10,6 +10,7 @@ import {
   DEFAULT_MAX_TEST_RUNS,
   isLoopbackHost,
   loadConfig,
+  sourcesOf,
 } from '../src/config.ts';
 import { BRAND_NAME_MAX } from '@studio/contracts';
 import { REPO_ROOT } from '../src/paths.ts';
@@ -54,6 +55,15 @@ describe('config', () => {
         apiBase: 'https://api.bitrise.io',
         cacheMaxBytes: 5 * 1024 * 1024 * 1024,
         cacheMaxAgeMs: 14 * 24 * 60 * 60 * 1000,
+      },
+      // K-438: Slack's real address; the connection itself is off until two tokens are saved.
+      slack: { testMode: false, apiBase: 'https://slack.com/api' },
+      // K-443: the design services at their real addresses.
+      sources: {
+        testMode: false,
+        figmaApiBase: 'https://api.figma.com',
+        zeplinApiBase: 'https://api.zeplin.dev',
+        zeplinShortBase: 'https://zpl.io',
       },
       knowledge: {
         enabled: false,
@@ -288,6 +298,55 @@ describe('config', () => {
         () => loadConfig({ STUDIO_BITRISE_TEST_MODE: '1', STUDIO_BITRISE_API_BASE: bad }),
         bad,
       ).toThrow(/STUDIO_BITRISE_API_BASE/);
+  });
+
+  it('design services: the real addresses, or a loopback mock only in sources test mode', () => {
+    const names = [
+      ['STUDIO_FIGMA_API_BASE', 'https://api.figma.com', 'figmaApiBase'],
+      ['STUDIO_ZEPLIN_API_BASE', 'https://api.zeplin.dev', 'zeplinApiBase'],
+      ['STUDIO_ZEPLIN_SHORT_BASE', 'https://zpl.io', 'zeplinShortBase'],
+    ] as const;
+    const mock = 'http://127.0.0.1:50124';
+    for (const [name, real, field] of names) {
+      expect(
+        loadConfig({ STUDIO_SOURCES_TEST_MODE: '1', [name]: mock }).sources,
+        name,
+      ).toMatchObject({ testMode: true, [field]: mock });
+      for (const bad of [mock, `${real}/`, `${real}/v1`, `${real}.ornek.com`, 'https://ornek.com'])
+        expect(() => loadConfig({ [name]: bad }), bad).toThrow(new RegExp(name));
+      for (const bad of ['http://localhost:50124', 'http://127.0.0.1', 'http://127.0.0.1:1/x'])
+        expect(() => loadConfig({ STUDIO_SOURCES_TEST_MODE: '1', [name]: bad }), bad).toThrow(
+          new RegExp(name),
+        );
+    }
+    // Another feature's test mode does not open these.
+    expect(() =>
+      loadConfig({ STUDIO_BITRISE_TEST_MODE: '1', STUDIO_FIGMA_API_BASE: mock }),
+    ).toThrow(/STUDIO_FIGMA_API_BASE/);
+    // A hand-built config (tests) need not name the block.
+    expect(sourcesOf({})).toEqual(loadConfig({}).sources);
+  });
+
+  it('K-438, Slack address: the real API, or a loopback mock only in Slack test mode', () => {
+    expect(loadConfig({}).slack).toEqual({ testMode: false, apiBase: 'https://slack.com/api' });
+    expect(
+      loadConfig({ STUDIO_SLACK_TEST_MODE: '1', STUDIO_SLACK_API_BASE: 'http://127.0.0.1:50123' })
+        .slack,
+    ).toEqual({ testMode: true, apiBase: 'http://127.0.0.1:50123' });
+    for (const bad of [
+      'http://127.0.0.1:50123', // without test mode
+      'https://slack.com/api/',
+      'https://slack.com',
+      'https://slack.com.ornek.com/api',
+    ])
+      expect(() => loadConfig({ STUDIO_SLACK_API_BASE: bad }), bad).toThrow(
+        /STUDIO_SLACK_API_BASE/,
+      );
+    for (const bad of ['http://localhost:50123', 'http://127.0.0.1', 'http://127.0.0.1:1/x'])
+      expect(
+        () => loadConfig({ STUDIO_SLACK_TEST_MODE: '1', STUDIO_SLACK_API_BASE: bad }),
+        bad,
+      ).toThrow(/STUDIO_SLACK_API_BASE/);
   });
 
   it('recognises loopback hosts', () => {

@@ -11,9 +11,12 @@ import { cpSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import BetterSqlite3 from 'better-sqlite3';
 import { BITRISE_TOKEN_ACCOUNT } from '../app-builds/bitrise.ts';
+import { SLACK_APP_TOKEN_ACCOUNT, SLACK_BOT_TOKEN_ACCOUNT } from '../slack/client.ts';
 import { KNOWLEDGE_KEYCHAIN_ACCOUNT } from '../config.ts';
 import { displayNameOf, IDENTITY_PATTERN } from '../identity/store.ts';
 import { KeychainJiraSecrets } from '../jira/credentials.ts';
+import { FIGMA_TOKEN_ACCOUNT } from '../sources/figma.ts';
+import { ZEPLIN_TOKEN_ACCOUNT } from '../sources/zeplin.ts';
 import { EncryptedFileBackend, secretStoreFile } from './backend.ts';
 import type { SecretBackend } from './backend.ts';
 
@@ -223,6 +226,16 @@ export async function exportForPod(options: {
     }
     // The installation's Bitrise token. In the keyed store: a long one is split over entries.
     await carry(BITRISE_TOKEN_ACCOUNT, true);
+    // K-444: the design tokens of the installation, kept the same way.
+    await carry(FIGMA_TOKEN_ACCOUNT, true);
+    await carry(ZEPLIN_TOKEN_ACCOUNT, true);
+    // K-438: the Slack tokens. The local "who may use" list stays: the pod knows people by sign-in.
+    const slackBot = await carry(SLACK_BOT_TOKEN_ACCOUNT, true);
+    const slackApp = await carry(SLACK_APP_TOKEN_ACCOUNT, true);
+    if (slackBot !== null && slackApp !== null)
+      review.push(
+        'Slack bağlantısı taşındı: aynı Slack uygulamasına iki kurulum bağlanırsa olaylar ikisi arasında bölünür; bu makinedeki bağlantıyı kaldırın ya da pod için ayrı bir Slack uygulaması kurun',
+      );
     // Entries outside the keyed store: stored as they are.
     for (const account of [KNOWLEDGE_KEYCHAIN_ACCOUNT, 'anthropic-api-key']) {
       const value = await options.source.entry(account).get();

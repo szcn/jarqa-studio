@@ -17,7 +17,7 @@ export function HindsightBadge({ health }: { health: KnowledgeHealth | null }) {
   const profileUnreadable = health?.profileReadable === false;
   return (
     <div
-      className="flex flex-wrap items-center gap-x-4 gap-y-1.5"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1.5"
       data-testid="knowledge-hindsight"
       data-health={status}
       data-profile={profile}
@@ -44,6 +44,10 @@ export function HindsightBadge({ health }: { health: KnowledgeHealth | null }) {
 }
 
 type Declared = 'local' | 'subscription';
+
+/** One fact of the health card: a line in a narrow card, a column in a wide one. */
+const fact =
+  'flex min-h-10 items-center justify-between gap-4 py-2 @lg:min-h-0 @lg:flex-col @lg:items-start @lg:justify-start @lg:gap-0.5 @lg:py-0';
 
 export interface ProfileCardProps {
   health: KnowledgeHealth | null;
@@ -100,7 +104,9 @@ export function ProfileCard({
         ) : undefined
       }
     >
-      <div className="flex flex-col gap-4">
+      {/* A container of its own: the card is a third of the overview and the whole reading
+          column of the settings, so the facts follow the card's width, not the page's. */}
+      <div className="@container flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
           <StatusIndicator
             tone={info.tone}
@@ -132,14 +138,16 @@ export function ProfileCard({
             </span>
           ) : null}
         </div>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-2 @2xl:grid-cols-4">
-          <div className="flex flex-col gap-0.5">
+        {/* In a narrow card each fact is a line (name left, value right); in a wide one they
+            stand side by side. */}
+        <dl className="flex flex-col divide-y divide-line-subtle border-y border-line-subtle @lg:grid @lg:grid-cols-4 @lg:gap-x-6 @lg:divide-y-0 @lg:border-y-0">
+          <div className={fact}>
             <dt className="text-xs text-fg-muted">{t('knowledge.hindsight.active')}</dt>
             <dd className="text-sm text-fg" data-testid="knowledge-profile-active">
               {t(LLM_PROFILE[profile?.active ?? 'unknown'].labelKey)}
             </dd>
           </div>
-          <div className="flex flex-col gap-0.5">
+          <div className={fact}>
             <dt className="text-xs text-fg-muted">{t('knowledge.hindsight.declared')}</dt>
             <dd
               className="text-sm text-fg"
@@ -151,7 +159,7 @@ export function ProfileCard({
                 : t('knowledge.hindsight.notDeclared')}
             </dd>
           </div>
-          <div className="flex flex-col gap-0.5">
+          <div className={fact}>
             <dt className="text-xs text-fg-muted">{t('knowledge.hindsight.observed')}</dt>
             <dd
               className="text-sm text-fg"
@@ -161,7 +169,7 @@ export function ProfileCard({
               {t(LLM_PROFILE[profile?.observed ?? 'unknown'].labelKey)}
             </dd>
           </div>
-          <div className="flex flex-col gap-0.5">
+          <div className={fact}>
             <dt className="text-xs text-fg-muted">{t('knowledge.hindsight.verification')}</dt>
             <dd className="text-sm" data-testid="knowledge-profile-verified">
               {profileUnreadable ? (

@@ -39,7 +39,8 @@ export function AgentsView({
   const supported = definition.metadata.supportedAgents;
 
   return (
-    <div className="flex flex-col gap-4" data-testid="skill-view-agents">
+    // Two short blocks: side by side from a workspace width of 56rem.
+    <div className="grid grid-cols-1 gap-4 @4xl:grid-cols-2" data-testid="skill-view-agents">
       <ViewBlock
         title={t('skills.agents.usingTitle')}
         description={t('skills.agents.usingBody')}
@@ -147,7 +148,9 @@ export function ToolsView({
                     disabled={!apply || pending}
                     onChange={(event) => void toggle(tool.id, event.target.checked)}
                   />
-                  <div className="min-w-0 flex-1">
+                  {/* From a workspace width of 56rem a tool is one table row: its name in a
+                      column of its own, what it does beside it. */}
+                  <div className="min-w-0 flex-1 @4xl:grid @4xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] @4xl:items-baseline @4xl:gap-x-6">
                     <label
                       htmlFor={inputId}
                       className="flex flex-wrap items-center gap-x-2 gap-y-1"
@@ -160,7 +163,7 @@ export function ToolsView({
                     </label>
                     <p className="text-xs text-pretty text-fg-secondary">{tool.description}</p>
                     {tool.available ? null : (
-                      <p className="mt-0.5 text-xs text-fg-muted">
+                      <p className="mt-0.5 text-xs text-fg-muted @4xl:col-start-2">
                         {tool.turnedOff
                           ? t('skills.tools.turnedOff')
                           : tool.plannedPhase === null

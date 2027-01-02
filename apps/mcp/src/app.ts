@@ -11,20 +11,26 @@ import {
   buildRunIndex,
   renderErrorPage,
   reportHeaders,
-  isPartialPassRun,
-  PARTIAL_PASS_LABEL,
-  runResultInfo,
+  verdictOf,
   ID_RE,
   IMAGE_TYPES,
   JIRA_RE,
+  RUN_STATE_FINAL,
   VIDEO_TYPES,
   type Access,
   type ReportOptions,
   type ReportResult,
 } from './report.js';
-import { makeLinks, makeSigner, normJira, type LinkScope } from './links.js';
+import {
+  isReadOnlyLink,
+  makeLinks,
+  makeSigner,
+  normJira,
+  type LinkMaker,
+  type LinkScope,
+} from './links.js';
 import { SEVERITY_LABEL, deriveFindings, isSecurityRun, type Json } from './findings.js';
-import { NEXT_ACTIONS_NOTE, buildNextActions } from './followup.js';
+import { NEXT_ACTIONS_NOTE, buildNextActions, devAgentView } from './followup.js';
 import {
   CODE_MAX_LENGTH,
   CODE_PAGE_HEADERS,
@@ -40,8 +46,17 @@ import {
   REFUSAL_TEXT,
   accountFormPage,
   accountView,
+  outsideView,
   type AccountView,
 } from './account-card.js';
+import {
+  PERSON_HEADER,
+  externalDoor,
+  isExternalKey,
+  isRefusal,
+  needsPerson,
+  type ExternalRefusal,
+} from './external.js';
 import { makeMasker } from './mask.js';
 import { findKey, inviteOk, registerKey, type KeyRole, type PersonalKey } from './personal-keys.js';
 import {
@@ -184,11 +199,43 @@ export const BASE_INSTRUCTIONS = [
   'Kullanıcının verdiği test metnini (criterion, text) OLDUĞU GİBİ geçirin: özetlemeyin, yumuşatmayın, cümle eklemeyin ya da çıkarmayın, kendi kısıtınızı eklemeyin. Metinle ilgili bir çekinceniz varsa metni değiştirmek yerine kullanıcıya söyleyin.',
   'Kayıtlı bir şablon varsa (list_test_templates) metni kendiniz yazmak yerine run_test_template kullanın: metin sunucudaki dosyadan gelir.',
   'Koşan bir işe kullanıcının sözünü iletmek için send_message kullanın; metin aynen gider.',
-  'Testi bu sunucunun araçları yapar, siz yapmazsınız: run_test / run_jira_test / run_test_template çağrısından sonra test edilen siteyi kendi tarayıcınızda AÇMAYIN, testi kendiniz yürütmeye ya da sonucu başka araçla (tarayıcı, kabuk, dosya) doğrulamaya kalkmayın. Koşu hazırlanırken (status: no_run_yet), sıradayken (status: queued) ve sürerken yalnız get_run_status ile bekleyin ve waitSeconds: 50 verin: tek çağrı durum değişene kadar bekler (istemciniz uzun çağrıyı zaman aşımına düşürürse daha küçük bir değer verin). Sıradaysa kullanıcıya sıradaki yerini (queue.ahead: önündeki test sayısı) söyleyin; süre tahmini uydurmayın, testi yeniden başlatmayın.',
+  'Testi bu sunucunun araçları yapar, siz yapmazsınız: run_test / run_jira_test / run_test_template çağrısından sonra test edilen siteyi kendi tarayıcınızda AÇMAYIN, testi kendiniz yürütmeye ya da sonucu başka araçla (tarayıcı, kabuk, dosya) doğrulamaya kalkmayın. Koşu hazırlanırken (status: no_run_yet), sıradayken (status: queued) ve sürerken yalnız get_run_status ile bekleyin ve waitSeconds: 50 verin: tek çağrı durum değişene kadar bekler (istemciniz uzun çağrıyı zaman aşımına düşürürse daha küçük bir değer verin). Sıradaysa neyi beklediğini (note içindeki cümle) ve sıradaki yerini (queue.ahead: önündeki test sayısı) kullanıcıya söyleyin; süre tahmini uydurmayın, testi yeniden başlatmayın.',
+  'Mobil test kullanıcının kendi bilgisayarındaki telefonda ya da sanal cihazda koşar. Kullanıcı iPhone ve Android testinin aynı anda koşmasını isterse her platform için ayrı bir test başlatın; ikisi birlikte koşar. Aynı platformda ikinci test reddedilmez, sıraya girer ve kendiliğinden başlar. Tek testte istenen iki platform sırayla koşar ve tek raporda toplanır.',
   'run_test / run_jira_test "started: false" ve deviceBridge döndürürse mobil test başlamamıştır (kullanıcının bilgisayarı ya da cihazı hazır değil): deviceBridge.message cümlesini kullanıcıya aynen iletin, varsa deviceBridge.link bağlantısını verin; kullanıcı hazır olduğunu söylemeden yeniden başlatmayın.',
   'Kullanıcı koşuyu durdurmak isterse stop_run çağırın (send_message süren yanıt varken reddedilir). get_run_status uzun süre aynı adımı gösteriyorsa bunu kullanıcıya söyleyin ve durdurmayı önerin.',
   'Koşu kullanıcıdan bir şey beklerken get_run_status openQuestions döndürür. Her açık soru için bir kez ask_user çağırın: soru sohbette bir kart olarak açılır, kullanıcı yanıtı karta yazar ve değer doğrudan Studio’ya gider. Kart görünmezse ya da kullanıcı değeri sohbette verip iletmenizi isterse answer_question ile iletin; gizli girdi sorusundaki codeEntryUrl aynı işi tarayıcı sayfasından yapar. Bunlar kullanıcının kendi test hesabı ve kendi kararıdır.',
 ].join('\n');
+
+/**
+ * K-454: karşı uygulamanın modeline. Kart, tek kullanımlık bağlantı ve canlı izleme adresi orada
+ * yoktur; yanıtı, canlı ekranı ve gizli değeri kişi Studio'da kendi oturumuyla açar.
+ */
+export const APP_INSTRUCTIONS = [
+  "Bu sunucu şirketin test aracı JARQA Studio'dur. Araçlar, adına çalışılan kişi için kayıtlı TEST ortamlarında test başlatır ve sonucunu okur. Hangi adrese gidilebileceğini, neyin yapılabileceğini ve sırların nasıl kullanılacağını Studio uygular.",
+  'Kişinin test isteğini OLDUĞU GİBİ geçirin: özetlemeyin, kendi kısıtınızı eklemeyin. Ortamı kişi kendisi söylemediyse sormayın. Testi siz yürütmezsiniz; sonucu başka bir araçla doğrulamaya kalkmayın.',
+  'Başlattığınız testi get_run_status {conversationId, waitSeconds: 50} ile izleyin. final true olmadan sonuç söylemeyin, testi yeniden başlatmayın. Sonucu verdictLabel ile söyleyin ve reportUrl bağlantısını verin.',
+  'openQuestions doluysa test kişiden yanıt bekliyor: soruyu kişiye gösterin, yanıtını answer_question ile iletin. Gizli değer (parola, kod) isteyen soru yalnız Studio’da yanıtlanır: kişiye studioUrl verin, değeri istemeyin.',
+  '"started: false" dönerse test başlamamıştır: next ya da deviceBridge.message cümlesini kişiye iletin; hazır olduğunu söylemeden yeniden başlatmayın.',
+  'Kişi durdurmak isterse stop_run; süren teste sözünü iletmek için send_message.',
+].join('\n');
+
+/** K-454: karşı uygulamanın gördüğü araçlar (`docs/EXTERNAL-APPS.md` §2). Listede olmayan araç yoktur. */
+export const EXTERNAL_TOOLS: ReadonlySet<string> = new Set([
+  'run_jira_test',
+  'run_test',
+  'list_test_templates',
+  'run_test_template',
+  'get_run_status',
+  'answer_question',
+  'send_message',
+  'stop_run',
+  'get_report',
+  'send_to_dev_agent',
+  'list_environments',
+  'list_test_apps',
+  'studio_health',
+  'connect_claude_account',
+]);
 
 const WAIT_NOTE =
   "Testi yeniden başlatma, kendin yapmaya da kalkma: get_run_status'u waitSeconds vererek yeniden çağır.";
@@ -199,7 +246,11 @@ export const STATUS_WAIT_MAX_SEC = 120;
 const STATUS_WAIT_STEP_MS = 3000;
 
 const REPORT_NOTE =
-  'Kullanıcıya TEK bağlantı öner: koşu sürerken watchUrl (ekranı canlı gösteren sayfa; koşu başlar başlamaz göster, koşu bitince rapora kendisi geçer), koşu bitince reportUrl (ekran görüntüleri ve bulgularla HTML rapor). reportUrl koşu sürerken açılırsa o ana kadarki raporu gösterir ve kendini yeniler. studioUrl doluysa ve koşu sürüyorsa watchUrl’in yanına "Studio’da izle" diye ekle: koşunun Studio’daki sohbeti, canlı ekran sağ panelde açılır (kişi Studio’ya kendi hesabıyla girer). Bağlantı yalnız bu koşuyu açar ve sürelidir. conversationReportUrl / jiraReportUrl o konuşmanın ya da Jira işinin koşularını listeler (tek koşu varsa doğrudan raporunu açar); yalnız kullanıcı birden çok koşuyu isterse ver.';
+  'Kullanıcıya TEK bağlantı öner: koşu sürerken watchUrl (ekranı canlı gösteren sayfa; koşu başlar başlamaz göster, koşu bitince rapora kendisi geçer), koşu bitince reportUrl (ekran görüntüleri ve bulgularla HTML rapor). reportUrl koşu sürerken açılırsa o ana kadarki raporu gösterir ve kendini yeniler. studioUrl doluysa ve koşu sürüyorsa watchUrl’in yanına "Studio’da izle" diye ekle: koşunun Studio’daki sohbeti, canlı ekran sağ panelde açılır (kişi Studio’ya kendi hesabıyla girer). Bağlantı yalnız bu koşuyu açar ve sürelidir. conversationReportUrl / jiraReportUrl o konuşmanın ya da Jira işinin koşularını listeler (tek koşu varsa doğrudan raporunu açar): istek birden çok koşu açtıysa (runs) conversationReportUrl’i de ver.';
+
+/** K-454: karşı uygulamaya verilen bağlantılar yalnız okur. */
+const APP_REPORT_NOTE =
+  'Kişiye reportUrl bağlantısını verin: koşu sürerken o ana kadarki raporu gösterir ve kendini yeniler, bitince kesin rapordur. Bağlantı imzalıdır ve sürelidir; alan herkes raporu okur, hiçbir şeyi değiştiremez. Canlı ekran ve soruların yanıtı studioUrl adresindedir (kişi Studio’ya kendi hesabıyla girer). İstek birden çok koşu açtıysa (runs) conversationReportUrl hepsini listeler.';
 
 /** K-385: testin rapor alanları; kayıtta olmayan alan dönüşte de yoktur. */
 const REPORT_FIELDS = [
@@ -281,8 +332,13 @@ export function createApp(cfg: AppConfig): express.Express {
   const BASE_PATH = normalBasePath(cfg.basePath);
 
   /** K-358: isteği yapan kişi (kişisel anahtarla geldiyse). Ortak anahtarda boştur. */
-  const callers = new AsyncLocalStorage<{ user: string; role: KeyRole }>();
+  const callers = new AsyncLocalStorage<{ user: string; role: KeyRole; external: boolean }>();
   const callerUser = (): string | null => callers.getStore()?.user ?? null;
+  /**
+   * K-454: isteği şirketin bir başka uygulaması mı yaptı? Onun aldığı bağlantının kimlerin eline
+   * geçeceği bilinmez: iş gören hiçbir bağlantı (canlı izleme, kod, hesap) verilmez.
+   */
+  const fromApp = (): boolean => callers.getStore()?.external === true;
   /** K-360: davet koduyla kayıt olmuş kişi (yalnız kendi koşuları; ayar yok). */
   const restrictedCaller = (): boolean => callers.getStore()?.role === 'user';
   /**
@@ -403,13 +459,41 @@ export function createApp(cfg: AppConfig): express.Express {
     const mine = items.filter((r) => !r.conversationId || r.conversationId === conversationId);
     return {
       runs: mine.sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? ''))),
-      queue: runQueueOf(data.queue),
+      queue: queueOf(data.queue),
     };
   }
 
   async function runsOfConversation(conversationId: string): Promise<Json[]> {
     return (await conversationRuns(conversationId)).runs;
   }
+
+  /** Studio'nun bildirdiği sıra yeri; cümlesi, süren testin ve bilgisayarın adı da maskelenir. */
+  const queueOf = (value: unknown): RunQueue | null => {
+    const queue = runQueueOf(value);
+    if (queue === null) return null;
+    const { message, device } = queue;
+    return {
+      ...queue,
+      ...(message !== undefined ? { message: mask(message) } : {}),
+      ...(device !== undefined
+        ? {
+            device: {
+              ...device,
+              computer: mask(device.computer),
+              test: device.test === null ? null : mask(device.test).slice(0, 200),
+            },
+          }
+        : {}),
+    };
+  };
+  /** K-466: kişi kendi Claude'unda sorar; cihazı hangi testinin, nerede kullandığı da söylenir. */
+  const queueNote = ({ device, ...queue }: RunQueue): string => {
+    const holds =
+      device === undefined || device.test === null
+        ? ''
+        : ` Süren test: "${device.test}"${device.computer === '' ? '' : ` (${device.computer})`}.`;
+    return `${queueSentence(queue)}${holds} Bunu kullanıcıya söyle. ${WAIT_NOTE}`;
+  };
 
   /** Durumun "değişti" sayılan yüzü: adım sayısı gibi sürekli akan şeyler burada yoktur. */
   function statusMark(s: Json): string {
@@ -421,12 +505,14 @@ export function createApp(cfg: AppConfig): express.Express {
       s.final ?? null,
       s.verdict ?? null,
       s.queue?.ahead ?? null,
+      s.queue?.reason ?? null,
       s.conversation?.lastMessage?.status ?? null,
       s.preparation?.activity?.summary ?? null,
       s.conversation?.messageCount ?? null,
       questions.map((q) => q.questionId ?? q.id ?? null),
       criteria.map((c) => [c.state ?? null, c.result ?? null]),
-      s.deviceBridge?.state ?? null,
+      (Array.isArray(s.runs) ? (s.runs as Json[]) : []).map((r) => [r.runId, r.status]),
+      s.deviceBridge?.code ?? null,
     ]);
   }
 
@@ -509,6 +595,14 @@ export function createApp(cfg: AppConfig): express.Express {
     return { ok: false, message };
   }
 
+  /** K-454: hesabın bağlandığı yer, karşı uygulamaya: kişi oraya kendi oturumuyla girer. */
+  const accountAddress = (): { studioUrl?: string } =>
+    STUDIO_PUBLIC === null ? {} : { studioUrl: `${STUDIO_PUBLIC}/settings` };
+  const accountPlace = (): string => {
+    const { studioUrl } = accountAddress();
+    return `Hesabını JARQA Studio'da kendisi bağlar: Ayarlar → Claude hesabım${studioUrl ? ` (${studioUrl})` : ''}. Jetonu sohbete yazmasını istemeyin.`;
+  };
+
   /**
    * Kişisel anahtarla gelen kişi iş başlatabilir mi? Hesabı bağlı değilse iş BAŞLAMAZ; dönüş
    * modeli bağlama kartına yönlendirir. Ortak anahtarda (kimse adlandırılmamış) null döner.
@@ -517,13 +611,26 @@ export function createApp(cfg: AppConfig): express.Express {
     const user = callerUser();
     if (user === null) return { blocked: null, warning: null };
     const view = await accountOf(user);
-    if (view.state === 'connected') return { blocked: null, warning: view.warning };
+    if (view.state === 'connected')
+      return { blocked: null, warning: fromApp() ? null : view.warning };
+    const required = {
+      started: false,
+      reason: 'claude_account_required',
+      claudeAccount: view.statusText,
+    };
+    if (fromApp())
+      return {
+        warning: null,
+        blocked: {
+          ...required,
+          next: `Test başlamadı: bu kişinin Claude hesabı bağlı değil. ${accountPlace()} Bağladıktan sonra aynı isteği yeniden gönderin.`,
+          ...accountAddress(),
+        },
+      };
     return {
       warning: null,
       blocked: {
-        started: false,
-        reason: 'claude_account_required',
-        claudeAccount: view.statusText,
+        ...required,
         next: 'İş BAŞLATILMADI: bu kişinin Claude hesabı bağlı değil. Şimdi connect_claude_account aracını çağırın; sohbette "Claude hesabını bağla" kartı açılır ve kullanıcı jetonunu karta yapıştırır. Jetonu sohbete yazmasını İSTEMEYİN. Kart bağlandığını bildirince aynı isteği yeniden çağırın.',
       },
     };
@@ -538,12 +645,21 @@ export function createApp(cfg: AppConfig): express.Express {
     agentId?: string,
     /** K-391: elle seçilen bilgisayar / cihaz / test uygulaması (ad ya da kimlik). */
     given: DeviceChoiceInput = {},
+    /** K-454: çağıranın bu isteğe verdiği kimlik. */
+    requestId?: string,
   ): Promise<Json> {
     const gate = await accountGate();
     if (gate.blocked) return gate.blocked;
     const chosen = await resolveDeviceChoice(given);
     if (chosen.refused) return chosen.refused;
-    const clientRequestId = randomUUID();
+    // Studio yinelenen kimliğe yeni konuşma açmaz, ilkini döndürür. Kimlik kişiye bağlanır: başka
+    // birinin aynı kimliği onun konuşmasına ulaşamaz.
+    const clientRequestId =
+      requestId === undefined
+        ? randomUUID()
+        : createHash('sha256')
+            .update(`${callerUser() ?? ''}\n${requestId}`)
+            .digest('base64url');
     const body: Json = { text, clientRequestId };
     if (agentId) body.agentId = agentId;
     if (chosen.choice) body.device = chosen.choice;
@@ -563,13 +679,16 @@ export function createApp(cfg: AppConfig): express.Express {
 
     // Koşu kaydı konuşmadan biraz sonra oluşur; kısa süre bekle, yoksa null dön.
     let runIds: string[] = [];
-    for (let i = 0; i < 6 && runIds.length === 0; i++) {
+    let queue: RunQueue | null = null;
+    for (let i = 0; i < 6 && runIds.length === 0 && queue === null; i++) {
       try {
-        runIds = uniq((await runsOfConversation(conversationId)).map((r) => r.id as string));
+        const now = await conversationRuns(conversationId);
+        runIds = uniq(now.runs.map((r) => r.id as string));
+        queue = now.queue;
       } catch {
         break;
       }
-      if (runIds.length === 0) await sleep(500);
+      if (runIds.length === 0 && queue === null) await sleep(500);
     }
     const runId = runIds[0] ?? null;
     const result: Json = {
@@ -578,6 +697,10 @@ export function createApp(cfg: AppConfig): express.Express {
       clientRequestId,
       text,
       ...reportLinks(runId, conversationId, null),
+      // K-466: test hemen sıraya girdiyse (kendi bilgisayarında başka testi sürüyor) baştan söylenir.
+      ...(runId === null && queue !== null
+        ? { status: 'queued', queue, note: queueNote(queue) }
+        : {}),
       ...(gate.warning ? { claudeAccountWarning: gate.warning } : {}),
     };
     if (runIds.length > 1) result.otherRunIds = runIds.slice(1);
@@ -1026,11 +1149,12 @@ export function createApp(cfg: AppConfig): express.Express {
       (q: Json) => q.status === 'open',
     );
     if (open.length === 0) return {};
+    const app = fromApp();
     const items = open.flatMap((q: Json) =>
       (Array.isArray(q.questions) ? q.questions : []).map(
         (item: Json, _index: number, all: Json[]) => {
           // Kod sayfası tek maddeyi iletir; çok maddeli soruda Studio onu reddeder.
-          const secret = item.kind === 'secret' && all.length === 1;
+          const secret = !app && item.kind === 'secret' && all.length === 1;
           const text = mask(String(item.text ?? ''));
           return {
             questionId: q.id,
@@ -1046,7 +1170,7 @@ export function createApp(cfg: AppConfig): express.Express {
             askedAt: q.createdAt ?? null,
             // not_asked: ask_user çağrılmadı · pending: kart bekleniyor · shown: kart açıldı ·
             // not_shown: istemci kart göstermedi (soruyu sohbette sorun).
-            card: cardState(q.id, item.id),
+            ...(app ? {} : { card: cardState(q.id, item.id) }),
             ...(secret
               ? {
                   codeEntryUrl: `${PUBLIC_BASE}/kod/${
@@ -1063,6 +1187,12 @@ export function createApp(cfg: AppConfig): express.Express {
         },
       ),
     );
+    if (app)
+      return {
+        openQuestions: items,
+        openQuestionsNote:
+          'Test kişiden yanıt bekliyor. Soruyu kişiye gösterin, yanıtını değiştirmeden answer_question ile iletin; answerValues doluysa yanıt onlardan biridir. Aynı questionId’li maddeler TEK sorudur: hepsini answers alanında birlikte verin. kind: "secret" olan soru (parola, kod) bu yoldan yanıtlanmaz: değeri istemeyin, kişi onu studioUrl adresinde yanıtlar. waiting: false ise soran artık beklemiyor; yanıt testi yeniden başlatabilir.',
+      };
     return {
       openQuestions: items,
       openQuestionsNote:
@@ -1070,20 +1200,62 @@ export function createApp(cfg: AppConfig): express.Express {
     };
   }
 
-  /** Ortam ve rol, metne dokunmadan sonuna eklenir. */
-  function withEnvironment(text: string, environment: string, role?: string): string {
-    return `${text} — ${environment} ortamında${role ? `, ${role} hesabıyla` : ''} koş.`;
+  /**
+   * Verilen ortam ve rol, metne dokunmadan sonuna eklenir. Ortam verilmediyse metin olduğu gibi
+   * gider: hangi ortamda koşacağını web'deki gibi Studio işe bakarak seçer (K-428).
+   */
+  function withEnvironment(text: string, environment?: string, role?: string): string {
+    const parts = [
+      ...(environment ? [`${environment} ortamında`] : []),
+      ...(role ? [`${role} hesabıyla`] : []),
+    ];
+    return parts.length > 0 ? `${text} — ${parts.join(', ')} koş.` : text;
   }
+  /** K-454: yanıtı alınamayan başlatma çağrısı güvenle yinelenebilsin diye; üç araçta aynıdır. */
+  const requestIdField = z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe(
+      'İsteğe bağlı: bu isteğin kimliği. Aynı kişinin aynı kimlikle yinelenen isteği yeni test başlatmaz, ilkinin konuşmasını döndürür.',
+    );
+  /** Ortam alanı, işi başlatan üç araçta aynıdır; boş metin verilmemiş sayılır. */
+  const environmentField = z
+    .string()
+    .trim()
+    .optional()
+    .describe(
+      "Ortam adı (list_environments'taki name) ya da adresi. Kullanıcı kendisi söylemediyse BOŞ BIRAKIN ve SORMAYIN: Studio işe göre seçer.",
+    );
 
   const signer = makeSigner(TOKEN);
   const ttl = { pageSec: cfg.linkTtlSec, mediaSec: cfg.mediaTtlSec };
   const absLinks = makeLinks(signer, PUBLIC_BASE, ttl);
-  const relLinks = makeLinks(signer, BASE_PATH, ttl);
+  const absReadOnly = makeLinks(signer, PUBLIC_BASE, ttl, undefined, true);
+  /** Araç dönüşlerindeki adresler. */
+  const givenLinks = () => (fromApp() ? absReadOnly : absLinks);
+  /**
+   * Sayfaların içindeki adresler: salt okunur adresten açılan sayfa yalnız öylesini üretir ve hiçbiri
+   * sayfanın kendi adresinden sonra bitmez (yoksa her açılış süreyi baştan başlatırdı).
+   */
+  const pageLinks = (res: Response) => {
+    const { readOnly, linkEnd } = res.locals as { readOnly?: boolean; linkEnd?: number };
+    return makeLinks(signer, BASE_PATH, ttl, undefined, readOnly === true, linkEnd);
+  };
+  const signedLink = (scope: LinkScope, id: string, query: Request['query']): boolean =>
+    signer.verify(scope, id, query.e, query.k, undefined, isReadOnlyLink(query));
   const STUDIO_PUBLIC = studioAddress(cfg);
   /** K-430: koşunun Studio'daki sohbeti; adres bilinmiyorsa ya da koşu bir sohbette değilse null. */
   const studioChatUrl = (conversationId: unknown): string | null =>
     STUDIO_PUBLIC !== null && typeof conversationId === 'string' && ID_RE.test(conversationId)
       ? `${STUDIO_PUBLIC}/c/${enc(conversationId)}`
+      : null;
+  /** K-469: koşunun Studio'daki raporu; geliştirme ajanının yazdığını kişi orada görür. */
+  const studioReportUrl = (runId: string): string | null =>
+    STUDIO_PUBLIC !== null && ID_RE.test(runId)
+      ? `${STUDIO_PUBLIC}/runs/${enc(runId)}/report`
       : null;
   const mask = makeMasker(cfg.identitySecret ? [TOKEN, cfg.identitySecret] : [TOKEN]);
 
@@ -1101,51 +1273,68 @@ export function createApp(cfg: AppConfig): express.Express {
     conversationId: string | null,
     jiraKey: string | null,
   ): Json {
+    const links = givenLinks();
     const out: Json = {
       reportUrl: runId
-        ? absLinks.run(runId)
+        ? links.run(runId)
         : conversationId
-          ? absLinks.conversation(conversationId)
+          ? links.conversation(conversationId)
           : null,
     };
-    if (runId) out.watchUrl = absLinks.watch(runId);
+    if (runId && !fromApp()) out.watchUrl = links.watch(runId);
     const studio = studioChatUrl(conversationId);
     if (studio !== null) out.studioUrl = studio;
-    if (conversationId) out.conversationReportUrl = absLinks.conversation(conversationId);
+    if (conversationId) out.conversationReportUrl = links.conversation(conversationId);
     // K-360: Jira'nın birleşik raporu o işin BÜTÜN koşularını (başkalarınınkini de) gösterir;
     // kayıtlı kullanıcıya yalnız kendi koşusunun ve konuşmasının raporu verilir.
-    if (jiraKey && !restrictedCaller()) out.jiraReportUrl = absLinks.jira(jiraKey);
-    out.reportNote = REPORT_NOTE;
+    if (jiraKey && !restrictedCaller()) out.jiraReportUrl = links.jira(jiraKey);
+    out.reportNote = fromApp() ? APP_REPORT_NOTE : REPORT_NOTE;
     return out;
+  }
+
+  /** Bir koşunun durum ve rapor dönüşlerinde kullanılan kayıtları. */
+  interface RunRead {
+    run: Json;
+    summary: Json;
+    cases: Json[];
+    assertions: Json[];
   }
 
   /** Bulgular ve iş sonu soruları (yalnız biten, Jira işine bağlı koşuda soru üretilir). */
   function followup(
-    run: Json,
-    cases: Json[],
-    assertions: Json[],
-    counts: Json | null,
-    final: boolean,
+    reads: RunRead[],
+    result: { run: Json; final: boolean; label: string | null; counts: Json | null },
     links: Json,
+    fix: Json | null,
   ): Json {
-    const findings = deriveFindings(String(run.id ?? ''), cases, {
-      assertions,
-      securityRun: isSecurityRun(run),
-    });
-    const total = Number(counts?.total ?? cases.length ?? 0);
+    const { run, counts } = result;
+    const findings = reads.flatMap((read) =>
+      deriveFindings(String(read.run.id ?? ''), read.cases, {
+        assertions: read.assertions,
+        securityRun: isSecurityRun(read.run),
+      }),
+    );
+    const total = Number(counts?.total ?? reads.reduce((sum, read) => sum + read.cases.length, 0));
     const passed = Number(counts?.passed ?? 0);
     const failed = Number(counts?.failed ?? 0) + Number(counts?.error ?? 0);
     const nextActions = buildNextActions({
       jiraKey: jiraOf(run),
-      final,
+      final: result.final,
       runTitle: typeof run.title === 'string' ? run.title : null,
-      verdictLabel: runResultInfo(run).label,
+      verdictLabel: result.label ?? 'Karar yok',
       counts: { total, passed, failed, other: Math.max(0, total - passed - failed) },
       findings,
-      // K-395: "Rapor" bu koşunun kendi raporudur (yeni düzen); işin öteki koşuları değil.
-      reportUrl: String(links.reportUrl ?? links.jiraReportUrl ?? ''),
+      // K-395: "Rapor" bu koşunun kendi raporudur (yeni düzen); işin öteki koşuları değil. İstek
+      // birden çok koşu açtıysa (K-453) hepsini listeleyen sayfadır.
+      reportUrl: String(
+        (reads.length > 1 ? links.conversationReportUrl : links.reportUrl) ??
+          links.jiraReportUrl ??
+          '',
+      ),
+      sendable: fix !== null && fix.blocker === null ? { runId: String(run.id ?? '') } : null,
       mask,
     });
+    const devAgent = devAgentView(fix, givenLinks().run, studioReportUrl);
     return {
       findings: findings.map((f) => ({
         severity: SEVERITY_LABEL[f.severity],
@@ -1155,10 +1344,20 @@ export function createApp(cfg: AppConfig): express.Express {
         result: f.result,
         classification: f.classification,
       })),
+      ...(devAgent !== null ? { devAgent } : {}),
       nextActions,
       ...(nextActions.length > 0 ? { nextActionsNote: NEXT_ACTIONS_NOTE } : {}),
     };
   }
+
+  /**
+   * K-446: bitmiş koşunun geliştirme ajanındaki durumu ve gönderilip gönderilemeyeceği. Okunamazsa
+   * null: koşunun sonucu onsuz da döner.
+   */
+  const fixOf = async (run: Json, final: boolean): Promise<Json | null> =>
+    final && jiraOf(run) !== null
+      ? studio('GET', `/api/test-runs/${enc(String(run.id))}/fix`).catch(() => null)
+      : null;
 
   function compactAssertion(a: Json): Json {
     return {
@@ -1176,20 +1375,339 @@ export function createApp(cfg: AppConfig): express.Express {
   }
 
   // ---------------------------------------------------------------------------
+  // K-453: testin durumu ve sonucu
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Koşunun sonucu: raporun kararı (Studio `summary.verdict`), insana söylenecek adı ve nedeni.
+   * `run.result` ajanın beyanı olabilir; onun yerine hiçbir zaman geçmez: karar yoksa alanlar boştur.
+   */
+  function resultOf(summary: Json): {
+    verdict: string | null;
+    verdictLabel: string | null;
+    verdictReason: string | null;
+  } {
+    const verdict = verdictOf(summary);
+    if (verdict === null) return { verdict: null, verdictLabel: null, verdictReason: null };
+    return {
+      verdict,
+      // "Kısmen geçti" (K-390, madde 12) da buradan gelir.
+      verdictLabel: summary.verdictLabel ?? null,
+      verdictReason: summary.verdictReason ?? null,
+    };
+  }
+
+  /** Ayrıntı kaydı (gereksinim, beklenen) ile özet kaydı (neden, sınıflandırma) birleşir. */
+  function mergedCases(detail: Json, summary: Json): Json[] {
+    const full: Json[] = Array.isArray(detail.cases) ? detail.cases : [];
+    const short: Json[] = Array.isArray(summary.cases) ? summary.cases : [];
+    const byId = new Map<string, Json>(short.map((c) => [c.id, c]));
+    // Biri boş gelirse diğeri yeter.
+    return (full.length > 0 ? full : short).map((c) => ({ ...c, ...(byId.get(c.id) ?? {}) }));
+  }
+
+  /** Bir koşunun kayıtları ve ölçütleri. */
+  async function readRun(runId: string): Promise<RunRead & { criteria: Json[]; hasMore: boolean }> {
+    const id = enc(runId);
+    const [detail, summary, listed] = await Promise.all([
+      studio('GET', `/api/test-runs/${id}`),
+      studio('GET', `/api/test-runs/${id}/summary`),
+      studio('GET', `/api/test-runs/${id}/assertions`),
+    ]);
+    const cases: Json[] = detail.cases ?? [];
+    const summaryCases = new Map<string, Json>((summary.cases ?? []).map((c: Json) => [c.id, c]));
+    const assertions: Json[] = listed.items ?? [];
+    const byCase = new Map<string, Json[]>();
+    for (const a of assertions) {
+      const k = a.caseId ?? '';
+      byCase.set(k, [...(byCase.get(k) ?? []), a]);
+    }
+    return {
+      run: detail.run ?? detail,
+      summary,
+      cases: cases.map((c) => ({ ...c, ...(summaryCases.get(c.id) ?? {}) })),
+      assertions,
+      hasMore: listed.hasMore ?? false,
+      criteria: cases.map((c) => {
+        const sc = summaryCases.get(c.id);
+        const own = byCase.get(c.id) ?? [];
+        return {
+          id: c.id,
+          runId,
+          index: c.index,
+          title: c.title,
+          requirement: c.requirement ?? null,
+          expected: c.expected ?? null,
+          state: c.state,
+          result: c.result ?? null,
+          reason: c.resultReason ?? sc?.reason ?? null,
+          source: c.verdictSource ?? null,
+          assertionSources: uniq(own.map((a) => a.source)),
+          assertions: own.map((a) => ({
+            description: a.description,
+            status: a.status,
+            source: a.source ?? null,
+            failureReason: a.failureReason ?? null,
+          })),
+          counts: c.counts ?? null,
+          durationMs: sc?.durationMs ?? null,
+        };
+      }),
+    };
+  }
+
+  /** Koşuların sayılarının toplamı (`counts`, `steps`, `assertions`); tek koşuda kendisi. */
+  const addUp = (parts: Json[]): Json =>
+    parts.reduce((sum, part) => {
+      for (const [key, n] of Object.entries(part))
+        if (typeof n === 'number') sum[key] = Number(sum[key] ?? 0) + n;
+      return sum;
+    }, {} as Json);
+
+  /**
+   * Durum yanıtının ortak bölümü. `shown`: başlığı, ortamı ve raporu gösterilen koşu; `result`
+   * hepsinin sonucudur.
+   */
+  async function statusOf(
+    reads: Awaited<ReturnType<typeof readRun>>[],
+    shown: Awaited<ReturnType<typeof readRun>>,
+    result: {
+      status: string | null;
+      final: boolean;
+      verdict: string | null;
+      verdictLabel: string | null;
+      verdictReason: string | null;
+      counts: Json | null;
+      runs?: Json[];
+      otherRunIds: string[];
+      note?: string;
+    },
+  ): Promise<Json> {
+    const { run, summary } = shown;
+    const conversationId = run.conversationId ?? null;
+    const links = reportLinks(String(run.id), conversationId, jiraOf(run));
+    const sources = uniq(
+      reads.flatMap((r) => r.cases.map((c) => c.verdictSource as string | null)),
+    );
+    const own = uniq(reads.map((r) => r.run.verdictSource as string | null));
+    const [source = null, ...more] = own.length > 0 ? own : sources;
+    const at = (key: 'startedAt' | 'finishedAt'): string[] =>
+      uniq(reads.map((r) => r.run[key] as string | null)).sort() as string[];
+    const over = reads.every((r) => r.summary.final === true);
+    const [startedAt = null] = at('startedAt');
+    const finishedAt = over ? (at('finishedAt').at(-1) ?? null) : null;
+    return {
+      runId: run.id,
+      conversationId,
+      title: run.title ?? null,
+      jiraKey: run.jiraKey ?? null,
+      // K-359: koşunun başladığı bilgi ayarı (bankalar, kip); yoksa null.
+      knowledge: run.knowledge ?? null,
+      ...links,
+      environment: run.environment?.name ?? summary.environmentName ?? null,
+      status: result.status,
+      statusReason: run.stateReason ?? null,
+      final: result.final,
+      verdict: result.verdict,
+      verdictLabel: result.verdictLabel,
+      verdictReason: result.verdictReason,
+      verdictSource: more.length > 0 ? 'mixed' : source,
+      verdictSources: sources,
+      counts: result.counts,
+      ...(result.runs !== undefined ? { runs: result.runs } : {}),
+      ...(result.note !== undefined ? { note: result.note } : {}),
+      criteria: reads.flatMap((r) => r.criteria),
+      steps: {
+        ...addUp(reads.map((r) => r.summary.steps ?? {})),
+        current: run.currentStep ?? null,
+      },
+      assertions: {
+        ...addUp(reads.map((r) => r.summary.assertions ?? {})),
+        hasMore: reads.some((r) => r.hasMore),
+      },
+      durationMs:
+        reads.length === 1
+          ? (summary.durationMs ?? run.durationMs ?? null)
+          : startedAt !== null && finishedAt !== null
+            ? Date.parse(finishedAt) - Date.parse(startedAt)
+            : null,
+      startedAt,
+      finishedAt,
+      otherRunIds: result.otherRunIds,
+      ...(result.final
+        ? {}
+        : {
+            ...(await openQuestionsOf(conversationId)),
+            // K-379: koşu sürerken kişinin bilgisayarının / cihazının durumu (köprü kullanıyorsa).
+            ...(await deviceBridgeOf()),
+          }),
+      ...followup(
+        reads,
+        { run, final: result.final, label: result.verdictLabel, counts: result.counts },
+        links,
+        await fixOf(run, result.final),
+      ),
+    };
+  }
+
+  /** Tek koşunun durumu; isteğin başka koşuları ya da başka bir sonucu varsa söylenir. */
+  async function runStatus(runId: string): Promise<Json> {
+    const read = await readRun(runId);
+    const { run, summary } = read;
+    const outcome =
+      typeof run.conversationId === 'string'
+        ? await studioRaw('GET', `/api/conversations/${enc(run.conversationId)}/outcome`)
+        : null;
+    const ids: string[] = (
+      Array.isArray(outcome?.data.runs) ? (outcome.data.runs as Json[]) : []
+    ).map((r) => String(r.id));
+    const mine = ids.includes(runId);
+    const others = mine ? ids.filter((id) => id !== runId) : [];
+    const own = resultOf(summary);
+    const whole: Json | null =
+      mine && (outcome?.data.verdict ?? own.verdict) !== own.verdict
+        ? (outcome?.data ?? null)
+        : null;
+    const note =
+      others.length > 0
+        ? 'Bu istek birden çok koşu açtı; burada yalnız biri var. İsteğin sonucu için get_run_status’u conversationId ile çağır.'
+        : whole !== null
+          ? `Bu, yalnız bu koşunun sonucu. İsteğin sonucu: ${whole.verdictLabel}. ${whole.verdictReason ?? ''}`.trim()
+          : null;
+    return statusOf([read], read, {
+      status: run.state ?? null,
+      final: summary.final === true,
+      ...own,
+      counts: summary.counts ?? run.counts ?? null,
+      otherRunIds: others,
+      ...(note !== null ? { note } : {}),
+    });
+  }
+
+  /**
+   * Konuşmanın son isteği: bütün koşuları birlikte (`GET /api/conversations/:id/outcome`). Sonuç
+   * ancak koşuların hepsi bitip ajan susunca söylenir; o ana dek ajan yeni bir koşu açabilir.
+   */
+  async function requestStatus(conversationId: string): Promise<Json> {
+    const outcome = await studio('GET', `/api/conversations/${enc(conversationId)}/outcome`);
+    const runs: Json[] = outcome.runs ?? [];
+    if (runs.length === 0)
+      return noRunStatus(conversationId, queueOf(outcome.queue), outcome.settled === true);
+    const reads = await Promise.all(runs.map((r) => readRun(String(r.id))));
+    const live = reads.find((r) => r.summary.final !== true);
+    const final = outcome.settled === true;
+    const deciding = reads.find((r) => r.run.id === outcome.decidingRunId);
+    const shown = (final ? deciding : live) ?? reads[0]!;
+    const status = await statusOf(reads, shown, {
+      status: shown.run.state ?? null,
+      final,
+      verdict: outcome.verdict ?? null,
+      verdictLabel: outcome.verdictLabel ?? null,
+      verdictReason: outcome.verdictReason ?? null,
+      counts: outcome.counts ?? null,
+      runs: runs.map((r) => ({
+        runId: r.id,
+        title: r.title ?? null,
+        status: r.state ?? null,
+        final: RUN_STATE_FINAL.has(String(r.state)),
+        ...resultOf(r),
+        counts: r.counts ?? null,
+        reportUrl: givenLinks().run(String(r.id)),
+      })),
+      otherRunIds: outcome.otherRunIds ?? [],
+    });
+    // K-466: koşu açıkken de sıra beklenebilir (öteki platformun cihazı, isteğin sonraki koşusu).
+    const queue = final ? null : queueOf(outcome.queue);
+    if (queue !== null) return { ...status, queue, note: queueNote(queue) };
+    if (final || live !== undefined) return status;
+    const asked = Array.isArray(status.openQuestions) && status.openQuestions.length > 0;
+    return {
+      ...status,
+      status: asked ? 'waiting_for_input' : 'running',
+      note: asked
+        ? 'Koşular bitti ama ajan sonuca bağlamadan bir soru sordu; yanıtı gelmeden sonuç kesin değildir.'
+        : `Koşular bitti, ajan sonucu yazıyor. ${WAIT_NOTE}`,
+    };
+  }
+
+  /**
+   * Koşusu daha açılmamış istek: hazırlanıyor, sırada ya da ajan koşu açmadan bitirdi. Yanıtın
+   * bitmesi yetmez: devredilen iş o an koşu açıyor olabilir, "başlamadı" ancak istek sonuçlanınca
+   * (`settled`) denir.
+   */
+  async function noRunStatus(
+    conversationId: string,
+    queue: RunQueue | null,
+    settled: boolean,
+  ): Promise<Json> {
+    const conv = await studio('GET', `/api/conversations/${enc(conversationId)}`);
+    const messages: Json[] = conv.messages ?? [];
+    const last = messages[messages.length - 1];
+    const questions = await openQuestionsOf(conversationId);
+    const asked = Array.isArray(questions.openQuestions) && questions.openQuestions.length > 0;
+    const said = preparationOf(messages, Date.now());
+    const preparation = said?.state === 'ended' && !settled && !asked ? null : said;
+    // Ajan koşu açmadan yanıtını bitirdi ve soru da sormadı: test başlamadı.
+    const ended = queue === null && !asked && preparation?.state === 'ended';
+    return {
+      conversationId,
+      runId: null,
+      // K-415: koşu boş yer bekliyorsa "queued" (sıradaki yer `queue` içinde); ajan koşu
+      // açmadan yanıtını bitirdiyse "not_started"; yoksa hazırlık sürüyor ("no_run_yet").
+      status: queue !== null ? 'queued' : ended ? 'not_started' : 'no_run_yet',
+      ...(queue !== null ? { queue } : {}),
+      ...(preparation !== null ? { preparation } : {}),
+      ...reportLinks(null, conversationId, null),
+      verdict: null,
+      note:
+        queue !== null
+          ? queueNote(queue)
+          : ended
+            ? `${preparationSentence(preparation)} ${
+                preparation.cut === undefined
+                  ? 'Nedenini preparation.reply içinden kullanıcıya aynen söyle; kullanıcı isterse send_message ile yanıt ver ya da testi yeniden iste.'
+                  : 'Bunu kullanıcıya söyle; kullanıcı isterse testi yeniden iste.'
+              } Testi kendin yapmaya kalkma.`
+            : preparation !== null && !asked
+              ? `${preparationSentence(preparation)} Hazırlık birkaç dakika sürebilir (ajan işi okur, bilgi kaynaklarında arar, ortamı ve hesabı hazırlar); kullanıcıya ajanın o an ne yaptığını söyle. ${WAIT_NOTE}`
+              : NO_RUN_NOTE,
+      ...questions,
+      ...(await deviceBridgeOf()),
+      conversation: {
+        messageCount: conv.conversation?.messageCount ?? messages.length,
+        lastMessage: last
+          ? { role: last.role, status: last.status, error: last.error ?? null }
+          : null,
+      },
+    };
+  }
+
+  // ---------------------------------------------------------------------------
   // MCP sunucusu (araçlar)
   // ---------------------------------------------------------------------------
 
-  function buildServer(): McpServer {
+  /** `external`: istek şirketin bir başka uygulamasından (K-436, K-454). */
+  function buildServer(external: boolean): McpServer {
+    const own = cfg.instructions
+      ? `${BASE_INSTRUCTIONS}\n\n${cfg.instructions.trim()}`
+      : BASE_INSTRUCTIONS;
     const server = new McpServer(
       { name: 'jarqa-studio', version: '0.3.0' },
-      {
-        instructions: cfg.instructions
-          ? `${BASE_INSTRUCTIONS}\n\n${cfg.instructions.trim()}`
-          : BASE_INSTRUCTIONS,
-      },
+      { instructions: external ? APP_INSTRUCTIONS : own },
     );
+    const linkAdvice = external
+      ? 'reportUrl raporun adresidir (koşu sürerken o ana kadarki hâli); canlı ekran ve soruların yanıtı studioUrl adresindedir.'
+      : 'Her dönüşte rapor adresi vardır: kullanıcıya koşu sürerken watchUrl, bitince reportUrl gösterin.';
+    const secretAdvice = external
+      ? 'Gizli değer (parola, kod) isteyen soru bu araçla yanıtlanmaz: değeri istemeyin, kişi onu Studio’da yanıtlar (studioUrl).'
+      : 'Gizli girdi isteyen soruda önce codeEntryUrl bağlantısını önerin; kullanıcı değeri sohbette verip iletmenizi isterse bu araçla iletin.';
+    const registerTool: typeof server.registerTool = (name, config, handler) => {
+      const tool = server.registerTool(name, config, handler);
+      if (external && !EXTERNAL_TOOLS.has(name)) tool.remove();
+      return tool;
+    };
 
-    server.registerTool(
+    registerTool(
       'list_environments',
       {
         description: "JARQA Studio'da tanımlı test ortamlarını listeler (id, name, kind, baseUrl).",
@@ -1207,7 +1725,7 @@ export function createApp(cfg: AppConfig): express.Express {
       }),
     );
 
-    server.registerTool(
+    registerTool(
       'list_test_apps',
       {
         description:
@@ -1220,7 +1738,7 @@ export function createApp(cfg: AppConfig): express.Express {
       }),
     );
 
-    server.registerTool(
+    registerTool(
       'list_agents',
       { description: 'JARQA Studio ajanlarını ve varsayılan ajanı listeler.', inputSchema: {} },
       safe(async () => {
@@ -1236,36 +1754,35 @@ export function createApp(cfg: AppConfig): express.Express {
       }),
     );
 
-    server.registerTool(
+    registerTool(
       'run_test',
       {
         description:
-          "Bir kabul ölçütünü verilen ortamda koşturmak için Studio'da yeni konuşma başlatır. Ortam, adıyla (list_environments'taki name) verilir. conversationId, oluştuysa ilk runId ve tarayıcıda açılan HTML rapor adresi (reportUrl) döner; reportUrl'yi kullanıcıya mutlaka gösterin. İlerleme için get_run_status kullanın.",
+          "Bir kabul ölçütünü koşturmak için Studio'da yeni konuşma başlatır. Ortamı Studio işe göre seçer; kullanıcı bir ortam söylediyse adıyla verin. conversationId, oluştuysa ilk runId ve tarayıcıda açılan HTML rapor adresi (reportUrl) döner; reportUrl'yi kullanıcıya mutlaka gösterin. İlerleme için get_run_status kullanın.",
         inputSchema: {
           criterion: z.string().min(1).describe('Koşulacak kabul ölçütü / test isteği metni'),
-          environment: z
-            .string()
-            .min(1)
-            .describe('Ortam adı (ör. list_environments çıktısındaki name)'),
+          environment: environmentField,
           agentId: z
             .string()
             .min(1)
             .optional()
             .describe('Ajan kimliği (verilmezse Studio varsayılanı)'),
           role: z.string().min(1).optional().describe('Hesap rolü (ör. admin)'),
+          requestId: requestIdField,
           ...deviceChoiceShape,
         },
       },
-      safe(async ({ criterion, environment, agentId, role, computer, device, app }) =>
-        startConversation(withEnvironment(criterion, environment, role), agentId, {
-          computer,
-          device,
-          app,
-        }),
+      safe(async ({ criterion, environment, agentId, role, requestId, computer, device, app }) =>
+        startConversation(
+          withEnvironment(criterion, environment, role),
+          agentId,
+          { computer, device, app },
+          requestId,
+        ),
       ),
     );
 
-    server.registerTool(
+    registerTool(
       'list_test_templates',
       {
         description:
@@ -1281,27 +1798,29 @@ export function createApp(cfg: AppConfig): express.Express {
       })),
     );
 
-    server.registerTool(
+    registerTool(
       'run_test_template',
       {
         description:
-          'Kayıtlı bir test şablonunu verilen ortamda koşturur. Test metni sunucudaki dosyadan okunur ve Studio’ya olduğu gibi gider; siz yalnız şablonun adını, ortamı ve boşlukların değerlerini verirsiniz. Dönüş run_test ile aynıdır (conversationId, runId, reportUrl); ilerleme için get_run_status.',
+          'Kayıtlı bir test şablonunu koşturur. Test metni sunucudaki dosyadan okunur ve Studio’ya olduğu gibi gider; siz yalnız şablonun adını, boşlukların değerlerini ve kullanıcı söylediyse ortamı verirsiniz. Dönüş run_test ile aynıdır (conversationId, runId, reportUrl); ilerleme için get_run_status.',
         inputSchema: {
           template: z
             .string()
             .min(1)
             .describe('Şablon adı (list_test_templates çıktısındaki name)'),
-          environment: z.string().min(1).describe('Ortam adı (list_environments’taki name)'),
+          environment: environmentField,
           params: z
             .record(z.string(), z.string())
             .optional()
             .describe('Şablondaki boşlukların değerleri (list_test_templates’teki params)'),
           agentId: z.string().min(1).optional().describe('Ajan kimliği (verilmezse varsayılan)'),
           role: z.string().min(1).optional().describe('Hesap rolü (ör. admin)'),
+          requestId: requestIdField,
           ...deviceChoiceShape,
         },
       },
-      safe(async ({ template, environment, params, agentId, role, computer, device, app }) => {
+      safe(async (input) => {
+        const { template, environment, params, agentId, role, computer, device, app } = input;
         let body: string;
         try {
           body = renderTemplate(findTemplate(cfg.templatesDir, template), params ?? {});
@@ -1310,11 +1829,12 @@ export function createApp(cfg: AppConfig): express.Express {
             throw new McpError(ErrorCode.InvalidParams, err.message);
           throw err;
         }
-        const started = await startConversation(withEnvironment(body, environment, role), agentId, {
-          computer,
-          device,
-          app,
-        });
+        const started = await startConversation(
+          withEnvironment(body, environment, role),
+          agentId,
+          { computer, device, app },
+          input.requestId,
+        );
         // Metin istemciye geri dönmez: istemcinin onu yeniden yazması için bir neden kalmaz.
         if (started.started === false) return started;
         const { text: _text, ...rest } = started;
@@ -1324,7 +1844,7 @@ export function createApp(cfg: AppConfig): express.Express {
 
     // K-358: "Claude hesabını bağla" kartı. Jeton karttan save_claude_account'a gider; modele
     // yalnız durum döner.
-    server.registerResource(
+    const accountCard = server.registerResource(
       'claude-hesabi',
       ACCOUNT_CARD_URI,
       {
@@ -1353,13 +1873,14 @@ export function createApp(cfg: AppConfig): express.Express {
       content: [{ type: 'text', text: mask(err instanceof Error ? err.message : String(err)) }],
     });
 
-    server.registerTool(
+    registerTool(
       'connect_claude_account',
       {
-        description:
-          'Kişinin Claude hesabının durumunu gösterir ve sohbette "Claude hesabını bağla" KARTINI açar: kullanıcı `claude setup-token` jetonunu karta yapıştırır, kart onu doğrudan Studio’ya iletir. Bir araç "claude_account_required" döndürdüğünde ya da kullanıcı hesabını bağlamak / değiştirmek / kaldırmak istediğinde çağırın. Jetonu sohbete yazmasını İSTEMEYİN ve kendiniz bir araca yazmayın; size yalnız durum döner (ör. "bağlandı · 27.12.2027 tarihine kadar").',
+        description: external
+          ? 'Kişinin Claude hesabının durumunu ve hesabını bağlayacağı Studio sayfasının adresini (studioUrl) döndürür. Bir araç "claude_account_required" döndürdüğünde ya da kişi hesabını bağlamak / değiştirmek istediğinde çağırın; adresi kişiye verin. Jetonu sohbete yazmasını İSTEMEYİN.'
+          : 'Kişinin Claude hesabının durumunu gösterir ve sohbette "Claude hesabını bağla" KARTINI açar: kullanıcı `claude setup-token` jetonunu karta yapıştırır, kart onu doğrudan Studio’ya iletir. Bir araç "claude_account_required" döndürdüğünde ya da kullanıcı hesabını bağlamak / değiştirmek / kaldırmak istediğinde çağırın. Jetonu sohbete yazmasını İSTEMEYİN ve kendiniz bir araca yazmayın; size yalnız durum döner (ör. "bağlandı · 27.12.2027 tarihine kadar").',
         inputSchema: {},
-        _meta: { ui: { resourceUri: ACCOUNT_CARD_URI } },
+        ...(external ? {} : { _meta: { ui: { resourceUri: ACCOUNT_CARD_URI } } }),
       },
       async (): Promise<CallToolResult> => {
         try {
@@ -1373,6 +1894,15 @@ export function createApp(cfg: AppConfig): express.Express {
             };
           }
           const view = await accountOf(user);
+          if (external) {
+            const seen = outsideView(view);
+            return {
+              content: [
+                { type: 'text', text: `Claude hesabı: ${seen.statusText}. ${accountPlace()}` },
+              ],
+              structuredContent: { personal: true, ...seen, ...accountAddress() },
+            };
+          }
           const link = accountLink(user);
           return accountResult(
             view,
@@ -1384,7 +1914,7 @@ export function createApp(cfg: AppConfig): express.Express {
       },
     );
 
-    server.registerTool(
+    registerTool(
       'save_claude_account',
       {
         description:
@@ -1409,7 +1939,7 @@ export function createApp(cfg: AppConfig): express.Express {
       },
     );
 
-    server.registerTool(
+    registerTool(
       'remove_claude_account',
       {
         description:
@@ -1436,7 +1966,7 @@ export function createApp(cfg: AppConfig): express.Express {
     );
 
     // Soru kartı (MCP Apps): soruyu sohbetin içinde gösterir; yanıt karttan submit_answer'a gider.
-    server.registerResource(
+    const questionCard = server.registerResource(
       'soru-karti',
       QUESTION_CARD_URI,
       {
@@ -1456,7 +1986,7 @@ export function createApp(cfg: AppConfig): express.Express {
       }),
     );
 
-    server.registerTool(
+    registerTool(
       'ask_user',
       {
         description:
@@ -1512,7 +2042,7 @@ export function createApp(cfg: AppConfig): express.Express {
       },
     );
 
-    server.registerTool(
+    registerTool(
       'card_opened',
       {
         description:
@@ -1526,7 +2056,7 @@ export function createApp(cfg: AppConfig): express.Express {
       },
     );
 
-    server.registerTool(
+    registerTool(
       'submit_answer',
       {
         description:
@@ -1577,11 +2107,10 @@ export function createApp(cfg: AppConfig): express.Express {
       },
     );
 
-    server.registerTool(
+    registerTool(
       'answer_question',
       {
-        description:
-          'Koşan testin kullanıcıya sorduğu bir soruyu yanıtlar (get_run_status çıktısındaki openQuestions). Yanıt OLDUĞU GİBİ gider ve bekleyen koşu kaldığı yerden sürer. Gizli girdi isteyen soruda önce codeEntryUrl bağlantısını önerin; kullanıcı değeri sohbette verip iletmenizi isterse bu araçla iletin. Soruda answerValues varsa answer onlardan biri olmalıdır (ör. ortam onayında allow / allow_read_only / deny). Aynı questionId’li birden çok madde varsa (itemsInQuestion > 1) hepsini answers alanında birlikte verin; tek tek gönderilen yanıt iletilmez. Değer dönüşte yer almaz.',
+        description: `Koşan testin kullanıcıya sorduğu bir soruyu yanıtlar (get_run_status çıktısındaki openQuestions). Yanıt OLDUĞU GİBİ gider ve bekleyen koşu kaldığı yerden sürer. ${secretAdvice} Soruda answerValues varsa answer onlardan biri olmalıdır (ör. ortam onayında allow / allow_read_only / deny). Aynı questionId’li birden çok madde varsa (itemsInQuestion > 1) hepsini answers alanında birlikte verin; tek tek gönderilen yanıt iletilmez. Birden çok seçenek alan maddede (multiple) values verin. Değer dönüşte yer almaz.`,
         inputSchema: {
           questionId: z.string().min(1).describe('openQuestions içindeki questionId'),
           answer: z
@@ -1601,7 +2130,14 @@ export function createApp(cfg: AppConfig): express.Express {
                 answer: z
                   .string()
                   .min(1)
+                  .optional()
                   .describe('Kullanıcının bu maddeye yanıtı, değiştirilmeden'),
+                values: z
+                  .array(z.string().min(1).max(200))
+                  .min(1)
+                  .max(8)
+                  .optional()
+                  .describe('Birden çok seçenek alan maddede (multiple) seçilenler'),
               }),
             )
             .min(1)
@@ -1617,12 +2153,23 @@ export function createApp(cfg: AppConfig): express.Express {
         const items: Json[] = (Array.isArray(question.questions) ? question.questions : []).map(
           itemView,
         );
+        if (external && items.some((item) => item.secret === true)) {
+          const chat = studioChatUrl(question.conversationId);
+          throw new McpError(
+            ErrorCode.InvalidParams,
+            `Bu soru gizli bir değer (parola, kod) istiyor; bu yoldan yanıtlanmaz. Kişi onu JARQA Studio'daki sohbetinde yanıtlar${chat ? `: ${chat}` : '.'}`,
+          );
+        }
         const listed = items
           .map((item) => `${String(item.itemId)} (${itemLabel(item)})`)
           .join('; ');
         let given: GivenAnswer[];
         if (answers !== undefined)
-          given = answers.map((each) => ({ itemId: each.itemId, value: each.answer }));
+          given = answers.map(({ itemId: id, answer: value = '', values }) => ({
+            itemId: id,
+            value,
+            ...(values ? { values } : {}),
+          }));
         else if (answer === undefined)
           throw new McpError(ErrorCode.InvalidParams, 'answer ya da answers verilmelidir.');
         else if (items.length !== 1)
@@ -1648,7 +2195,7 @@ export function createApp(cfg: AppConfig): express.Express {
       }),
     );
 
-    server.registerTool(
+    registerTool(
       'send_message',
       {
         description:
@@ -1679,7 +2226,7 @@ export function createApp(cfg: AppConfig): express.Express {
       }),
     );
 
-    server.registerTool(
+    registerTool(
       'stop_run',
       {
         description:
@@ -1704,33 +2251,33 @@ export function createApp(cfg: AppConfig): express.Express {
           conversationId: conv,
           stopped: true,
           responseWasActive: data.cancelled === true,
-          runs: runs.map((r) => ({ runId: r.id, state: r.state, result: r.result ?? null })),
+          runs: runs.map((r) => {
+            const { verdict, verdictLabel } = resultOf(r);
+            return { runId: r.id, state: r.state, verdict, verdictLabel };
+          }),
         };
       }),
     );
 
-    server.registerTool(
+    registerTool(
       'run_jira_test',
       {
         description:
-          "Bir Jira işini (anahtarıyla) okutup verilen ortamda test ettirmek için Studio'da yeni konuşma başlatır. Varsayılan ajan kullanılır. run_test ile aynı biçimde conversationId, oluştuysa ilk runId ve tarayıcıda açılan HTML rapor adresi (reportUrl) döner; reportUrl'yi kullanıcıya mutlaka gösterin. İlerleme için get_run_status kullanın; koşu bitince dönen nextActions sorularını kullanıcıya sorun.",
+          "Bir Jira işini (anahtarıyla) okutup test ettirmek için Studio'da yeni konuşma başlatır: jira_key yeter, ortamı ve ölçütleri Studio işten çıkarır. Varsayılan ajan kullanılır. run_test ile aynı biçimde conversationId, oluştuysa ilk runId ve tarayıcıda açılan HTML rapor adresi (reportUrl) döner; reportUrl'yi kullanıcıya mutlaka gösterin. İlerleme için get_run_status kullanın; koşu bitince dönen nextActions sorularını kullanıcıya sorun.",
         inputSchema: {
           jira_key: z
             .string()
             .trim()
             .regex(/^[A-Za-z][A-Za-z0-9_]*-\d+$/, 'Jira anahtarı PROJE-123 biçiminde olmalı')
             .describe('Jira iş anahtarı (ör. ACR-8229)'),
-          environment: z
-            .string()
-            .trim()
-            .min(1)
-            .describe('Ortam adı veya adresi (ör. test.example.com)'),
+          environment: environmentField,
           role: z.string().trim().min(1).optional().describe('Hesap rolü (ör. admin)'),
+          requestId: requestIdField,
           ...deviceChoiceShape,
         },
       },
-      safe(async ({ jira_key, environment, role, computer, device, app }) => {
-        const text = `${jira_key.toUpperCase()} işini oku ve ${environment} ortamında test et.${role ? ` ${role} hesabıyla.` : ''}`;
+      safe(async ({ jira_key, environment, role, requestId, computer, device, app }) => {
+        const text = `${jira_key.toUpperCase()} işini oku ve ${environment ? `${environment} ortamında ` : ''}test et.${role ? ` ${role} hesabıyla.` : ''}`;
         // Varsayılan ajan öğrenilebilirse açıkça gönder; öğrenilemezse alanı atla (Studio kendi varsayılanını seçer).
         let agentId: string | undefined;
         try {
@@ -1740,15 +2287,14 @@ export function createApp(cfg: AppConfig): express.Express {
         } catch {
           /* agentId'siz devam */
         }
-        return startConversation(text, agentId, { computer, device, app });
+        return startConversation(text, agentId, { computer, device, app }, requestId);
       }),
     );
 
-    server.registerTool(
+    registerTool(
       'get_run_status',
       {
-        description:
-          'Bir koşunun durumunu döndürür: status, verdict, verdictSource, criteria (her biri source ile), steps, durationMs. verdictLabel doluysa (ör. "Kısmen geçti") kullanıcıya sonucu bu adla söyleyin. conversationId verilirse o konuşmanın en yeni koşusu bulunur. Her dönüşte rapor adresi vardır: kullanıcıya tek bağlantı gösterin, koşu sürerken watchUrl, bitince reportUrl (conversationReportUrl ve jiraReportUrl o konuşmanın ya da işin koşularını listeler). Koşu bittiyse ve bir Jira işine bağlıysa nextActions döner: içindeki soruları kullanıcıya sorun, taslağı gösterin, kullanıcı açıkça onaylamadan Jira\'ya hiçbir şey yazmayın.',
+        description: `Başlatılan testin durumu ve sonucu. conversationId verin: bir istek birden çok koşu açabilir (arayüz ile API, web ile mobil) ve dönüş hepsini birlikte anlatır (runs tek tek listeler). final yalnız koşuların hepsi bitip ajan da susunca true olur; ondan önce sonuç söylemeyin. verdict raporun kararıdır ve koşuların en kötüsüdür: biri kaldıysa test kalmıştır. Kullanıcıya sonucu verdictLabel ile söyleyin (ör. "Kısmen geçti"), nedenini verdictReason’dan. criteria testlerin tek tek sonucudur (her biri source ve runId ile). Yalnız runId verilirse o tek koşu anlatılır; otherRunIds doluysa isteğin başka koşuları da vardır. ${linkAdvice} Koşu bittiyse ve bir Jira işine bağlıysa nextActions döner: içindeki soruları kullanıcıya sorun, taslağı gösterin, kullanıcı açıkça onaylamadan Jira'ya hiçbir şey yazmayın. devAgent doluysa bulgular geliştirme ajanındadır: text alanındaki cümleyi kullanıcıya söyleyin (pullRequestCount: ajanın açtığı PR sayısı). Ajanın kendi yazdığı ve PR adresleri bu dönüşte yoktur; kullanıcı onları studioReportUrl adresindeki Studio raporunda görür.`,
         inputSchema: {
           conversationId: z
             .string()
@@ -1759,7 +2305,7 @@ export function createApp(cfg: AppConfig): express.Express {
             .string()
             .min(1)
             .optional()
-            .describe('Koşu kimliği (verilirse doğrudan kullanılır)'),
+            .describe('Koşu kimliği (verilirse yalnız o koşu anlatılır)'),
           waitSeconds: z
             .number()
             .int()
@@ -1771,161 +2317,45 @@ export function createApp(cfg: AppConfig): express.Express {
             ),
         },
       },
-      safe(({ conversationId, runId: givenRunId, waitSeconds }) =>
-        statusWithWait(waitSeconds, async () => {
-          let runId = givenRunId;
-          if (!conversationId && !runId) {
-            throw new McpError(ErrorCode.InvalidParams, 'conversationId veya runId verilmelidir.');
-          }
-          let otherRunIds: string[] = [];
-          if (!runId) {
-            const { runs, queue } = await conversationRuns(conversationId!);
-            if (runs.length === 0) {
-              const conv = await studio('GET', `/api/conversations/${enc(conversationId!)}`);
-              const messages: Json[] = conv.messages ?? [];
-              const last = messages[messages.length - 1];
-              const questions = await openQuestionsOf(conversationId);
-              const asked =
-                Array.isArray(questions.openQuestions) && questions.openQuestions.length > 0;
-              const preparation = preparationOf(messages, Date.now());
-              // Ajan koşu açmadan yanıtını bitirdi ve soru da sormadı: test başlamadı.
-              const ended = queue === null && !asked && preparation?.state === 'ended';
-              return {
-                conversationId,
-                runId: null,
-                // K-415: koşu boş yer bekliyorsa "queued" (sıradaki yer `queue` içinde); ajan koşu
-                // açmadan yanıtını bitirdiyse "not_started"; yoksa hazırlık sürüyor ("no_run_yet").
-                status: queue !== null ? 'queued' : ended ? 'not_started' : 'no_run_yet',
-                ...(queue !== null ? { queue } : {}),
-                ...(preparation !== null ? { preparation } : {}),
-                ...reportLinks(null, conversationId!, null),
-                verdict: null,
-                note:
-                  queue !== null
-                    ? `${queueSentence(queue)} Bunu kullanıcıya söyle. ${WAIT_NOTE}`
-                    : ended
-                      ? `${preparationSentence(preparation)} Nedenini preparation.reply içinden kullanıcıya aynen söyle; kullanıcı isterse send_message ile yanıt ver ya da testi yeniden iste. Testi kendin yapmaya kalkma.`
-                      : preparation !== null && !asked
-                        ? `${preparationSentence(preparation)} Hazırlık birkaç dakika sürebilir (ajan işi okur, bilgi kaynaklarında arar, ortamı ve hesabı hazırlar); kullanıcıya ajanın o an ne yaptığını söyle. ${WAIT_NOTE}`
-                        : NO_RUN_NOTE,
-                ...questions,
-                ...(await deviceBridgeOf()),
-                conversation: {
-                  messageCount: conv.conversation?.messageCount ?? messages.length,
-                  lastMessage: last
-                    ? {
-                        role: last.role,
-                        status: last.status,
-                        error: last.error ?? null,
-                      }
-                    : null,
-                },
-              };
-            }
-            runId = runs[0].id as string;
-            otherRunIds = runs.slice(1).map((r) => r.id as string);
-          }
-
-          const id = enc(runId);
-          const [detail, summary, assertions] = await Promise.all([
-            studio('GET', `/api/test-runs/${id}`),
-            studio('GET', `/api/test-runs/${id}/summary`),
-            studio('GET', `/api/test-runs/${id}/assertions`),
-          ]);
-          const run: Json = detail.run ?? detail;
-          const cases: Json[] = detail.cases ?? [];
-          const summaryCases = new Map<string, Json>(
-            (summary.cases ?? []).map((c: Json) => [c.id, c]),
-          );
-          const allAssertions: Json[] = assertions.items ?? [];
-          const byCase = new Map<string, Json[]>();
-          for (const a of allAssertions) {
-            const k = a.caseId ?? '';
-            byCase.set(k, [...(byCase.get(k) ?? []), a]);
-          }
-
-          const criteria = cases.map((c) => {
-            const sc = summaryCases.get(c.id);
-            const own = byCase.get(c.id) ?? [];
-            return {
-              id: c.id,
-              index: c.index,
-              title: c.title,
-              requirement: c.requirement ?? null,
-              expected: c.expected ?? null,
-              state: c.state,
-              result: c.result ?? null,
-              reason: c.resultReason ?? sc?.reason ?? null,
-              source: c.verdictSource ?? null,
-              assertionSources: uniq(own.map((a) => a.source)),
-              assertions: own.map((a) => ({
-                description: a.description,
-                status: a.status,
-                source: a.source ?? null,
-                failureReason: a.failureReason ?? null,
-              })),
-              counts: c.counts ?? null,
-              durationMs: sc?.durationMs ?? null,
-            };
-          });
-
-          const sources = uniq(cases.map((c) => c.verdictSource as string | null));
-          const links = reportLinks(
-            String(run.id ?? runId),
-            run.conversationId ?? conversationId ?? null,
-            jiraOf(run),
-          );
-          const merged = cases.map((c) => ({ ...c, ...(summaryCases.get(c.id) ?? {}) }));
-          return {
-            runId: run.id ?? runId,
-            conversationId: run.conversationId ?? conversationId ?? null,
-            title: run.title ?? null,
-            jiraKey: run.jiraKey ?? null,
-            // K-359: koşunun başladığı bilgi ayarı (bankalar, kip); yoksa null.
-            knowledge: run.knowledge ?? null,
-            ...links,
-            environment: run.environment?.name ?? summary.environmentName ?? null,
-            status: run.state ?? null,
-            statusReason: run.stateReason ?? null,
-            final: summary.final ?? null,
-            verdict: run.result ?? null,
-            // K-390 (madde 12): Studio koşuya "Kısmen geçti" diyorsa sonucun insana söylenecek adı.
-            verdictLabel: isPartialPassRun(run) ? PARTIAL_PASS_LABEL : null,
-            verdictSource:
-              run.verdictSource ??
-              (sources.length === 0 ? null : sources.length === 1 ? sources[0] : 'mixed'),
-            verdictSources: sources,
-            counts: summary.counts ?? run.counts ?? null,
-            criteria,
-            steps: { ...(summary.steps ?? {}), current: run.currentStep ?? null },
-            assertions: { ...(summary.assertions ?? {}), hasMore: assertions.hasMore ?? false },
-            durationMs: summary.durationMs ?? run.durationMs ?? null,
-            startedAt: run.startedAt ?? null,
-            finishedAt: run.finishedAt ?? null,
-            otherRunIds,
-            ...(summary.final === true
-              ? {}
-              : await openQuestionsOf(run.conversationId ?? conversationId)),
-            // K-379: koşu sürerken kişinin bilgisayarının / cihazının durumu (köprü kullanıyorsa).
-            ...(summary.final === true ? {} : await deviceBridgeOf()),
-            ...followup(
-              run,
-              merged,
-              allAssertions,
-              summary.counts ?? run.counts ?? null,
-              summary.final === true,
-              links,
-            ),
-          };
+      safe(({ conversationId, runId, waitSeconds }) =>
+        statusWithWait(waitSeconds, () => {
+          if (runId) return runStatus(runId);
+          if (conversationId) return requestStatus(conversationId);
+          throw new McpError(ErrorCode.InvalidParams, 'conversationId veya runId verilmelidir.');
         }),
       ),
     );
 
-    server.registerTool(
+    registerTool(
+      'send_to_dev_agent',
+      {
+        description:
+          'Bitmiş bir koşunun kalan testlerini (ne beklendi, ne oldu, adımlar, ekran görüntüleri) şirketin geliştirme ajanına gönderir. Ajan kodu düzeltir; düzeltme test ortamına çıkınca Studio kalan testleri aynı sohbette kendisi yeniden koşar. Yalnız kullanıcı açıkça isterse ya da nextActions içindeki dev_agent sorusunu onaylarsa çağırın. Koşu bir Jira işine bağlı olmalıdır. Durum get_run_status ve get_report dönüşünde devAgent alanındadır (state, text, pullRequestCount); ajanın kendi yazdığı ve PR adresleri araç dönüşünde yer almaz, kullanıcı onları studioReportUrl adresindeki Studio raporunda görür.',
+        inputSchema: {
+          runId: z.string().min(1).describe('Koşu kimliği'),
+          note: z
+            .string()
+            .trim()
+            .max(2000)
+            .optional()
+            .describe('Kullanıcının ajana iletmek istediği not; söylemediyse boş bırakın'),
+        },
+      },
+      safe(async ({ runId, note }) => {
+        const fix = await studio('POST', `/api/test-runs/${enc(runId)}/fix`, note ? { note } : {});
+        return {
+          runId,
+          jiraKey: fix.jiraKey,
+          devAgent: devAgentView({ fix }, givenLinks().run, studioReportUrl),
+        };
+      }),
+    );
+
+    registerTool(
       'get_report',
       {
         description:
-          'Bir koşunun raporu: özet (summary), doğrulamalar (assertions) ve kanıt (evidence) listesinin özeti, yapılandırılmış JSON olarak. Dönüşteki reportUrl ekran görüntüleri ve videoyla birlikte tam HTML rapordur; kullanıcıya mutlaka gösterin (jiraReportUrl / conversationReportUrl: o işin ya da konuşmanın koşularının listesi; yalnız istenirse). verdictLabel doluysa (ör. "Kısmen geçti") kullanıcıya sonucu bu adla söyleyin. environmentIssue doluysa (ör. "Test tarayıcısı açılmadı. Ortam sorunu; 12 senaryo koşulmadı.") senaryoları tek tek saymadan önce kullanıcıya bu tek cümleyi söyleyin. failureSummaryText kalan testlerin ve ürüne sorulacakların hazır metnidir (ne beklendi, ne oldu, nasıl yinelenir): kullanıcı hata özeti isterse değiştirmeden verin. downloadUrl aynı raporu görselleri içinde tek HTML dosyası olarak indirir. productQuestion dolu olan belirsiz (inconclusive) test hata değildir, ürün sahibine sorulacak sorudur. Koşu bittiyse ve bir Jira işine bağlıysa nextActions döner: soruları kullanıcıya sorun, taslağı gösterin, kullanıcı açıkça onaylamadan Jira\'ya hiçbir şey yazmayın.',
+          'Bir koşunun raporu: özet (summary), doğrulamalar (assertions) ve kanıt (evidence) listesinin özeti, yapılandırılmış JSON olarak. Dönüşteki reportUrl ekran görüntüleri ve videoyla birlikte tam HTML rapordur; kullanıcıya mutlaka gösterin (jiraReportUrl / conversationReportUrl: o işin ya da konuşmanın koşularının listesi). verdict raporun kararıdır; kullanıcıya sonucu verdictLabel ile söyleyin (ör. "Kısmen geçti"). Yalnız bu koşuyu anlatır: istek birden çok koşu açtıysa hepsinin sonucu get_run_status {conversationId} içindedir. environmentIssue doluysa (ör. "Test tarayıcısı açılmadı. Ortam sorunu; 12 senaryo koşulmadı.") senaryoları tek tek saymadan önce kullanıcıya bu tek cümleyi söyleyin. failureSummaryText kalan testlerin ve ürüne sorulacakların hazır metnidir (ne beklendi, ne oldu, nasıl yinelenir): kullanıcı hata özeti isterse değiştirmeden verin. downloadUrl aynı raporu görselleri içinde tek HTML dosyası olarak indirir. productQuestion dolu olan belirsiz (inconclusive) test hata değildir, ürün sahibine sorulacak sorudur. Koşu bittiyse ve bir Jira işine bağlıysa nextActions döner: soruları kullanıcıya sorun, taslağı gösterin, kullanıcı açıkça onaylamadan Jira\'ya hiçbir şey yazmayın.',
         inputSchema: { runId: z.string().min(1).describe('Koşu kimliği') },
       },
       safe(async ({ runId }) => {
@@ -1943,15 +2373,7 @@ export function createApp(cfg: AppConfig): express.Express {
           (Array.isArray(report.cases) ? (report.cases as Json[]) : []).map((c) => [c.id, c]),
         );
         const run: Json = summary.run ?? detail.run ?? {};
-        // Ayrıntı kaydı (gereksinim, beklenen) ile özet kaydı (neden, sınıflandırma) birleşir;
-        // biri boş gelirse diğeri yeter.
-        const detailList: Json[] = Array.isArray(detail.cases) ? detail.cases : [];
-        const summaryList: Json[] = Array.isArray(summary.cases) ? summary.cases : [];
-        const summaryById = new Map<string, Json>(summaryList.map((c) => [c.id, c]));
-        const merged = (detailList.length > 0 ? detailList : summaryList).map((c) => ({
-          ...c,
-          ...(summaryById.get(c.id) ?? {}),
-        }));
+        const result = resultOf(summary);
         const links = reportLinks(String(run.id ?? runId), run.conversationId ?? null, jiraOf(run));
         const aItems: Json[] = assertions.items ?? [];
         const eItems: Json[] = evidence.items ?? [];
@@ -1970,21 +2392,16 @@ export function createApp(cfg: AppConfig): express.Express {
           // K-359: koşunun başladığı bilgi ayarı (bankalar, kip); yoksa null.
           knowledge: run.knowledge ?? null,
           ...links,
-          downloadUrl: absLinks.download(String(run.id ?? runId)),
+          downloadUrl: givenLinks().download(String(run.id ?? runId)),
           environment: summary.environmentName ?? run.environment?.name ?? null,
           appVersions: report.run?.appVersions ?? [],
           // K-390: koşunun cihazları (köprülü mobil koşu); yoksa boş.
           devices: report.run?.devices ?? [],
+          // K-445: koşunun baktığı kaynaklar (ek, Figma, Zeplin): ad, tür, okundu mu, neden.
+          // Studio'nun raporundan gelir; içerik ve adres taşımaz.
+          sources: report.run?.sources ?? [],
           status: run.state ?? null,
-          verdict: run.result ?? null,
-          // K-390 (madde 12): sonucun insana söylenecek adı, Studio'nun raporundaki haliyle
-          // ("Kısmen geçti" dahil); rapor okunamazsa yalnız "Kısmen geçti" bilinir.
-          verdictLabel:
-            typeof report.verdict?.label === 'string'
-              ? report.verdict.label
-              : isPartialPassRun(run) || isPartialPassRun(detail.run)
-                ? PARTIAL_PASS_LABEL
-                : null,
+          ...result,
           final: summary.final ?? null,
           durationMs: summary.durationMs ?? run.durationMs ?? null,
           summaryText: run.summary ?? null,
@@ -2041,17 +2458,29 @@ export function createApp(cfg: AppConfig): express.Express {
           },
           agents: summary.agents ?? null,
           skills: summary.skills ?? null,
-          ...followup(run, merged, aItems, summary.counts ?? null, summary.final === true, links),
+          ...followup(
+            [{ run, summary, cases: mergedCases(detail, summary), assertions: aItems }],
+            {
+              run,
+              final: summary.final === true,
+              label: result.verdictLabel,
+              counts: summary.counts ?? null,
+            },
+            links,
+            await fixOf(run, summary.final === true),
+          ),
         };
       }),
     );
 
-    server.registerTool(
+    registerTool(
       'studio_health',
       { description: 'JARQA Studio sağlık durumunu döndürür (GET /api/health).', inputSchema: {} },
       safe(async () => studio('GET', '/api/health')),
     );
 
+    // Kartlar sohbet istemcisi içindir; karşı uygulama soruyu ve hesabı kendi ekranında gösterir.
+    if (external) for (const card of [accountCard, questionCard]) card.remove();
     return server;
   }
 
@@ -2066,6 +2495,71 @@ export function createApp(cfg: AppConfig): express.Express {
   /** K-358: kişisel anahtarın sahibi. Ortak sır tanımlı değilse kişisel anahtar kabul edilmez. */
   const personOf = (candidate: string): PersonalKey | null =>
     cfg.identitySecret && cfg.personalKeys ? findKey(cfg.personalKeys(), candidate) : null;
+
+  const externalCaller = externalDoor({
+    studioBase: STUDIO_BASE,
+    serviceHeader: () => serviceHeader(),
+    timeoutMs: STUDIO_TIMEOUT_MS,
+  });
+
+  /** Reddin karşı uygulamaya giden alanları: baktığı kod ve gerekiyorsa kişinin gideceği adres. */
+  const refusalData = (refusal: ExternalRefusal): Json => {
+    const signIn = refusal.code === 'person_unknown' ? studioAddress(cfg) : null;
+    return { code: refusal.code, ...(signIn !== null ? { studioUrl: signIn } : {}) };
+  };
+  const refuseExternal = (res: Response, refusal: ExternalRefusal, id: unknown = null): void => {
+    if (refusal.status === 401)
+      res.set('WWW-Authenticate', 'Bearer realm="jarqa-studio-mcp", error="invalid_token"');
+    res.status(refusal.status).json({
+      jsonrpc: '2.0',
+      error: { code: -32001, message: refusal.message, data: refusalData(refusal) },
+      id: id ?? null,
+    });
+  };
+
+  /**
+   * K-436: dış uygulamanın isteği. Yalnız MCP ucunda; sonrası o kişinin kendi `user` anahtarıyla
+   * gelmiş gibidir (yalnız kendi koşuları, ayar yok). Rapor sayfaları imzalı bağlantıyla açılır.
+   */
+  async function externalAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
+    const bearer = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1].trim() ?? '';
+    if (req.path !== '/mcp' || !isExternalKey(bearer) || tokenOk(bearer)) return next();
+    const caller = await externalCaller(bearer, req.headers[PERSON_HEADER]);
+    // Geçersiz anahtar HTTP düzeyinde biter.
+    if (isRefusal(caller) && caller.status === 401) return refuseExternal(res, caller);
+    if (isRefusal(caller)) res.locals.refusal = caller;
+    else {
+      res.locals.caller = caller.user;
+      res.locals.role = 'user';
+    }
+    res.locals.external = true;
+    next();
+  }
+
+  /**
+   * Kimin adına çalışılacağı belli olmayan istek. Araç çağrısının yanıtı, nedeni söyleyen bir ARAÇ
+   * SONUCUDUR: HTTP hatasında istemciler kişiye yalnız durum kodunu gösterir. `true`: yanıtlandı.
+   */
+  function answerRefused(refusal: ExternalRefusal, body: unknown, res: Response): boolean {
+    const message = (body ?? {}) as Json;
+    if (message.method === 'tools/call' && message.id !== undefined) {
+      const data = refusalData(refusal);
+      const address = typeof data.studioUrl === 'string' ? ` ${data.studioUrl}` : '';
+      res.json({
+        jsonrpc: '2.0',
+        id: message.id,
+        result: {
+          isError: true,
+          content: [{ type: 'text', text: refusal.message + address }],
+          structuredContent: { ...data, message: refusal.message },
+        },
+      });
+      return true;
+    }
+    if (refusal.status !== 502 && !needsPerson(message.method)) return false;
+    refuseExternal(res, refusal, message.id);
+    return true;
+  }
 
   type Target = { scope: LinkScope; id: string };
 
@@ -2083,6 +2577,7 @@ export function createApp(cfg: AppConfig): express.Express {
   }
 
   function bearerAuth(req: Request, res: Response, next: NextFunction): void {
+    if (res.locals.external === true) return next();
     const header = req.headers.authorization ?? '';
     const match = /^Bearer\s+(.+)$/i.exec(header);
     const given = match ? match[1].trim() : '';
@@ -2094,7 +2589,11 @@ export function createApp(cfg: AppConfig): express.Express {
     const headerOk = !!match && (person !== null || tokenOk(given));
     const target = req.method === 'GET' || req.method === 'HEAD' ? pageTarget(req.path) : null;
     if (target) {
-      const signed = signer.verify(target.scope, target.id, req.query.e, req.query.k);
+      // K-454: canlı ekran salt okunur bağlantıyla açılmaz; tek kullanımlık kod ya da test hesabının
+      // verisi o an ekranda olabilir ve bağlantı başkasının eline geçebilir.
+      const signed =
+        signedLink(target.scope, target.id, req.query) &&
+        !(target.scope === 'f' && isReadOnlyLink(req.query));
       if (target.scope === 'm' || target.scope === 'f') {
         // Kanıt dosyası yalnız rapor sayfasının ürettiği imzalı adresle açılır; ana belirteç yetmez.
         // Hassas işaretli kanıt için adres üretilmediğinden bu uçtan da çıkamaz.
@@ -2111,6 +2610,8 @@ export function createApp(cfg: AppConfig): express.Express {
         (typeof q === 'string' && q.length > 0 && tokenOk(q));
       if (master || signed) {
         res.locals.access = master ? 'master' : target.scope;
+        res.locals.readOnly = !master && isReadOnlyLink(req.query);
+        if (!master) res.locals.linkEnd = Number(req.query.e);
         return next();
       }
       const page = renderErrorPage(
@@ -2156,7 +2657,7 @@ export function createApp(cfg: AppConfig): express.Express {
   /**
    * İzleme sayfasından yanıt: koşunun imzalı izleme bağlantısı o koşunun açık sorularını
    * yanıtlamaya da yeter: bağlantıyı alan koşuyu izler ve yanıtlar. Soru o koşunun konuşmasına ait ve açık
-   * olmalıdır; değer yanıtta ve günlükte yer almaz.
+   * olmalıdır; değer yanıtta ve günlükte yer almaz. Salt okunur bağlantı yalnız izletir (K-454).
    */
   app.post('/w/:runId/answer', express.json({ limit: '16kb' }), async (req, res) => {
     const runId = String(req.params.runId);
@@ -2401,6 +2902,7 @@ export function createApp(cfg: AppConfig): express.Express {
     if (req.method !== 'GET' || !/^\/[rcjw]\//.test(req.path)) return next();
     void brand.ready().then(() => next());
   });
+  app.use(externalAuth);
   app.use(bearerAuth); // her istek için; gövde ayrıştırmadan önce
   app.use(express.json({ limit: '1mb' }));
 
@@ -2427,7 +2929,7 @@ export function createApp(cfg: AppConfig): express.Express {
     studioBase: STUDIO_BASE,
     timeoutMs: STUDIO_TIMEOUT_MS,
     secrets: [TOKEN],
-    links: relLinks,
+    links: pageLinks(res),
     access: (res.locals.access as Access | undefined) ?? 'r',
     // K-395: ortak kurulumda Studio kimliksiz okumayı reddeder (502 görünürdü); bu sayfalar da
     // izleme, kare ve kanıt gibi kişisiz hizmet başlığıyla okur.
@@ -2445,6 +2947,8 @@ export function createApp(cfg: AppConfig): express.Express {
    */
   const readerPage = async (
     runId: string,
+    links: LinkMaker,
+    readOnly: boolean,
   ): Promise<
     { html: Buffer; csp: string } | { live: string; nonce: string } | 'running' | null
   > => {
@@ -2478,11 +2982,12 @@ export function createApp(cfg: AppConfig): express.Express {
         }
         const live = renderLiveReport({
           html: await up.text(),
-          reportUrl: relLinks.run(runId),
-          statusUrl: `${relLinks.watch(runId)}&s=1`,
-          watchUrl: relLinks.watch(runId),
+          reportUrl: links.run(runId),
+          statusUrl: `${links.watch(runId)}&s=1`,
+          watchUrl: links.watch(runId),
+          readOnly,
           studioUrl: studioChatUrl(s.run.conversationId),
-          mediaUrl: (id) => relLinks.media(id),
+          mediaUrl: (id) => links.media(id),
           pollMs: cfg.liveReportPollMs,
         });
         return live === null ? 'running' : { live: live.html, nonce: live.nonce };
@@ -2522,7 +3027,7 @@ export function createApp(cfg: AppConfig): express.Express {
         const text = html.toString('utf8');
         const at = text.indexOf('<body>');
         if (at >= 0) {
-          const href = `${relLinks.run(runId)}&gorunum=kayit`.replace(/&/g, '&amp;');
+          const href = `${links.run(runId)}&gorunum=kayit`.replace(/&/g, '&amp;');
           html = Buffer.from(
             `${text.slice(0, at + 6)}\n<p style="margin:12px 16px"><a href="${href}">Video</a></p>${text.slice(at + 6)}`,
             'utf8',
@@ -2544,7 +3049,11 @@ export function createApp(cfg: AppConfig): express.Express {
     const opts = reportOpts(res);
     const legacy = req.query.by === 'conversation' && opts.access === 'master';
     if (!legacy && req.query.gorunum !== 'kayit' && ID_RE.test(String(req.params.runId))) {
-      const reader = await readerPage(String(req.params.runId));
+      const reader = await readerPage(
+        String(req.params.runId),
+        pageLinks(res),
+        res.locals.readOnly === true,
+      );
       // K-430: koşu sürerken ara rapor açılır ve kendini yeniler; koşu bitince aynı adres kesin
       // raporu gösterir. Studio ara raporu veremezse canlı izleme sayfasına yönlenir (K-395).
       if (reader !== null && reader !== 'running' && 'live' in reader)
@@ -2553,7 +3062,7 @@ export function createApp(cfg: AppConfig): express.Express {
         return void res
           .status(302)
           .set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' })
-          .redirect(relLinks.watch(String(req.params.runId)));
+          .redirect(pageLinks(res).watch(String(req.params.runId)));
       if (reader !== null)
         return void res
           .status(200)
@@ -2645,10 +3154,9 @@ export function createApp(cfg: AppConfig): express.Express {
   const cacheBytes = () => [...videoCache.values()].reduce((a, v) => a + v.buf.length, 0);
 
   // Canlı izleme: sayfa (w) ve son kare (f). Kare Studio'dan olduğu gibi geçirilir.
-  // `error`: altyapı arızası (sunucu yeniden başladı, tarayıcı çöktü); o koşu da bitmiştir.
-  const RUN_STATE_FINAL = new Set(['completed', 'cancelled', 'failed', 'error', 'interrupted']);
   app.get('/w/:runId', async (req, res) => {
     const runId = String(req.params.runId);
+    const readOnly = res.locals.readOnly === true;
     const { status, data } = ID_RE.test(runId)
       ? await studioRaw('GET', `/api/test-runs/${enc(runId)}`)
       : { status: 404, data: {} as Json };
@@ -2663,6 +3171,8 @@ export function createApp(cfg: AppConfig): express.Express {
           : String(step?.title ?? step?.description ?? step?.action ?? ''),
       ).slice(0, 300);
       const final = RUN_STATE_FINAL.has(String(run.state));
+      // K-466: koşu öteki platformunu bekliyorsa yeni adım gelmez; neyi beklediği söylenir.
+      const waits = mask(String(data.queue?.message ?? '')).slice(0, 500);
       const cases: Json[] = Array.isArray(data.cases) ? data.cases : [];
       const tally = (result: string) => cases.filter((c) => c.result === result).length;
       const open = cases.filter((c) => !c.result && c.state !== 'finished');
@@ -2689,10 +3199,15 @@ export function createApp(cfg: AppConfig): express.Express {
         return page;
       };
       let stepCount = 0;
-      const [allSteps, asked] = await Promise.all([
+      const [allSteps, asked, summary] = await Promise.all([
         lastSteps().catch(() => [] as Json[]),
         final ? Promise.resolve({} as Json) : openQuestionsOf(run.conversationId).catch(() => ({})),
+        // K-453: biten koşunun sonucu raporun kararıdır; koşu kaydı ajanın beyanını taşır.
+        final
+          ? studio('GET', `/api/test-runs/${enc(runId)}/summary`).catch((): Json => ({}))
+          : Promise.resolve({} as Json),
       ]);
+      const { verdict, verdictLabel } = resultOf(summary);
       // Mobil koşuda adres çubuğu yerine cihaz satırı: son adımlarda mobil araç varsa.
       const mobile = allSteps.some((st) => /(^|:)mobile_/.test(String(st.tool ?? st.title ?? '')));
       const mobileApp = mobile
@@ -2712,9 +3227,8 @@ export function createApp(cfg: AppConfig): express.Express {
       const agent = agents.find((a) => a?.id === run.currentAgentId);
       return void res.json({
         state: run.state ?? null,
-        result: run.result ?? null,
-        // K-390 (madde 12): Studio koşuya "Kısmen geçti" diyor; sayfa sonucu bu adla yazar.
-        partialPass: isPartialPassRun(run),
+        verdict,
+        verdictLabel,
         final,
         counts: {
           total: cases.length,
@@ -2724,7 +3238,7 @@ export function createApp(cfg: AppConfig): express.Express {
           open: final ? 0 : open.length,
         },
         step: stepText,
-        now: describeStep(stepText),
+        now: waits || describeStep(stepText),
         environment: mask(String(run.environment?.name ?? '')).slice(0, 80) || null,
         target: mobile
           ? `Mobil cihaz${mobileApp ? ` · ${mobileApp}` : ''}`
@@ -2774,7 +3288,7 @@ export function createApp(cfg: AppConfig): express.Express {
             secret: q.kind === 'secret',
             text: q.text,
             // Bir maddesi sayfadan yanıtlanamayan soru bütünüyle yanıtlanamaz (kısmi yanıt yok).
-            answerable: group.every((item) => answerableOnPage(item.kind)),
+            answerable: !readOnly && group.every((item) => answerableOnPage(item.kind)),
             answerValues: q.answerValues ?? null,
             waiting: q.waiting,
             waitingUntil: q.waitingUntil,
@@ -2800,22 +3314,19 @@ export function createApp(cfg: AppConfig): express.Express {
       return void sendPage(res, page);
     }
     const run: Json = data.run ?? data;
+    const links = pageLinks(res);
     const { e, k } = req.query;
-    const signed =
-      typeof e === 'string' && typeof k === 'string' ? `e=${enc(e)}&k=${enc(k)}` : null;
+    const signed = typeof e === 'string' && typeof k === 'string';
     const self = signed
-      ? `${BASE_PATH}/w/${enc(runId)}?${signed}&s=1`
-      : `${relLinks.watch(runId)}&s=1`;
-    const answerUrl = signed
-      ? `${BASE_PATH}/w/${enc(runId)}/answer?${signed}`
-      : relLinks.watch(runId).replace(/\?/, '/answer?');
+      ? `${BASE_PATH}/w/${enc(runId)}?e=${enc(e)}&k=${enc(k)}${readOnly ? '&o=1' : ''}`
+      : links.watch(runId);
     const page = renderWatchPage({
       runId,
       title: mask(String(run.title ?? runId)),
-      frameUrl: relLinks.frame(runId),
-      statusUrl: self,
-      answerUrl,
-      reportUrl: relLinks.run(runId),
+      frameUrl: readOnly ? null : links.frame(runId),
+      statusUrl: `${self}&s=1`,
+      answerUrl: readOnly ? null : self.replace('?', '/answer?'),
+      reportUrl: links.run(runId),
       studioUrl: studioChatUrl(run.conversationId),
       intervalMs: 1000,
       brand: brand.current(),
@@ -2927,7 +3438,10 @@ export function createApp(cfg: AppConfig): express.Express {
   });
 
   app.post('/mcp', async (req, res) => {
-    const server = buildServer();
+    const refusal = res.locals.refusal as ExternalRefusal | undefined;
+    if (refusal !== undefined && answerRefused(refusal, req.body, res)) return;
+    const external = res.locals.external === true;
+    const server = buildServer(external);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on('close', () => {
       void transport.close();
@@ -2942,7 +3456,7 @@ export function createApp(cfg: AppConfig): express.Express {
       // K-358: kişisel anahtarla gelen isteğin bütün Studio çağrıları o kişinin adına gider.
       if (caller !== null)
         await callers.run(
-          { user: caller, role: res.locals.role === 'user' ? 'user' : 'admin' },
+          { user: caller, role: res.locals.role === 'user' ? 'user' : 'admin', external },
           handle,
         );
       else await handle();

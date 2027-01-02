@@ -53,15 +53,25 @@ export const DeviceBridgeDevice = z.object({
 });
 export type DeviceBridgeDevice = z.infer<typeof DeviceBridgeDevice>;
 
+const ComputerId = z.string().regex(/^[a-f0-9-]{8,64}$/);
+
 /** `POST /api/device-bridge/sessions`. */
 export const DeviceBridgeSessionRequest = z.object({
   protocol: z.number().int(),
   bridge: z.string().max(40),
-  computerId: z.string().regex(/^[a-f0-9-]{8,64}$/),
+  computerId: ComputerId,
   computer: Label,
   os: z.enum(['macos', 'windows', 'linux']),
   osVersion: z.string().max(40).optional(),
   mobilecli: z.string().max(40).optional(),
+  /**
+   * K-466: bu oturum bilgisayarın tamamı değil, tek platformu süren parçasıdır. iPhone ve Android
+   * testinin aynı anda koşabilmesi için köprü iki oturum açar; her parçanın kendi `computerId`'si,
+   * kendi şeritleri ve kendi durumu vardır. `of`: bilgisayarın kendi kimliği (kişiye gösterilen ve
+   * elle seçilen odur); iki parçada aynıdır. Alan yoksa oturum bütün bilgisayardır ve aynı anda tek
+   * test koşar (`mac/3` ve öncesi, Windows, belleği iki cihaza yetmeyen Mac).
+   */
+  part: z.object({ of: ComputerId, platform: DeviceBridgePlatform }).optional(),
 });
 export type DeviceBridgeSessionRequest = z.infer<typeof DeviceBridgeSessionRequest>;
 
@@ -171,6 +181,98 @@ export const DEVICE_BRIDGE_REAL_IPHONE_MODEL_NOTE =
   '"';
 /** Ayarlar'daki bölümde gösterilen tek cümle. */
 export const DEVICE_BRIDGE_SCREEN_NOTE = 'Test sürerken bağlı telefonun ekranı rapora girer.';
+/** K-466: eski Mac köprüsünün yanında (Ayarlar) ve bekleyen testin cümlesinin sonunda. */
+export const DEVICE_BRIDGE_PARALLEL_NOTE =
+  'iPhone ve Android testinin aynı anda koşması için "MCP anahtarım" ekranındaki komutu bir kez daha yapıştır.';
+
+const DEVICE_QUEUE_PLACE: Record<DeviceBridgePlatform, string> = {
+  android: "Android'de",
+  ios: "iPhone'da",
+};
+const PLATFORM_SAID: Record<DeviceBridgePlatform, string> = { android: 'Android', ios: 'iPhone' };
+const DEVICE_SAID: Record<DeviceBridgePlatform, string> = {
+  android: 'Android cihazı',
+  ios: 'iPhone',
+};
+/**
+ * K-466: kişinin kendi bilgisayarında aynı platformda başka bir testi sürerken gelen test
+ * reddedilmez, sırada bekler. Web, Claude (MCP), Slack ve imzalı izleme sayfası aynı cümleyi
+ * gösterir; onu kanaldaki herkes ve bağlantıyı alan herkes okuduğu için içinde bilgisayarın ya da
+ * öteki sohbetin adı geçmez (onlar `RunQueueState.device` alanındadır, yalnız sahibine gider).
+ */
+export function deviceQueueText(input: {
+  /** Cihazı süren testin platformu; bilinmiyorsa null. */
+  platform: DeviceBridgePlatform | null;
+  /** Önünde bekleyen test sayısı (süren sayılmaz). */
+  ahead: number;
+  /** Önceki test durduruldu, ama cihazı hâlâ açılıyor (ya da uygulama kuruluyor). */
+  stopped?: boolean;
+  /** Beklemenin nedeni köprünün eski sürümü (`parallelAfterUpdate`). */
+  afterUpdate?: boolean;
+  /** Başlamış test, öteki platforma geçmek için bekliyor (`device.use`). */
+  moving?: boolean;
+  /**
+   * K-469: bilgisayar bağlı ve boş, ama cihazlarını henüz bildirmedi: başka test sürmüyor, o
+   * yüzden olağan cümle doğru olmazdı.
+   */
+  silent?: boolean;
+  /**
+   * K-469: beklenen bilgisayar bağlı değil ya da cihazı yok; `seconds` beklemenin üst süresi
+   * (kalan değil: cümle her saniye yeniden yazılmaz).
+   */
+  away?: { seconds: number };
+}): string {
+  const moving = input.moving === true;
+  const what = !moving
+    ? 'Test'
+    : input.platform === null
+      ? 'Testin devamı'
+      : `Testin ${PLATFORM_SAID[input.platform]} bölümü`;
+  const then = moving ? 'sürer' : 'başlar';
+  if (input.away !== undefined)
+    return [
+      `${what} sırada: bilgisayarın şu an bağlı değil ya da ${input.platform === null ? 'cihazı' : DEVICE_SAID[input.platform]} görünmüyor.`,
+      `En çok ${input.away.seconds} saniye beklenir: dönerse test kendiliğinden ${then}, dönmezse bekleme biter ve nedeni söylenir.`,
+    ].join(' ');
+  if (input.silent === true)
+    return [
+      `${what} sırada: bilgisayarın bağlı ama cihazlarını henüz bildirmedi.`,
+      ...(input.ahead > 0 ? [`Önünde ${input.ahead} test daha var.`] : []),
+      `Bildirince kendiliğinden ${then}.`,
+    ].join(' ');
+  const stopped = input.stopped === true;
+  const why = stopped
+    ? `bilgisayarındaki ${input.platform === null ? 'cihaz' : DEVICE_SAID[input.platform]} hâlâ durdurulan test için hazırlanıyor.`
+    : [
+        'bilgisayarında',
+        ...(input.platform === null ? [] : [DEVICE_QUEUE_PLACE[input.platform]]),
+        'başka bir testin sürüyor.',
+      ].join(' ');
+  return [
+    `${what} sırada: ${why}`,
+    input.ahead > 0
+      ? `Önünde ${input.ahead} test daha var; sırası gelince kendiliğinden ${then}.`
+      : `${stopped ? 'Hazır olunca' : 'O bitince'} kendiliğinden ${then}.`,
+    ...(input.afterUpdate === true ? [DEVICE_BRIDGE_PARALLEL_NOTE] : []),
+  ].join(' ');
+}
+
+/**
+ * K-469: bağlı bir bilgisayar, cihazlarını beklenen sürede (90 sn) hiç bildirmedi; sırada onu
+ * bekleyen test bu cümleyle biter. Komutu yeniden yapıştırmak köprüyü baştan başlatır, o da
+ * bildirir.
+ */
+export function deviceBridgeSilentText(computer: string | null): string {
+  return `${computer?.trim() || 'Bilgisayarın'} Studio'ya bağlı ama cihazlarını bildirmedi. "MCP anahtarım" ekranındaki komutu yeniden yapıştır, sonra testi yeniden iste.`;
+}
+
+/**
+ * K-469: `device.use` öteki platforma geçti, test uygulaması kurulamadı ve önceki cihaza dönüş
+ * de olmadı: koşu iki nedeni birlikte taşıyan bu cümleyle engellenir.
+ */
+export function deviceBridgeNoReturnText(appMessage: string, backMessage: string): string {
+  return `${appMessage} Önceki cihaza da dönülemedi: ${backMessage}`;
+}
 
 /** Bir platform durumunun kişiye gösterilen karşılığı. */
 export function deviceBridgeNoticeOf(state: DeviceBridgePlatformState): DeviceBridgeNoticeCode {
@@ -296,6 +398,15 @@ export const DeviceBridgeComputer = z.object({
   connected: z.boolean(),
   /** Bu bilgisayarda süren koşu var mı. */
   busy: z.boolean(),
+  /** K-466: o an test süren platformlar. */
+  busyPlatforms: z.array(DeviceBridgePlatform).optional(),
+  /** K-466: bu bilgisayarda iPhone ve Android testi aynı anda koşar mı. */
+  parallel: z.boolean().optional(),
+  /**
+   * K-466: aynı anda tek test koşmasının nedeni köprünün eski sürümü: kurulum komutu bir kez daha
+   * yapıştırılınca iPhone ve Android aynı anda koşar.
+   */
+  parallelAfterUpdate: z.boolean().optional(),
   android: DeviceBridgePlatformState.nullable(),
   ios: DeviceBridgePlatformState.nullable(),
   starting: z.string().nullable(),

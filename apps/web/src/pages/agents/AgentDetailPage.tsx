@@ -29,9 +29,10 @@ export default function AgentDetailPage() {
   const name = agent.data?.agent.name ?? null;
   useDocumentItem(name);
 
-  // B71-16: the page's h1 is the agent (read out, not drawn: the editor shows the name).
+  // B71-16, K-451: the page's h1 is the agent: the editor draws the name as that heading. Until
+  // the agent is there (loading, not found, an error) the frame names the page.
   return (
-    <PageFrame title={name ?? t('agents.title')} titleHidden>
+    <PageFrame title={name ?? t('agents.title')} ownTitle={agent.data !== undefined}>
       <div data-testid="agent-detail-page" data-agent={agentId}>
         {agent.data ? (
           // Keyed: another agent starts from its own definition, never from leftover edits.
@@ -41,13 +42,20 @@ export default function AgentDetailPage() {
             {t('agents.offline')}
           </Notice>
         ) : agent.isPending ? (
-          <div className="flex flex-col gap-3" aria-busy="true" data-testid="agent-loading">
+          <div
+            className="flex flex-col gap-3 rounded-md border border-line bg-panel p-4"
+            aria-busy="true"
+            data-testid="agent-loading"
+          >
             <Skeleton className="h-5 w-56" />
             <Skeleton className="h-3 w-80 max-w-full" />
             <Skeleton className="h-3 w-64 max-w-full" />
           </div>
         ) : notFound ? (
-          <div className="flex justify-center py-10" data-testid="agent-not-found">
+          <div
+            className="flex justify-center rounded-md border border-line bg-panel px-4 py-10"
+            data-testid="agent-not-found"
+          >
             <EmptyState
               icon={<Bot aria-hidden="true" />}
               title={t('agents.notFound.title')}
@@ -60,17 +68,19 @@ export default function AgentDetailPage() {
             />
           </div>
         ) : (
-          <ErrorState
-            compact
-            title={t('agents.editor.loadError')}
-            description={describeFailure(agent.error).message}
-            detail={describeFailure(agent.error).detail ?? undefined}
-            actions={
-              <Button size="sm" onClick={() => void agent.refetch()}>
-                {t('common.retry')}
-              </Button>
-            }
-          />
+          <div className="rounded-md border border-line bg-panel p-4">
+            <ErrorState
+              compact
+              title={t('agents.editor.loadError')}
+              description={describeFailure(agent.error).message}
+              detail={describeFailure(agent.error).detail ?? undefined}
+              actions={
+                <Button size="sm" onClick={() => void agent.refetch()}>
+                  {t('common.retry')}
+                </Button>
+              }
+            />
+          </div>
         )}
       </div>
     </PageFrame>

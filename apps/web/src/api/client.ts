@@ -15,6 +15,7 @@ import {
   SendAccepted,
   WorkspaceLayoutsReset,
   WorkspaceLayoutsSummary,
+  type ConversationListStatus,
   type CreateConversationRequest,
   type EditMessageRequest,
   type Json,
@@ -440,7 +441,21 @@ export function createApiClient(options: ApiClientOptions = {}) {
 
     /** One page, newest `updatedAt` first. `nextCursor` is null on the last page. */
     listConversations: (
-      params: { archived?: boolean; limit?: number; cursor?: string | null } = {},
+      params: {
+        archived?: boolean;
+        limit?: number;
+        cursor?: string | null;
+        /** K-450: search in title and Jira key (and the owner's name, for an administrator). */
+        q?: string;
+        scope?: 'mine' | 'all';
+        status?: ConversationListStatus;
+        /** K-450: adds `total` to the answer. */
+        includeTotal?: boolean;
+        /** K-450: adds `counts`, for which the server finds every listed conversation's result. */
+        includeCounts?: boolean;
+        /** K-450: adds `summary` (Jira key, platforms, last run, open question) to each row. */
+        include?: 'summary';
+      } = {},
     ) =>
       requestStamped(
         ConversationListResponse,
@@ -448,6 +463,12 @@ export function createApiClient(options: ApiClientOptions = {}) {
           archived: params.archived === undefined ? undefined : String(params.archived),
           limit: params.limit,
           cursor: params.cursor ?? undefined,
+          q: params.q === undefined || params.q === '' ? undefined : params.q,
+          scope: params.scope,
+          status: params.status,
+          includeTotal: params.includeTotal === true ? '1' : undefined,
+          includeCounts: params.includeCounts === true ? '1' : undefined,
+          include: params.include,
         })}`,
       ),
 

@@ -10,6 +10,10 @@ import { formatDateTime, formatNumber } from '../lib/format';
 import { cell, head, SOURCE_KIND, SOURCE_STATUS, SYNC_STATE } from './labels';
 import type { SourceNameOf } from './SyncProgressPanel';
 
+// K-467: these tables stand inside a padded panel, so their outer cells start on its edge.
+const edgeHead = `${head} first:pl-0 last:pr-0`;
+const edgeCell = `${cell} first:pl-0 last:pr-0`;
+
 interface Tally {
   sources: number;
   documents: number;
@@ -95,13 +99,13 @@ function TallyTable({
         <caption className="sr-only">{title}</caption>
         <thead>
           <tr className="border-b border-line">
-            <th scope="col" className={head}>
+            <th scope="col" className={edgeHead}>
               {title}
             </th>
-            <th scope="col" className={`${head} text-right`}>
+            <th scope="col" className={`${edgeHead} text-right`}>
               {t('knowledge.overview.sourceCount')}
             </th>
-            <th scope="col" className={`${head} text-right`}>
+            <th scope="col" className={`${edgeHead} text-right`}>
               {t('knowledge.overview.documentCount')}
             </th>
           </tr>
@@ -110,21 +114,21 @@ function TallyTable({
           {rows.map((row) => (
             <tr
               key={row.key}
-              className="border-b border-line-subtle last:border-b-0"
+              className="border-b border-line-subtle transition-colors motion-fast last:border-b-0 hover:bg-hover"
               data-sources={row.tally.sources}
               data-documents={row.tally.documents}
               {...row.attr}
             >
               <th
                 scope="row"
-                className={`${cell} font-normal break-all text-fg ${row.mono ? 'font-mono text-xs' : ''}`}
+                className={`${edgeCell} font-normal break-all text-fg ${row.mono ? 'font-mono text-xs' : ''}`}
               >
                 {row.label}
               </th>
-              <td className={`${cell} text-right font-mono text-xs text-fg`}>
+              <td className={`${edgeCell} text-right font-mono text-xs text-fg`}>
                 {formatNumber(row.tally.sources)}
               </td>
-              <td className={`${cell} text-right font-mono text-xs text-fg`}>
+              <td className={`${edgeCell} text-right font-mono text-xs text-fg`}>
                 {formatNumber(row.tally.documents)}
               </td>
             </tr>

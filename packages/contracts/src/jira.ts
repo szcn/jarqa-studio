@@ -674,6 +674,16 @@ export const JiraIssueRead = z.object({
    */
   focusChangedFrom: JiraIssueKey.nullable().default(null),
   /**
+   * K-459 (eklemeli). Kaydın istendiği anahtar; yalnız Jira başka bir anahtarla yanıtladıysa vardır
+   * (kayıt başka projeye taşınmış: ESKI-1 → YENI-1).
+   */
+  askedKey: JiraIssueKey.optional(),
+  /**
+   * K-465 (eklemeli). Kaydı kişi kendisi açtı (Jira paneli): konuşmanın işini o seçmiştir. Ajanın
+   * okumasında ve daha önce saklananlarda yoktur.
+   */
+  byPerson: z.literal(true).optional(),
+  /**
    * FAZ 7 güncel istem (eklemeli). `id`, `jiraUpdated`, `contentHash`, `previousReadId` ile
    * aynı değerler. 0011'den önce saklanmış okumada saklı JSON'da yoktur; sunucu yüklerken bu
    * alanlardan doldurur, bu yüzden API yanıtında null gelmez.
@@ -687,7 +697,7 @@ export const JiraReadIssueRequest = z.strictObject({
   ref: z.string().trim().min(3).max(500),
   /** Anahtar birden çok siteye uyuyorsa zorunlu. */
   connectionId: Id.optional(),
-  /** Okumanın bağlanacağı konuşma (odak kaydı olur). */
+  /** Okumanın bağlanacağı konuşma: isteyen kişidir, kayıt her durumda odak kaydı olur (K-459). */
   conversationId: Id.optional(),
   /** Kullanıcının adını verdiği ortam (ör. "staging"); kayıtlı ortamlarla eşlenir. */
   environment: z.string().trim().min(1).max(80).optional(),

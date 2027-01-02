@@ -1,6 +1,7 @@
 /**
  * İş sonu soruları (nextActions). Sunucu Jira'ya YAZMAZ: yalnız taslak döndürür. İstemci taslağı
- * kullanıcıya gösterir ve kullanıcı açıkça onaylarsa kendi Jira bağlantısıyla gönderir.
+ * kullanıcıya gösterir ve kullanıcı açıkça onaylarsa kendi Jira bağlantısıyla gönderir. K-446:
+ * bulguları geliştirme ajanına gönderme de burada sorulur; onu Studio'nun kendi aracı yapar.
  */
 import { CLASSIFICATION_LABEL, SEVERITY_LABEL, type Finding } from './findings.js';
 import { clip } from './mask.js';
@@ -14,14 +15,17 @@ export interface FollowupInput {
   findings: Finding[];
   /** Jira'ya yazılacak metne girecek rapor adresi (kapsamlı, süreli; ana belirteç içermez). */
   reportUrl: string;
+  /** K-446: bulguları geliştirme ajanına gönderilebilen koşu; gönderilemiyorsa null. */
+  sendable: { runId: string } | null;
   mask: (s: string) => string;
 }
 
 export interface NextAction {
-  id: 'jira_comment' | 'jira_bugs' | 'security_handoff';
+  id: 'jira_comment' | 'jira_bugs' | 'security_handoff' | 'dev_agent';
   question: string;
   requiresExplicitApproval: true;
-  writer: 'client';
+  /** `studio`: onaydan sonra `note` içindeki Studio aracı yapar. */
+  writer: 'client' | 'studio';
   note: string;
   draft: Record<string, unknown>;
 }
@@ -138,5 +142,56 @@ export function buildNextActions(input: FollowupInput): NextAction[] {
       },
     });
   }
+  if (input.sendable !== null)
+    actions.push({
+      id: 'dev_agent',
+      question: `Kalan testlerin bulgularını geliştirme ajanına göndereyim mi? Ajan kodu düzeltir; düzeltme test ortamına çıkınca kalan testler aynı sohbette yeniden koşar.`,
+      requiresExplicitApproval: true,
+      writer: 'studio',
+      note: 'Kullanıcı onaylarsa send_to_dev_agent aracını çağır. Ajana iletmek istediği bir not varsa note alanına yaz.',
+      draft: { runId: input.sendable.runId, relatedIssue: key },
+    });
   return actions;
+}
+
+/** K-446: düzeltme isteğinin kullanıcıya söylenecek durumu. */
+export const FIX_STATE_TEXT: Record<string, string> = {
+  waiting: 'Geliştirme ajanına gönderildi; ajan henüz almadı.',
+  taken: 'Geliştirme ajanı düzeltiyor.',
+  ready: 'Düzeltme hazır; test ortamına alınması bekleniyor.',
+  deployed: 'Düzeltme test ortamında; yeniden test başlayacak.',
+  retesting: 'Yeniden test sürüyor.',
+  passed: 'Düzeltme yeniden testte geçti.',
+  failed: 'Yeniden testte kalan test var.',
+  unverified: 'Yeniden test sonuç vermedi.',
+  declined: 'Geliştirme ajanı düzeltemedi.',
+  cancelled: 'Gönderme geri alındı.',
+};
+
+/**
+ * `GET /api/test-runs/:id/fix` yanıtından kullanıcıya gösterilecek kısım: koşunun bulgularını
+ * taşıyan istek, yoksa koşunun yeniden sınadığı istek (`retestOf`); ikisi de yoksa null.
+ * `reportUrl`: yeniden test koşusunun raporu.
+ *
+ * K-469 (K-448 md. 1): the agent's own sentence (`message`) and its pull-request addresses are
+ * NOT carried: a tool result is read by the caller's model, and what an outside agent wrote must
+ * not reach a model. What goes: the state, Studio's own fixed sentence for it, how many pull
+ * requests there are, and the address of Studio's report, where the person sees the rest.
+ * `studioReportUrl`: that address for a run; null when Studio's public address is not known.
+ */
+export function devAgentView(
+  status: Record<string, unknown> | null,
+  reportUrl: (runId: string) => string,
+  studioReportUrl: (runId: string) => string | null,
+): Record<string, unknown> | null {
+  const fix = (status?.fix ?? status?.retestOf) as Record<string, unknown> | null | undefined;
+  if (fix === null || fix === undefined) return null;
+  const retest = fix.retest as { runId?: unknown } | null | undefined;
+  return {
+    state: fix.state,
+    text: FIX_STATE_TEXT[String(fix.state)] ?? null,
+    pullRequestCount: Array.isArray(fix.pullRequests) ? fix.pullRequests.length : 0,
+    studioReportUrl: typeof fix.runId === 'string' ? studioReportUrl(fix.runId) : null,
+    retestReportUrl: typeof retest?.runId === 'string' ? reportUrl(retest.runId) : null,
+  };
 }

@@ -133,6 +133,23 @@ export function graphViewCandidate(graph: GraphActivity | null): FocusSuggestion
 }
 
 /**
+ * K-451: are the questions of the conversation the workspace follows pinned in the chat?
+ * `pinnedConversationId`: the conversation whose chat page, with a composer, is on screen
+ * (`usePinnedQuestions`; null without a composer, as in somebody else's conversation, and on
+ * every other page). There the question's card stands above the composer and is answered
+ * there, so its suggestion is not given at all (`useWatchedFocus`): the panel does not switch
+ * to a second copy of the form by itself, nor light the "Panel" dot of a narrow screen for it,
+ * and keeps following what the priority table says without the question (the live screen of
+ * the run that waits). A tab of the question the person opens themselves is theirs. Everywhere
+ * else the question comes first, as before. So does a question of this conversation that has
+ * no card in the chat after a grace (`questionGrace.ts`): it must not stay unseen.
+ */
+export const questionsPinnedInChat = (
+  pinnedConversationId: string | null,
+  conversationId: string | null,
+): boolean => conversationId !== null && pinnedConversationId === conversationId;
+
+/**
  * The event-driven view: the higher of the view model's focus (with its view) and the
  * multi-agent view. A question (100) or a failed assertion (80) still comes first.
  */

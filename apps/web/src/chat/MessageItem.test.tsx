@@ -1,3 +1,10 @@
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -24,6 +31,33 @@ function mount(messageId: string, isLast = true) {
     </TooltipProvider>,
   );
   return { user: userEvent.setup(), item: screen.getAllByTestId('message').at(-1)! };
+}
+
+/** The same inside a router, for what holds a link. */
+async function mountRouted(messageId: string) {
+  const root = createRootRoute();
+  const routeTree = root.addChildren([
+    createRoute({
+      getParentRoute: () => root,
+      path: '/',
+      component: () => (
+        <ol>
+          <MessageItem messageId={messageId} isLast />
+        </ol>
+      ),
+    }),
+    createRoute({ getParentRoute: () => root, path: '/c/$conversationId' }),
+  ]);
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  });
+  render(
+    <TooltipProvider>
+      <RouterProvider router={router as never} />
+    </TooltipProvider>,
+  );
+  return { item: await screen.findByTestId('message') };
 }
 
 const u1 = userMessage('u1', 'Merhaba **dünya**');
@@ -198,6 +232,78 @@ describe('message states', () => {
       })),
     );
     expect(within(item).queryByTestId('message-retrying')).toBeNull();
+  });
+
+  it('K-466: a test that waits for its turn says so in the server’s words, until it starts', async () => {
+    const queue = {
+      ahead: 0,
+      running: 1,
+      limit: 1,
+      since: '2027-01-01T05:00:00.000Z',
+      reason: 'device' as const,
+      device: {
+        platform: 'android' as const,
+        computer: 'Ayşe Mac',
+        holder: { conversationId: 'c2', title: 'Sepet testi' },
+      },
+      message:
+        "Test sırada: bilgisayarında Android'de başka bir testin sürüyor. O bitince kendiliğinden başlar.",
+    };
+    seedConversation(
+      [u1, assistantMessage('a1', '', { status: 'streaming' })],
+      { activeMessageId: 'a1' },
+      { queues: { c1: queue } },
+    );
+    const { item } = await mountRouted('a1');
+    const line = within(item).getByTestId('message-queued');
+    expect(within(line).getByRole('status').textContent).toBe(queue.message);
+    // Below the sentence, for the person whose conversation it is: which test, and where.
+    const way = within(line).getByTestId('message-queued-holder');
+    expect(way.getAttribute('href')).toBe('/c/c2');
+    expect(way.textContent).toBe('Süren test: Sepet testi');
+    expect(within(line).getByTestId('message-queued-computer').textContent).toBe(
+      'Bilgisayar: Ayşe Mac',
+    );
+    expect(within(item).queryByTestId('message-waiting')).toBeNull();
+
+    const shown = (device: typeof queue.device | undefined) =>
+      act(() => useChat.setState({ queues: { c1: { ...queue, device } } }));
+    // A test without a title is still one to go to.
+    shown({ ...queue.device, holder: { conversationId: 'c2', title: ' ' } });
+    expect(within(line).getByTestId('message-queued-holder').textContent).toBe(
+      t('chat.status.openHolder'),
+    );
+    // Somebody else's conversation (an administrator reads it): the sentence and nothing more.
+    shown(undefined);
+    expect(line.textContent).toBe(queue.message);
+
+    act(() => useChat.setState({ queues: {} }));
+    expect(within(item).queryByTestId('message-queued')).toBeNull();
+    expect(within(item).getByTestId('message-waiting')).toBeTruthy();
+  });
+
+  it('K-466: a place on the server has no other test to go to; an ended reply waits for nothing', () => {
+    const queue = {
+      ahead: 2,
+      running: 3,
+      limit: 3,
+      since: '2027-01-01T05:00:00.000Z',
+      message: 'Test sırada: aynı anda en çok 3 koşu yürür ve hepsi dolu.',
+    };
+    seedConversation(
+      [u1, assistantMessage('a1', 'Testi başlatıyorum.', { status: 'streaming' })],
+      { activeMessageId: 'a1' },
+      { queues: { c1: queue } },
+    );
+    const { item } = mount('a1');
+    expect(within(item).getByTestId('message-queued').textContent).toBe(queue.message);
+    expect(within(item).queryByTestId('message-queued-holder')).toBeNull();
+    act(() =>
+      useChat.setState((state) => ({
+        messages: { ...state.messages, a1: { ...state.messages.a1!, status: 'completed' } },
+      })),
+    );
+    expect(within(item).queryByTestId('message-queued')).toBeNull();
   });
 
   it('offers no retry for a refusal, nor for a reply that is not the last message', () => {

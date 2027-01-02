@@ -8,6 +8,7 @@ import { useChat } from '../store';
 import { siteHost } from './detect';
 import { useJiraChat, wantJiraFocus } from './store';
 import { useJiraMentions, type JiraMentionsOptions } from './useJiraMentions';
+import { brandCase } from '../../lib/brandCase';
 
 const REJECTED: Record<JiraRejectedUrl['reason'], MessageKey> = {
   unknown_site: 'jira.chat.mention.rejected.unknown_site',
@@ -153,7 +154,7 @@ function Mention({
                 data-testid="jira-mention-site-option"
                 data-connection-id={candidate.connectionId}
                 className={cx(
-                  'flex h-7 max-w-full items-center gap-1.5 rounded-md border px-2 text-xs transition-colors motion-fast pointer-coarse:h-10',
+                  'flex h-7 max-w-full items-center gap-1.5 rounded-sm border px-2 text-xs transition-colors motion-fast pointer-coarse:h-10',
                   checked
                     ? 'border-line-strong bg-raised text-fg'
                     : 'border-line bg-panel text-fg-secondary hover:bg-hover hover:text-fg',
@@ -243,7 +244,7 @@ export function JiraMentionBar({ conversationId, text, options }: JiraMentionBar
     >
       <div className="flex items-center gap-2">
         <span className="kicker">
-          {t(state.sent ? 'jira.chat.mention.fromSent' : 'jira.chat.mention.label')}
+          {brandCase(t(state.sent ? 'jira.chat.mention.fromSent' : 'jira.chat.mention.label'))}
         </span>
         {state.status === 'checking' ? (
           <span role="status" className="flex items-center">

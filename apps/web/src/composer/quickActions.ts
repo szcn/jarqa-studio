@@ -1,19 +1,47 @@
 import { DRAFT_MAX_LENGTH } from '@studio/contracts';
-import { AppWindow, Bot, Braces, Play, SquarePen, Ticket, type LucideIcon } from 'lucide-react';
+import {
+  AppWindow,
+  BookOpenText,
+  Bot,
+  Braces,
+  ListChecks,
+  Play,
+  SquarePen,
+  Ticket,
+  type LucideIcon,
+} from 'lucide-react';
 import type { MessageKey } from '../i18n';
 
-export const QUICK_ACTION_IDS = ['jira', 'app', 'api', 'skill', 'agent', 'run-skill'] as const;
+/**
+ * K-452: the first three are the described cards of the new-chat screen ("Skill ile başla");
+ * the other five are the quieter row under them ("Diğer başlangıçlar"). All eight do the same
+ * thing: they write their template into the composer.
+ */
+export const PRIMARY_QUICK_ACTION_IDS = ['jira', 'scenario', 'knowledge'] as const;
+export const QUICK_ACTION_IDS = [
+  ...PRIMARY_QUICK_ACTION_IDS,
+  'app',
+  'api',
+  'skill',
+  'agent',
+  'run-skill',
+] as const;
 export type QuickActionId = (typeof QUICK_ACTION_IDS)[number];
+type PrimaryQuickActionId = (typeof PRIMARY_QUICK_ACTION_IDS)[number];
 
 export interface QuickAction {
   id: QuickActionId;
   icon: LucideIcon;
   labelKey: MessageKey;
   templateKey: MessageKey;
+  /** One sentence under the label; the three primary starts have one. */
+  descriptionKey: MessageKey | null;
 }
 
 const icons: Record<QuickActionId, LucideIcon> = {
   jira: Ticket,
+  scenario: ListChecks,
+  knowledge: BookOpenText,
   app: AppWindow,
   api: Braces,
   skill: SquarePen,
@@ -21,12 +49,18 @@ const icons: Record<QuickActionId, LucideIcon> = {
   'run-skill': Play,
 };
 
+const isPrimary = (id: QuickActionId): id is PrimaryQuickActionId =>
+  (PRIMARY_QUICK_ACTION_IDS as readonly string[]).includes(id);
+
 export const quickActions: readonly QuickAction[] = QUICK_ACTION_IDS.map((id) => ({
   id,
   icon: icons[id],
   labelKey: `quickActions.${id}.label`,
   templateKey: `quickActions.${id}.template`,
+  descriptionKey: isPrimary(id) ? `quickActions.${id}.description` : null,
 }));
+export const primaryQuickActions = quickActions.filter((action) => isPrimary(action.id));
+export const otherQuickActions = quickActions.filter((action) => !isPrimary(action.id));
 
 /**
  * A placeholder token: angle brackets around a short hint, for example `<JIRA-KAYDI>`. The

@@ -95,7 +95,8 @@ export function Shots({ items, narrow }: { items: readonly ReportEvidence[]; nar
 
   return (
     <>
-      <ul className="flex min-w-0 gap-3 overflow-x-auto pb-2" data-testid="report-shots">
+      {/* `relative`: a hidden text in the strip is held by it, not by the page. */}
+      <ul className="relative flex min-w-0 gap-3 overflow-x-auto pb-2" data-testid="report-shots">
         {all.map((shot) => {
           const { record, caption } = shot;
           return (

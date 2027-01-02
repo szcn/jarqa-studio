@@ -3,7 +3,7 @@ import { History } from 'lucide-react';
 import { useId, useState } from 'react';
 import { agentsApi } from '../api/agents';
 import { useAgentDiff } from '../api/definitionQueries';
-import { Badge, Button, Select, Skeleton, type SelectOption } from '../ds';
+import { Badge, Button, listCard, Select, Skeleton, type SelectOption } from '../ds';
 import { t } from '../i18n';
 import { formatDateTime } from '../lib/format';
 import { DiffView } from '../skills/DiffView';
@@ -35,7 +35,11 @@ function Compare({ detail }: { detail: AgentDetail }) {
   const label = (value: string) => options.find((option) => option.value === value)?.label ?? value;
 
   return (
-    <Section title={t('agents.history.compareTitle')} description={t('agents.history.compareBody')}>
+    <Section
+      measure="page"
+      title={t('agents.history.compareTitle')}
+      description={t('agents.history.compareBody')}
+    >
       <div className="flex flex-wrap items-end gap-3">
         <div className="flex min-w-0 flex-col gap-1.5">
           <span id={fromLabelId} className="text-xs font-medium text-fg-secondary">
@@ -112,15 +116,19 @@ export function HistoryTab({
   }
 
   return (
-    <div className="flex flex-col gap-8" data-testid="agent-tab-history">
-      <Section title={t('agents.history.title')} description={t('agents.history.body')}>
-        <ol className="rounded-sm border border-line" data-testid="agent-revisions">
+    <div className="flex flex-col gap-6" data-testid="agent-tab-history">
+      <Section
+        measure="column"
+        title={t('agents.history.title')}
+        description={t('agents.history.body')}
+      >
+        <ol className={listCard} data-testid="agent-revisions">
           {revisions.map((revision) => {
             const current = revision.revision === detail.agent.revision;
             return (
               <li
                 key={revision.revision}
-                className="flex flex-col gap-2.5 border-b border-line-subtle px-3 py-2.5 last:border-b-0"
+                className="flex flex-col gap-2.5 border-b border-line-subtle px-4 py-2.5 last:border-b-0"
                 data-testid={`agent-revision-${revision.revision}`}
               >
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">

@@ -55,9 +55,16 @@ import type {
 import { bitriseLinksOf } from '../app-builds/links.ts';
 import type { BitriseRef, BitriseRefs, BitriseRefsOptions } from '../app-builds/types.ts';
 import { AppError, ConflictError, NotFoundError, ValidationError } from '../errors.ts';
+import { designLinkKey, designLinksOf, LINKS_MAX } from '../sources/links.ts';
+import type {
+  IssueAttachment,
+  IssueSourceLink,
+  IssueSourceMaterial,
+  IssueSourceOptions,
+} from '../sources/types.ts';
 import type { EventBus } from '../events/bus.ts';
 import type { Logger } from '../logger.ts';
-import { JiraReadClient } from './client.ts';
+import { AttachmentRefused, JiraReadClient } from './client.ts';
 import type { FetchLike, JiraAuth, JiraClientOptions } from './client.ts';
 import type { JiraCredentials } from './credentials.ts';
 import {
@@ -73,7 +80,7 @@ import {
 import type { CriteriaSource } from './criteria.ts';
 import { isJiraError, JiraError } from './errors.ts';
 import { gatewayTarget, isCloudSite, kindDiscoveryAllowed, resolveCloudId } from './gateway.ts';
-import { issueKeyOfUrl, normalizeSite, parseIssueRefs, siteOf } from './site.ts';
+import { issueKeyOfUrl, issueKeysIn, normalizeSite, parseIssueRefs, siteOf } from './site.ts';
 import type { KnownSite, NormalizedSite, SitePolicy } from './site.ts';
 import type { ConnectionRow, JiraStore } from './store.ts';
 import { toConnection } from './store.ts';
@@ -153,6 +160,31 @@ const EPIC_LINK_SCHEMA = 'com.pyxis.greenhopper.jira:gh-epic-link';
 /** `bitriseRefs`: the newest comments read per issue, and the related issues read at most. */
 const BITRISE_COMMENTS_MAX = 200;
 const BITRISE_RELATED_MAX = 10;
+/** K-441: how many of an issue's newest comments are searched for design links. */
+const SOURCE_COMMENTS_MAX = 100;
+/** Attachments and web links of an issue looked at for its sources; more makes it `incomplete`. */
+const SOURCE_ATTACHMENTS_MAX = 200;
+const SOURCE_REMOTE_LINKS_MAX = 100;
+/**
+ * K-442: where Jira Cloud may send an attachment download once it leaves the site. Atlassian's
+ * reference does not name the host of the `303`; these are the media hosts its "IP addresses and
+ * domains" page lists. The credential never goes there (`JiraReadClient.download`).
+ */
+const ATLASSIAN_MEDIA_HOSTS = ['api.media.atlassian.com'];
+const ATLASSIAN_MEDIA_SUFFIXES = ['.atl-paas.net'];
+
+/** K-442: `https`, no port, no user info, one of Atlassian's media hosts; the local mock in test mode. */
+export function atlassianMediaAllowed(url: URL, testMode: boolean): boolean {
+  if (url.username !== '' || url.password !== '') return false;
+  if (testMode && url.protocol === 'http:' && url.hostname === '127.0.0.1') return true;
+  if (url.protocol !== 'https:' || url.port !== '') return false;
+  const host = url.hostname.toLowerCase();
+  return (
+    ATLASSIAN_MEDIA_HOSTS.includes(host) ||
+    ATLASSIAN_MEDIA_SUFFIXES.some((suffix) => host.endsWith(suffix))
+  );
+}
+
 /** How long a connection's discovered Epic Link field id is reused. */
 const FIELD_META_TTL_MS = 10 * 60_000;
 
@@ -1123,12 +1155,15 @@ export class JiraService {
 
   /**
    * Reads an issue (key or URL on a registered site), sanitises it, extracts criteria and open
-   * questions, and stores an immutable read. With a conversation, the issue becomes its focus.
+   * questions, and stores an immutable read. With a conversation, the issue becomes its focus
+   * when the person read it (`byPerson`) or asked for it (`#takesFocus`).
    */
   async readIssue(request: {
     ref: string;
     connectionId?: string | undefined;
     conversationId?: string | undefined;
+    /** The person's own act, not an agent's. */
+    byPerson?: boolean | undefined;
     environment?: string | undefined;
     signal?: AbortSignal | undefined;
   }): Promise<JiraIssueRead> {
@@ -1179,8 +1214,15 @@ export class JiraService {
       request.conversationId !== undefined
         ? this.#o.store.getFocus(request.conversationId)
         : undefined;
+    const moved = target.key === issue.key ? {} : { askedKey: target.key };
+    const chosen = request.byPerson === true ? { byPerson: true as const } : {};
+    const takesFocus =
+      request.conversationId !== undefined &&
+      (before === undefined ||
+        request.byPerson === true ||
+        this.#takesFocus(request.conversationId, { issueKey: issue.key, ...moved }, before));
     const focusChangedFrom =
-      before && (before.issueKey !== issue.key || before.connectionId !== row.id)
+      takesFocus && before && (before.issueKey !== issue.key || before.connectionId !== row.id)
         ? before.issueKey
         : null;
     const readId = randomUUID();
@@ -1200,6 +1242,8 @@ export class JiraService {
       previousReadId,
       changedSincePrevious: false,
       focusChangedFrom,
+      ...moved,
+      ...chosen,
       revision: {
         jiraUpdated: issue.updated,
         contentHash,
@@ -1211,7 +1255,7 @@ export class JiraService {
     read.changedSincePrevious = previous !== undefined && contentChanged(previous, read);
     this.#o.store.transaction(() => {
       this.#o.store.insertRead(read);
-      if (request.conversationId !== undefined)
+      if (request.conversationId !== undefined && takesFocus)
         this.#o.store.setFocus(request.conversationId, row.id, issue.key, read.id);
     });
     if (row.state !== 'connected')
@@ -1252,6 +1296,31 @@ export class JiraService {
         },
       });
     return read;
+  }
+
+  /**
+   * K-459: does an agent's read take the place of the conversation's issue? That is the one the
+   * person asked for, but an agent reads the issues around it as well (a parent, a linked one),
+   * and whatever it had read last used to get the next run. So only when the last thing in which
+   * the person named an issue names this one, and before the present one: a message, or an issue
+   * they opened in the panel (K-465).
+   */
+  #takesFocus(
+    conversationId: string,
+    read: Pick<JiraIssueRead, 'issueKey' | 'askedKey'>,
+    focus: { issueKey: string; readId: string },
+  ): boolean {
+    if (read.issueKey === focus.issueKey) return true;
+    const named = this.#o.store
+      .personWords(conversationId)
+      .map(issueKeysIn)
+      .find((keys) => keys.length > 0);
+    if (named === undefined) return true;
+    const place = (item: typeof read | undefined): number =>
+      named.findIndex((key) => key === item?.issueKey || key === item?.askedKey);
+    const asked = place(read);
+    const held = place(this.#o.store.getRead(focus.readId));
+    return asked !== -1 && (held === -1 || asked < held);
   }
 
   /** Comments, subtasks, linked issues — only what is asked for, bounded. Never followed further. */
@@ -1514,6 +1583,159 @@ export class JiraService {
     return { refs, incomplete };
   }
 
+  /** The issue the conversation is about (its Jira focus), or null: a run opened in it is for this issue. */
+  focusedIssueKey(conversationId: string): string | null {
+    return this.#o.store.getFocus(conversationId)?.issueKey ?? null;
+  }
+
+  /**
+   * K-441: what of an issue can become a source of its test: the attachments' metadata and the
+   * design links of the description, the comments and the web links. Reads the RAW bodies, like
+   * `bitriseRefs`, and for the same reason; only parsed identifiers leave this method. Restricted
+   * comments are dropped unread. A connection whose content policy keeps the issue from the model
+   * gives nothing (`withheld`).
+   *
+   * `download` fetches one attachment GET-only through this connection (K-442): on Cloud
+   * `/attachment/content/<id>?redirect=false`, on Data Center the attachment's own address when it
+   * lies under the site.
+   */
+  async sourceMaterial(
+    issueKey: string,
+    options: IssueSourceOptions = {},
+  ): Promise<IssueSourceMaterial> {
+    const focus =
+      typeof options.conversationId === 'string'
+        ? this.#o.store.getFocus(options.conversationId)
+        : undefined;
+    // K-469: an issue read in this conversation is on the site it was read on, also when it is
+    // not the conversation's issue (an agent's read seldom is, K-459) or was asked for by the key
+    // it had before it was moved. With two sites the bare key alone cannot be placed.
+    const read =
+      typeof options.conversationId === 'string' && focus?.issueKey !== issueKey
+        ? this.#o.store.latestReadIn(options.conversationId, issueKey)
+        : undefined;
+    const connectionId =
+      options.connectionId ??
+      (focus?.issueKey === issueKey
+        ? focus.connectionId
+        : (read?.connectionId ?? this.#target(issueKey, undefined).connectionId));
+    const { row, client } = await this.clientFor(connectionId);
+    const testMode = this.#o.policy.testMode;
+    const download: IssueSourceMaterial['download'] = async (attachment, maxBytes, signal) => {
+      const mediaAllowed = (url: URL): boolean => atlassianMediaAllowed(url, testMode);
+      if (row.deployment === 'cloud')
+        return client.download(`/attachment/content/${attachment.id}`, {
+          query: { redirect: 'false' },
+          maxBytes,
+          signal,
+          mediaAllowed,
+        });
+      const address = contentUrls.get(attachment.id);
+      if (address === undefined) throw new AttachmentRefused('redirect_refused');
+      return client.download(address, { maxBytes, signal, mediaAllowed });
+    };
+    const contentUrls = new Map<string, URL>();
+    if (!allowsExternalModel(this.contentPolicy(row.id)))
+      return {
+        issueKey,
+        connectionId: row.id,
+        withheld: true,
+        attachments: [],
+        links: [],
+        incomplete: false,
+        download,
+      };
+
+    let incomplete = false;
+    const [raw, page, remote] = await Promise.all([
+      client.issue(issueKey, ['description', 'attachment'], options.signal),
+      client.comments(issueKey, SOURCE_COMMENTS_MAX, options.signal, 'newest'),
+      // An issue without "issue linking", or an account that may not see the links: no web links.
+      client.remoteLinks(issueKey, options.signal).catch((err: unknown) => {
+        if (
+          !isJiraError(err) ||
+          !['jira_issue_not_found', 'jira_forbidden', 'jira_bad_response'].includes(err.jiraCode)
+        )
+          throw err;
+        incomplete = true;
+        return [];
+      }),
+    ]);
+    if ((page.total ?? page.comments.length) > page.comments.length) incomplete = true;
+    const fields = (raw.fields ?? {}) as Record<string, unknown>;
+    // K-469: the key Jira answers with. A moved issue is asked for by its old key; the read and
+    // the run know it by the new one (`askedKey` in `readIssue`), and so do its sources.
+    const answered = JiraIssueKey.safeParse(raw.key);
+    const answeredKey = answered.success ? answered.data : issueKey;
+
+    const attachments: IssueAttachment[] = [];
+    const listed = asArray(fields.attachment);
+    // More than are looked at: said, not dropped in silence.
+    if (listed.length > SOURCE_ATTACHMENTS_MAX) incomplete = true;
+    for (const item of listed.slice(0, SOURCE_ATTACHMENTS_MAX)) {
+      if (!item || typeof item !== 'object') continue;
+      const record = item as Record<string, unknown>;
+      const id = remoteId(record.id);
+      if (!/^\d{1,20}$/.test(id)) {
+        incomplete = true;
+        continue;
+      }
+      const content = str(record.content);
+      if (content !== null && URL.canParse(content)) contentUrls.set(id, new URL(content));
+      attachments.push({
+        id,
+        filename: sanitizeJiraText(str(record.filename) ?? 'ek', 255).text || 'ek',
+        sizeBytes:
+          typeof record.size === 'number' && Number.isSafeInteger(record.size) && record.size >= 0
+            ? record.size
+            : null,
+      });
+    }
+
+    const seen = new Set<string>();
+    const links: IssueSourceLink[] = [];
+    const take = (body: unknown, origin: IssueSourceLink['origin']): void => {
+      const found = designLinksOf(body);
+      if (found.truncated) incomplete = true;
+      for (const link of found.links) {
+        const key = designLinkKey(link);
+        if (seen.has(key)) continue;
+        if (links.length >= LINKS_MAX) {
+          incomplete = true;
+          return;
+        }
+        seen.add(key);
+        links.push({ link, origin });
+      }
+    };
+    take(fields.description, 'description');
+    const remoteLinks = asArray(remote);
+    if (remoteLinks.length > SOURCE_REMOTE_LINKS_MAX) incomplete = true;
+    for (const item of remoteLinks.slice(0, SOURCE_REMOTE_LINKS_MAX)) {
+      const object = (item as { object?: { url?: unknown } } | null)?.object;
+      if (typeof object?.url === 'string') take(object.url, 'remote_link');
+    }
+    for (const item of page.comments) {
+      if (!item || typeof item !== 'object') continue;
+      const record = item as Record<string, unknown>;
+      if (restrictedComment(record)) continue;
+      take(record.body, 'comment');
+    }
+    this.#o.logger.info(
+      { connectionId: row.id, attachments: attachments.length, links: links.length, incomplete },
+      'issue sources listed from jira',
+    );
+    return {
+      issueKey: answeredKey,
+      connectionId: row.id,
+      withheld: false,
+      attachments,
+      links,
+      incomplete,
+      download,
+    };
+  }
+
   /** Text of related data read in a conversation (comments, related summaries), for `hostFromJira`. */
   readonly #relatedText = new Map<string, string[]>();
 
@@ -1523,9 +1745,9 @@ export class JiraService {
   }
 
   /**
-   * Does the host of `baseUrl` appear in the Jira text this conversation read (the focused issue's
-   * summary, description and criteria, and comments / related summaries read here)? Then the
-   * address may come from the ticket rather than from the user: the approval card says so.
+   * Does the host of `baseUrl` appear in the Jira text this conversation read (the summary,
+   * description and criteria of every issue read here, and comments / related summaries)? Then the
+   * address may come from a ticket rather than from the user: the approval card says so.
    * Returns the issue key, or null. Related text is kept in memory (lost on restart).
    */
   hostFromJira(conversationId: string, baseUrl: string): string | null {
@@ -1538,14 +1760,18 @@ export class JiraService {
     if (host.length < 4) return null;
     const focus = this.#o.store.getFocus(conversationId);
     if (!focus) return null;
-    const read = this.#o.store.getRead(focus.readId);
-    const texts = [
-      ...(read
-        ? [read.issue.summary, read.issue.description, ...read.criteria.map((c) => c.text)]
-        : []),
-      ...(this.#relatedText.get(conversationId) ?? []),
-    ];
-    return texts.some((text) => text.toLowerCase().includes(host)) ? focus.issueKey : null;
+    const names = (texts: readonly string[]): boolean =>
+      texts.some((text) => text.toLowerCase().includes(host));
+    const source = this.#o.store
+      .listConversationReads(conversationId, CONVERSATION_JIRA_READS_MAX)
+      .map(({ readId }) => this.#o.store.getRead(readId))
+      .findLast(
+        (read) =>
+          read !== undefined &&
+          names([read.issue.summary, read.issue.description, ...read.criteria.map((c) => c.text)]),
+      );
+    if (source !== undefined) return source.issueKey;
+    return names(this.#relatedText.get(conversationId) ?? []) ? focus.issueKey : null;
   }
 
   /** The agent's suggestions, assumptions and questions: stored apart from the explicit criteria. */
@@ -1563,21 +1789,21 @@ export class JiraService {
       criterionId: string | null;
     }[];
   }): { criteria: JiraCriterion[]; questions: JiraOpenQuestion[] } {
-    const focus = this.#o.store.getFocus(request.conversationId);
-    if (!focus || focus.issueKey !== request.issueKey)
+    const read = this.#o.store.latestReadIn(request.conversationId, request.issueKey);
+    if (read === undefined)
       throw new JiraError(
         'jira_issue_not_read',
         `${request.issueKey} bu konuşmada okunmadı. Önce jira.issue.get ile kaydı oku.`,
       );
     const existing = this.#o.store.listProposals(
       request.conversationId,
-      focus.connectionId,
-      focus.issueKey,
+      read.connectionId,
+      read.issueKey,
     );
     const now = new Date().toISOString();
     const criteria = request.criteria.map((item, index) =>
       proposalCriterion(
-        focus.issueKey,
+        read.issueKey,
         item.kind,
         sanitizeJiraText(item.text, 2000).text,
         item.rationale === null ? null : sanitizeJiraText(item.rationale, 1000).text,
@@ -1600,8 +1826,8 @@ export class JiraService {
         this.#o.store.upsertProposal({
           conversationId: request.conversationId,
           id: criterion.id,
-          connectionId: focus.connectionId,
-          issueKey: focus.issueKey,
+          connectionId: read.connectionId,
+          issueKey: read.issueKey,
           kind: criterion.kind as 'ai_suggested' | 'assumption',
           item: criterion,
           createdAt: now,
@@ -1610,8 +1836,8 @@ export class JiraService {
         this.#o.store.upsertProposal({
           conversationId: request.conversationId,
           id: question.id,
-          connectionId: focus.connectionId,
-          issueKey: focus.issueKey,
+          connectionId: read.connectionId,
+          issueKey: read.issueKey,
           kind: 'question',
           item: question,
           createdAt: now,
@@ -1808,7 +2034,7 @@ export class JiraService {
 
   /* --------------------------------- runs ---------------------------------- */
 
-  /** Bus subscriber: links a new run to its conversation's focus issue. Never throws. */
+  /** Bus subscriber: links a new run to its conversation's issue. Never throws. */
   onEvent(event: ExecutionEvent): void {
     if (event.type !== 'run.created') return;
     try {
@@ -1834,16 +2060,21 @@ export class JiraService {
       if (source) link = { ...source, runId, linkedAt: now };
     } else if (run.conversationId !== null) {
       const focus = store.getFocus(run.conversationId);
-      const read = focus ? store.getRead(focus.readId) : undefined;
-      if (focus && read) {
+      // K-459: a run named after an issue read here is that issue's (two issues in one request).
+      const [named] = issueKeysIn(run.title);
+      const read =
+        focus &&
+        ((named !== undefined ? store.latestReadIn(run.conversationId, named) : undefined) ??
+          store.getRead(focus.readId));
+      if (read) {
         const proposals = store
-          .listProposals(run.conversationId, focus.connectionId, focus.issueKey)
+          .listProposals(run.conversationId, read.connectionId, read.issueKey)
           .filter((p) => p.kind !== 'question')
           .map((p) => p.item as JiraCriterion);
         link = {
           runId,
-          connectionId: focus.connectionId,
-          issueKey: focus.issueKey,
+          connectionId: read.connectionId,
+          issueKey: read.issueKey,
           readId: read.id,
           snapshot: read,
           criteria: [...read.criteria, ...proposals],
@@ -1959,6 +2190,8 @@ export class JiraService {
     return {
       issueKey: link.issueKey,
       criteria: link.criteria.map((criterion) => ({ id: criterion.id, text: criterion.text })),
+      // K-441: what the linked read knew of the issue's attachments (metadata, never content).
+      attachments: link.snapshot.issue.counts.attachments,
     };
   }
 

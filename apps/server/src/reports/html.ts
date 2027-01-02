@@ -7,7 +7,13 @@
  * K-386: the reader's part comes first (`html-view.ts`); what follows here is the complete
  * technical record, closed until it is asked for.
  */
-import { appBuildWarningText, reportPartialPass } from '@studio/contracts';
+import {
+  appBuildWarningText,
+  reportPartialPass,
+  runSourceLines,
+  runSourceNoteLines,
+  runSourceSummary,
+} from '@studio/contracts';
 import type { ReportCase, ReportEvidence, ReportExchange, RunReport } from '@studio/contracts';
 import { BRAND_CSS, brandHeaderHtml } from './html-brand.ts';
 import type { ReportBrand } from './html-brand.ts';
@@ -285,6 +291,23 @@ ${verdictSourceHtml(report)}
           ]),
         )
         .join('')}`,
+    );
+  // K-445: which sources the test looked at, and why one was not read. Names only.
+  // An issue-level note (the reading failed, was left incomplete or was never asked for) is a
+  // line of its own: "nothing attached" and "could not be read" must not look alike.
+  const sources = run.sources ?? [];
+  const sourceNotes = runSourceNoteLines(run.sourceNotes ?? [], sources);
+  if (sources.length > 0 || sourceNotes.length > 0)
+    push(
+      `<h3>${esc(T.sources)}</h3>${sourceNotes.map((note) => `<p>${esc(note.text)}</p>`).join('')}${
+        sources.length > 0
+          ? `<p>${esc(runSourceSummary(sources))}</p>${list(
+              runSourceLines(sources).map(
+                (line) => `${line.name} · ${line.detail} · ${line.status}`,
+              ),
+            )}`
+          : ''
+      }`,
     );
   push(
     `<h3>${esc(T.environment)}</h3>${dl([

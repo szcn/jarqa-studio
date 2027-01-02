@@ -3,6 +3,7 @@ import { EVENT_LOG_PATH, ListEventsQuery } from '@studio/contracts';
 import type { EventPageResponse } from '@studio/contracts';
 import type { StudioContext } from '../context.ts';
 import { NotFoundError, parseOrThrow } from '../errors.ts';
+import { queueEventFor } from '../execution/run-line.ts';
 
 /**
  * The persisted event log, paged by scope. The stream (`WS /api/events`) is the live path;
@@ -21,6 +22,8 @@ export function registerEventLogRoutes(app: FastifyInstance, ctx: StudioContext)
     } else if (!ctx.agents.runs.get(query.id)) {
       throw new NotFoundError('Çalıştırma bulunamadı');
     }
-    return ctx.stores.events.page(query.scope, query.id, query.after, query.limit);
+    const page = ctx.stores.events.page(query.scope, query.id, query.after, query.limit);
+    const own = (id: string): boolean => ctx.ownership.mine(request, 'conversation', id);
+    return { ...page, items: page.items.map((event) => queueEventFor(event, own)) };
   });
 }

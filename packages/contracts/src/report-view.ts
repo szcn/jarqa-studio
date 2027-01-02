@@ -138,14 +138,32 @@ export function groupByPlatform<
   });
 }
 
-/** K-390: cihazın rapordaki yazılışı: `Pixel 8, Android 15`; sistem sürümü bilinmiyorsa yalnız adı. */
+/** K-433: sanal cihazın türü, adın yanında söylenir; gerçek cihazda (`phone`) bir şey eklenmez. */
+const VIRTUAL_DEVICE_WORD: Partial<Record<RunDevice['kind'], string>> = {
+  simulator: 'simülatör',
+  emulator: 'emülatör',
+};
+
+/** Ad zaten "simülatör" / "emülatör" (ya da İngilizcesini) diyorsa tür yinelenmez. */
+const NAMES_VIRTUAL = /sim[uü]lat[oö]r|em[uü]lat[oö]r/;
+
+/**
+ * K-390: cihazın rapordaki yazılışı: `Pixel 8, Android 15`; sistem sürümü bilinmiyorsa yalnız adı.
+ * K-433: simülatör ve emülatör adın yanında söylenir (`iPhone 17 (simülatör), iOS 26.1`,
+ * `Pixel 8 (emülatör), Android 15`); gerçek cihazın yazılışı değişmez. Cihaz metnini gösteren her
+ * yer (arayüzdeki rapor, HTML rapor dosyası, hata özeti, canlı panel) buradan alır.
+ */
 export function reportDeviceText(
-  device: Pick<RunDevice, 'name' | 'osVersion'>,
+  device: Pick<RunDevice, 'name' | 'osVersion' | 'kind'>,
   platformLabel: string,
 ): string {
-  return device.osVersion === null
-    ? device.name
-    : `${device.name}, ${platformLabel} ${device.osVersion}`;
+  const word = VIRTUAL_DEVICE_WORD[device.kind];
+  // İki küçültme: Türkçesi "SİMÜLATÖR"ü, düz olanı "SIMULATOR"ü yakalar.
+  const said =
+    NAMES_VIRTUAL.test(device.name.toLocaleLowerCase('tr-TR')) ||
+    NAMES_VIRTUAL.test(device.name.toLowerCase());
+  const name = word === undefined || said ? device.name : `${device.name} (${word})`;
+  return device.osVersion === null ? name : `${name}, ${platformLabel} ${device.osVersion}`;
 }
 
 export interface ReportPlatformFact {

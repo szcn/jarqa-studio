@@ -10,8 +10,10 @@ import {
   LiveFrame,
   RunCounts,
   RunInstruction,
+  RunState,
   RunStep,
   TestCase,
+  TestPlatform,
   TestRun,
 } from './execution.ts';
 import { Id, Json, Timestamp } from './common.ts';
@@ -60,6 +62,8 @@ export const ErrorCode = z.enum([
    * yönetici yapar. 403; `message`: `ROLE_FORBIDDEN_MESSAGE`.
    */
   'role_forbidden',
+  /** K-436: dış sistemin adını verdiği kişi bu Studio'ya hiç giriş yapmamış. */
+  'person_unknown',
   /* FAZ 7: Jira (`JiraErrorCode`, `docs/JIRA.md`) */
   'jira_not_configured',
   'jira_site_not_allowed',
@@ -450,17 +454,150 @@ export type ProviderTestRequest = z.infer<typeof ProviderTestRequest>;
 export const CONVERSATION_PAGE_MAX = 100;
 export const MESSAGE_PAGE_MAX = 200;
 
-/** `GET /api/conversations?archived=false&limit=50&cursor=…` — `updatedAt` azalan sırada. */
+/** K-450: `q` aramasının en uzun hali (karakter, kırpıldıktan sonra). */
+export const CONVERSATION_SEARCH_MAX = 200;
+
+/**
+ * K-450: sohbet listesinin durum süzgeci (`status`) ve sayaç anahtarları. K-458: koşuya bağlı
+ * dokuz değer `summary.result` ile aynı yerden okunur: kişinin son İSTEĞİNİN sayılan bütün
+ * koşuları, en kötüsü kazanır (`ConversationResult`). Önceki isteklerin koşuları hiçbir değeri
+ * etkilemez (eski isteği başarısız, son isteği geçmiş konuşma `passed`'dir); aynı isteğin biri
+ * kalmış biri geçmiş iki koşusu `failed`'dir.
+ *
+ *  - `waiting`: konuşmanın yanıt bekleyen (açık) en az bir ajan sorusu var. Koşudan bağımsızdır:
+ *    aşağıdaki değerlerden biriyle AYNI ANDA doğru olabilir (soru soran süren koşu hem `waiting`
+ *    hem `running`'dir).
+ *  - `running`: son isteğin sayılan koşularından en az biri bitmemiş (`isRunTerminal` değil:
+ *    `created … verifying`, duraklatılmış ve girdi bekleyen dahil; karar `in_progress`).
+ *  - `passed`, `failed`, `blocked`, `inconclusive`, `technical_error`, `cancelled`, `no_tests`: son
+ *    isteğin sayılan koşularının hepsi bitmiş ve isteğin kararı (`ReportVerdict`; koşu başına
+ *    karar koşu listesi ve raporla AYNI işlev, `decideVerdict`) bu. `inconclusive` "Kısmen geçti"
+ *    adını taşıyan koşuyu da kapsar (ad `verdictLabel`'dadır).
+ *  - `no_run`: sayılan koşu yok (`summary.result` null): konuşmanın hiç koşusu yok ya da
+ *    koşularının hepsi elle yinelenen koşu (`replay`).
+ *
+ * `waiting` dışındaki dokuz değer birbirini dışlar ve her konuşma tam birine düşer. Arşiv bir durum
+ * değildir: `archived=true` ile ayrı sorulur ve bütün süzgeçlerle birlikte çalışır.
+ */
+export const ConversationListStatus = z.enum([
+  'waiting',
+  'running',
+  'passed',
+  'failed',
+  'blocked',
+  'inconclusive',
+  'technical_error',
+  'cancelled',
+  'no_tests',
+  'no_run',
+]);
+export type ConversationListStatus = z.infer<typeof ConversationListStatus>;
+
+/**
+ * `GET /api/conversations?archived=false&limit=50&cursor=…` — `updatedAt` azalan sırada.
+ *
+ * K-450 (hepsi eklemeli ve isteğe bağlı; hiçbiri verilmezse yanıt eskisiyle aynıdır):
+ *
+ *  - `q`: başlıkta ve Jira anahtarında (`summary.jiraKey` ile aynı değer) arar; yöneticide ayrıca
+ *    sahibin gösterilen adında. Kırpılır; boşsa arama yoktur. Büyük/küçük harf duyarsızdır ve
+ *    Türkçe İ/ı doğru katlanır ("İLAN" → "ilan", "ISI" → "ısı"); ASCII yazılmış "I" de "i" ile
+ *    eşleşir ("KLM" anahtarı "klm" ile bulunur). Yönetici olmayanda sahip araması UYGULANMAZ.
+ *  - `scope`: `mine` yöneticiyi kendi konuşmalarına daraltır. `all` ve yokluğu bugünkü kuraldır
+ *    (yönetici herkesinkini, başkası yalnız kendininkini görür); yönetici olmayanda `all` hata
+ *    değildir, yine yalnız kendi konuşmalarıdır. Kimliksiz (yerel) kurulumda etkisizdir.
+ *  - `status`: `ConversationListStatus` değerlerinden biri.
+ *  - `includeTotal=1`: yanıta `total` eklenir. `includeCounts=1`: yanıta `counts` eklenir; bunun
+ *    için görünen bütün konuşmaların sonucu çıkarılır, yalnız sayıları gösteren yer ister.
+ *  - `include=summary`: her satıra `summary` eklenir.
+ *  - `cursor` opaktır ve bütün süzgeçlerle birlikte geçerlidir: sıradaki sayfa aynı süzgeçlerle
+ *    ve önceki yanıtın `nextCursor` değeriyle okunur.
+ */
 export const ListConversationsQuery = z.object({
   archived: z.enum(['true', 'false']).default('false'),
   limit: z.coerce.number().int().min(1).max(CONVERSATION_PAGE_MAX).default(50),
   cursor: z.string().max(200).optional(),
+  q: z
+    .string()
+    .trim()
+    .max(CONVERSATION_SEARCH_MAX)
+    .transform((value) => (value === '' ? undefined : value))
+    .optional(),
+  scope: z.enum(['mine', 'all']).optional(),
+  status: ConversationListStatus.optional(),
+  includeTotal: z.enum(['0', '1']).optional(),
+  includeCounts: z.enum(['0', '1']).optional(),
+  include: z.enum(['summary']).optional(),
 });
 export type ListConversationsQuery = z.infer<typeof ListConversationsQuery>;
 
+/**
+ * K-458: konuşmanın son isteğinin sonucu. Kişinin son isteğinin sayılan BÜTÜN koşularından
+ * çıkar ve en kötüsü kazanır: `GET /api/conversations/:id/outcome` ile aynı kural (K-453),
+ * iki farkla: yeni istek kendi koşusunu açana dek önceki isteğin sonucu durur (satır boşalmaz;
+ * "neden kaldı?" hiç açmaz) ve yanıt bekleyen soru sonucu saklamaz (`openQuestion` ayrıca söyler).
+ *
+ *  - `id`, `state`: kararı veren koşu (en kötüsü; eşitlikte en yenisi).
+ *  - `verdict`, `verdictLabel`: isteğin kararı ve adı. İstek üzerinde hâlâ çalışılıyorsa
+ *    `in_progress`: sayılan koşulardan biri sürüyor, yanıt yazılıyor, bir uzman ya da görev
+ *    grafiği çalışıyor ya da düzeltmenin yeniden testi kapanmadı.
+ *  - `verdictReason`: kararın ilk gerekçesi (koşu listesindeki gibi; örneğin K-388'in "sonucu ajan
+ *    verdi" uyarısı); `in_progress` iken null.
+ *  - `at`: sayılan koşuların en geç anı; koşunun anı bittiği, bitmediyse başladığı,
+ *    başlamadıysa açıldığı andır (`finishedAt ?? startedAt ?? createdAt`).
+ *  - `runs`: sayılan koşu sayısı (en az 1).
+ */
+export const ConversationResult = z.object({
+  id: Id,
+  state: RunState,
+  verdict: ReportVerdict,
+  verdictLabel: z.string(),
+  verdictReason: z.string().nullable().optional(),
+  at: Timestamp,
+  runs: z.number().int().positive(),
+});
+export type ConversationResult = z.infer<typeof ConversationResult>;
+
+/**
+ * K-450: liste satırının özeti (yalnız `include=summary` ile).
+ *
+ *  - `jiraKey`: EN YENİ koşunun bağlı Jira anahtarı (yanındaki sonuçla aynı iş; K-459); koşu yoksa
+ *    ya da bağlı değilse konuşmanın Jira odağı; ikisi de yoksa null.
+ *  - `platforms`: konuşmanın BÜTÜN koşularında kayıtlı yüzeyler, yinelenmeden, `TestPlatform`
+ *    sırasıyla: koşunun cihazlarının platformu (`TestRun.devices`) ve testlerin rapor alanındaki
+ *    platform (`TestCase.platform`: `web`, `mobile_web`, `api` buradan gelir). İkisi de kayıtlı
+ *    olmayan koşu listeye bir şey EKLEMEZ: "cihaz yoksa web'dir" diye çıkarım yapılmaz; boş dizi
+ *    "bilinmiyor" demektir.
+ *  - `result`: son isteğin sonucu (K-458); sayılan koşu yoksa null.
+ *  - `openQuestion`: yanıt bekleyen ajan sorusu var (`status=waiting` ile aynı ölçüt).
+ */
+export const ConversationListSummary = z.object({
+  jiraKey: z.string().max(40).nullable(),
+  platforms: z.array(TestPlatform).max(TestPlatform.options.length),
+  result: ConversationResult.nullable(),
+  openQuestion: z.boolean(),
+});
+export type ConversationListSummary = z.infer<typeof ConversationListSummary>;
+
+/** K-450: liste satırı; `summary` yalnız `include=summary` ile gelir. */
+export const ConversationListItem = Conversation.extend({
+  summary: ConversationListSummary.optional(),
+});
+export type ConversationListItem = z.infer<typeof ConversationListItem>;
+
 export const ConversationListResponse = z.object({
-  items: z.array(Conversation),
+  items: z.array(ConversationListItem),
   nextCursor: z.string().nullable(),
+  /**
+   * K-450, yalnız `includeTotal=1` ile: aynı süzgeçlerle (`archived`, `scope`, `q`, `status`)
+   * eşleşen konuşma sayısı; imleç sayılmaz.
+   */
+  total: z.number().int().nonnegative().optional(),
+  /**
+   * K-450, yalnız `includeCounts=1` ile: aynı `archived` + `scope` + `q` altında durum başına
+   * konuşma sayısı (`status` süzgeci sayılmaz; çipler seçiliyken de bütün sayılar görünür).
+   * `waiting` ötekilerle örtüşebilir; öteki dokuz değerin toplamı durum süzgeçsiz toplamdır.
+   */
+  counts: z.record(ConversationListStatus, z.number().int().nonnegative()).optional(),
 });
 export type ConversationListResponse = z.infer<typeof ConversationListResponse>;
 
@@ -578,6 +715,8 @@ export const ConversationDetail = z.object({
   messages: z.array(Message),
   /** Daha eski ileti var; `GET …/messages?before=<en eski ileti kimliği>` ile okunur. */
   hasMore: z.boolean(),
+  /** K-466: konuşmanın testi yer ya da cihaz bekliyorsa sıradaki yeri; değişince `run.queue`. */
+  queue: z.lazy(() => RunQueueState.nullable()).optional(),
 });
 export type ConversationDetail = z.infer<typeof ConversationDetail>;
 
@@ -1017,11 +1156,44 @@ export const RunQueueState = z.object({
   since: z.string(),
   /**
    * K-419: neden bekliyor. `slots`: koşu sayısı dolu; `memory`: sayı dolu değil ama sunucunun
-   * belleği yeni bir koşuya yetmiyor.
+   * belleği yeni bir koşuya yetmiyor. K-466: `device`: kişinin kendi bilgisayarındaki cihazda
+   * başka bir testi sürüyor (`ahead`, `running` ve `limit` o cihazın sırasıdır).
    */
-  reason: z.enum(['slots', 'memory']).optional(),
+  reason: z.enum(['slots', 'memory', 'device']).optional(),
+  /**
+   * K-466: yalnız `device` nedeninde ve yalnız sohbetin sahibine: kişinin bilgisayarı ve cihazı
+   * süren öteki sohbeti. Başkası (yönetici, imzalı bağlantıyı açan) bu alanı almaz.
+   */
+  device: z
+    .object({
+      /** Beklenen cihazın platformu; istek platform adı vermediyse ve cihaz bilinmiyorsa null. */
+      platform: z.enum(['android', 'ios']).nullable(),
+      computer: z.string(),
+      /** Cihazı o an süren test (kişinin kendi sohbeti); durdurulduysa ya da bilinmiyorsa null. */
+      holder: z.object({ conversationId: Id, title: z.string() }).nullable(),
+    })
+    .optional(),
+  /**
+   * K-466: aynen gösterilecek cümle; web, Claude (MCP), Slack ve izleme sayfası aynısını yazar.
+   * İçinde ad yoktur: kim okursa okusun kişinin öteki işini ele vermez.
+   */
+  message: z.string().optional(),
 });
 export type RunQueueState = z.infer<typeof RunQueueState>;
+/**
+ * K-466: boş koşu yeri ya da bellek bekleyen testin cümlesi (K-415, K-419). Cihaz bekleyenin
+ * cümlesi `deviceQueueText`.
+ */
+export function runQueueText(
+  queue: Pick<RunQueueState, 'ahead' | 'running' | 'limit' | 'reason'>,
+): string {
+  const why =
+    queue.reason === 'memory'
+      ? `sunucunun belleği şu an yeni bir koşuya yetmiyor (${queue.running} koşu sürüyor)`
+      : `aynı anda en çok ${queue.limit} koşu yürür ve hepsi dolu`;
+  const place = queue.ahead === 0 ? 'Sıradaki ilk test bu.' : `Önünde ${queue.ahead} test var.`;
+  return `Test sırada: ${why}. ${place} Süren koşulardan biri bitince kendiliğinden başlar.`;
+}
 
 export const TestRunListResponse = z.object({
   items: z.array(TestRunListItem),
@@ -1034,6 +1206,20 @@ export const TestRunListResponse = z.object({
 });
 export type TestRunListResponse = z.infer<typeof TestRunListResponse>;
 
+/**
+ * K-462: koşunun ait olduğu isteğin sonucu (`GET /api/conversations/:id/outcome` kuralı, K-453).
+ * Bir istek birden çok koşu açabilir, yarıda kesilmiş ya da durdurulmuş olabilir; geçen tek koşu
+ * isteği geçirmez.
+ */
+export const RunRequestResult = z.object({
+  verdict: ReportVerdict,
+  verdictLabel: z.string(),
+  verdictReason: z.string().nullable(),
+  /** Kararı veren koşu, soruşulan koşudan başkasıysa; değilse null. */
+  run: z.object({ id: Id, title: z.string() }).nullable(),
+});
+export type RunRequestResult = z.infer<typeof RunRequestResult>;
+
 /** `GET /api/test-runs/:id` */
 export const TestRunDetailResponse = z.object({
   run: TestRun,
@@ -1041,6 +1227,13 @@ export const TestRunDetailResponse = z.object({
   /** Açık soru (koşu `waiting_for_input` iken). */
   questionId: Id.nullable(),
   frame: LiveFrame.nullable(),
+  /**
+   * K-462 (eklemeli): isteğin bütünü, yalnız bu koşunun kendi sonucundan AYRILIYORSA. Koşu ya da
+   * istek sürüyorsa, koşu isteğin sayılan koşusu değilse (yeniden denendi, elle yinelendi) null.
+   */
+  request: RunRequestResult.nullable().optional(),
+  /** K-466 (eklemeli): başlamış koşu öteki platformu beklerken neyi beklediği; beklemiyorsa null. */
+  queue: RunQueueState.nullable().optional(),
 });
 export type TestRunDetailResponse = z.infer<typeof TestRunDetailResponse>;
 
@@ -1107,6 +1300,13 @@ export const RunSummary = z.object({
   /** Koşu bitti (`completed`, `cancelled`, `failed`, `error`): sayılar artık değişmez. */
   final: z.boolean(),
   counts: RunCounts,
+  /**
+   * K-453 (eklemeli): raporun kararı, listedekiyle aynı kuralla (`decideVerdict`). `run.result`
+   * ajanın beyanı olabilir; koşunun sonucu budur.
+   */
+  verdict: ReportVerdict.optional(),
+  verdictLabel: z.string().optional(),
+  verdictReason: z.string().nullable().optional(),
   /** Bitmemiş koşuda null. */
   durationMs: z.number().int().nonnegative().nullable(),
   environmentName: z.string(),
@@ -1168,6 +1368,40 @@ export const RunSummary = z.object({
   ),
 });
 export type RunSummary = z.infer<typeof RunSummary>;
+
+/**
+ * `GET /api/conversations/:id/outcome` (K-453): konuşmanın son test isteği ne sonuç verdi?
+ * Bir istek birden çok koşu açabilir (arayüz ile API, web ile mobil); sonuç hepsinindir.
+ */
+export const ConversationOutcome = z.object({
+  /**
+   * Sonucu oluşturan koşular, yeniden eskiye; koşu daha açılmadıysa ya da yanıt koşu açamadan
+   * yarıda kesildiyse boş. Hiçbir testi sonuca varmadan kapanıp aynı adla, aynı uzman ajanla
+   * yeniden denenen koşu burada değil, `otherRunIds` içindedir.
+   */
+  runs: z.array(TestRunListItem),
+  /** Konuşmanın öteki koşuları, yeniden eskiye: önceki isteklerinki, elle yinelenenler. */
+  otherRunIds: z.array(Id),
+  /**
+   * İstek sonuçlandı: koşuların hepsi bitti, ajan sustu, yanıt bekleyen soru yok. Yalnız o zaman
+   * `verdict` doludur; daha önce açılacak bir koşu ya da verilecek bir yanıt sonucu değiştirebilir.
+   */
+  settled: z.boolean(),
+  /**
+   * Koşuların en kötüsü: bir test kaldıysa `failed`; `passed` yalnız hepsi geçtiyse ve isteğin
+   * son yanıtı yarıda kesilmediyse (kesildiyse yürütülmemiş test kalmış olabilir:
+   * `inconclusive`, nedeni `verdictReason`).
+   */
+  verdict: ReportVerdict.nullable(),
+  verdictLabel: z.string().nullable(),
+  verdictReason: z.string().nullable(),
+  /** Kararı veren koşu (en yenisi). */
+  decidingRunId: Id.nullable(),
+  counts: RunCounts,
+  /** Koşusu boş yer bekliyorsa sıradaki yeri. */
+  queue: RunQueueState.nullable(),
+});
+export type ConversationOutcome = z.infer<typeof ConversationOutcome>;
 
 /**
  * Kanıt üst verisi: `GET /api/evidence/:id` → `Evidence`.

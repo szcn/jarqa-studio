@@ -1,5 +1,6 @@
 import { Check, Copy } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { brandCase } from '../lib/brandCase';
 import { cx } from '../lib/cx';
 
 export interface CodeBlockProps {
@@ -23,6 +24,9 @@ export interface CodeBlockProps {
    */
   children?: ReactNode;
 }
+
+/** A file name or a language ("json", "AGENT.md"), which is upper-cased as English; a caption is Turkish. */
+const MACHINE_LABEL = /^[\w.+#-]+$/;
 
 /** Machine text in a sunken well, with a real copy-to-clipboard action. */
 export function CodeBlock({
@@ -68,8 +72,11 @@ export function CodeBlock({
       className={cx('min-w-0 overflow-hidden rounded-md border border-line bg-sunken', className)}
     >
       <div className="flex h-8 items-center justify-between border-b border-line-subtle pr-1 pl-3">
-        <span className="kicker min-w-0 truncate" lang="en">
-          {label}
+        <span
+          className="kicker min-w-0 truncate"
+          lang={label !== undefined && MACHINE_LABEL.test(label) ? 'en' : undefined}
+        >
+          {brandCase(label)}
         </span>
         <button
           type="button"

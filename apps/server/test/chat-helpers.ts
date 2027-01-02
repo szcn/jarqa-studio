@@ -87,6 +87,8 @@ export async function idle(app: FastifyInstance, conversationId: string): Promis
     () =>
       app.studio.stores.conversations.getConversation(conversationId)?.conversation
         .activeMessageId === null,
+    // An answer may start real processes (and have them checked): under load that takes longer.
+    10_000,
   );
 }
 

@@ -78,3 +78,28 @@ export function trackWrites(page: Page): string[] {
 /** Requests that start a model call: a new conversation, a message, a retry or an edit. */
 export const isModelCall = (write: string): boolean =>
   /^POST \/api\/conversations(\/[^/]+\/messages(\/[^/]+\/(retry|edit))?)?$/.test(write);
+
+/* ---- K-450: where a conversation is found ---- */
+
+/** A conversation among the sidebar's last three (the person's own, newest first). */
+export const recentChat = (page: Page | Locator, id: string): Locator =>
+  page.locator(`[data-testid="recent-chat"][data-conversation-id="${id}"]`);
+
+/** A conversation's row in the full-page table (`/chats`); a card below 1024 px. */
+export const chatRow = (page: Page | Locator, id: string): Locator =>
+  page.locator(`[data-testid="conversation-row"][data-conversation-id="${id}"]`);
+
+/** Opens the table from the sidebar ("Tüm sohbetler") and waits for its first answer. */
+export async function openChats(page: Page): Promise<void> {
+  await page.getByTestId('nav-chats').click();
+  await expect(page).toHaveURL(/\/chats(\?.*)?$/);
+  await expect(page.getByTestId('chats-page')).toBeVisible();
+  await expect(page.getByTestId('chats-loading')).toHaveCount(0);
+}
+
+/** Opens a row's menu in the table and picks an entry by its visible name. */
+export async function chatRowMenu(page: Page, id: string, entry: string): Promise<void> {
+  await chatRow(page, id).hover();
+  await chatRow(page, id).getByTestId('conversation-menu').click();
+  await page.getByRole('menuitem', { name: entry, exact: true }).click();
+}

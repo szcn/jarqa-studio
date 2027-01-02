@@ -111,6 +111,15 @@ const HEADING = 'font-semibold text-fg [&:not(:first-child)]:mt-2';
  * skill), so its headings are one level lower in the outline: `#` is an h2, `######` stays h6.
  * They look as before; only the level read by assistive technology changes.
  */
+/**
+ * K-463: a table cell. Text wraps at spaces; what has none (an address, a test name with
+ * underscores, code) breaks wherever its column ends (`overflow-wrap: anywhere`, which also
+ * keeps such content from setting the column's least width), so it cannot push the table out
+ * of a phone. The 6 rem floor keeps a column readable: a word is cut only in a column that
+ * cannot hold it, and a table of many columns scrolls instead of being squeezed.
+ */
+const TABLE_CELL = 'min-w-24 px-3 py-1.5 [overflow-wrap:anywhere]';
+
 const components: Components = {
   h1: ({ children }) => <h2 className={cx(HEADING, 'text-lg tracking-tight')}>{children}</h2>,
   h2: ({ children }) => <h3 className={cx(HEADING, 'text-md')}>{children}</h3>,
@@ -174,18 +183,23 @@ const components: Components = {
       tabIndex={0}
       className="max-w-full overflow-x-auto rounded-md border border-line focus-visible:-outline-offset-2"
     >
-      <table className="w-max min-w-full border-collapse text-sm">{children}</table>
+      {/*
+        K-463: as wide as its box, and the cells wrap, so a table of two or three columns fits a
+        phone. A column is never narrower than 6 rem (`TABLE_CELL`): a table with more columns
+        than fit at that width is wider than the box and scrolls inside it.
+      */}
+      <table className="w-full border-collapse text-sm">{children}</table>
     </div>
   ),
   thead: ({ children }) => <thead className="bg-panel text-fg">{children}</thead>,
   tr: ({ children }) => <tr className="border-b border-line-subtle last:border-b-0">{children}</tr>,
   th: ({ children, style }) => (
-    <th scope="col" className={cx('px-3 py-1.5 font-medium', alignClass(style))}>
+    <th scope="col" className={cx(TABLE_CELL, 'font-medium', alignClass(style))}>
       {children}
     </th>
   ),
   td: ({ children, style }) => (
-    <td className={cx('px-3 py-1.5 align-top', alignClass(style))}>{children}</td>
+    <td className={cx(TABLE_CELL, 'align-top', alignClass(style))}>{children}</td>
   ),
   code: ({ children }) => (
     <code className="rounded-xs border border-line-subtle bg-sunken px-1 py-0.5 font-mono text-xs text-fg">

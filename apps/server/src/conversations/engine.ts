@@ -155,8 +155,65 @@ function textLength(parts: MessagePart[]): number {
   return n;
 }
 
+/**
+ * K-463: an address as people write it in a sentence. With a scheme always; without one only
+ * when it cannot be anything else (`www.…`, or `localhost` / an IPv4 address with a port).
+ * `example.com/x`, a file name, a version or a mail address is text and stays as it is.
+ */
+const TITLE_ADDRESS =
+  /(?:(?<![\p{L}\p{N}_])https?:\/\/|(?<![\p{L}\p{N}_@./:-])www\.(?=[\p{L}\p{N}])|(?<![\p{L}\p{N}_@./:-])(?=(?:localhost|\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}(?![\p{L}\p{N}_.])))[^\s<>"`]+/giu;
+
+/** The host name of an address: no scheme, sign-in, port, path or query. Null when it has none. */
+function addressHost(address: string): string | null {
+  const rest = address.replace(/^https?:\/\//i, '').replace(/[/?#].*$/, '');
+  const authority = rest.slice(rest.lastIndexOf('@') + 1);
+  const host = authority.startsWith('[')
+    ? (/^\[[^\]]*\]/.exec(authority)?.[0] ?? '')
+    : authority.replace(/:.*$/, '');
+  return /[\p{L}\p{N}]/u.test(host) ? host.toLowerCase() : null;
+}
+
+/**
+ * K-463 (1): a title does not spend its 60 characters on an address. An address alone in
+ * brackets goes with its brackets, a leading "ADDRESS adresindeki / adresinde / adresini" goes,
+ * any other address is its host name. Nothing left: the first host is the title. A line without
+ * an address is returned untouched.
+ */
+function withoutAddresses(line: string): string {
+  const hosts: string[] = [];
+  // Each address becomes "\n<index>\n" first: the line has no line break of its own.
+  const marked = line.replace(TITLE_ADDRESS, (found: string) => {
+    let address = found;
+    // What follows the address in its sentence is not part of it: punctuation, a bracket that
+    // was opened before it, a suffix after an apostrophe ("…com'u"). Counted once, not per step:
+    // a message may be 20,000 brackets long.
+    let unopened = found.split(')').length - found.split('(').length;
+    while (address !== '') {
+      const last = address.at(-1)!;
+      if (last === ')' && unopened > 0) unopened -= 1;
+      else if (!'.,;:!?'.includes(last)) break;
+      address = address.slice(0, -1);
+    }
+    const suffix = /['’]\p{L}{1,8}$/u.exec(address);
+    if (suffix !== null) address = address.slice(0, suffix.index);
+    const host = addressHost(address);
+    if (host === null) return found;
+    hosts.push(host);
+    return `\n${hosts.length - 1}\n${found.slice(address.length)}`;
+  });
+  if (hosts.length === 0) return line;
+  const title = marked
+    .replace(/ ?(?:\( ?\n\d+\n ?\)|< ?\n\d+\n ?>)/g, '')
+    .replace(/^\n\d+\n adres(?:indeki|inde|ini)(?: |$)/i, '')
+    .replace(/\n(\d+)\n/g, (_, index: string) => hosts[Number(index)]!)
+    .trim();
+  return /[\p{L}\p{N}]/u.test(title) ? title : hosts[0]!;
+}
+
 export function deriveTitle(text: string): string {
-  const line = (text.split('\n').find((l) => l.trim() !== '') ?? '').replace(/\s+/g, ' ').trim();
+  const line = withoutAddresses(
+    (text.split('\n').find((l) => l.trim() !== '') ?? '').replace(/\s+/g, ' ').trim(),
+  );
   if (line.length <= TITLE_MAX) return line || 'Yeni sohbet';
   // Never cut between the two halves of a surrogate pair (emoji): the stored title would be malformed.
   const cut = line.slice(0, TITLE_MAX - 1).replace(/[\uD800-\uDBFF]$/, '');
@@ -983,9 +1040,9 @@ export class ConversationEngine {
 
     let iterator: AsyncIterator<RuntimeEvent> | undefined;
     try {
-      // K-161: registered context contributors, inside the turn's limits and cancellation (the
-      // first-event watchdog is already running). Without a contributor nothing is awaited.
-      // The turn's total limit does not run meanwhile either (the step has its own).
+      // K-161: registered context contributors, inside the turn's cancellation. Without a
+      // contributor nothing is awaited. Neither the first-event watchdog nor the turn's total
+      // limit runs meanwhile (the step has its own).
       gathering = turn.run?.contextualize !== undefined;
       if (gathering) total.follow(true);
       let turnInput: TurnInput;

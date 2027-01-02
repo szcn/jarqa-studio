@@ -127,7 +127,7 @@ describe('UI step view', () => {
     frameAnswer = () => Promise.resolve(frameResponse(1, { platform: 'android' }));
     mount();
     await waitFor(() =>
-      expect(screen.getByTestId('live-device').textContent).toBe('Pixel 8, Android 14'),
+      expect(screen.getByTestId('live-device').textContent).toBe('Pixel 8 (emülatör), Android 14'),
     );
     expect(screen.getByTestId('active-step-title').textContent).toBe('Uygulamayı açıyor');
     expect(screen.getByTestId('active-step-title').getAttribute('title')).toContain('Pixel_8');

@@ -101,6 +101,31 @@ describe('Markdown: element types', () => {
     expect((open as HTMLInputElement).disabled).toBe(true);
   });
 
+  it('K-463: a table wraps its cells and is as wide as its box; only a really wide one scrolls (what jsdom can show: the classes)', () => {
+    draw(
+      '| Test | Sonuç |\n| --- | --- |\n| giris_formu_bos_parola_ile_gonderilemez | https://ornek.example/cok/uzun/bir/adres |',
+    );
+    const region = screen.getByRole('region', { name: t('markdown.tableRegion') });
+    // The box scrolls by itself, is a stop for the keyboard, and is never wider than the page.
+    expect(region.className).toContain('overflow-x-auto');
+    expect(region.className).toContain('max-w-full');
+    expect(region.getAttribute('tabindex')).toBe('0');
+    const table = within(region).getByRole('table');
+    // Not as wide as its unwrapped content (`w-max`): as wide as the box, and the cells wrap.
+    expect(table.className.split(' ')).toContain('w-full');
+    expect(table.className).not.toContain('w-max');
+    for (const cell of [
+      ...within(table).getAllByRole('columnheader'),
+      ...within(table).getAllByRole('cell'),
+    ]) {
+      // A long address or a name with underscores breaks where the column ends…
+      expect(cell.className).toContain('[overflow-wrap:anywhere]');
+      // …but no column is squeezed below a readable width: many columns scroll instead.
+      expect(cell.className.split(' ')).toContain('min-w-24');
+      expect(cell.className).not.toContain('whitespace-nowrap');
+    }
+  });
+
   it('draws GFM tables with alignment as classes, inside their own scroller', () => {
     const container = draw('| Ad | Orta | Sağ |\n| :-- | :-: | --: |\n| a | b | c |');
     const region = screen.getByRole('region', { name: t('markdown.tableRegion') });

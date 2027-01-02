@@ -159,50 +159,57 @@ export function WorkflowEditor({
             : undefined
         }
       />
+      {/* The step forms are short fields: their card keeps the width of a line of text under
+          a list that is as wide as the page, and starts where the step cards start (past the
+          column of step numbers). */}
       {apply && edited ? (
-        <ViewBlock title={t('skills.workflow.editTitle', { title: edited.title })}>
-          <StepForm
-            key={edited.index}
-            testId="step-edit-form"
-            initial={{ title: edited.title, detail: edited.detail, required: edited.required }}
-            submitLabel={t('skills.sections.apply')}
-            pending={pending}
-            onCancel={() => setEditing(null)}
-            onSubmit={async (value) => {
-              const done = await apply([
-                {
-                  op: 'update_step',
-                  index: edited.index,
-                  title: value.title.trim(),
-                  detail: value.detail,
-                  required: value.required,
-                },
-              ]);
-              if (done) setEditing(null);
-              return done;
-            }}
-          />
-        </ViewBlock>
+        <div className="max-w-(--layout-content-w) @4xl:ml-10">
+          <ViewBlock title={t('skills.workflow.editTitle', { title: edited.title })}>
+            <StepForm
+              key={edited.index}
+              testId="step-edit-form"
+              initial={{ title: edited.title, detail: edited.detail, required: edited.required }}
+              submitLabel={t('skills.sections.apply')}
+              pending={pending}
+              onCancel={() => setEditing(null)}
+              onSubmit={async (value) => {
+                const done = await apply([
+                  {
+                    op: 'update_step',
+                    index: edited.index,
+                    title: value.title.trim(),
+                    detail: value.detail,
+                    required: value.required,
+                  },
+                ]);
+                if (done) setEditing(null);
+                return done;
+              }}
+            />
+          </ViewBlock>
+        </div>
       ) : null}
       {apply && !edited ? (
-        <ViewBlock title={t('skills.workflow.addTitle')}>
-          <StepForm
-            testId="step-add-form"
-            initial={{ title: '', detail: '', required: false }}
-            submitLabel={t('skills.workflow.addStep')}
-            pending={pending}
-            onSubmit={(value) =>
-              apply([
-                {
-                  op: 'add_step',
-                  title: value.title.trim(),
-                  detail: value.detail,
-                  required: value.required,
-                },
-              ])
-            }
-          />
-        </ViewBlock>
+        <div className="max-w-(--layout-content-w) @4xl:ml-10">
+          <ViewBlock title={t('skills.workflow.addTitle')}>
+            <StepForm
+              testId="step-add-form"
+              initial={{ title: '', detail: '', required: false }}
+              submitLabel={t('skills.workflow.addStep')}
+              pending={pending}
+              onSubmit={(value) =>
+                apply([
+                  {
+                    op: 'add_step',
+                    title: value.title.trim(),
+                    detail: value.detail,
+                    required: value.required,
+                  },
+                ])
+              }
+            />
+          </ViewBlock>
+        </div>
       ) : null}
     </div>
   );

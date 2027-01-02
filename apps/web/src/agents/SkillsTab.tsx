@@ -5,7 +5,7 @@ import { agentsApi } from '../api/agents';
 import { useSkills } from '../api/definitionQueries';
 import { Badge, Button, Skeleton } from '../ds';
 import { t } from '../i18n';
-import { CheckRow } from './DefinitionTabs';
+import { CheckList, CheckRow } from './DefinitionTabs';
 import { describeFailure, toggleIn, type WriteFailure } from './model';
 import { FailureNotice, Notice, Section } from './parts';
 
@@ -67,6 +67,7 @@ export function SkillsTab({
   return (
     <div className="flex flex-col gap-4" data-testid="agent-tab-skills">
       <Section
+        measure="column"
         title={t('agents.skills.title')}
         description={t('agents.skills.body', { count: assigned.length })}
       >
@@ -90,7 +91,7 @@ export function SkillsTab({
         ) : skills.data.items.length === 0 && orphans.length === 0 ? (
           <Notice testId="agent-skills-empty">{t('agents.skills.empty')}</Notice>
         ) : (
-          <div className="rounded-sm border border-line" data-testid="agent-skill-list">
+          <CheckList testId="agent-skill-list">
             {orphans.map((name) => (
               <CheckRow
                 key={name}
@@ -111,6 +112,7 @@ export function SkillsTab({
                   key={skill.name}
                   label={skill.title}
                   description={skill.description}
+                  clampDescription
                   trailing={
                     <>
                       {skill.valid ? null : (
@@ -133,7 +135,7 @@ export function SkillsTab({
                 />
               );
             })}
-          </div>
+          </CheckList>
         )}
         {failure ? <FailureNotice failure={failure} testId="agent-skills-save-error" /> : null}
         {readOnly ? null : (

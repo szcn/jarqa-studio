@@ -26,6 +26,7 @@ import { JiraRuleQuestions } from './JiraQuestions';
 import { openJiraPanel } from './panel';
 import { claimJiraFocus, useJiraChat, type JiraAttempt, type JiraFocusNotice } from './store';
 import { useCountdown } from './useCountdown';
+import { brandCase } from '../../lib/brandCase';
 
 // The same renderer as the replies: raw HTML stays text, only http(s) links survive.
 
@@ -52,7 +53,7 @@ function FromJira({ children, testId }: { children: React.ReactNode; testId?: st
       className="flex min-w-0 flex-col gap-1.5 rounded-md border border-dashed border-line-strong bg-sunken px-3 py-2"
     >
       <figcaption className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-fg-muted">
-        <span className="kicker">{t('jira.chat.card.untrusted')}</span>
+        <span className="kicker">{brandCase(t('jira.chat.card.untrusted'))}</span>
         <span>{t('jira.chat.card.untrustedHint')}</span>
       </figcaption>
       {children}

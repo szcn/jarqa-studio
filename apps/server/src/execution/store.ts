@@ -11,6 +11,8 @@ import type {
   RecordedAction,
   RunDataScope,
   RunAppBuild,
+  RunSource,
+  RunSourceNote,
   RunDevice,
   RunKnowledge,
   RunInstruction,
@@ -64,6 +66,33 @@ const json = <T>(value: unknown): T => JSON.parse(value as string) as T;
 const jsonOrNull = <T>(value: unknown): T | null =>
   value === null || value === undefined ? null : json<T>(value);
 const text = (value: unknown): string | null => (value as string | null) ?? null;
+
+/**
+ * K-441: what `test_runs.sources_json` holds. The list of sources, as it always was; when the run
+ * also carries an issue-level note (`TestRun.sourceNotes`), an object with both. One column: the
+ * notes came later and need no migration this way.
+ */
+export function encodeRunSources(
+  sources: readonly RunSource[],
+  notes: readonly RunSourceNote[],
+): string | null {
+  if (notes.length > 0) return JSON.stringify({ sources, notes });
+  return sources.length > 0 ? JSON.stringify(sources) : null;
+}
+
+function decodeRunSources(stored: unknown): {
+  sources?: RunSource[];
+  sourceNotes?: RunSourceNote[];
+} {
+  if (stored === null || stored === undefined) return {};
+  const value = JSON.parse(String(stored)) as
+    RunSource[] | { sources?: RunSource[]; notes?: RunSourceNote[] };
+  if (Array.isArray(value)) return { sources: value };
+  return {
+    ...(value.sources && value.sources.length > 0 ? { sources: value.sources } : {}),
+    ...(value.notes && value.notes.length > 0 ? { sourceNotes: value.notes } : {}),
+  };
+}
 
 const STORED_PROXY = EnvironmentProxy.nullable().catch(null);
 const STORED_AUTH_ORIGINS = z
@@ -258,6 +287,7 @@ export type RunPatch = Partial<{
   started_at: Value;
   finished_at: Value;
   app_builds_json: Value;
+  sources_json: Value;
 }>;
 
 export type CasePatch = Partial<{
@@ -436,6 +466,7 @@ export class RunStore {
       ...(row.app_builds_json !== null && row.app_builds_json !== undefined
         ? { appBuilds: json<RunAppBuild[]>(row.app_builds_json) }
         : {}),
+      ...decodeRunSources(row.sources_json),
       ...(row.app_versions_json !== null && row.app_versions_json !== undefined
         ? { appVersions: json<AppVersion[]>(row.app_versions_json) }
         : {}),
@@ -457,8 +488,9 @@ export class RunStore {
     this.#run(
       `INSERT INTO test_runs (id, conversation_id, agent_run_id, title, task, mode, rerun_of, state,
          agents_json, skills_json, environment_json, browser_json, limits_json, current_agent_id, created_at,
-         graph_id, graph_task_id, data_scope_json, reverify_round, knowledge_json, app_builds_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         graph_id, graph_task_id, data_scope_json, reverify_round, knowledge_json, app_builds_json,
+         sources_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       run.id,
       run.conversationId,
       run.agentRunId,
@@ -480,6 +512,7 @@ export class RunStore {
       extra.reverifyRound ?? null,
       run.knowledge ? JSON.stringify(run.knowledge) : null,
       run.appBuilds ? JSON.stringify(run.appBuilds) : null,
+      encodeRunSources(run.sources ?? [], run.sourceNotes ?? []),
     );
   }
 
@@ -540,6 +573,14 @@ export class RunStore {
             filter.limit,
           );
     return rows.map((row) => this.#toRun(row));
+  }
+
+  /** K-435: the runs one agent run opened (its experts' too: a run belongs to the root), oldest first. */
+  listRunsOfAgentRun(agentRunId: string): TestRun[] {
+    return this.#all(
+      'SELECT * FROM test_runs WHERE agent_run_id = ? ORDER BY created_at, rowid',
+      agentRunId,
+    ).map((row) => this.#toRun(row));
   }
 
   /** Runs whose state is not terminal (after a restart: runs nobody is driving). */

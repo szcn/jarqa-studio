@@ -67,7 +67,7 @@ test('F2-1 connected: Connections shows the provider the server discovered: stat
   expect(Date.parse(after.providers[0]!.checkedAt!)).toBeGreaterThanOrEqual(Date.parse(before));
 
   // The composer agrees: the model picker offers the same two models, sending is possible.
-  await page.getByTestId('nav-skill-mode').click();
+  await page.getByTestId('new-chat').click();
   await expect(page.getByTestId('provider-notice')).toHaveCount(0);
   await page.getByTestId('model-picker').click();
   await expect(page.getByTestId('model-picker-option')).toHaveCount(2);
@@ -154,7 +154,7 @@ for (const expected of BLOCKED_STATES) {
       expect(blocking(await scan(page, `connections-${expected.state}`))).toEqual([]);
 
       // The composer: the state is named above it, send is refused, the text is kept.
-      await page.getByTestId('nav-skill-mode').click();
+      await page.getByTestId('new-chat').click();
       const notice = page.getByTestId('provider-notice');
       await expect(notice).toHaveAttribute('data-state', expected.state);
       await expect(notice).toContainText(expected.label);
@@ -210,7 +210,7 @@ test.describe('provider rate_limited', () => {
     );
     await expect(page.getByTestId('provider-claude-local-test')).toBeEnabled();
 
-    await page.getByTestId('nav-skill-mode').click();
+    await page.getByTestId('new-chat').click();
     const notice = page.getByTestId('provider-notice');
     await expect(notice).toHaveAttribute('data-state', 'rate_limited');
     await expect(notice).toContainText('Kullanım sınırına ulaşıldı; yeni yanıtlar reddedilebilir.');
@@ -315,7 +315,7 @@ test.describe('secrets', () => {
     // Use the app with the key stored: a conversation, a recheck, a reload, other pages.
     await page.getByTestId('provider-anthropic-api-check').click();
     await expect(api).toHaveAttribute('data-state', 'connected');
-    await page.getByTestId('nav-skill-mode').click();
+    await page.getByTestId('new-chat').click();
     await exchange(page, 'anahtar kayıtlıyken bir ileti', 1);
     await page.reload();
     await expect(page.getByTestId('message')).toHaveCount(2);

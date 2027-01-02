@@ -3,6 +3,7 @@ import { CircleAlert, TriangleAlert } from 'lucide-react';
 import { lazy, Suspense, type ReactNode } from 'react';
 import { t, type MessageKey } from '../i18n';
 import { cx } from '../lib/cx';
+import { brandCase } from '../lib/brandCase';
 
 // The Markdown renderer is its own chunk (shared with the chat); until it loads the source
 // text is shown as written.
@@ -19,7 +20,15 @@ export function SectionMarkdown({ text }: { text: string }) {
   );
 }
 
-/** A titled block inside a workspace view. */
+/** The kind is named next to a heading only when the heading does not already say it. */
+export const sameLabel = (a: string, b: string) =>
+  a.trim().toLocaleLowerCase('tr-TR') === b.toLocaleLowerCase('tr-TR');
+
+/**
+ * A titled block inside a workspace view. On the page a block can be as wide as the window
+ * (K-467), so the sentence under its title stops at a reading measure; lists and tables in it
+ * use the whole card.
+ */
 export function ViewBlock({
   title,
   kicker,
@@ -41,13 +50,13 @@ export function ViewBlock({
         <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
           {/* B71-10: the first level under the page's h1 (the skill's name). */}
           <h2 className="text-sm font-semibold break-words text-fg">{title}</h2>
-          {kicker ? <span className="kicker">{kicker}</span> : null}
+          {kicker ? <span className="kicker">{brandCase(kicker)}</span> : null}
         </div>
         {actions ? <div className="flex shrink-0 items-center gap-1">{actions}</div> : null}
       </header>
       <div className="flex flex-col gap-3 p-4">
         {description ? (
-          <p className="text-sm text-pretty text-fg-secondary">{description}</p>
+          <p className="max-w-[80ch] text-sm text-pretty text-fg-secondary">{description}</p>
         ) : null}
         {children}
       </div>

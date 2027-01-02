@@ -56,7 +56,9 @@ export function WorkflowView({ steps, renderActions, className }: WorkflowViewPr
             </div>
             <div className={last ? 'min-w-0 flex-1' : 'min-w-0 flex-1 pb-4'}>
               <div className="flex min-w-0 items-start gap-2 rounded-md border border-line bg-panel px-3 py-2">
-                <div className="min-w-0 flex-1">
+                {/* From a container width of 56rem the title has a column of its own and the
+                    detail reads beside it, so the steps line up like the rows of a table. */}
+                <div className="min-w-0 flex-1 @4xl:grid @4xl:grid-cols-[minmax(0,18rem)_minmax(0,1fr)] @4xl:items-baseline @4xl:gap-x-6">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="sr-only">
                       {t('skills.workflow.stepNumber', { n: position + 1 })}
@@ -67,7 +69,7 @@ export function WorkflowView({ steps, renderActions, className }: WorkflowViewPr
                     ) : null}
                   </div>
                   {step.detail.trim() === '' ? null : (
-                    <p className="mt-1 text-sm break-words whitespace-pre-wrap text-fg-secondary">
+                    <p className="mt-1 text-sm break-words whitespace-pre-wrap text-fg-secondary @4xl:mt-0">
                       {step.detail}
                     </p>
                   )}

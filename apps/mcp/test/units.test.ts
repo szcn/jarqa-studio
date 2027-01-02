@@ -179,6 +179,11 @@ describe('bulgular', () => {
     ).toBe('running');
     expect(overallVerdict([{ result: 'passed', final: true }])).toBe('passed');
     expect(overallVerdict([])).toBe('empty');
+    // Biten koşunun kararı okunamadıysa sürüyor da geçti de denmez; kalan koşu yine de kalmıştır.
+    const unread = { result: null, final: true };
+    expect(overallVerdict([{ result: 'passed', final: true }, unread])).toBe('unread');
+    expect(overallVerdict([unread, { result: null, final: false }])).toBe('running');
+    expect(overallVerdict([unread, { result: 'failed', final: true }])).toBe('failed');
   });
 });
 
@@ -191,6 +196,7 @@ describe('iş sonu soruları', () => {
     counts: { total: 8, passed: 1, failed: 4, other: 3 },
     findings: deriveFindings('run-1', CASES),
     reportUrl: 'https://ornek.test/j/XYZ-12?e=1&k=x',
+    sendable: null,
     mask: makeMasker(['ana-belirtec-0123456789']),
   };
 

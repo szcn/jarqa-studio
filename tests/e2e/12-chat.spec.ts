@@ -1,9 +1,12 @@
 import {
   assistantMessages,
+  chatRow,
   conversationId,
   exchange,
   expectReply,
   isModelCall,
+  openChats,
+  recentChat,
   send,
   serverConversation,
   serverConversations,
@@ -26,7 +29,13 @@ test('F2-2 new conversation: the reply streams in piece by piece, completes, and
 }) => {
   await gotoConnected(page, '/');
   await expect(page.getByTestId('chat-screen')).toHaveAttribute('data-mode', 'welcome');
+  // No conversation yet (K-450): the sidebar lists none and counts none, the table says so.
+  await expect(page.getByTestId('chats-total')).toHaveText('0');
+  await expect(page.getByTestId('recent-chat')).toHaveCount(0);
+  await openChats(page);
   await expect(page.getByTestId('conversation-list-empty')).toBeVisible();
+  await page.getByTestId('new-chat').click();
+  await expect(page.getByTestId('chat-screen')).toHaveAttribute('data-mode', 'welcome');
   const send_ = page.getByTestId('composer-send');
   await expect(send_).toHaveAttribute('data-reason', 'empty');
 
@@ -55,8 +64,9 @@ test('F2-2 new conversation: the reply streams in piece by piece, completes, and
     .toBeGreaterThanOrEqual(4);
   await expect(reply).toContainText('satır 1');
   await expect(reply).not.toContainText('satır 120');
-  // While it streams the sidebar marks the conversation as replying.
-  const row = page.locator(`[data-testid="conversation-row"][data-conversation-id="${id}"]`);
+  // While it streams the sidebar marks the conversation as replying (its row among the last
+  // conversations, K-450; the table's row is checked in 65-chats-table).
+  const row = recentChat(page, id);
   await expect(row.getByTestId('conversation-replying')).toBeVisible();
 
   await expectReply(page, 1, 'completed');
@@ -65,8 +75,9 @@ test('F2-2 new conversation: the reply streams in piece by piece, completes, and
   await expect(page.getByTestId('composer-stop')).toHaveCount(0);
   await expect(send_).toBeVisible();
   await expect(row.getByTestId('conversation-replying')).toHaveCount(0);
-  await expect(row.getByTestId('conversation-link')).toHaveAttribute('data-status', 'active');
-  await expect(row.getByTestId('conversation-link')).toHaveAttribute('href', `/c/${id}`);
+  await expect(row).toHaveAttribute('data-status', 'active');
+  await expect(row).toHaveAttribute('data-active', 'true');
+  await expect(row).toHaveAttribute('href', `/c/${id}`);
 
   // What is on screen is what the server stored: one prompt, one finished reply, model alpha.
   const stored = await serverConversation(studio.url, id);
@@ -284,7 +295,13 @@ test('F2-8 two conversations are isolated: neither sees the other one’s prompt
   await exchange(page, 'B sırrı: ARMUT-22', 1);
   const b = await conversationId(page);
   expect(b).not.toBe(a);
+  // Two conversations: two rows in the table (K-450), and B is opened again from there.
+  await expect(page.getByTestId('recent-chat')).toHaveCount(2);
+  await openChats(page);
   await expect(page.getByTestId('conversation-row')).toHaveCount(2);
+  await chatRow(page, b).getByTestId('conversation-link').click();
+  await expect(page).toHaveURL(new RegExp(`/c/${b}$`));
+  await expect(userMessages(page)).toHaveText(['Sen: B sırrı: ARMUT-22']);
 
   const inB = await exchange(page, '[[context]] ne biliyorsun?', 2);
   await expect(inB.locator('.markdown')).toHaveText('bildiklerim: B sırrı: ARMUT-22');
@@ -293,10 +310,8 @@ test('F2-8 two conversations are isolated: neither sees the other one’s prompt
   await page.getByTestId('composer-input').fill('B taslağı');
   await expect(page.getByTestId('draft-status')).toHaveAttribute('data-state', 'synced');
 
-  await page
-    .locator(`[data-testid="conversation-row"][data-conversation-id="${a}"]`)
-    .getByTestId('conversation-link')
-    .click();
+  // To A from the sidebar's last conversations.
+  await recentChat(page, a).click();
   await expect(page).toHaveURL(new RegExp(`/c/${a}$`));
   await expect(userMessages(page)).toHaveText(['Sen: A sırrı: ELMA-11']);
   await expect(page.getByTestId('message-list')).not.toContainText('ARMUT-22');
@@ -312,11 +327,10 @@ test('F2-8 two conversations are isolated: neither sees the other one’s prompt
   expect(storedB).toContain('ARMUT-22');
   expect(storedB).not.toContain('ELMA-11');
 
-  // Back in B its draft is still there.
-  await page
-    .locator(`[data-testid="conversation-row"][data-conversation-id="${b}"]`)
-    .getByTestId('conversation-link')
-    .click();
+  // Back in B (through the table this time) its draft is still there.
+  await openChats(page);
+  await chatRow(page, b).getByTestId('conversation-link').click();
+  await expect(page).toHaveURL(new RegExp(`/c/${b}$`));
   await expect(page.getByTestId('composer-input')).toHaveValue('B taslağı');
 });
 
@@ -332,13 +346,10 @@ test('F2-8b a reply that streams in one conversation does not leak into the one 
   const busy = await conversationId(page);
   await expectReply(page, 1, 'streaming');
 
-  await page
-    .locator(`[data-testid="conversation-row"][data-conversation-id="${quiet}"]`)
-    .getByTestId('conversation-link')
-    .click();
+  await recentChat(page, quiet).click();
   await expect(userMessages(page)).toHaveText(['Sen: sakin sohbet']);
   // The other conversation is still replying (its row says so), this one is idle and usable.
-  const busyRow = page.locator(`[data-testid="conversation-row"][data-conversation-id="${busy}"]`);
+  const busyRow = recentChat(page, busy);
   await expect(busyRow.getByTestId('conversation-replying')).toBeVisible();
   await expect(page.getByTestId('composer-send')).toBeVisible();
   await expect(page.getByTestId('composer-stop')).toHaveCount(0);
@@ -350,7 +361,7 @@ test('F2-8b a reply that streams in one conversation does not leak into the one 
 
   // The busy one finished meanwhile and shows its whole reply when opened.
   await expect(busyRow.getByTestId('conversation-replying')).toHaveCount(0, { timeout: 15_000 });
-  await busyRow.getByTestId('conversation-link').click();
+  await busyRow.click();
   await expect(assistantMessages(page)).toHaveCount(1);
   await expect(assistantMessages(page).first()).toContainText('satır 120');
   await expect(page.getByTestId('message-list')).not.toContainText('sakin');
@@ -429,6 +440,107 @@ test('F2-9 Markdown: heading, lists, table, code block and link are drawn; raw H
     await page.evaluate(() => (window as unknown as { __rawHtmlRan: boolean }).__rawHtmlRan),
   ).toBe(false);
   expect(dialogs).toEqual([]);
+  expect(issues.all()).toEqual([]);
+});
+
+test('K-463 answer tables: at 390 px a two-column table fits with its cells wrapped and a long address broken; a ten-column table scrolls inside its own box, by keyboard too, and the page does not; at 1280 px short cells stay on one line', async ({
+  page,
+  issues,
+}) => {
+  const numbers = Array.from({ length: 10 }, (_, index) => index + 1);
+  // Anything without a marker is echoed: the reply is this text after "yanıt: ".
+  const prompt = [
+    'Tablolar',
+    '',
+    '| Test | Sonuç |',
+    '| --- | --- |',
+    '| Giriş | Başarılı |',
+    '| giris_formu_bos_parola_ile_gonderilemez_ve_uyari_gosterir | https://ornek.example/raporlar/2026/12/cok-uzun-bir-adres-parcasi/ayrinti?sira=1 |',
+    '',
+    `| ${numbers.map((n) => `Sütun ${n}`).join(' | ')} |`,
+    `| ${numbers.map(() => '---').join(' | ')} |`,
+    `| ${numbers.map((n) => `değer ${n}`).join(' | ')} |`,
+  ].join('\n');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await gotoConnected(page, '/');
+  const reply = await exchange(page, prompt, 1);
+  const regions = reply.locator('.markdown').getByRole('region', { name: 'Tablo' });
+  await expect(regions).toHaveCount(2);
+  const [small, wide] = [regions.nth(0), regions.nth(1)];
+  await expect(small.getByRole('columnheader')).toHaveText(['Test', 'Sonuç']);
+  await expect(wide.getByRole('columnheader')).toHaveCount(10);
+
+  /** Where a table's box and its last header cell are, and how much the box can scroll. */
+  const measure = (region: typeof small) =>
+    region.evaluate((box) => {
+      const last = box.querySelector('thead th:last-child')!.getBoundingClientRect();
+      const rect = box.getBoundingClientRect();
+      return {
+        window: window.innerWidth,
+        boxRight: Math.round(rect.right),
+        lastHeaderRight: Math.round(last.right),
+        scrolls: box.scrollWidth - box.clientWidth,
+        narrowestColumn: Math.min(
+          ...[...box.querySelectorAll('thead th')].map((cell) =>
+            Math.round(cell.getBoundingClientRect().width),
+          ),
+        ),
+      };
+    });
+
+  // Two columns: the whole table is on screen, nothing to scroll, no column crushed.
+  const fits = await measure(small);
+  expect(fits.lastHeaderRight, JSON.stringify(fits)).toBeLessThanOrEqual(fits.window);
+  expect(fits.boxRight).toBeLessThanOrEqual(fits.window);
+  expect(fits.scrolls).toBeLessThanOrEqual(1);
+  expect(fits.narrowestColumn).toBeGreaterThanOrEqual(96);
+  // The long address and the long name are there in full, broken inside their cells.
+  await expect(small).toContainText(
+    'https://ornek.example/raporlar/2026/12/cok-uzun-bir-adres-parcasi/ayrinti?sira=1',
+  );
+  await expect(small).toContainText('giris_formu_bos_parola_ile_gonderilemez_ve_uyari_gosterir');
+
+  // Ten columns: wider than its box, which stays inside the page and scrolls by itself.
+  const scrolls = await measure(wide);
+  expect(scrolls.scrolls, JSON.stringify(scrolls)).toBeGreaterThan(100);
+  expect(scrolls.boxRight).toBeLessThanOrEqual(scrolls.window);
+  expect(scrolls.narrowestColumn).toBeGreaterThanOrEqual(96);
+  expect(
+    await page.evaluate(() => {
+      const root = document.scrollingElement!;
+      return root.scrollWidth - root.clientWidth;
+    }),
+    'no sideways page scroll',
+  ).toBeLessThanOrEqual(0);
+  // Reachable by keyboard: the box is a stop, and the arrow keys scroll it.
+  await expect(wide).toHaveAttribute('tabindex', '0');
+  await wide.focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => wide.evaluate((box) => box.scrollLeft)).toBeGreaterThan(0);
+
+  // A wide window: nothing wraps that does not have to. The short row is one line high.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const shortRow = small.locator('tbody tr').first();
+  await expect(shortRow.getByRole('cell')).toHaveText(['Giriş', 'Başarılı']);
+  const lines = await shortRow.evaluate((row) => {
+    const cell = row.querySelector('td')!;
+    const style = getComputedStyle(cell);
+    const text = cell.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    return text / parseFloat(style.lineHeight);
+  });
+  expect(lines).toBeLessThan(1.5);
+  const header = await small.evaluate((box) =>
+    [...box.querySelectorAll('thead th')].map((cell) => {
+      const style = getComputedStyle(cell);
+      return (
+        (cell.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) /
+        parseFloat(style.lineHeight)
+      );
+    }),
+  );
+  for (const height of header) expect(height).toBeLessThan(1.5);
   expect(issues.all()).toEqual([]);
 });
 

@@ -14,7 +14,7 @@ import {
   removeStaleSkillWorkspaces,
 } from './agents/skill-workspace.ts';
 import type { SkillModeSettings } from './agents/skill-workspace.ts';
-import { appBuildsOf, guardsOf, KNOWLEDGE_KEYCHAIN_ACCOUNT } from './config.ts';
+import { appBuildsOf, guardsOf, KNOWLEDGE_KEYCHAIN_ACCOUNT, sourcesOf } from './config.ts';
 import type { Config } from './config.ts';
 import type { StudioContext } from './context.ts';
 import { ConversationEngine } from './conversations/engine.ts';
@@ -33,6 +33,7 @@ import { BrowserSandbox } from './execution/browser/sandbox.ts';
 import { createBrowserEngine } from './execution/browser/index.ts';
 import { createHttpEngine } from './execution/http/index.ts';
 import { browserArtifactsRoot, createExecution } from './execution/index.ts';
+import { RunLine } from './execution/run-line.ts';
 import type { SecretStore } from './execution/index.ts';
 import { environmentVaultContributor } from './execution/environment-vault-context.ts';
 import { KeychainJiraSecrets } from './jira/credentials.ts';
@@ -70,8 +71,8 @@ import { reviewReverifyToolModule, reviewToolModule } from './review/tools.ts';
 import type { ExecutionOptions } from './execution/index.ts';
 import { closeEventClients, registerEventsSocket, WS_MAX_CLIENT_PAYLOAD } from './events/ws.ts';
 import { registerCompression } from './http/compress.ts';
-import { SHUTDOWN_GRACE_MS } from './shutdown.ts';
-import { registerSecurity, requestIdFor } from './http/security.ts';
+import { settledWithin, SHUTDOWN_GRACE_MS } from './shutdown.ts';
+import { adminKeysFile, registerSecurity, requestIdFor } from './http/security.ts';
 import { registerStatic } from './http/static.ts';
 import { createLogger } from './logger.ts';
 import type { Logger } from './logger.ts';
@@ -99,6 +100,11 @@ import { DeviceBridge } from './device-bridge/index.ts';
 import { deviceBridgeToolModule } from './device-bridge/tools.ts';
 import type { HubOptions } from './device-bridge/hub.ts';
 import { McpKeys } from './identity/mcp-keys.ts';
+import { AdminKeys } from './identity/admin-keys.ts';
+import { registerExternalRoutes } from './routes/external.ts';
+import { registerFixRoutes } from './routes/fixes.ts';
+import { FixService } from './fixes/service.ts';
+import { FixStore } from './fixes/store.ts';
 import { registerMeRoutes } from './routes/me.ts';
 import { registerSkillKnowledgeRoutes } from './routes/skill-knowledge.ts';
 import { ProviderRegistry } from './providers/registry.ts';
@@ -107,6 +113,14 @@ import { registerAgentRunRoutes } from './routes/agent-runs.ts';
 import { registerMcpConnectionRoutes } from './routes/mcp-connections.ts';
 import { registerAccountAcquisitionRoutes } from './routes/account-acquisitions.ts';
 import { registerAppBuildRoutes } from './routes/app-builds.ts';
+import { registerSourceRoutes } from './routes/sources.ts';
+import { FigmaClient } from './sources/figma.ts';
+import { DesignTokens, SourcesService } from './sources/service.ts';
+import { ZeplinClient } from './sources/zeplin.ts';
+import type { IssueSourcesPort } from './sources/types.ts';
+import { registerSlackRoutes } from './routes/slack.ts';
+import { createSlack } from './slack/index.ts';
+import type { SlackOverrides } from './slack/index.ts';
 import { registerSkillSessionRoutes } from './routes/skill-sessions.ts';
 import { SkillFrames, type SkillFramesOptions } from './agents/skill-frames.ts';
 import { findAdb } from './app-builds/adb.ts';
@@ -168,6 +182,8 @@ export interface BuildAppOptions {
   skillModePlaywright?: SkillModeSettings['playwright'];
   /** Tests: the device bridge hub's waits. */
   deviceBridgeHub?: Partial<HubOptions>;
+  /** Tests: how often the retests of fix requests are looked at (`FixServiceOptions.tickMs`). */
+  fixTickMs?: number;
   /** K-391, tests: the test apps' file reader, clock, free disk space and chunk length. */
   testApps?: Pick<TestAppServiceOptions, 'inspect' | 'now' | 'freeBytes' | 'chunkBytes'>;
   /** K-372: the Android devices beside the server (tests: one with a stand-in adb). */
@@ -195,8 +211,12 @@ export interface BuildAppOptions {
   accountAcquisition?: AccountAcquisitionOverrides;
   /** Where an issue's Bitrise links come from. Defaults to the Jira service; tests: a stand-in. */
   bitriseRefs?: BitriseRefsSource;
+  /** K-441: where an issue's sources come from. Defaults to the Jira service; tests: a stand-in. */
+  issueSources?: IssueSourcesPort;
   /** The `adb` that installs mobile builds; null: none. Defaults to this machine's; tests: a mock. */
   appBuildAdb?: string | null;
+  /** K-438, tests: the pace of Slack's status message and the waits of its socket. */
+  slack?: SlackOverrides;
   /**
    * Company knowledge (FAZ 7.3), only when `config.knowledge.enabled`. Defaults: keychain key,
    * real network, docker profile probe; tests inject an in-process fake Hindsight and probe.
@@ -498,6 +518,15 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         return { settings: effective.settings, inherited: effective.inherited };
       },
       appBuildsOf: (agentRunId) => appBuilds?.installedBy(agentRunId) ?? [],
+      // K-441: what waits in the conversation goes only to a run for the same issue (its focus).
+      sourcesOf: (caller) =>
+        sources.takeFor({
+          ...caller,
+          issueKey:
+            caller.conversationId === null
+              ? null
+              : jira.service.focusedIssueKey(caller.conversationId),
+        }),
       bus,
       logger,
       config,
@@ -545,6 +574,16 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     // Subscribes to the event path here, before any run can start.
     // Read and checked once; a refused file is a warning, never a failed start.
     const brand = loadBrand(config, logger);
+    // K-387: a shared installation has no address of its own to guess: without
+    // `STUDIO_PUBLIC_URL` what is written for somebody elsewhere carries no link.
+    const reportUrl = (runId: string): string | null => {
+      const origin =
+        config.publicUrl ??
+        (config.deployment === 'pod'
+          ? null
+          : (listeningOrigin ?? `http://127.0.0.1:${config.port}`));
+      return origin === null ? null : `${origin}/runs/${encodeURIComponent(runId)}/report`;
+    };
     const reports = createReports({
       sqlite: database.sqlite,
       bus,
@@ -554,16 +593,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       skills,
       agents,
       registry: providers,
-      // K-387: a shared installation has no address of its own to guess: without
-      // `STUDIO_PUBLIC_URL` the failure summary carries no link.
-      reportUrl: (runId) => {
-        const origin =
-          config.publicUrl ??
-          (config.deployment === 'pod'
-            ? null
-            : (listeningOrigin ?? `http://127.0.0.1:${config.port}`));
-        return origin === null ? null : `${origin}/runs/${encodeURIComponent(runId)}/report`;
-      },
+      reportUrl,
     });
     agents.runtime.useConversations(engine);
     // Mobile test builds (Bitrise): off without a definition file; an invalid one stops the start.
@@ -696,8 +726,16 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
               ? { mobileCommand: config.deviceBridgeMobileCommand }
               : {}),
             ...(options.deviceBridgeHub !== undefined ? { hub: options.deviceBridgeHub } : {}),
+            titleOf: (conversationId) =>
+              conversations.getConversation(conversationId)?.conversation.title ?? null,
           })
         : null;
+    // K-466: whoever looks at a conversation whose test waits is told where it stands.
+    const line = new RunLine((conversationId, queue) =>
+      bus.publish({ type: 'run.queue', payload: { conversationId, queue } }),
+    );
+    line.add(execution.runs);
+    if (deviceBridge !== null) line.add(deviceBridge);
     if (deviceBridge !== null) {
       bridgeFrame = (agentRunId) =>
         deviceBridge.hub.bound(agentRunId) ? deviceBridge.hub.frame(agentRunId) : undefined;
@@ -734,6 +772,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           return deviceBridge.attach({
             runId,
             userId: owner,
+            conversationId,
             text,
             allowedOrigins,
             mask,
@@ -817,6 +856,33 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           });
     agents.registerToolModule(appBuildToolModule(() => appBuilds));
 
+    // K-441 – K-445: the sources of a Jira issue's test (attachments, Figma, Zeplin), read by the
+    // skill-mode workspace's `bin/kaynaklar`. The design tokens live where the Bitrise one does.
+    const sourceSettings = sourcesOf(config);
+    const designTokens = new DesignTokens(options.environmentSecrets ?? keyedSecrets);
+    const figmaReader = (): FigmaClient =>
+      new FigmaClient({
+        apiBase: sourceSettings.figmaApiBase,
+        testMode: sourceSettings.testMode,
+        token: () => designTokens.read('figma'),
+      });
+    const zeplinReader = (): ZeplinClient =>
+      new ZeplinClient({
+        apiBase: sourceSettings.zeplinApiBase,
+        shortBase: sourceSettings.zeplinShortBase,
+        testMode: sourceSettings.testMode,
+        token: () => designTokens.read('zeplin'),
+      });
+    const sources: SourcesService = new SourcesService({
+      jira: () => options.issueSources ?? jira.service,
+      figma: figmaReader,
+      zeplin: zeplinReader,
+      tokens: designTokens,
+      runs: execution.runs,
+      publish: (event) => bus.publish(event),
+      logger,
+    });
+
     // FAZ 8 package C (K-247, K-248): skill composition (`skill.compose`) and co-authoring.
     const composition = createComposition({
       sqlite: database.sqlite,
@@ -876,12 +942,33 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     // F ↔ G (K-265, #364): the review's re-verification is the engine's model-free replay.
     review.useReverify(reviewReverifyEngine(execution.runs));
 
+    // K-446: findings for a development agent, and the retest of its fixes.
+    const agentKeys = new AdminKeys({ file: adminKeysFile(config.dataDir) });
+    const keyAdmins = new Set(config.admins ?? []);
+    const fixes = new FixService({
+      store: new FixStore(database.sqlite),
+      reports,
+      execution,
+      engine,
+      conversations,
+      identity,
+      ownership,
+      roles,
+      namesAdmins: (config.admins ?? []).length > 0,
+      accounts: claudeAccounts,
+      keyWorks: (keyId) => agentKeys.works(keyId, keyAdmins),
+      reportUrl,
+      logger,
+      ...(options.fixTickMs !== undefined ? { tickMs: options.fixTickMs } : {}),
+    });
+
     const ctx: StudioContext = {
       identity,
       ownership,
       roles,
       browserSandbox,
       skillFrames,
+      line,
       deviceBridge,
       testApps,
       config,
@@ -903,9 +990,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       agents,
       execution,
       reports,
+      fixes,
       brand,
       capacity,
       jira,
+      sources: { service: sources, tokens: designTokens },
       knowledge,
       review,
       closing: false,
@@ -951,6 +1040,14 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         ? { onMcpKeyChange: (userId: string) => deviceBridge.hub.keyChanged(userId) }
         : {}),
     });
+    // K-436: only where the MCP server can prove itself and administrators issue keys.
+    if (config.deployment === 'pod' && config.delegateSecret !== undefined)
+      registerExternalRoutes(app, {
+        keysFile: adminKeysFile(config.dataDir),
+        admins: config.admins ?? [],
+        identity,
+      });
+    registerFixRoutes(app, ctx);
     registerDeviceBridgeRoutes(app, {
       bridge: deviceBridge,
       identity,
@@ -1010,6 +1107,27 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       reader: bitriseReader,
       records: (limit) => appBuilds?.recent(limit) ?? [],
     });
+    registerSourceRoutes(app, {
+      service: sources,
+      tokens: designTokens,
+      skillRun: (token) => agents.runtime.skillRun(token),
+      probe: (provider, signal) =>
+        provider === 'figma' ? figmaReader().me(signal) : zeplinReader().me(signal),
+    });
+    // K-438: Slack. Dials out (Socket Mode) once the server is ready and both tokens are stored.
+    const slack = createSlack({
+      ctx,
+      secrets: options.environmentSecrets ?? keyedSecrets,
+      claudeAccounts: config.deployment === 'pod' ? claudeAccounts : null,
+      // Locally the links open on this machine; a pod without a public address gives none.
+      studioOrigin: () =>
+        config.publicUrl ??
+        publicOrigin(config) ??
+        (config.deployment === 'pod' ? null : listeningOrigin),
+      logger,
+      overrides: options.slack,
+    });
+    registerSlackRoutes(app, slack, { pod: config.deployment === 'pod' });
     registerSkillSessionRoutes(app, {
       sessions: skillSessions,
       enabled: config.skillStorageState === true,
@@ -1085,6 +1203,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         providers
           .check(kind)
           .catch((err) => logger.warn({ err, provider: kind }, 'provider check failed'));
+      // Only where a key can let an agent in; after what the last shutdown left was closed.
+      if (config.deployment === 'pod') fixes.start();
+      // Slack being away never holds the start up: the connection is made in the background.
+      slack.service.start();
       heartbeat = setInterval(
         () => events.heartbeat(),
         options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS,
@@ -1094,15 +1216,19 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     app.addHook('preClose', async () => {
       ctx.closing = true;
       clearInterval(heartbeat);
+      // A-02 (K-143): one budget for every wait; run.ts force-exits only after it.
+      const grace = options.shutdownGraceMs ?? SHUTDOWN_GRACE_MS;
+      const deadline = Date.now() + grace;
+      const left = (reserve: number): number => Math.max(0, deadline - Date.now() - reserve);
+      // Before the runs are stopped: the one would start a retest while everything else is being
+      // stopped, the other announce what the shutdown does to the runs as their result. Both take
+      // up nothing new from here on; what they wait for may be the network, so not for long.
+      await settledWithin(grace * 0.15, [fixes.stop(), slack.service.stop()]);
       // Before the sockets and the database go away: stop and record every running answer.
       // The runtime hears first, so runs delegated by a stopped answer end as `interrupted`.
       agents.runtime.beginShutdown();
       composition.shutdown();
-      // A-02 (K-143): one budget for every wait; run.ts force-exits only after it. Answers and
-      // agent runs are stopped together (each is told at once; only the wait is shared).
-      const grace = options.shutdownGraceMs ?? SHUTDOWN_GRACE_MS;
-      const deadline = Date.now() + grace;
-      const left = (reserve: number): number => Math.max(0, deadline - Date.now() - reserve);
+      // Answers and agent runs are stopped together (each is told at once; only the wait is shared).
       const turnsWait = Math.floor(grace * 0.3);
       await Promise.all([engine.shutdown(turnsWait), agents.runtime.shutdown(turnsWait)]);
       // Their downloads and `adb` processes stop with them; the records are still to be closed.

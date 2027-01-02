@@ -11,6 +11,8 @@ import type { ConversationStore } from './db/conversations-store.ts';
 import type { EventStore } from './db/events-store.ts';
 import type { EventBus } from './events/bus.ts';
 import type { Execution } from './execution/index.ts';
+import type { RunLine } from './execution/run-line.ts';
+import type { FixService } from './fixes/service.ts';
 import type { IdentityStore } from './identity/store.ts';
 import type { Ownership } from './identity/ownership.ts';
 import type { Roles } from './identity/roles.ts';
@@ -25,6 +27,7 @@ import type { DeviceBridge } from './device-bridge/index.ts';
 import type { BrowserSandbox } from './execution/browser/sandbox.ts';
 import type { TestAppService } from './test-apps/service.ts';
 import type { SkillService } from './skills/service.ts';
+import type { DesignTokens, SourcesService } from './sources/service.ts';
 
 /** Everything a route needs; created once per app instance, never global. */
 export interface StudioContext {
@@ -60,6 +63,8 @@ export interface StudioContext {
   readonly agents: AgentSystem;
   /** Test runs, environments, evidence (FAZ 4). */
   readonly execution: Execution;
+  /** K-466: what a conversation's test waits for (a run slot, memory, a device). */
+  readonly line: RunLine;
   /** K-379: the device bridge; null where the installation has none. */
   readonly deviceBridge: DeviceBridge | null;
   /** K-391: test builds of the mobile app (the shared list, uploads, the stored files). */
@@ -70,12 +75,16 @@ export interface StudioContext {
   readonly skillFrames?: SkillFrames | undefined;
   /** Run history, reports, exports, narrative, comparison (FAZ 6). */
   readonly reports: Reports;
+  /** K-446: findings sent to a development agent, and the retest of what it fixed. */
+  readonly fixes: FixService;
   /** The organisation's logo for the report header (`STUDIO_BRAND_LOGO`), checked at startup. */
   readonly brand: Brand;
   /** K-419: the container's memory and what runs in it (numbers only). */
   readonly capacity: Capacity;
   /** Jira connections, issue reading, run links, defect drafts, guarded writes (FAZ 7). */
   readonly jira: Jira;
+  /** K-441: the sources of a Jira issue's test (attachments, Figma, Zeplin) and the design tokens. */
+  readonly sources: { readonly service: SourcesService; readonly tokens: DesignTokens };
   /** Company-knowledge ingestion (FAZ 7.3); null unless `STUDIO_KNOWLEDGE_ENABLED`. */
   readonly knowledge: Knowledge | null;
   /** FAZ 8 §12: independent QA review (reports, `run.read`, `review.*`). */

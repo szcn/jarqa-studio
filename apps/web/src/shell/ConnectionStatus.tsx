@@ -38,25 +38,37 @@ function tooltipText(state: ConnectionState, status: Status): string {
 }
 
 /** Real server status from health polling and the event socket. Links to the full details. */
-export function ConnectionStatus() {
+export function ConnectionStatus({
+  compact = false,
+  tooltipSide = 'bottom',
+}: {
+  /** The dot alone (the collapsed sidebar); the words stay in the name and the tooltip. */
+  compact?: boolean;
+  tooltipSide?: 'top' | 'right' | 'bottom' | 'left';
+}) {
   const state = useConnection();
   const status = deriveStatus(state);
   const label = t(statusLabelKey[status]);
   return (
-    <Tooltip content={tooltipText(state, status)}>
+    <Tooltip
+      content={compact ? `${label}. ${tooltipText(state, status)}` : tooltipText(state, status)}
+      side={tooltipSide}
+    >
       <Link
         to="/connections"
         aria-label={t('connection.ariaLabel', { status: label })}
         data-testid="connection-status"
         data-state={status}
-        className="inline-flex rounded-full transition-colors motion-fast hover:[&>span]:border-line-strong hover:[&>span]:text-fg"
+        className="inline-flex rounded-full transition-colors motion-fast hover:[&>span]:text-fg"
       >
         <StatusIndicator
           variant="pill"
           tone={statusTone[status]}
           pulse={status === 'connecting'}
           label={label}
-          className="bg-canvas"
+          // K-451: in the collapsed rail the dot alone; the words are in the name and the tooltip.
+          labelHidden={compact}
+          className={compact ? 'size-6 justify-center px-0' : undefined}
         />
       </Link>
     </Tooltip>

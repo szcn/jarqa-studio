@@ -8,7 +8,11 @@ type DraftBody = { id: string; text: string; updatedAt: string | null };
  * brackets included, is selected after insertion so that typing replaces it.
  */
 const QUICK_ACTIONS = [
-  { id: 'jira', label: 'Jira kaydını test et', placeholder: '<JIRA-KAYDI>' },
+  // K-452: the first three are the described cards ("Skill ile başla"); the five that were here
+  // before are the quieter row under them. All eight write their template the same way.
+  { id: 'jira', label: 'Jira kaydından test', placeholder: '<JIRA-KAYDI>' },
+  { id: 'scenario', label: 'Senaryoyu koştur', placeholder: '<senaryonun adımlarını yaz>' },
+  { id: 'knowledge', label: 'Bilgi bankasında ara', placeholder: '<aranacak konuyu yaz>' },
   { id: 'app', label: 'Uygulamayı test et', placeholder: '<uygulama adresi>' },
   { id: 'api', label: "API'yi test et", placeholder: '<API adresi>' },
   { id: 'skill', label: 'Skill oluştur', placeholder: "<skill'in ne yapacağını yaz>" },
@@ -155,11 +159,11 @@ test('9 prompt draft persists across reload and is stored on the server', async 
 
   // The draft also survives leaving the page and coming back through the sidebar.
   await page.getByTestId('nav-settings').click();
-  await page.getByTestId('nav-skill-mode').click();
+  await page.getByTestId('new-chat').click();
   await expect(input).toHaveValue(text);
 });
 
-test('10 quick actions: each of the 6 inserts a Turkish template, focuses the composer and selects the placeholder', async ({
+test('10 quick actions: each of the 8 inserts a Turkish template, focuses the composer and selects the placeholder', async ({
   page,
   studio,
 }) => {
@@ -176,7 +180,8 @@ test('10 quick actions: each of the 6 inserts a Turkish template, focuses the co
     await input.fill('');
     await expect(input).toHaveValue('');
     const button = page.getByTestId(`quick-action-${action.id}`);
-    await expect(button).toHaveText(action.label);
+    // A described card also carries its sentence; the label is its own element in both rows.
+    await expect(button.getByTestId('quick-start-label')).toHaveText(action.label);
     await button.click();
 
     await expect(input).toBeFocused();

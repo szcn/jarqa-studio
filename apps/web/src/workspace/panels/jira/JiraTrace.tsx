@@ -14,6 +14,7 @@ import { assertionInfo } from '../../../runs/status';
 import { openRunPanel } from '../../../runs/workspace';
 import { usePanelWorkspace } from '../../store';
 import { showRunPanel } from '../evidence/shared';
+import { brandCase } from '../../../lib/brandCase';
 
 /*
  * One criterion's way through a run, as one flow: criterion → scenario → test → step and
@@ -46,7 +47,7 @@ function Stage({ label, children }: { label: string; children: ReactNode }) {
     <li className="flex min-w-0 items-start gap-1.5">
       <ChevronRight aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-fg-muted" />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="kicker text-fg-muted">{label}</span>
+        <span className="kicker text-fg-muted">{brandCase(label)}</span>
         {children}
       </div>
     </li>

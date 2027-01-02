@@ -28,3 +28,24 @@ export function withoutQaResults<T extends { body: string }>(
   const kept = comments.filter((comment) => !isQaResultComment(comment.body));
   return { comments: kept, hidden: comments.length - kept.length };
 }
+
+/**
+ * The same for an attachment (K-442): a file name, a page title or a first heading that names a
+ * test report or a test result ("Test Raporu.html", "KLM-8229 UAT Özeti"). A plan or a list of
+ * scenarios is not one: it says what to test, not how it ended.
+ */
+export function isTestReportTitle(title: string): boolean {
+  const words = title
+    .normalize('NFC')
+    .replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2')
+    .toLocaleLowerCase('tr')
+    .replace(/[^\p{L}]+/gu, ' ')
+    .trim();
+  return TEST_REPORT_TITLE.test(` ${words} `);
+}
+
+const TEST_REPORT_TITLE = new RegExp(
+  ' (?:test|retest|qa|uat|regresyon|smoke)(?: koşusu)?' +
+    ' (?:raporu?|raporları|sonucu|sonuçları|özeti|kaydı|reports?|results?) ',
+  'u',
+);

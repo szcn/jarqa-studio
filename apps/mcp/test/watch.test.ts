@@ -32,6 +32,8 @@ const MULTI_ITEMS: Record<'multi' | 'env', Json[]> = {
     { id: 'c', kind: 'text', text: 'İlan başlığı' },
   ],
 };
+/** K-466: koşunun öteki platform için beklediği; Studio'nun cümlesi. */
+let waits: string | null = null;
 let studio: Server;
 let mcp: Server;
 let base = '';
@@ -50,7 +52,8 @@ beforeAll(async () => {
           conversationId: 'conv-1',
           title: 'Sepet <testi>',
           state,
-          result: state === 'completed' ? 'failed' : null,
+          // Ajanın beyanı; sayfa onu değil raporun kararını yazar (K-453).
+          result: state === 'completed' ? 'passed' : null,
           counts: { passed: 3, failed: 1 },
           currentStep: { title: `Ödeme adımı Bearer ${TOKEN}` },
           currentCaseId: 'c2',
@@ -63,7 +66,14 @@ beforeAll(async () => {
           { id: 'c1', index: 0, title: 'S1 Sepet açılır', state: 'finished', result: 'passed' },
           { id: 'c2', index: 1, title: 'S2 Ödeme <formu>', state: 'running', result: null },
         ],
+        queue: waits === null ? null : { ahead: 0, running: 1, limit: 1, message: waits },
       });
+    if (p === '/api/test-runs/run-1/summary')
+      return json(
+        state === 'completed'
+          ? { final: true, verdict: 'failed', verdictLabel: 'Başarısız' }
+          : { final: false, verdict: 'in_progress', verdictLabel: 'Koşu sürüyor' },
+      );
     if (p === '/api/test-runs/run-1/steps')
       return json({
         items: [
@@ -248,8 +258,8 @@ describe('canlı izleme', () => {
     const html = await res.text();
     expect(html).toContain('Sepet &lt;testi&gt;');
     expect(html).not.toContain(TOKEN);
-    // K-390 (madde 12): sayfa, Studio'nun "Kısmen geçti" dediği koşuyu bu adla yazar.
-    expect(html).toContain("s.partialPass === true ? 'Kısmen geçti'");
+    // Sonucun adı Studio'dan gelir ("Kısmen geçti" de, K-390): sayfanın kendi sözlüğü yoktur.
+    expect(html).toContain('s.final && s.verdictLabel ? s.verdictLabel');
     const cfg = JSON.parse(/id="cfg">(.*?)<\/script>/.exec(html)![1]!);
     expect(cfg.frameUrl).toMatch(/^\/f\/run-1\?e=\d+&k=[\w-]+$/);
     expect(cfg.statusUrl).toMatch(/^\/w\/run-1\?e=\d+&k=[\w-]+&s=1$/);
@@ -269,8 +279,8 @@ describe('canlı izleme', () => {
     expect(status).toMatchObject({
       state: 'running',
       final: false,
-      // K-390 (madde 12): Studio'nun "Kısmen geçti" adı; bu koşuda yok.
-      partialPass: false,
+      verdict: null,
+      verdictLabel: null,
       counts: { total: 2, passed: 1, failed: 0, blocked: 0, open: 1 },
       environment: 'Mağaza test',
       // Adres çubuğu: ajanın gittiği son adres.
@@ -297,6 +307,19 @@ describe('canlı izleme', () => {
     expect(html).toContain(
       'if (live && cfg.reportUrl) setTimeout(() => { location.replace(cfg.reportUrl); }, cfg.leaveMs);',
     );
+  });
+
+  it('K-466: öteki platformunu bekleyen koşuda son adım değil, neyi beklediği yazar', async () => {
+    const url = local(await watchUrl());
+    const now = async () => (await (await fetch(`${url}&s=1`)).json()).now as string;
+    const step = await now();
+    waits = "Testin iPhone bölümü sırada: bilgisayarında iPhone'da başka bir testin sürüyor.";
+    try {
+      expect(await now()).toBe(waits);
+    } finally {
+      waits = null;
+    }
+    expect(await now()).toBe(step);
   });
 
   it('izleme sayfasından yanıt: açık soru durumda görünür, imzalı adresle yanıtlanır, değer geri yazılmaz', async () => {
@@ -640,7 +663,8 @@ describe('canlı izleme', () => {
       // Koşu bitmişken açılan canlı sayfa kimseyi bir yere götürmez: düğmesi oradadır.
       const late = await browser.newPage();
       await late.goto(url);
-      await expect.poll(() => late.locator('#state').textContent()).toBe('Kaldı');
+      await expect.poll(() => late.locator('#state').textContent()).toBe('Başarısız');
+      expect(await late.locator('#what').textContent()).toBe('Koşu bitti: başarısız');
       await late.waitForTimeout(3500);
       expect(new URL(late.url()).pathname).toBe('/w/run-1');
       expect(await late.locator('a.btn', { hasText: 'Raporu aç' }).count()).toBe(1);
@@ -658,7 +682,8 @@ describe('canlı izleme', () => {
     state = 'completed';
     expect(await (await fetch(`${base}${cfg.statusUrl}`)).json()).toMatchObject({
       final: true,
-      result: 'failed',
+      verdict: 'failed',
+      verdictLabel: 'Başarısız',
     });
   });
 });

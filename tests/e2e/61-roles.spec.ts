@@ -140,12 +140,13 @@ test('K-429 a Test mühendisi reads what the installation shares and changes non
     try {
       const page = tester.page;
       await open(page, '/');
-      const role = page.getByTestId('topbar-role');
+      // K-451: the person and the role stand at the foot of the sidebar (narrow: of the drawer).
+      const nav = await navigation(page, narrow);
+      const role = page.getByTestId('sidebar-role');
       await expect(role).toBeVisible();
       await expect(role).toHaveAttribute('data-role', 'tester');
       await expect(role).toContainText('Test mühendisi');
-      await expect(page.getByTestId('topbar-admin')).toHaveCount(0);
-      const nav = await navigation(page, narrow);
+      await expect(page.locator('[data-testid="sidebar-role"][data-role="admin"]')).toHaveCount(0);
       await expect(nav.getByTestId('nav-connections')).toHaveCount(0);
       await expect(nav.getByTestId('nav-settings')).toBeVisible();
 
@@ -213,11 +214,11 @@ test('K-429 a Test mühendisi reads what the installation shares and changes non
     try {
       const page = admin.page;
       await open(page, '/');
-      const role = page.getByTestId('topbar-role');
+      const nav = await navigation(page, narrow);
+      const role = page.getByTestId('sidebar-role');
       await expect(role).toBeVisible();
       await expect(role).toHaveAttribute('data-role', 'admin');
       await expect(role).toContainText('Yönetici');
-      const nav = await navigation(page, narrow);
       await expect(nav.getByTestId('nav-connections')).toBeVisible();
 
       await open(page, '/connections');

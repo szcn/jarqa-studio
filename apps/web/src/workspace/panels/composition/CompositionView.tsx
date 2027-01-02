@@ -15,6 +15,7 @@ import { conflictKind } from '../../../api/conflict';
 import { definitionKeys, useComposition } from '../../../api/definitionQueries';
 import { useTaskGraph } from '../../../api/graphs';
 import { queryClient } from '../../../api/queries';
+import { useMayWriteShared } from '../../../deploy/useDeploymentFacts';
 import { Badge, Button, StatusIndicator, type Tone } from '../../../ds';
 import { t } from '../../../i18n';
 import { formatTime } from '../../../lib/format';
@@ -131,6 +132,8 @@ export function CompositionView({ composition }: { composition: ComposedSkill })
   const notApplicable = rules.filter((rule) => rule.applicability.status === 'not_applicable');
   const merged = rules.filter((rule) => rule.mergedFrom.length > 0);
   const headingId = `composition-${composition.id}-heading`;
+  // K-433: saving to the library is not a Test mühendisi's to do; they are not told to.
+  const maySave = useMayWriteShared();
 
   return (
     <section
@@ -166,7 +169,7 @@ export function CompositionView({ composition }: { composition: ComposedSkill })
           {composition.savedRevision === null
             ? composition.draftId === null
               ? t('composition.noDraft')
-              : t('composition.notSaved')
+              : t(maySave ? 'composition.notSaved' : 'roles.compositionNotSaved')
             : t('composition.saved', { revision: composition.savedRevision })}
         </p>
       </header>

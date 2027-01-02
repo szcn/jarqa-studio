@@ -339,7 +339,28 @@ describe('jiraThread', () => {
 describe('jiraAnchors', () => {
   const T = Date.parse('2026-12-19T10:00:00.000Z');
   const iso = (seconds: number) => new Date(T + seconds * 1000).toISOString();
-  const created: Record<string, string> = { u1: iso(0), a1: iso(10), u2: iso(30), a2: iso(31) };
+  const message = (role: 'user' | 'assistant', from: number, to: number | null) => ({
+    role,
+    createdAt: iso(from),
+    completedAt: to === null ? null : iso(to),
+  });
+  const messages: Record<string, ReturnType<typeof message>> = {
+    u1: message('user', 0, 0),
+    a1: message('assistant', 10, 15),
+    u2: message('user', 30, 30),
+    a2: message('assistant', 31, null),
+  };
+  const read = (id: string, seconds: number, attemptId: string | null = null) => ({
+    type: 'read' as const,
+    key: `read:${id}`,
+    at: T + seconds * 1000,
+    readId: id,
+    attemptId,
+  });
+  const placed = (...entries: Parameters<typeof jiraAnchors>[0]) =>
+    [...jiraAnchors(entries, ['u1', 'a1', 'u2', 'a2'], (id) => messages[id]).entries()].map(
+      ([id, list]) => [id, list.map((e) => e.key)],
+    );
   const notice = (id: string, seconds: number) => ({
     type: 'notice' as const,
     key: `notice:${id}`,
@@ -348,17 +369,31 @@ describe('jiraAnchors', () => {
   });
 
   it('puts each entry after the last message that existed at its time, not after all of them', () => {
-    const anchors = jiraAnchors(
-      [notice('early', -5), notice('n1', 20), notice('n2', 30), notice('late', 40)],
-      ['u1', 'a1', 'u2', 'a2'],
-      (id) => created[id],
-    );
-    expect([...anchors.entries()].map(([id, list]) => [id, list.map((e) => e.key)])).toEqual([
+    expect(placed(notice('early', -5), notice('n1', 20), notice('n2', 30))).toEqual([
       ['', ['notice:early']],
       ['a1', ['notice:n1']],
       // A message of the same moment comes first.
       ['u2', ['notice:n2']],
-      ['a2', ['notice:late']],
+    ]);
+  });
+
+  it('puts what an agent read while it answered before that answer, so the answer ends the thread', () => {
+    // a1 was written from 10 to 15; a2 is still being written.
+    expect(placed(read('r1', 12), notice('n1', 15), read('r2', 40))).toEqual([
+      ['u1', ['read:r1', 'notice:n1']],
+      ['u2', ['read:r2']],
+    ]);
+    // What the person read, and what the agent asks, come after it.
+    expect(
+      placed(read('mine', 12, 'attempt-1'), {
+        type: 'questions',
+        key: 'questions:c1',
+        at: T + 41_000,
+        conversationId: 'c1',
+      }),
+    ).toEqual([
+      ['a1', ['read:mine']],
+      ['a2', ['questions:c1']],
     ]);
   });
 

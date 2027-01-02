@@ -8,6 +8,65 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Device bridge: iPhone and Android at the same time on one Mac. A bridge may connect a computer
+  as two parts, one per platform (`part` in the session request); each part has its own state,
+  commands and run, and the person still sees one computer. A second test for a platform that is
+  busy is no longer refused: it is accepted, waits in order of arrival and starts by itself, also
+  when an MCP client started it. A test that names no platform goes where it would have gone if
+  nothing else were running. A run that moves on to its second platform waits in line without
+  holding a device, for one hour at most. What a test waits for is one sentence everywhere: in
+  the conversation (with a link to the running test), on the run page, on the live page, in Slack
+  and in `get_run_status` (`queue`, `note`; event `run.queue`). A phone that is plugged in goes
+  first whichever of the person's computers it is plugged into.
+  The Mac bridge is `mac/4`: paste the install command once more to get it. The sentence carries no
+  name; the name of the computer and of the other conversation go only to the owner of the
+  conversation. The device is prepared before the model is asked, and a test cut by a restart of
+  Studio is said to have been cut by it.
+- Sources of a test (`docs/SOURCES.md`). When a Jira issue is tested Studio reads its
+  attachments (PDF, pictures, Excel, CSV, Word, HTML, text) and the Figma and Zeplin links in
+  its text, hands them to the agent and lists in the report what was read and why something
+  was not (`TestRun.sources`, event `run.source.read`, MCP `get_report`). Jira is read with GET
+  only; a source that cannot be read never stops the run; an earlier test report attached to the
+  issue is deliberately not read. In skill mode the run's folder has `bin/kaynaklar <KEY>`. The
+  Connections page has Figma and Zeplin cards for the installation's tokens (administrator
+  only, kept in the secret store). Migration `0035_run_sources.sql`. The Figma and Zeplin
+  readers were tested against a local mock only: not tried with a real Figma or Zeplin account.
+- Slack connection (`docs/SLACK.md`). Studio connects to Slack itself over Socket Mode, so no
+  public address is needed. Mentioning the bot in a channel, or writing to it directly, starts
+  the work as the writer's own conversation; the thread gets one status message that is edited,
+  the agent's questions as buttons (a question that wants a secret is answered only in Studio)
+  and the result with a link to the report. In a shared installation the writer must have
+  signed in to Studio with the same e-mail address and never acts as an administrator; locally
+  the card lists who may use it. Tokens are entered on the Connections page and kept in the
+  secret store. Migration `0034_slack.sql`. Tested against a fake Slack server only: not tried
+  with a real Slack workspace.
+- Fix requests for a development agent (`docs/EXTERNAL-APPS.md` §5). The owner of a finished run
+  with failed tests on a Jira issue sends its findings from the report page ("Geliştirme ajanına
+  gönder") or with the MCP tool `send_to_dev_agent`. An agent that can change code reads the
+  request with its own key (`fixes:write`) at `/api/external/fixes`: the findings as one Markdown file
+  built from the report (same masking; at most 12 screenshots, none marked sensitive) and reports
+  `taken`, `ready`, `deployed` or `declined`. On `deployed` Studio starts the retest itself, in
+  the same conversation and in the owner's name, and writes the verdict to the request. Only the
+  agent connects to Studio; Studio never calls the agent and never writes to Jira, and there is
+  no setting: the button appears once an agent reads the list. One open request per Jira issue.
+  Migration `0036_fix_requests.sql`. Not tried with a real development agent.
+- Another application can use Studio (`docs/EXTERNAL-APPS.md`). In a shared installation an
+  administrator issues a third kind of key (`tests:run`); an application that holds it calls the
+  MCP server with `X-Studio-Person` and starts tests in that person's name, with that person's
+  rights at most. The person must have signed in to Studio once; nobody is created by being
+  named. A refusal that concerns the person comes back as a readable tool result (`person_missing`,
+  `person_unknown`, `studio_unreachable`); an invalid key is a 401. `run_test`,
+  `run_test_template` and `run_jira_test` no longer require an environment: Studio picks it from
+  the work. `STUDIO_EMBED_ORIGINS` names the applications that may show Studio's pages in a
+  frame (https only, no `*`; nobody by default); in a frame Studio drops its side navigation,
+  offers "open in a new tab" and tells the host the open page with `postMessage`. Not tried with
+  a real host application.
+- Skill mode: the knowledge search no longer holds the test up. `bin/hindsight-ara --arka` starts
+  the search in a detached process and returns at once; `bin/hindsight-ara --sonuc` prints,
+  without waiting, the banks that have answered since the last call and one status line per
+  search. A background search ends with its run (and after 300 s at the latest); no credential is
+  written to its state files. The plain call is unchanged. The test-flow skills and the prompt
+  now open the first test before reading the knowledge.
 - Jira: fewer questions. When an issue has no acceptance criteria the agent derives them from
   the issue and runs without asking; the derived criteria are listed on the issue card in the
   conversation and are marked as the agent's inference in the report. The agent picks the
@@ -88,6 +147,66 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Interface: one design pass over every page. Lists, tables, search fields, filter chips,
+  segmented controls and loading skeletons come from shared design-system parts (`ds/list.ts`,
+  `SearchField`, `Chip`, `Segmented`, `ListSkeleton`); long settings pages list their sections at
+  the top; the sidebar starts with "Yeni sohbet". Appearance only: routes, texts, roles and test
+  ids are the same, with these exceptions: on the runs page "Raporu aç" is outlined and some filters
+  sit behind a toggle that comes open when a filter is set; the runs search is a search field like
+  the others (Esc clears it); in the import preview "Vazgeç" comes before "Onayla"; a section
+  label equal to its heading is not drawn.
+- A request's outcome belongs to all of its runs (`docs/EXTERNAL-APPS.md` §2). A request to test
+  may open several runs (interface and API, web and mobile); `GET /api/conversations/:id/outcome`
+  and the MCP tool `get_run_status {conversationId}` now tell them together: `runs`, total
+  `counts` and `criteria`, the worst `verdict`, and `final`, which is true only when every run
+  has ended, the agent has stopped and no question is open. `verdict` is the report's verdict,
+  not what the agent declared, and stays `null` until the outcome is final. `get_run_status`
+  waits up to 120 s; `run_test`, `run_test_template` and `run_jira_test` take a `requestId`,
+  so a call repeated with the same id does not start a second test.
+- An external application sees only the tools of the contract in `docs/EXTERNAL-APPS.md` §2;
+  the others are neither listed nor callable with its key. It is given no link that acts (live
+  view, code entry, account connection): the signed report links only read.
+- The development agent has a key of its own (`fixes:write`, "geliştirme ajanı" in Settings).
+  It also starts tests like a `tests:run` key; a `tests:run` key gets 403 at
+  `/api/external/fixes`. The key that first takes a fix request owns it: while that key works
+  no other key lists, reads or answers the request, and a new key continues it once the old one
+  has expired or was revoked. A fix request carries what is left in all runs of the same test
+  (`Fix.runIds`), is opened only when all of them have ended, and closes as `passed` only when
+  every test that was left ran again and passed; otherwise `unverified` names the ones that did
+  not run. After `deployed` a request closes within 48 hours. Migration
+  `0037_external_door.sql`.
+- An application with a key may name only a person who signed in to Studio themselves in the
+  last 90 days (`users.signed_in_at`, written when the request comes through the sign-in in
+  front of Studio). Being named by an application, an MCP client or a device does not count.
+  Everybody known before the migration starts from when they were last seen. `person_unknown`
+  says so in one sentence at both doors.
+
+- Interface refresh (texture): controls are 8 px and cards / panels 12 px round; badges are pills
+  with a 6 px dot for a status and without it for a plain label; kickers, table wrappers, row hover
+  and panel section headings follow. The primary fill, the focus ring and the 13 / 14 px body text
+  are unchanged.
+- Conversations left the sidebar. The sidebar shows "Yeni sohbet", the person's own last three
+  conversations (status pill, time, the "answering" pulse) and "Tüm sohbetler" with a count. The
+  full list is a table at `/chats`: search, status chips, archive, and for an administrator an
+  owner column and a Mine | Everyone switch (default Mine). The filter lives in the address; in a
+  narrow container the rows become cards. Rename, archive and delete moved to the row menu.
+- `GET /api/conversations` accepts `q`, `scope=mine|all`, `status`, `includeTotal=1` and
+  `include=summary` (Jira key, platforms, last run, open question). A client that sends none of
+  them gets the same response as before. No migration.
+- The top bar is gone on desktop: the logo and the collapse button are at the head of the
+  sidebar, the person, role and connection state at its foot, the workspace toggle inside the
+  page, and every page has one visible `h1`. Below 768 px a thin strip remains.
+- Chat screen: a visible heading with a line of what is known (Jira key, environment, device); an
+  open question is a card right above the composer and a single line in the flow until answered.
+- New-chat screen: the composer in a card with the device choice and "Jira kaydı ekle", three
+  described start cards, the other starts in a second row, and status pills for Jira, the device
+  bridge and Bitrise that state only what the server reports.
+- Reports: the device line says what kind of device the test ran on, e.g. `iPhone 17 (simülatör),
+iOS 26.1` or `Pixel 8 (emülatör), Android 15`; a real device reads as before. The screen, the
+  HTML file, the failure summary, the live panel and the MCP report page follow the same rule.
+- Roles: a Test engineer is no longer advised to duplicate or save what only an administrator may
+  change; five sentences are chosen by role. Without roles, and for an administrator, the texts
+  are unchanged.
 - Knowledge searches take turns: the question of a person at the screen goes before the agents',
   and questions advance source by source instead of first come, first served; among equals the one
   that has waited longest is next. The skill mode helper's own search (`bin/hindsight-ara`), when
@@ -436,6 +555,160 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Final review. Outcome of a request: a run opened by a task graph counts for the request the
+  graph was made for, whenever it opens; a test that did not pass must have been run again by name
+  before a later run of the same name covers it; a run the person stopped after it had found
+  something is said beside the next request; two records of the same millisecond no longer move a
+  run to the later message. Device line: a run that has ended takes no part; the line is first
+  come, first served, also for a person's second computer; a test nobody can take right now says
+  so and waits 90 seconds at most. Slack: notification text and option labels are masked; two
+  messages in a row open one conversation; reconnecting backs off; the problem sentences of the
+  Slack card are interface text. Sources: kept under the key Jira answers with, written without
+  following links, nothing downloaded past the limit. Outer door and MCP: headers follow the route
+  that answers, not the spelling of the address; a path with a `.` or `..` segment is refused;
+  an identity a header cannot carry is refused with its reason (`person_unusable`); a fix record
+  in MCP answers carries `pullRequestCount` and Studio's own sentence instead of the agent's
+  message and addresses. Fix requests: an unverified one can be sent again. Run path: a stop
+  signal goes only to the search's own worker; a device screen listing is never bound to a browser
+  check. Conversations list: relative times keep up with the clock, focus moves to the next row
+  when a row is deleted, the Slack card does not show a state that was replaced.
+- Known limits of the outcome of a request, left as they are in this release. In each of them the
+  run cards are right; it is the one verdict of the request that says "Geçti" where it should
+  warn. (1) A question is answered after another request was written, and the turn of the answer
+  is cut, stopped or leaves a part undone. (2) A request written beside a run that waits is cut or
+  leaves a part undone, and a third request passes. (3) A run that ended before any of its tests
+  came to a result counts as tried again by the same specialist's next run, also when that run
+  bears the same name but ran other tests, or bears a new name. (4) A run the person stopped had a
+  test that ended blocked, in an error, skipped or uncertain, and the next request passes without
+  a word of it. (5) A part a specialist left undone in the turn of an answer that opened no run is
+  said of no request. (6) While a task graph is at work and the newest run is no part of it, the
+  list of chats shows the result of that run. (3), (4) and (5) also happen in a conversation in
+  which nothing is written in between. A rule that closes them is written and measured, but not
+  yet reviewed; it is not part of this release.
+- Device bridge: the computer of a test that was stopped while its device was starting or its app
+  was being installed does not count as free until the bridge has finished that job; the next test
+  waits in line and says the device is still being prepared for the stopped test. The memory share
+  reserved for an agent is counted once per run, also when its process starts again.
+- Outcome of a request: in unfinished work a test that failed or was left open no longer disappears
+  behind a later result of "no test" either.
+- Security, vault pipe (skill mode): the reader is recognised by what it is, not by text in its
+  command line. The value is written only to a single reader whose executable and exact arguments
+  are the configured browser server, that carries no loader variable (`NODE_OPTIONS`, `LD_PRELOAD`,
+  `DYLD_*`, ...) and that descends from this run's agent process. On Linux readers are found through
+  `/proc` (no `lsof` needed). When nobody can tell who reads, nothing is handed over and the run
+  says why. `close()` wipes the buffer and pipes are closed on every way a run ends.
+- Outcome of a request: nothing left over from unfinished work disappears under a later "passed";
+  one function (`judgeRequest`) decides for the outcome endpoint, the list, Slack and the MCP server.
+- Chat questions: after a hidden input is answered the keyboard moves on only to another hidden
+  input, never into a text question.
+- Run page on a phone: the three buttons of a failed test wrap instead of leaving the screen. Report
+  view: a strip of deleted screenshots no longer widens the document. Conversation titles are
+  derived from the first 1000 characters only.
+- Run card and report: when the result of the whole request differs from the result of the run, a
+  line says so with the reason and a link to the run that decided it (`request` on
+  `GET /api/test-runs/:id`); Slack uses the same rule.
+- Conversation titles: an address no longer eats the title. An address in brackets is dropped, a
+  leading "ADDRESS adresindeki / adresinde / adresini" is dropped, any other address is written
+  with its host name only. New titles only.
+- Chat: tables in an answer wrap their cells, so a table of two or three columns fits a phone; a
+  really wide one scrolls inside its own box.
+- Conversations page: two platforms ("Web, Mobil web") are fully visible at 1280 px.
+- Skill mode, vault pipe: a reader that is not seen by `lsof` yet keeps its pipe (the look is
+  repeated for up to about 10 seconds) instead of getting end of file and starting the browser
+  server without the vault; the half output of an `lsof` or `ps` that was killed is no longer read
+  as an answer. The value is still written only right after a full check says it is the server.
+- Outcome of a request: what is left of a request that was cut short or stopped is no longer hidden
+  under "passed", and test work whose kind was not written counts as test work. The conversation
+  list reads "running" until the request is over and shows the reason on the verdict; its counts
+  are a separate query. Slack and the MCP server tell the whole request.
+- Slack (shared installation): the person must have signed in to Studio themselves within the last
+  90 days; people known before this version sign in once.
+- Chat: a finished conversation ends with the answer, not with the Jira card; a possible
+  contradiction is not counted as "waiting for an answer".
+- Shutdown: stopping the fix watcher and Slack shares the one shutdown budget.
+- Chat questions: "Soruya git" puts the keyboard into the card of its own question (with two open
+  questions it could land in the other one's field) and opens the question panel when there is no
+  card; after an answer the keyboard goes to the next open question, and after a hidden input it
+  stays on the answered card instead of the composer; a card with something typed in it no longer
+  moves to the panel and loses the value.
+- Embedding: the search text of the conversations page (`q`) is no longer part of the address told
+  to the application around the frame; filters still are.
+- Jira link of a run and of a conversation: a run is linked to the issue whose key is in its title
+  (when that issue was read), otherwise to the conversation's issue; the agent reading a linked issue
+  no longer moves the conversation to it, only the issue the person asked for (or opened themselves)
+  does. A moved issue is also known by its old key. In the conversation list the issue is the one of
+  the run whose result stands beside it.
+- Outcome of a request: a message that carries on a request whose answer was cut short ("devam et",
+  "API'yi de test et") is one request with it, so both halves make the result; a specialist or a
+  task of a graph that broke off without a test keeps the request from reading "passed" until that
+  work is done again. The conversation list follows the same rules.
+- Chat: an open question that has no card in the conversation comes forward in the workspace panel
+  after 1.5 seconds (and lights the "Panel" dot on a narrow screen) instead of staying unseen.
+- Chat: the action row of a pinned question card is always visible (long content scrolls inside the
+  card), and while a question is pinned above the composer the workspace no longer switches to the
+  question panel by itself, so the same form is not drawn twice and the live screen stays.
+- Conversations page: on a narrow screen a card keeps the badge left and the time right on its second
+  line also when the row has no menu; the search box is full width.
+- Fix requests: the retest of a fix passes only when every test that had failed was run again and
+  passed; a retest closed as "unverified" is inconclusive, with its reason, in the report, the
+  outcome endpoint, the MCP tools and the conversation list. The fix status carries `retestOf`, and
+  the report of the retest run shows one line with the state of the request it belongs to.
+- Slack: the status line of a run with a single test reads "1 test bitti" / "1 test sürüyor".
+- Outcome of a request: an answer that was cut short (stopped, failed) no longer lets what passed
+  until then read as "passed"; it is inconclusive, with the reason, in the outcome endpoint, the MCP
+  tools and the conversation list alike. A half-finished run is "made again" only by a later run of
+  the same specialist with at least as many tests. The verdict is always the report's: the agent's
+  own statement (`result`) is not shown as a result anywhere.
+- Slack: every message that carries content asks afresh who the channel is shared with (only the
+  edit of a status message already sent relies on a reading of the last minute, down from ten).
+- Sources: looking for a page's title no longer searches the same text once per `<title` opening.
+- Conversation list: a row's status is what the person's last request came to (all of its runs,
+  the worst decides), the same answer the report and the outcome endpoint give; it used to read
+  the newest run alone. The summary field is `result` (was `lastRun`) and carries the number of
+  runs; the column is named "Son test" and shows a quiet run count when there are several.
+- Report: with only a note and no source, the "Kaynaklar" section no longer leaves an empty list.
+- Slack: a job that ends while Slack is unreachable no longer leaves its thread at "working";
+  the last edit is owed and paid as soon as the connection is back. On a slow connection the
+  status line is not edited more often than its interval.
+- Slack, after a review:
+  - No work starts in a channel shared with another organization (Slack Connect, a pending
+    invitation included), and nothing with content is written to a thread whose channel became
+    shared later; the person is told where to write instead. The manifest asks for
+    `channels:read` and `groups:read` for this, and "Bağlantıyı dene" names the scopes the bot
+    token lacks. An application installed from an older manifest must be installed again.
+  - A send whose outcome is unknown (timeout, dropped connection, 5xx) is not repeated; only
+    calls that are harmless to repeat are tried once more. A message that could not be sent
+    because of the rate limit is retried up to five more times, and the rest at the next start.
+  - A result message no longer stays missing: the status message shows the verdict and the
+    report link; when the report cannot be built a short sentence with a link to Studio is sent.
+  - After a restart a stopped thread's status no longer turns to "Bitti".
+  - An edited mention does not start a second piece of work.
+  - A link in the agent's text to an address other than Studio's own is written out, not hidden
+    behind its label; link previews are off.
+  - A temporary `users.info` failure is no longer reported as "your e-mail could not be read".
+- Sources of a test, after a review:
+  - One attachment can no longer hold the server: XML attributes are read by a linear scanner, a
+    tag over 64 KB is a damaged file, and every attachment is read in a worker thread with a
+    20 s limit and a memory ceiling, two at a time.
+  - A malformed file costs only its own source, not all sources of the issue.
+  - Plain text attachments reach the agent inside the same "this is data" frame as the others;
+    invisible HTML text and hidden sheets are read and marked.
+  - A reading that failed for the whole issue shows in the report ("Kaynaklar okunamadı: …");
+    a reading that ends late is recorded only on the run it began for; a design whose picture
+    could not be fetched is "read in shortened form", not "read".
+  - A design picture is refused when the address actually connected to is private, loopback or
+    link-local; silent cuts (too many sources, attachments, links, shared strings) are stated.
+- Slack: when a run ends just before the agent's answer, the thread gets one message with the
+  result and the answer, not two. A test started from Slack and retested after a fix is
+  announced in the same thread.
+- The title of a code box is upper-cased by Turkish rules.
+- Measured checks: what the phone browser measured counts too, and is never mixed up with the
+  desktop browser. When both measured in one test, a check has to say which one it means
+  (`check.browser`: `desktop` or `mobile`, or the one browser its sentence names); otherwise it is
+  refused. Until now a sentence about the mobile page could be tied to a desktop measurement and
+  pass.
+- When an agent hands a test to a specialist, the answer it gets back carries Studio's own record
+  of the tests that ended meanwhile, so the summary in the conversation agrees with the run.
 - Accounts: when the chosen vault account is rejected at sign-in, the agent no longer asks the
   person while another suitable account is in the vault; it goes on with the next one (at most
   two more). Acquired accounts are listed last, and a list holding both kinds says to choose a

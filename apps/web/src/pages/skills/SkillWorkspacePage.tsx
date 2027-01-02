@@ -12,7 +12,7 @@ import {
   Save,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ComponentProps } from 'react';
 import { ApiClientError } from '../../api/client';
 import { useSkill } from '../../api/definitionQueries';
 import { readFailureText } from '../../api/readFailure';
@@ -20,6 +20,7 @@ import {
   Badge,
   Button,
   ErrorState,
+  IconButton,
   Input,
   Menu,
   Skeleton,
@@ -30,6 +31,7 @@ import {
 import { SharedReadOnlyNote } from '../../deploy/RoleNotes';
 import { useMayWriteShared } from '../../deploy/useDeploymentFacts';
 import { t } from '../../i18n';
+import { cx } from '../../lib/cx';
 import { exportSkill, rollbackSkill, setSkillArchived } from '../../skills/actions';
 import { DeleteSkillDialog, DuplicateSkillDialog } from '../../skills/SkillDialogs';
 import { SkillWorkspace, type SkillTab } from '../../skills/SkillWorkspace';
@@ -37,13 +39,27 @@ import { useDocumentItem } from '../../shell/itemTitle';
 import { useSkillEditor } from '../../skills/useSkillEditor';
 import { skillStatus } from './SkillsPage';
 
-const frame =
-  'mx-auto flex w-full max-w-(--layout-page-w) flex-col gap-5 px-4 py-8 @2xl:px-8 @2xl:py-10';
+/**
+ * The page is as wide as the window (K-467), like the list it comes from: the shell's page
+ * padding, and one column for the header, the notes and the workspace. The column stops at
+ * the width the agent page stops at; what must stay readable inside it (notes, forms) sets
+ * its own narrower measure.
+ */
+function Frame({ children, ...rest }: ComponentProps<'div'>) {
+  return (
+    <div className="flex w-full flex-col px-4 py-5 @2xl:px-6" {...rest}>
+      <div className="flex max-w-7xl min-w-0 flex-col gap-5">{children}</div>
+    </div>
+  );
+}
+
+/** A note above the tabs: a sentence or two and what can be done about it. */
+const noteBox = 'flex flex-wrap gap-x-4 gap-y-2 rounded-md border border-line px-4 py-3';
 
 const BackLink = () => (
   <Link
     to="/skills"
-    className="inline-flex items-center gap-1.5 self-start text-sm text-fg-secondary hover:text-fg"
+    className="inline-flex items-center gap-1.5 self-start text-sm text-fg-secondary underline-offset-2 hover:text-fg hover:underline"
   >
     <ArrowLeft className="size-3.5" aria-hidden="true" />
     {t('skills.page.back')}
@@ -58,36 +74,46 @@ export default function SkillWorkspacePage() {
 
   if (skill.isPending)
     return (
-      <div className={frame} aria-busy="true" data-testid="skill-workspace-loading">
-        <BackLink />
-        <span className="sr-only">{t('common.loading')}</span>
-        <Skeleton className="h-6 w-1/3" />
-        <Skeleton className="h-4 w-2/3" />
+      <Frame aria-busy="true" data-testid="skill-workspace-loading">
+        <div className="flex flex-col gap-3">
+          <BackLink />
+          <span className="sr-only">{t('common.loading')}</span>
+          {/* K-451: the page names itself while it loads, by what the address says. */}
+          <h1 className="font-mono text-lg font-semibold tracking-tight break-words text-fg">
+            {name}
+          </h1>
+          <Skeleton className="h-4 w-80 max-w-full" />
+        </div>
+        {/* Where the tabs and the first blocks come. */}
+        <Skeleton className="h-9 w-full" />
         <Skeleton className="h-64 w-full" />
-      </div>
+      </Frame>
     );
 
   if (skill.isError) {
     const missing = skill.error instanceof ApiClientError && skill.error.status === 404;
     return (
-      <div className={frame} data-testid="skill-workspace-error">
+      <Frame data-testid="skill-workspace-error">
         <BackLink />
-        <ErrorState
-          compact
-          title={missing ? t('skills.page.notFound') : t('skills.page.loadFailed')}
-          description={
-            missing
-              ? t('skills.page.notFoundBody', { name: name ?? '' })
-              : readFailureText(skill.error).summary
-          }
-          detail={missing ? undefined : (readFailureText(skill.error).detail ?? undefined)}
-          actions={
-            missing ? undefined : (
-              <Button onClick={() => void skill.refetch()}>{t('common.retry')}</Button>
-            )
-          }
-        />
-      </div>
+        <div className="rounded-md border border-line bg-panel p-4">
+          <ErrorState
+            compact
+            headingLevel={1}
+            title={missing ? t('skills.page.notFound') : t('skills.page.loadFailed')}
+            description={
+              missing
+                ? t('skills.page.notFoundBody', { name: name ?? '' })
+                : readFailureText(skill.error).summary
+            }
+            detail={missing ? undefined : (readFailureText(skill.error).detail ?? undefined)}
+            actions={
+              missing ? undefined : (
+                <Button onClick={() => void skill.refetch()}>{t('common.retry')}</Button>
+              )
+            }
+          />
+        </div>
+      </Frame>
     );
   }
 
@@ -165,164 +191,186 @@ function SkillEditorPage({ detail }: { detail: SkillDetail }) {
   const menu = mayWrite ? fullMenu : fullMenu.filter((item) => item.id === 'export');
 
   return (
-    <div className={frame} data-testid="skill-workspace-page" data-skill={skill.name}>
-      <BackLink />
-
-      <header className="flex flex-wrap items-start gap-x-4 gap-y-3">
-        <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <h1 className="text-lg font-semibold tracking-tight break-words text-fg">
-              {working?.document.metadata.title ?? skill.title}
-            </h1>
-            {builtin ? <Badge>{t('skills.source.builtin')}</Badge> : null}
-          </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">
-            <span className="font-mono">{skill.name}</span>
-            <span className="font-mono">v{skill.version}</span>
-            <span>{t('skills.history.revision', { n: skill.revision })}</span>
-            <StatusIndicator tone={status.tone} label={status.label} />
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <Button
-            icon={<CircleCheck className="size-3.5" aria-hidden="true" />}
-            loading={editor.validating}
-            onClick={() => void editor.validate()}
-            data-testid="skill-validate"
-          >
-            {t('skills.actions.validate')}
-          </Button>
-          <Menu
-            items={menu}
-            trigger={
-              <Button
-                icon={<Ellipsis className="size-3.5" aria-hidden="true" />}
-                data-testid="skill-menu"
+    <Frame data-testid="skill-workspace-page" data-skill={skill.name}>
+      {/* One header, as on the agent page: the way back, then the name with what identifies
+          the skill on the left and what is done to the whole skill on the right. */}
+      <header className="flex flex-col gap-3">
+        <BackLink />
+        <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
+          <div className="flex min-w-0 flex-1 basis-80 flex-col gap-1.5">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <h1 className="min-w-0 text-lg font-semibold tracking-tight break-words text-fg">
+                {working?.document.metadata.title ?? skill.title}
+              </h1>
+              <span className="font-mono text-xs break-all text-fg-muted">{skill.name}</span>
+              {builtin ? <Badge>{t('skills.source.builtin')}</Badge> : null}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+              <StatusIndicator tone={status.tone} label={status.label} />
+              <span className="text-fg-secondary">
+                {t('skills.history.revision', { n: skill.revision })}
+              </span>
+              <span className="font-mono text-fg-muted">v{skill.version}</span>
+            </div>
+            {/* The server's answer to "Doğrula" is said where the skill's state is read. */}
+            {editor.validation ? (
+              <p
+                role="status"
+                className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-secondary"
+                data-testid="skill-validation"
+                data-valid={editor.validation.valid}
               >
-                {t('skills.actions.more')}
+                <StatusIndicator
+                  tone={
+                    !editor.validation.valid
+                      ? 'failure'
+                      : editor.validation.warnings > 0
+                        ? 'warning'
+                        : 'success'
+                  }
+                  label={
+                    editor.validation.valid
+                      ? t('skills.validate.valid')
+                      : t('skills.validate.invalid')
+                  }
+                />
+                <span>
+                  {t('skills.validate.counts', {
+                    errors: editor.validation.errors,
+                    warnings: editor.validation.warnings,
+                  })}
+                </span>
+              </p>
+            ) : null}
+          </div>
+          {/* The same three places as on the agent page: check the definition, the page's one
+              primary action (a built-in skill is changed through a copy of it), and the rest
+              behind the overflow button. `max-w-full`: on a narrow phone the buttons wrap
+              instead of pushing the page sideways. */}
+          <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
+            <Button
+              icon={<CircleCheck className="size-3.5" aria-hidden="true" />}
+              loading={editor.validating}
+              onClick={() => void editor.validate()}
+              data-testid="skill-validate"
+            >
+              {t('skills.actions.validate')}
+            </Button>
+            {mayWrite && builtin ? (
+              <Button
+                variant="primary"
+                icon={<Copy className="size-3.5" aria-hidden="true" />}
+                onClick={() => setDuplicating(skill)}
+                data-testid="skill-duplicate-edit"
+              >
+                {t('skills.actions.duplicateEdit')}
               </Button>
-            }
-          />
+            ) : null}
+            <Menu
+              items={menu}
+              trigger={
+                // The icon alone, as on the agent page and in the list rows; the button keeps
+                // the name it had ("Diğer"), now as its accessible name and its tooltip.
+                <IconButton
+                  label={t('skills.actions.more')}
+                  variant="outline"
+                  data-testid="skill-menu"
+                >
+                  <Ellipsis className="size-4" aria-hidden="true" />
+                </IconButton>
+              }
+            />
+          </div>
         </div>
       </header>
 
-      {!mayWrite ? (
-        <SharedReadOnlyNote />
-      ) : builtin ? (
-        <div
-          className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-line bg-panel px-4 py-3"
-          data-testid="skill-builtin-note"
-        >
-          <Lock className="size-4 shrink-0 text-fg-secondary" aria-hidden="true" />
-          <p className="min-w-0 flex-1 basis-64 text-sm text-pretty text-fg-body">
-            {t('skills.page.builtinBody')}
-          </p>
-          <Button
-            variant="primary"
-            icon={<Copy className="size-3.5" aria-hidden="true" />}
-            onClick={() => setDuplicating(skill)}
-            data-testid="skill-duplicate-edit"
-          >
-            {t('skills.actions.duplicateEdit')}
-          </Button>
-        </div>
-      ) : null}
-
-      {skill.archived ? (
-        <div
-          className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-line bg-panel px-4 py-3"
-          data-testid="skill-archived-note"
-        >
-          <p className="min-w-0 flex-1 basis-64 text-sm text-pretty text-fg-body">
-            {t('skills.page.archivedBody')}
-          </p>
-          {mayWrite ? (
-            <Button onClick={() => void setSkillArchived(skill.name, false)}>
-              {t('skills.actions.unarchive')}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-
-      {editor.validation ? (
-        <p
-          role="status"
-          className="flex items-center gap-2 text-sm text-fg-body"
-          data-testid="skill-validation"
-          data-valid={editor.validation.valid}
-        >
-          <StatusIndicator
-            tone={
-              !editor.validation.valid
-                ? 'failure'
-                : editor.validation.warnings > 0
-                  ? 'warning'
-                  : 'success'
-            }
-            label={
-              editor.validation.valid ? t('skills.validate.valid') : t('skills.validate.invalid')
-            }
-          />
-          <span className="text-fg-secondary">
-            {t('skills.validate.counts', {
-              errors: editor.validation.errors,
-              warnings: editor.validation.warnings,
-            })}
-          </span>
-        </p>
-      ) : null}
-
-      {editor.failure ? (
-        <div
-          role="alert"
-          className="flex flex-wrap items-start gap-x-4 gap-y-2 rounded-md border border-line bg-failure-soft px-4 py-3"
-          data-testid="skill-error"
-        >
-          <div className="min-w-0 flex-1 basis-64 text-sm">
-            <p className="font-medium text-fg">{editor.failure.message}</p>
-            {editor.failure.details.length > 0 ? (
-              <ul className="mt-1 list-disc pl-4 text-fg-body">
-                {editor.failure.details.map((detail, index) => (
-                  <li key={index} className="break-words">
-                    {detail}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            <p className="mt-1 text-fg-secondary">{t('skills.errors.fileUntouched')}</p>
-          </div>
-          <Button size="sm" onClick={editor.clearFailure}>
-            {t('common.close')}
-          </Button>
-        </div>
-      ) : null}
-
-      {editor.stale ? (
-        <div
-          role="alert"
-          className="flex flex-col gap-3 rounded-md border border-line bg-warning-soft px-4 py-3"
-          data-testid="skill-stale"
-        >
-          <div className="text-sm">
-            <p className="font-medium text-fg">{t('skills.stale.title')}</p>
-            <p className="text-pretty text-fg-body">
-              {t('skills.stale.body', { n: skill.revision })}
+      {/* What the reader must know before the tabs, each a sentence or two: at the reading
+          width, so a sentence is not a single line across the window. */}
+      <div className="flex max-w-(--layout-page-w) flex-col gap-3 empty:hidden">
+        {!mayWrite ? (
+          <SharedReadOnlyNote />
+        ) : builtin ? (
+          // Only the explanation: the copy it speaks of is made from the header's primary button.
+          <div className={cx(noteBox, 'items-start bg-panel')} data-testid="skill-builtin-note">
+            <Lock className="mt-0.5 size-4 shrink-0 text-fg-secondary" aria-hidden="true" />
+            <p className="min-w-0 flex-1 basis-64 text-sm text-pretty text-fg-body">
+              {t('skills.page.builtinBody')}
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => setTab('diff')} data-testid="stale-diff">
-              {t('skills.stale.diff')}
-            </Button>
-            <Button size="sm" onClick={() => void editor.reapply()} data-testid="stale-reapply">
-              {t('skills.stale.reapply')}
-            </Button>
-            <Button size="sm" variant="danger" onClick={editor.discard} data-testid="stale-reload">
-              {t('skills.stale.reload')}
+        ) : null}
+
+        {skill.archived ? (
+          <div className={cx(noteBox, 'items-center bg-panel')} data-testid="skill-archived-note">
+            <p className="min-w-0 flex-1 basis-64 text-sm text-pretty text-fg-body">
+              {t('skills.page.archivedBody')}
+            </p>
+            {mayWrite ? (
+              <Button onClick={() => void setSkillArchived(skill.name, false)}>
+                {t('skills.actions.unarchive')}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {editor.failure ? (
+          <div
+            role="alert"
+            className={cx(noteBox, 'items-start bg-failure-soft')}
+            data-testid="skill-error"
+          >
+            <div className="min-w-0 flex-1 basis-64 text-sm">
+              <p className="font-medium text-fg">{editor.failure.message}</p>
+              {editor.failure.details.length > 0 ? (
+                <ul className="mt-1 list-disc pl-4 text-fg-body">
+                  {editor.failure.details.map((detail, index) => (
+                    <li key={index} className="break-words">
+                      {detail}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <p className="mt-1 text-fg-secondary">{t('skills.errors.fileUntouched')}</p>
+            </div>
+            <Button size="sm" onClick={editor.clearFailure}>
+              {t('common.close')}
             </Button>
           </div>
-        </div>
-      ) : null}
+        ) : null}
 
+        {editor.stale ? (
+          <div
+            role="alert"
+            className="flex flex-col gap-3 rounded-md border border-line bg-warning-soft px-4 py-3"
+            data-testid="skill-stale"
+          >
+            <div className="text-sm">
+              <p className="font-medium text-fg">{t('skills.stale.title')}</p>
+              <p className="text-pretty text-fg-body">
+                {t('skills.stale.body', { n: skill.revision })}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => setTab('diff')} data-testid="stale-diff">
+                {t('skills.stale.diff')}
+              </Button>
+              <Button size="sm" onClick={() => void editor.reapply()} data-testid="stale-reapply">
+                {t('skills.stale.reapply')}
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={editor.discard}
+                data-testid="stale-reload"
+              >
+                {t('skills.stale.reload')}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {/* A child of the page column itself: it stays in sight for as long as the column is
+          scrolled. As wide as the tabs it acts on; the note field keeps a short measure. */}
       {working ? (
         <div
           className="sticky top-2 z-sticky flex flex-wrap items-end gap-x-4 gap-y-3 rounded-md border border-line-strong bg-raised px-4 py-3"
@@ -336,7 +384,7 @@ function SkillEditorPage({ detail }: { detail: SkillDetail }) {
               {working.valid ? t('skills.save.pendingBody') : t('skills.save.blocked')}
             </p>
           </div>
-          <div className="min-w-40 flex-1 basis-48">
+          <div className="min-w-40 flex-1 basis-48 @3xl:max-w-sm">
             <Input
               label={t('skills.save.note')}
               value={note}
@@ -426,6 +474,6 @@ function SkillEditorPage({ detail }: { detail: SkillDetail }) {
           />
         </>
       ) : null}
-    </div>
+    </Frame>
   );
 }

@@ -351,6 +351,27 @@ describe('api client: conversations', () => {
 
     await client.listConversations();
     expect(sent(fetch, 1).url).toBe('/api/conversations');
+
+    // K-450: search, scope, status, total, counts and row summaries; an empty search is not sent.
+    await client.listConversations({
+      q: 'İlan KLM-7222',
+      scope: 'mine',
+      status: 'waiting',
+      includeTotal: true,
+      includeCounts: true,
+      include: 'summary',
+      limit: 3,
+    });
+    expect(sent(fetch, 2).url).toBe(
+      '/api/conversations?limit=3&q=%C4%B0lan+KLM-7222&scope=mine&status=waiting&includeTotal=1&includeCounts=1&include=summary',
+    );
+    await client.listConversations({
+      q: '',
+      includeTotal: false,
+      includeCounts: false,
+      scope: 'all',
+    });
+    expect(sent(fetch, 3).url).toBe('/api/conversations?scope=all');
   });
 
   it('answers a null watermark when the headers are missing or unreadable', async () => {

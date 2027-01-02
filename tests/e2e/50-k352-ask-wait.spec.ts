@@ -1,6 +1,6 @@
 import { assistantMessages, conversationId, expectReply, userMessages } from './helpers/chat.ts';
 import { serverWorkspace } from './helpers/faz3.ts';
-import { expect, gotoConnected, test, waitConnected } from './helpers/fixtures.ts';
+import { expect, gotoConnected, putJson, test, waitConnected } from './helpers/fixtures.ts';
 
 /**
  * K-352 (#570): in skill mode a question's tool call waits for the answer. The card answers it
@@ -56,10 +56,27 @@ test.describe('skill mode: a question waits for its answer inside the call', () 
     studio,
     issues,
   }) => {
+    // K-451: in the chat the question stands above the composer and the workspace no longer
+    // opens its panel by itself. A tab of it the person has open themselves (here: from before
+    // the conversation began) still shows the conversation's open question and answers it.
+    expect(
+      await putJson(`${studio.url}/api/preferences/workspace/layout`, {
+        value: {
+          version: 1,
+          mode: 'split',
+          chatSize: 42,
+          workspaceCollapsed: false,
+          fullscreenPanelId: null,
+          activePanelId: 'user-input-request',
+          panels: [{ id: 'user-input-request', kind: 'user_input_request' }],
+        },
+      }),
+    ).toBe(200);
     await gotoConnected(page, '/');
     await page.getByTestId('composer-input').fill('Önce bana sor [[ask]]');
     await page.getByTestId('composer-input').press('Enter');
     const conversation = await conversationId(page);
+    await expect(page.getByTestId('question-dock').getByTestId('question')).toBeVisible();
     const panel = page
       .getByRole('form', { name: /./ })
       .or(page.locator('form'))

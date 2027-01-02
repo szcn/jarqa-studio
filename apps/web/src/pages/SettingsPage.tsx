@@ -19,7 +19,7 @@ import { draftSync, sidebarCollapsedSync, useSynced, workspaceLayoutSync } from 
 import type { SyncStatus } from '../sync/syncedValue';
 import { resetWorkspaceLayouts } from '../workspace/resetLayouts';
 import { useWorkspace } from '../workspace/store';
-import { Fact, FactList, PageFrame, SettingRow } from './PageFrame';
+import { Fact, FactList, PageFrame, PageSections, SettingRow } from './PageFrame';
 
 const syncKey: Record<SyncStatus, MessageKey> = {
   idle: 'settings.syncIdle',
@@ -122,111 +122,116 @@ function SettingsPageContent() {
 
   return (
     <PageFrame title={t('settings.title')} description={t('settings.body')}>
-      {claudeAccount ? (
-        <ClaudeAccountSettings account={claudeAccount} onChanged={() => void deployment.reload()} />
-      ) : null}
-      {/* K-371: only where a person is signed in (a shared installation); it hides itself when
+      <PageSections label={t('settings.sections')}>
+        {claudeAccount ? (
+          <ClaudeAccountSettings
+            account={claudeAccount}
+            onChanged={() => void deployment.reload()}
+          />
+        ) : null}
+        {/* K-371: only where a person is signed in (a shared installation); it hides itself when
           the server says no key can be issued here. */}
-      {facts?.identity.present ? <McpKeySettings /> : null}
-      {/* K-379: the person's own computer and its devices; hides itself where the server offers
+        {facts?.identity.present ? <McpKeySettings /> : null}
+        {/* K-379: the person's own computer and its devices; hides itself where the server offers
           no device bridge. */}
-      {facts?.identity.present ? <DeviceBridgeSettings /> : null}
-      {/* K-391: the installation's test apps, shared by everybody; right below the device
+        {facts?.identity.present ? <DeviceBridgeSettings /> : null}
+        {/* K-391: the installation's test apps, shared by everybody; right below the device
           bridge, which installs them. Hides itself where the server offers no device bridge. */}
-      <TestAppSettings />
-      {/* K-375: an administrator's keys; hides itself for anybody else. */}
-      {facts?.identity.user?.admin === true ? <AdminKeySettings /> : null}
-      {/* K-372: hides itself unless the server can connect a device over the network.
+        <TestAppSettings />
+        {/* K-375: an administrator's keys; hides itself for anybody else. */}
+        {facts?.identity.user?.admin === true ? <AdminKeySettings /> : null}
+        {/* K-372: hides itself unless the server can connect a device over the network.
           K-429: the shared device is an administrator's to connect and disconnect. */}
-      {mayWriteShared ? <AndroidDeviceSettings /> : null}
+        {mayWriteShared ? <AndroidDeviceSettings /> : null}
 
-      <Panel flush title={t('settings.appearance')}>
-        <SettingRow
-          titleId="setting-sidebar"
-          title={t('settings.sidebarTitle')}
-          description={t('settings.sidebarBody', { shortcut: mod('B') })}
-          control={
-            <Select
-              aria-labelledby="setting-sidebar"
-              data-testid="setting-sidebar-select"
-              value={sidebar.value ? 'collapsed' : 'expanded'}
-              onValueChange={(next) => sidebarCollapsedSync.set(next === 'collapsed')}
-              options={[
-                { value: 'expanded', label: t('settings.sidebarExpanded') },
-                { value: 'collapsed', label: t('settings.sidebarCollapsed') },
-              ]}
-            />
-          }
-        />
-      </Panel>
-
-      {/* K-429: the reset deletes everybody's stored layouts: an administrator's. */}
-      {mayWriteShared ? (
-        <Panel flush title={t('settings.workspace')}>
+        <Panel flush title={t('settings.appearance')}>
           <SettingRow
-            title={t('settings.resetLayoutTitle')}
+            titleId="setting-sidebar"
+            title={t('settings.sidebarTitle')}
+            description={t('settings.sidebarBody', { shortcut: mod('B') })}
+            control={
+              <Select
+                aria-labelledby="setting-sidebar"
+                data-testid="setting-sidebar-select"
+                value={sidebar.value ? 'collapsed' : 'expanded'}
+                onValueChange={(next) => sidebarCollapsedSync.set(next === 'collapsed')}
+                options={[
+                  { value: 'expanded', label: t('settings.sidebarExpanded') },
+                  { value: 'collapsed', label: t('settings.sidebarCollapsed') },
+                ]}
+              />
+            }
+          />
+        </Panel>
+
+        {/* K-429: the reset deletes everybody's stored layouts: an administrator's. */}
+        {mayWriteShared ? (
+          <Panel flush title={t('settings.workspace')}>
+            <SettingRow
+              title={t('settings.resetLayoutTitle')}
+              description={
+                !online
+                  ? t('settings.resetLayoutOffline')
+                  : layoutReset.nothing
+                    ? t('settings.layoutIsDefault')
+                    : layoutReset.conversations !== null && layoutReset.conversations > 0
+                      ? t('settings.resetLayoutBodyCount', { count: layoutReset.conversations })
+                      : t('settings.resetLayoutBody')
+              }
+              control={
+                <Button
+                  disabled={!online || layoutReset.nothing}
+                  loading={layoutReset.busy}
+                  data-testid="setting-reset-layout"
+                  onClick={() => void layoutReset.reset()}
+                >
+                  {t('settings.resetLayoutAction')}
+                </Button>
+              }
+            />
+          </Panel>
+        ) : null}
+
+        <Panel flush title={t('settings.draft')}>
+          <SettingRow
+            title={t('settings.clearDraftTitle')}
             description={
-              !online
-                ? t('settings.resetLayoutOffline')
-                : layoutReset.nothing
-                  ? t('settings.layoutIsDefault')
-                  : layoutReset.conversations !== null && layoutReset.conversations > 0
-                    ? t('settings.resetLayoutBodyCount', { count: layoutReset.conversations })
-                    : t('settings.resetLayoutBody')
+              draftLength === 0
+                ? t('settings.clearDraftEmpty')
+                : t('settings.clearDraftBody', { count: formatNumber(draftLength) })
             }
             control={
               <Button
-                disabled={!online || layoutReset.nothing}
-                loading={layoutReset.busy}
-                data-testid="setting-reset-layout"
-                onClick={() => void layoutReset.reset()}
+                variant="danger"
+                disabled={draftLength === 0}
+                data-testid="setting-clear-draft"
+                onClick={() => setConfirmOpen(true)}
               >
-                {t('settings.resetLayoutAction')}
+                {t('settings.clearDraftAction')}
               </Button>
             }
           />
         </Panel>
-      ) : null}
 
-      <Panel flush title={t('settings.draft')}>
-        <SettingRow
-          title={t('settings.clearDraftTitle')}
-          description={
-            draftLength === 0
-              ? t('settings.clearDraftEmpty')
-              : t('settings.clearDraftBody', { count: formatNumber(draftLength) })
-          }
-          control={
-            <Button
-              variant="danger"
-              disabled={draftLength === 0}
-              data-testid="setting-clear-draft"
-              onClick={() => setConfirmOpen(true)}
-            >
-              {t('settings.clearDraftAction')}
-            </Button>
-          }
-        />
-      </Panel>
+        <GuardsSetting guards={guards} />
 
-      <GuardsSetting guards={guards} />
-
-      <Panel flush title={t('settings.about')}>
-        <FactList>
-          <Fact label={t('settings.appVersion')} mono>
-            {appVersion}
-          </Fact>
-          <Fact label={t('settings.serverVersion')} mono={serverVersion !== undefined}>
-            {serverVersion ?? (online ? t('common.loading') : t('settings.serverUnknown'))}
-          </Fact>
-          <Fact label={t('settings.language')}>{t('settings.languageValue')}</Fact>
-          <Fact label={t('settings.syncState')}>
-            <span data-testid="setting-sync-state">
-              {t(syncKey[combineSync([sidebar.status, layoutSync.status])])}
-            </span>
-          </Fact>
-        </FactList>
-      </Panel>
+        <Panel flush title={t('settings.about')}>
+          <FactList>
+            <Fact label={t('settings.appVersion')} mono>
+              {appVersion}
+            </Fact>
+            <Fact label={t('settings.serverVersion')} mono={serverVersion !== undefined}>
+              {serverVersion ?? (online ? t('common.loading') : t('settings.serverUnknown'))}
+            </Fact>
+            <Fact label={t('settings.language')}>{t('settings.languageValue')}</Fact>
+            <Fact label={t('settings.syncState')}>
+              <span data-testid="setting-sync-state">
+                {t(syncKey[combineSync([sidebar.status, layoutSync.status])])}
+              </span>
+            </Fact>
+          </FactList>
+        </Panel>
+      </PageSections>
 
       <Dialog
         open={confirmOpen}

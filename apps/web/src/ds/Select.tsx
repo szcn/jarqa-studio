@@ -15,6 +15,11 @@ export interface SelectProps<V extends string> {
   /** Accessible name when there is no visible label wired with `aria-labelledby`. */
   'aria-label'?: string;
   'aria-labelledby'?: string;
+  /**
+   * What is chosen, said in front of the value ("Kaynak  Tümü"): for a select in a toolbar,
+   * which has no label above it. Not the accessible name; that stays with `aria-label`.
+   */
+  prefix?: string;
   disabled?: boolean;
   className?: string;
   'data-testid'?: string;
@@ -24,6 +29,7 @@ export function Select<V extends string>({
   value,
   onValueChange,
   options,
+  prefix,
   disabled,
   className,
   ...aria
@@ -46,7 +52,16 @@ export function Select<V extends string>({
           className,
         )}
       >
-        <Base.Value />
+        {prefix !== undefined ? (
+          <span className="flex min-w-0 items-baseline gap-1.5">
+            <span aria-hidden="true" className="shrink-0 text-xs text-fg-muted">
+              {prefix}
+            </span>
+            <Base.Value />
+          </span>
+        ) : (
+          <Base.Value />
+        )}
         <Base.Icon className="flex text-fg-muted">
           <ChevronsUpDown className="size-3.5" aria-hidden="true" />
         </Base.Icon>
@@ -58,7 +73,7 @@ export function Select<V extends string>({
               <Base.Item
                 key={option.value}
                 value={option.value}
-                className="grid cursor-pointer grid-cols-[1fr_auto] items-center gap-3 rounded-xs px-2 py-1.5 text-sm text-fg-body outline-none select-none data-highlighted:bg-hover data-highlighted:text-fg"
+                className="grid cursor-pointer grid-cols-[1fr_auto] items-center gap-3 rounded-sm px-2 py-1.5 text-sm text-fg-body outline-none select-none data-highlighted:bg-hover data-highlighted:text-fg"
               >
                 <Base.ItemText>{option.label}</Base.ItemText>
                 <Base.ItemIndicator className="flex text-fg">

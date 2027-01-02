@@ -12,34 +12,49 @@
 #   jarqa-kopru.zsh durum      what is connected and which device a test would use
 #   jarqa-kopru.zsh kapat      stop it and take it out of login
 #
-# For the tests: JARQA_DIR, JARQA_KEYCHAIN, JARQA_MOBILECLI, JARQA_HEADLESS, and JARQA_DEVICES
-# (the only device ids the bridge may see; comma separated).
+# On a Mac with memory for two devices (16 GB and more) `calistir` only starts and watches two
+# copies of this script, one for Android and one for the iPhone ("parca", not for the person).
+# Each opens a session of its own with Studio and drives its own platform only, so an iPhone test
+# and an Android test run at the same time. With less memory there is one session for both, and
+# one test at a time.
+#
+# For the tests: JARQA_DIR, JARQA_KEYCHAIN, JARQA_MOBILECLI, JARQA_HEADLESS, JARQA_DEVICES (the
+# only device ids the bridge may see; comma separated) and JARQA_PARALEL (1: two sessions, 0: one,
+# whatever the memory).
 emulate -R zsh
 setopt no_monitor no_notify no_bg_nice extended_glob typeset_silent
 zmodload zsh/system zsh/datetime zsh/zselect
 umask 077
 
-typeset -gr VERSION=mac/3 PROTOCOL=1 CLI_VERSION=1.0.32
+typeset -gr VERSION=mac/4 PROTOCOL=1 CLI_VERSION=1.0.32 SELF=${0:a}
 typeset -gr DIR=${JARQA_DIR:-$HOME/.jarqa}
 typeset -gr LABEL=com.jarqa.device-bridge
 typeset -gr AGENT=$HOME/Library/LaunchAgents/$LABEL.plist
 typeset -gr CLI=${JARQA_MOBILECLI:-$DIR/mobilecli-$CLI_VERSION}
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin DO_NOT_TRACK=1 MOBILEMCP_DISABLE_TELEMETRY=1 LC_ALL=en_US.UTF-8
 # The device program keeps a helper process with a private socket here. A folder of its own, so
-# that it never meets the helper of another copy that this person may have installed.
+# that it never meets the helper of another copy that this person may have installed. (Each half
+# of a computer that runs two tests at once has its own below this one, see "parca".)
 export MOBILECLI_HOME=$DIR/mobilecli
 
 typeset -g BASE= T= ADB= EMULATOR= SELECTED= SENT_STATE= STATUS= CLOSE= FRAMES= AWAKE= GLANCE=
 typeset -gi SCANNED=0 LAST_JOB=0 PICK=0 RC=0
 typeset -ga IDS PLATFORMS KINDS NAMES VERSIONS AVDS SIM_IDS SIM_NAMES START
 typeset -g ANDROID=no_tools IOS=no_xcode IPHONE=false
+# Set in one half of a computer that runs two tests at once: its platform, the process that started
+# it, the folder both halves share, and what its lines in the log begin with.
+typeset -g PART= MAIN= ROOT= TAG=
 
 # ---------------------------------------------------------------- small helpers
 
-log() { local now; strftime -s now '%F %T' $EPOCHSECONDS; print -r -- "$now $1" >> $DIR/kopru.log; }
+log() { local now; strftime -s now '%F %T' $EPOCHSECONDS; print -r -- "$now ${TAG:+$TAG }$1" >> $DIR/kopru.log; }
 
-trim_log() {
-  [[ -f $DIR/kopru.log ]] && (( $(stat -f %z $DIR/kopru.log) > 500000 )) && mv -f $DIR/kopru.log $DIR/kopru.log.eski
+trim_log() { # one at a time: a second mover would put the fresh log over the old one
+  local lock
+  [[ -f $DIR/kopru.log ]] || return 0
+  zsystem flock -t 0 -f lock $DIR/kopru.log 2>/dev/null || return 0
+  (( $(stat -f %z $DIR/kopru.log 2>/dev/null || print 0) > 500000 )) && mv -f $DIR/kopru.log $DIR/kopru.log.eski
+  zsystem flock -u $lock
 }
 
 json() { # a JSON string, at most 120 characters or as many as asked
@@ -49,6 +64,13 @@ json() { # a JSON string, at most 120 characters or as many as asked
 # A sleep without a process. In small steps, because zselect starts over after a signal: one long
 # step would keep a bridge that was told to stop alive until the whole pause had passed.
 pause() { repeat $(( $1 * 5 )) zselect -t 20; }
+
+put() { # name, text: the whole file or the old one; the setup reads these while the bridge writes them
+  # Each half has a temporary name of its own: when the lock between them cannot be had, they
+  # still never write into the same file. Not the pid: such names would pile up after a kill.
+  local new=$DIR/.$1${PART:+.$PART}.yeni
+  print -r -- "$2" > $new && mv -f $new $DIR/$1
+}
 
 limited() { # seconds, command…: timeout(1), which macOS does not have; 124 when time ran out
   local secs=$1 flag=$T/late.$sysparams[pid].$RANDOM pid guard rc; shift
@@ -165,6 +187,8 @@ find_tools() {
   PATH=${ADB:+${ADB:h}:}/usr/bin:/bin:/usr/sbin:/sbin
   # `xcrun` without a developer directory opens an installer window: look before calling it.
   unset DEVELOPER_DIR
+  [[ $PART == ios ]] && ADB= EMULATOR=   # the iPhone half never calls adb or the emulator,
+  [[ $PART == android ]] && return       # and the Android half never Xcode
   base=$(xcode-select -p 2>/dev/null)
   [[ $base == *.app/Contents/Developer && -d $base ]] || base=/Applications/Xcode.app/Contents/Developer
   [[ -d $base ]] && export DEVELOPER_DIR=$base
@@ -173,7 +197,17 @@ find_tools() {
 usable() { [[ -z $JARQA_DEVICES || ",$JARQA_DEVICES," == *",$1,"* ]]; }
 
 running() { # id, platform, kind, name, version of every device that is on; tab separated
-  limited 20 $CLI devices > $T/devices.json 2>/dev/null < /dev/null || return 0
+  local said; local -i rc
+  limited 20 $CLI devices ${PART:+--platform} $PART > $T/devices.json 2> $T/devices.err < /dev/null; rc=$?
+  if (( rc )); then
+    # Why the device program failed, once and in this computer's own log only: the text can hold
+    # a folder with the person's name, so nothing of it goes to Studio. Again when it changes.
+    said=${${"$(<$T/devices.err)"%%$'\n'*}:-çıkış $rc}
+    [[ -r $T/devices.said && $said == "$(<$T/devices.said)" ]] || log "cihaz programı çalışmadı: ${${said//[[:cntrl:]]/ }[1,300]}"
+    print -r -- "$said" > $T/devices.said
+    return 0
+  fi
+  rm -f $T/devices.said
   osascript -l JavaScript - $T/devices.json 2>/dev/null <<'JXA'
 function run(a) {
   ObjC.import('Foundation');
@@ -217,7 +251,7 @@ avds() { # phones only: a watch, a television or a car cannot run the app
 
 glance() { # cheap enough for every poll: has a device come or gone?
   [[ -n $ADB ]] && $ADB devices 2>/dev/null < /dev/null
-  pgrep -x launchd_sim   # one per open simulator
+  [[ $PART == android ]] || pgrep -x launchd_sim   # one per open simulator
 }
 
 scan() {
@@ -226,7 +260,7 @@ scan() {
   IPHONE=false SCANNED=$EPOCHSECONDS
   for line in ${(f)"$(running)"}; do
     f=("${(@ps:\t:)line}")
-    usable $f[1] || continue
+    usable $f[1] && [[ -z $PART || $f[2] == $PART ]] || continue
     # An iPhone needs Apple's signing first; the simulator is used instead.
     [[ $f[2] == ios && $f[3] == phone ]] && { IPHONE=true; continue }
     IDS+=("$f[1]") PLATFORMS+=("$f[2]") KINDS+=("$f[3]") NAMES+=("$f[4]") VERSIONS+=("$f[5]")
@@ -234,8 +268,11 @@ scan() {
   if [[ -n $EMULATOR ]]; then
     for line in ${(f)"$(avds)"}; do usable $line && AVDS+=($line); done
   fi
+  # In a half, the other platform is always "nothing here": its own half tells Studio about it,
+  # and a Studio that does not know of halves never picks this one for it.
   IOS=no_xcode
-  if [[ -n $DEVELOPER_DIR ]] && line=$(simulators); then   # installed but never opened: it fails
+  if [[ $PART == android ]]; then IOS=no_simulator
+  elif [[ -n $DEVELOPER_DIR ]] && line=$(simulators); then   # installed but never opened: it fails
     IOS=no_simulator
     for line in ${(f)line}; do
       f=("${(@ps:\t:)line}")
@@ -243,7 +280,8 @@ scan() {
     done
   fi
   (( ${PLATFORMS[(Ie)ios]} )) && IOS=ready
-  if (( ${PLATFORMS[(Ie)android]} )); then ANDROID=ready
+  if [[ $PART == ios ]]; then ANDROID=no_device
+  elif (( ${PLATFORMS[(Ie)android]} )); then ANDROID=ready
   elif (( $#AVDS )); then ANDROID=startable
   elif [[ -z $ADB ]]; then ANDROID=no_tools
   elif $ADB devices 2>/dev/null < /dev/null | grep -q $'\tunauthorized'; then ANDROID=unauthorized
@@ -256,12 +294,17 @@ device_json() { # index in the running list, more fields
 }
 
 publish() { # tells Studio and the person when something changed; the name of a starting device
-  local body starting=null; local -a parts START; local -i i PICK
+  local body state starting=null; local -a parts START; local -i i PICK
   [[ -n $1 ]] && starting=$(json "$1")
   for (( i = 1; i <= $#IDS && i <= 20; i++ )); do parts+=("$(device_json $i ',"online":true')"); done
   body="{\"android\":\"$ANDROID\",\"ios\":\"$IOS\",\"starting\":$starting,\"iphonePlugged\":$IPHONE,\"devices\":[${(j:,:)parts}]}"
   [[ $body == $SENT_STATE ]] && return 0
-  { choose android; describe Android $ANDROID; choose ios; describe iPhone $IOS } > $DIR/kopru.cihaz
+  if [[ -z $PART ]]; then
+    put kopru.cihaz "$(choose android; describe Android $ANDROID; choose ios; describe iPhone $IOS)"
+  else
+    [[ $PART == ios ]] && state=$IOS || state=$ANDROID
+    print -r -- "$(choose $PART; describe ${${TAG#\[}%\]} $state)" > $ROOT/cihaz.$PART; merge
+  fi
   curl -sS -m 15 -o /dev/null -X PUT -H @$T/session -H 'content-type: application/json' \
     --data-binary "$body" $BASE/state 2>/dev/null && SENT_STATE=$body
 }
@@ -279,6 +322,7 @@ describe() { # one line for the person; Studio has its own, longer sentences
 choose() { # android | ios | any; real | virtual | any; one device's id → PICK (a running device) or START (platform, id, name)
   local want=$1 kind=${2:-any} only=$3 p last; local -i i first
   local -a order=($want); [[ $want == any ]] && order=(android ios)
+  [[ $want == any && -n $PART ]] && order=($PART)   # a half has one platform only
   PICK=0 START=()
   if [[ -n $only ]]; then
     PICK=${IDS[(Ie)$only]}; (( PICK )) && return
@@ -353,7 +397,12 @@ prepare() { # where the answer goes, platform, kind, one device's id; Studio wai
   local out=$1 want=$2 kind=$3 only=$4 chosen=null failed=null result; local -i until=$(( EPOCHSECONDS + 225 ))
   [[ $want == (android|ios|any) ]] || want=any
   [[ $kind == (real|virtual) ]] || kind=any
-  release; find_tools; scan; choose $want $kind "$only"
+  release; find_tools; scan
+  if [[ -n $PART && $want == (android|ios) && $want != $PART ]]; then
+    # The other platform belongs to the other half: no device from here, in the words this half
+    # always has for it.
+    PICK=0 START=(); [[ $want == ios ]] && result=$IOS || result=$ANDROID
+  else choose $want $kind "$only"; fi
   if (( $#START )); then
     publish "$START[3]"; log "$START[3] açılıyor"
     start_$START[1] $START[2] 170 && scan
@@ -421,9 +470,11 @@ place() { # where the device keeps the app and since when: every install, by any
 intact() { [[ -f $1 && $(shasum -a 256 $1) == $sum\ * ]]; }
 
 fetch() { # id: the file, whole, from Studio or from an earlier test
-  local -i began=$EPOCHSECONDS
+  # A half tidies up its own kind of file only: the other half may be fetching right now.
+  local mine='*'; local -i began=$EPOCHSECONDS
+  [[ -n $PART ]] && mine="*.$kind"
   intact $file && { touch $file; return 0 }
-  rm -f $file $file:h/*.part(N)
+  rm -f $file $file:h/${~mine}.part(N)
   limited $(( until - EPOCHSECONDS - 180 )) curl -fsS --connect-timeout 10 -y 30 --retry 2 --retry-delay 2 \
     --retry-all-errors -o $file.part -H @$T/session $BASE/apps/$1 > /dev/null 2> $T/app.log < /dev/null
   case $? in
@@ -433,7 +484,7 @@ fetch() { # id: the file, whole, from Studio or from an earlier test
     *) reason=download detail=$(tail -1 $T/app.log) ;;
   esac
   [[ -n $reason ]] && { rm -f $file.part; return 1 }
-  mv -f $file.part $file; rm -f $file:h/*(.Nom[4,-1])
+  mv -f $file.part $file; rm -f $file:h/${~mine}(.Nom[4,-1])
   log "test uygulaması indirildi: $(( $(stat -f %z $file) / 1000000 )) MB, $(( EPOCHSECONDS - began )) sn"
 }
 
@@ -467,17 +518,21 @@ put_on() { # adb and simctl themselves: both name the cause of a failure, the de
 
 # ---------------------------------------------------------------- talking to Studio
 
-computer_id() { # the same after a reinstall, different on a computer cloned from this one
+computer_id() { # the same after a reinstall, different on a computer cloned from this one; "ios": of its iPhone half
   local uuid=$(ioreg -rd1 -c IOPlatformExpertDevice | awk -F'"' '/IOPlatformUUID/ { print $4 }')
-  print -rn -- "$uuid $USERNAME" | shasum -a 256 | cut -c1-32
+  print -rn -- "$uuid $USERNAME${1:+ $1}" | shasum -a 256 | cut -c1-32
 }
 
 open_session() { # 0 open, 1 no answer, 2 the key was refused, 3 this bridge is too old, 4 too many computers
-  local key code body token
+  local key code body token id=$(computer_id) part=
+  # The Android half keeps the computer's own id, so that the computer Studio already knows does
+  # not turn into a second one; the iPhone half has an id of its own.
+  [[ -n $PART ]] && part=",\"part\":{\"of\":\"$id\",\"platform\":\"$PART\"}"
+  [[ $PART == ios ]] && id=$(computer_id ios)
   key=$(security find-generic-password -s ${JARQA_KEYCHAIN:-jarqa-studio-mcp} -a anahtar -w 2>/dev/null)
   [[ -n $key ]] || return 2
   print -r -- "Authorization: Bearer $key" > $T/key; unset key
-  body="{\"protocol\":$PROTOCOL,\"bridge\":\"$VERSION\",\"computerId\":\"$(computer_id)\",\"computer\":$(json "$(scutil --get ComputerName 2>/dev/null || hostname -s)"),\"os\":\"macos\",\"osVersion\":\"$(sw_vers -productVersion)\",\"mobilecli\":\"$CLI_VERSION\"}"
+  body="{\"protocol\":$PROTOCOL,\"bridge\":\"$VERSION\",\"computerId\":\"$id\",\"computer\":$(json "$(scutil --get ComputerName 2>/dev/null || hostname -s)"),\"os\":\"macos\",\"osVersion\":\"$(sw_vers -productVersion)\",\"mobilecli\":\"$CLI_VERSION\"$part}"
   code=$(curl -sS -m 20 -o $T/session.json -w '%{http_code}' -H @$T/key -H 'content-type: application/json' \
     --data-binary "$body" $BASE/sessions 2>/dev/null)
   rm -f $T/key
@@ -553,6 +608,7 @@ frames() { # the live picture has its own lane, so a touch never waits for it
 }
 
 idle() { # after every poll that brought nothing
+  orphan && leave
   [[ -n $SELECTED ]] && { (( EPOCHSECONDS - LAST_JOB > 900 )) && release; return }   # Studio went away mid-test
   [[ $(glance) == $GLANCE ]] && (( EPOCHSECONDS - SCANNED < 600 )) && return
   find_tools; scan; publish
@@ -562,29 +618,133 @@ idle() { # after every poll that brought nothing
 
 retire() { rm -f $AGENT $DIR/uygulama/*(.N); }   # not started again; the kept app files go too
 
-tell() { [[ $1 == $STATUS ]] || log "$1"; STATUS=$1; print -r -- "$1" > $DIR/kopru.durum; }
+tell() {
+  [[ $1 == $STATUS ]] || log "$1"; STATUS=$1
+  [[ -z $PART ]] && { put kopru.durum "$1"; return }
+  print -r -- "$1" > $ROOT/durum.$PART; merge
+}
 
-leave() {
+# The two files the person and the setup read stay one each. "Bağlı." once both halves are
+# connected and have told about their devices; before that the sentence of the half that is not.
+merge() {
+  local lock p line first=; local -i all=1; local -a lines
+  zsystem flock -t 2 -f lock $ROOT/yaz 2>/dev/null   # the other half may be writing right now
+  for p in android ios; do
+    [[ -r $ROOT/cihaz.$p ]] && lines+=("$(<$ROOT/cihaz.$p)")
+    [[ -s $ROOT/durum.$p ]] || { all=0; continue }
+    line=$(<$ROOT/durum.$p); [[ $line == 'Bağlı.' || -n $first ]] || first=$line
+  done
+  if [[ -n $first ]]; then put kopru.durum "$first"; elif (( all )); then put kopru.durum 'Bağlı.'; fi
+  (( $#lines )) && put kopru.cihaz "${(F)lines}"
+  [[ -n $lock ]] && zsystem flock -u $lock
+}
+
+# A half whose starter is gone (killed, so it could not say so) ends by itself: the next bridge
+# starts halves of its own. Its parent is then no longer the starter; that the starter's number
+# is alive says nothing, another process may have it by now. Asked by the half itself only: in a
+# subshell the parent is the half.
+orphan() { [[ -n $PART ]] && (( sysparams[pid] == $$ && sysparams[ppid] != MAIN )); }
+
+# The device program's helper listens on a socket in its folder, and a socket's path may be 103
+# bytes at most: the bridge's folder up to 81 bytes, up to 73 where the computer runs in halves.
+socket_fits() { setopt local_options no_multibyte; (( ${#MOBILECLI_HOME} + ${#:-/daemon.sock} <= 103 )); }
+
+leave() { # "bilerek": Studio itself told this half to stop for good; the other half then stops too
+  local -a rest
   trap - TERM INT HUP
   release
   [[ -s $T/session ]] && curl -sS -m 3 -o /dev/null -X DELETE -H @$T/session $BASE/sessions/current 2>/dev/null
   ( $CLI daemon stop > /dev/null 2>&1 < /dev/null & )   # not waited for: this runs inside a signal handler
   pkill -P $$
+  [[ -n $PART && $1 == bilerek ]] && : > $ROOT/bitti.$PART
   [[ -n $T ]] && rm -rf $T
+  if orphan; then rest=($ROOT/(android|ios)(N/)); (( $#rest )) || rm -rf $ROOT; fi   # the last one turns off the light
   exit 0   # launchd starts it again only after a crash, and at the next login
 }
 
 loop() {
-  local lock; local -i wait_for=2 opened lost
+  local lock
   mkdir -p $DIR; : >> $DIR/kopru.kilit
   zsystem flock -t 0 -f lock $DIR/kopru.kilit 2>/dev/null || { print 'Köprü zaten çalışıyor.'; return 0 }
   [[ -r $DIR/adres && -x $CLI ]] || { print 'Kurulum eksik. Studio ekranındaki komutu yeniden yapıştır.'; return 0 }
   BASE=$(<$DIR/adres)/api/device-bridge
+  orphans
   rm -rf ${TMPDIR:-/tmp}/jarqa-kopru.*(N/U)   # left by a bridge that was cut off; only one runs at a time
   T=$(mktemp -d ${TMPDIR:-/tmp}/jarqa-kopru.XXXXXX) || return 1
+  if parallel; then halves; fi   # does not come back
   trap leave TERM INT HUP
   trim_log
+  connect
+}
+
+parallel() { # memory for an emulator and a simulator at the same time
+  [[ $JARQA_PARALEL == [01] ]] && return $(( ! JARQA_PARALEL ))
+  (( ${$(sysctl -n hw.memsize 2>/dev/null):-0} >= 16000000000 ))
+}
+
+orphans() { # halves that outlived a killed bridge would take their sessions back from the new ones
+  local p; local -a found
+  [[ -r $DIR/kopru.parca ]] || return 0
+  for p in ${(f)"$(<$DIR/kopru.parca)"}; do
+    [[ $p == <-> && $(ps -o command= -p $p 2>/dev/null) == *' parca '(android|ios)' '* ]] && found+=($p)
+  done
+  rm -f $DIR/kopru.parca
+  (( $#found )) || return 0
+  kill -TERM $found 2>/dev/null
+  repeat 30; do
+    for p in $found; do kill -0 $p 2>/dev/null || found=(${found:#$p}); done
+    (( $#found )) || return 0
+    zselect -t 10
+  done
+  kill -KILL $found 2>/dev/null
+}
+
+# Starts the two halves and watches them. A half that crashed is started again. A half that
+# Studio told to stop for good (the key, the version, "Bağlantıyı kes") leaves a note: the other
+# half hears the same from Studio and ends with its own answer, then this process ends too.
+halves() {
+  local last; local -a names=(android ios) pid=('' '') due=(0 0) wait_for=(2 2) born=(0 0); local -i i
+  ROOT=$T; : > $ROOT/yaz
+  trap stop TERM INT HUP
+  trim_log
   while true; do
+    for i in 1 2; do
+      if [[ -z $pid[i] ]]; then
+        (( EPOCHSECONDS < due[i] )) && continue
+        rm -rf $ROOT/$names[i]; mkdir $ROOT/$names[i]
+        /bin/zsh -f $SELF parca $names[i] $ROOT $$ &
+        last=$!; pid[i]=$last born[i]=$EPOCHSECONDS   # "pid[i]=$!" would keep the two characters
+        put kopru.parca "${(F)pid}"
+      elif ! kill -0 $pid[i] 2>/dev/null; then
+        wait $pid[i] 2>/dev/null
+        if [[ -e $ROOT/bitti.$names[i] ]]; then
+          repeat 100; do kill -0 $pid[3-i] 2>/dev/null || break; zselect -t 10; done   # not for ever, though
+          stop
+        fi
+        log "$names[i] parçası beklenmedik biçimde kapandı, yeniden başlatılıyor"
+        pid[i]=
+        (( EPOCHSECONDS - born[i] > 60 )) && wait_for[i]=2
+        (( due[i] = EPOCHSECONDS + wait_for[i], wait_for[i] = wait_for[i] < 60 ? wait_for[i] * 2 : 60 ))
+      fi
+    done
+    zselect -t 20
+  done
+}
+
+stop() { # told to end (launchd, "kapat", logout): both halves say so to Studio, nothing stays behind
+  trap - TERM INT HUP
+  pkill -TERM -P $$
+  repeat 30; do pgrep -P $$ > /dev/null || break; zselect -t 10; done
+  pkill -KILL -P $$
+  rm -rf $ROOT; rm -f $DIR/kopru.parca
+  exit 0
+}
+
+connect() { # a session with Studio, again and again; for the whole computer or for one half
+  local -i wait_for=2 opened lost
+  socket_fits || log "Klasör yolu çok uzun, cihaz programı çalışamaz: $MOBILECLI_HOME"
+  while true; do
+    orphan && leave
     mkdir -p $T/action $T/frame
     open_session
     case $? in
@@ -593,8 +753,8 @@ loop() {
         # the test is over here too, or this computer would never sleep again.
         [[ -n $SELECTED ]] && { (( EPOCHSECONDS - lost > 60 )) && release || wait_for=4 }
         pause $wait_for; (( wait_for = wait_for < 60 ? wait_for * 2 : 60 )); continue ;;
-      2) tell 'Anahtar kabul edilmedi. Studio ekranındaki komutu yeniden yapıştırıp yeni anahtarını gir.'; leave ;;
-      3) tell 'Köprünün yeni sürümü var. Studio ekranındaki komutu yeniden yapıştır.'; leave ;;
+      2) tell 'Anahtar kabul edilmedi. Studio ekranındaki komutu yeniden yapıştırıp yeni anahtarını gir.'; leave bilerek ;;
+      3) tell 'Köprünün yeni sürümü var. Studio ekranındaki komutu yeniden yapıştır.'; leave bilerek ;;
       4) tell 'Bu anahtarla en çok 5 bilgisayar bağlanabilir. Studio ekranından birinin bağlantısını kes.'
         pause 60; continue ;;
     esac
@@ -603,8 +763,8 @@ loop() {
     tell 'Bağlı.'
     serve action $T/action
     case $CLOSE in
-      key_revoked) retire; tell 'Anahtar Studio ekranından kaldırıldı, köprü kapandı.'; leave ;;
-      stopped) retire; tell 'Bağlantı Studio ekranından kesildi, köprü kapandı.'; leave ;;
+      key_revoked) retire; tell 'Anahtar Studio ekranından kaldırıldı, köprü kapandı.'; leave bilerek ;;
+      stopped) retire; tell 'Bağlantı Studio ekranından kesildi, köprü kapandı.'; leave bilerek ;;
       shutdown) release; tell 'Studio yeniden başlıyor.' ;;
     esac
     lost=$EPOCHSECONDS   # some 30 seconds after the last answer: serve has tried again by itself
@@ -618,8 +778,18 @@ case ${1:-durum} in
   calistir) loop ;;
   durum) cat $DIR/kopru.durum $DIR/kopru.cihaz 2>/dev/null || print 'Köprü henüz çalışmadı.' ;;
   kapat)
-    launchctl bootout gui/$UID/$LABEL 2>/dev/null; retire; rm -f $DIR/kopru.cihaz
+    launchctl bootout gui/$UID/$LABEL 2>/dev/null; retire; rm -f $DIR/kopru.cihaz $DIR/kopru.parca
     print 'Köprü kapatıldı. Yeniden açmak için Studio ekranındaki komutu yapıştır.' | tee $DIR/kopru.durum ;;
+  parca)   # one half, started by "calistir": platform, the folder of both halves, the starter's process id
+    [[ $2 == (android|ios) && $3:t == jarqa-kopru.* && -d $3/$2 && $4 == <-> && -r $DIR/adres ]] || exit 2
+    PART=$2 ROOT=$3 MAIN=$4 T=$3/$2 BASE=$(<$DIR/adres)/api/device-bridge
+    [[ $PART == ios ]] && TAG='[iPhone]' || TAG='[Android]'
+    # Measured with the real program on an emulator and a simulator: one helper serves both
+    # without an error or a delay, but a half that ends stops it, and the command the other half
+    # is running just then fails. A helper each costs one more process of about 20 MB.
+    export MOBILECLI_HOME=$DIR/mobilecli/$PART; mkdir -p $MOBILECLI_HOME
+    trap leave TERM INT HUP
+    connect ;;
   yalniz-tanimlar) ;;   # the tests load the functions without running anything
   *) print "Kullanım: ${0:t} calistir | durum | kapat"; exit 2 ;;
 esac

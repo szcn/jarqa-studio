@@ -70,7 +70,9 @@ const focusParts = (state: ViewModelState) =>
 /**
  * The panel the events say deserves the screen in this scope, or null when nothing does (keep
  * what is shown). Highest priority first, see `FOCUS_PRIORITY` and `selectFocus`.
- * - A question that was answered or dismissed is never suggested again.
+ * - A question that was answered or dismissed is never suggested again; with
+ *   `questionsInChat` no question is (K-451: it is answered above the composer), except
+ *   those in `releasedQuestions` (no card came for them).
  * - With `runId`, only that run's own matters count: another run's events change nothing.
  * - `sourceSequence` is null when the suggestion comes from REST alone (a reload, a
  *   conversation opened again), not from an event that just happened.
@@ -79,11 +81,49 @@ export function useFocusSuggestion(scope: ViewScope): FocusSuggestion | null {
   const { conversationId } = scope;
   const runId = scope.runId ?? null;
   const agentId = scope.agentId ?? null;
+  const questionsInChat = scope.questionsInChat === true;
+  // By content: the caller's list may be a new array with the same ids.
+  const releasedKey = questionsInChat ? (scope.releasedQuestions ?? []).join('\n') : '';
   useWatched({ conversationId, runId });
   const select = useMemo(
     () =>
-      stable(focusParts, (state) => selectFocus(state, { conversationId, runId, agentId }), same),
-    [conversationId, runId, agentId],
+      stable(
+        focusParts,
+        (state) =>
+          selectFocus(state, {
+            conversationId,
+            runId,
+            agentId,
+            questionsInChat,
+            releasedQuestions: releasedKey === '' ? [] : releasedKey.split('\n'),
+          }),
+        same,
+      ),
+    [conversationId, runId, agentId, questionsInChat, releasedKey],
+  );
+  return useViewModel(select);
+}
+
+const NO_QUESTIONS: string[] = [];
+
+/**
+ * The ids of the conversation's open questions, first asked first (K-451: the workspace gives a
+ * question whose card does not reach the chat page to the panel, `workspace/questionGrace.ts`).
+ */
+export function useOpenQuestionIds(conversationId: string | null): string[] {
+  const select = useMemo(
+    () =>
+      stable(
+        (state) => [state.questions] as const,
+        (state) =>
+          conversationId === null
+            ? NO_QUESTIONS
+            : Object.values(state.questions)
+                .filter((q) => q.status === 'open' && q.conversationId === conversationId)
+                .map((q) => q.questionId),
+        same,
+      ),
+    [conversationId],
   );
   return useViewModel(select);
 }

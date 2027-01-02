@@ -12,6 +12,7 @@ import {
   CODE_DOCS_ORDER,
   CONTENT_POLICY,
   radioLabel,
+  radioLabelTall,
   type KnowledgeCodeDocs,
 } from './labels';
 import type { MaskSwitches } from './types';
@@ -114,9 +115,10 @@ export function PolicyField({
   return (
     <fieldset className="flex min-w-0 flex-col gap-1.5" disabled={disabled}>
       <legend className={legend}>{t('jira.contentPolicy.label')}</legend>
-      <div className="flex flex-wrap gap-1.5">
+      {/* K-467: two equal columns, under the two columns of the source types. */}
+      <div className="grid grid-cols-1 gap-1.5 @sm:grid-cols-2">
         {(['external_model_allowed', 'local_only'] as const).map((option) => (
-          <label key={option} className={radioLabel}>
+          <label key={option} className={radioLabelTall}>
             <input
               type="radio"
               name={name}
@@ -219,7 +221,8 @@ export function CodeDocsField({
       data-testid={`${prefix}-code-docs`}
     >
       <legend className={legend}>{t('knowledge.codeDocs.title')}</legend>
-      <div className="flex flex-wrap gap-1.5">
+      {/* K-467: three chips fit one line in the full dialog; in a phone's they stack whole. */}
+      <div className="grid grid-cols-1 gap-1.5 @sm:flex @sm:flex-wrap">
         {CODE_DOCS_ORDER.map((option) => (
           <label key={option} className={radioLabel}>
             <input

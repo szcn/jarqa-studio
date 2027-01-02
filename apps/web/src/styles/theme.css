@@ -31,12 +31,17 @@
   --color-brand-fill-active: var(--brand-fill-active);
   --color-on-brand: var(--brand-on-fill);
   --color-brand-soft: var(--brand-soft);
+  --color-nav-new: var(--nav-new-fill);
+  --color-nav-new-line: var(--nav-new-border);
+  --color-nav-new-hover: var(--nav-new-hover);
 
   --color-focus: var(--focus-ring);
 
   --color-ai: var(--ai);
   --color-ai-soft: var(--ai-soft);
   --color-ai-line: var(--ai-border);
+  --color-ai-surface: var(--ai-surface);
+  --color-ai-strong: var(--ai-strong);
 
   --color-running: var(--status-running);
   --color-running-soft: var(--status-running-soft);
@@ -94,11 +99,16 @@
   --tracking-normal: 0;
   --tracking-wide: 0.06em;
 
-  /* Radius */
+  /*
+   * Radius. K-449 (JARQA dokusu): controls are 8 px, cards / panels / popups / dialogs 12 px.
+   * The names kept their roles and only the values moved (sm 5 -> 8, md 8 -> 12), so every
+   * existing rounded-sm control and rounded-md card follows without touching its markup.
+   * md and lg are the same size on purpose: lg stays for the composer and dialogs.
+   */
   --radius-*: initial;
-  --radius-xs: 3px; /* kbd, tiny chips */
-  --radius-sm: 5px; /* controls */
-  --radius-md: 8px; /* panels, popups */
+  --radius-xs: 3px; /* kbd, tiny chips, text links */
+  --radius-sm: 8px; /* controls: buttons, inputs, selects, menu items, nav rows; inner cards */
+  --radius-md: 12px; /* cards, panels, popups */
   --radius-lg: 12px; /* composer, dialogs */
   --radius-full: 999px;
 
@@ -143,12 +153,24 @@
   transition-timing-function: var(--motion-ease);
 }
 
-/* Mono kicker: small machine-text label above a section. */
+/* Mono kicker: small machine-text label above a section. K-449: JARQA spacing, 0.08em. */
 @utility kicker {
   font-family: var(--font-machine);
   font-size: 0.6875rem;
   line-height: 1rem;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-muted);
+}
+
+/*
+ * K-449: the 6 px tone dot of a pill (ds/Badge). Drawn as a background in the text colour, so
+ * the pill stays one inline-block box and its label can take ::first-letter.
+ */
+@utility pill-dot {
+  padding-left: 1.25rem; /* 8 px inset + 6 px dot + 6 px gap */
+  background-image: radial-gradient(circle, currentColor 0 2.75px, transparent 3.25px);
+  background-repeat: no-repeat;
+  background-position: 0.5rem center;
+  background-size: 6px 6px;
 }

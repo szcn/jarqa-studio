@@ -15,7 +15,7 @@ import {
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentType } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { definitionKeys } from '../../api/definitionQueries';
 import { queryClient } from '../../api/queries';
 import { initialConnectionState } from '../../connection/machine';
@@ -35,6 +35,7 @@ import {
 } from '../../test/composition';
 import { agentDraft, skillDraft } from '../../test/definitions';
 import { apiError, fakeFetch, json } from '../../test/fetch';
+import { asRole, ROLE_KINDS } from '../../test/roles';
 import { panelRegistry, type WorkspacePanelProps } from '../registry';
 import { createWorkspaceStore, WorkspaceStoreContext } from '../store';
 import AgentEditorPanel from './AgentEditorPanel';
@@ -338,6 +339,24 @@ describe('composition panel (W3)', () => {
     mount(SkillEditorPanel, 'skill_editor', { draftId: 'draft-skill' });
     expect(await screen.findByTestId('composition')).toBeTruthy();
     expect(screen.getByTestId('composition-library').textContent).toBe(t('composition.notSaved'));
+  });
+
+  // K-433: a Test mühendisi does not save to the library, and is not told to.
+  it.each(ROLE_KINDS)('%s: what an unsaved composition says about the library', async (kind) => {
+    const me = asRole(kind);
+    onTestFinished(() => me.mockRestore());
+    useConnection.setState({ socket: 'open' });
+    serveDraft(skillDraft('draft-skill', { compositionId: 'comp-1' }));
+    serveComposition(composedSkill());
+    mount(SkillEditorPanel, 'skill_editor', { draftId: 'draft-skill' });
+    expect(await screen.findByTestId('composition')).toBeTruthy();
+    const text = screen.getByTestId('composition-library').textContent;
+    expect(text).toBe(
+      kind === 'tester'
+        ? 'Bileşim kütüphaneye kendiliğinden yazılmaz. Kaydetmeyi yönetici yapar.'
+        : 'Bileşim kütüphaneye kendiliğinden yazılmaz. Kalıcı olsun istersen taslağı kaydet; kayıt ayrı bir adımdır.',
+    );
+    expect(text).toBe(t(kind === 'tester' ? 'roles.compositionNotSaved' : 'composition.notSaved'));
   });
 });
 

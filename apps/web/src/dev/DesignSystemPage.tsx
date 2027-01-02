@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Badge,
   Button,
+  Chip,
+  ChipGroup,
   CodeBlock,
   Dialog,
   Drawer,
@@ -11,8 +13,16 @@ import {
   IconButton,
   Input,
   Kbd,
+  listCard,
+  listHead,
+  listMono,
+  listRow,
+  listText,
+  listTitle,
   Menu,
   Panel,
+  SearchField,
+  Segmented,
   Select,
   Skeleton,
   SplitGroup,
@@ -29,9 +39,10 @@ import {
   type Tone,
 } from '../ds';
 import { t } from '../i18n';
+import { cx } from '../lib/cx';
 import { d, type DevMessageKey } from './messages';
 import { contrastRatio, parseCssColor } from '../lib/contrast';
-import { PageFrame } from '../pages/PageFrame';
+import { PageCount, PageFrame, PageToolbar } from '../pages/PageFrame';
 
 function Section({ title, children, lang }: { title: string; children: ReactNode; lang?: string }) {
   return (
@@ -129,7 +140,18 @@ const tones: [Tone, DevMessageKey][] = [
   ['brand', 'toneBrand'],
 ];
 
+/** The columns of the sample list: head and rows share them. */
+const LIST_COLUMNS = '@3xl:grid-cols-[minmax(0,1fr)_10rem_8rem]';
+const sampleRows: [DevMessageKey, string, Tone][] = [
+  ['tabOne', 'ornek-bir', 'success'],
+  ['tabTwo', 'ornek-iki', 'warning'],
+  ['stateDefault', 'ornek-uc', 'neutral'],
+];
+
 export function DesignSystemPage() {
+  const [search, setSearch] = useState('');
+  const [segment, setSegment] = useState<'one' | 'two'>('one');
+  const [chip, setChip] = useState<'one' | 'two' | 'three'>('one');
   const [text, setText] = useState('');
   const [area, setArea] = useState('');
   const [choice, setChoice] = useState<'one' | 'two' | 'three'>('one');
@@ -335,6 +357,83 @@ export function DesignSystemPage() {
         </div>
       </Section>
 
+      {/* K-467: what every list page is made of. */}
+      <Section title={d('sectionLists')} lang="en">
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="text-lg font-semibold tracking-tight text-fg">{d('listTitle')}</span>
+            <PageCount>{d('listCount')}</PageCount>
+          </div>
+          <PageToolbar>
+            <div className="w-full @2xl:w-72">
+              <SearchField
+                aria-label={d('sampleLabel')}
+                placeholder={d('samplePlaceholder')}
+                value={search}
+                onValueChange={setSearch}
+                clearLabel={d('clearSearch')}
+              />
+            </div>
+            <Select
+              aria-label={d('sampleLabel')}
+              prefix={d('sampleLabel')}
+              className="h-9 pointer-coarse:h-10"
+              value={choice}
+              onValueChange={(next) => setChoice(next)}
+              options={options}
+            />
+            <Segmented
+              label={d('sampleLabel')}
+              value={segment}
+              onValueChange={setSegment}
+              options={[
+                { value: 'one', label: d('tabOne') },
+                { value: 'two', label: d('tabTwo') },
+              ]}
+            />
+            <ChipGroup label={d('sampleLabel')}>
+              {options.map((option, at) => (
+                <Chip
+                  key={option.value}
+                  pressed={chip === option.value}
+                  onClick={() => setChip(option.value)}
+                  count={String((at + 1) * 4)}
+                >
+                  {option.label}
+                </Chip>
+              ))}
+            </ChipGroup>
+          </PageToolbar>
+          <div className={listCard}>
+            <div aria-hidden="true" className={cx(listHead, LIST_COLUMNS)}>
+              <span>{d('listColumnName')}</span>
+              <span>{d('listColumnKey')}</span>
+              <span>{d('listColumnState')}</span>
+            </div>
+            <ul aria-label={d('listTitle')}>
+              {sampleRows.map(([name, key, tone]) => (
+                <li key={key} className={cx(listRow, LIST_COLUMNS)}>
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <a
+                      href="#ds-list"
+                      id={key === 'ornek-bir' ? 'ds-list' : undefined}
+                      className={listTitle}
+                    >
+                      {d(name)}
+                    </a>
+                    <span className={listText}>{d('sampleHint')}</span>
+                  </div>
+                  <span className={listMono}>{key}</span>
+                  <span className="min-w-0">
+                    <StatusIndicator tone={tone} label={d('stateDefault')} />
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </Section>
+
       <Section title={d('sectionOverlays')} lang="en">
         <Row>
           <Menu
@@ -422,6 +521,14 @@ export function DesignSystemPage() {
               {d(key)}
             </Badge>
           ))}
+        </Row>
+        <Row label="Badge · no dot">
+          {tones.slice(0, 3).map(([tone, key]) => (
+            <Badge key={tone} tone={tone} dot={false}>
+              {d(key)}
+            </Badge>
+          ))}
+          <Badge>{t('common.phase', { n: 3 })}</Badge>
         </Row>
         <Row label="Status">
           {tones.slice(0, 5).map(([tone, key]) => (

@@ -38,6 +38,13 @@ import {
   EmptyState,
   ErrorState,
   IconButton,
+  listCard,
+  listHeadWide,
+  listMono,
+  listRowWide,
+  ListSkeleton,
+  listText,
+  listTitleWide,
   Menu,
   Panel,
   Select,
@@ -48,13 +55,26 @@ import {
 import { SharedReadOnlyNote } from '../../deploy/RoleNotes';
 import { useMayWriteShared } from '../../deploy/useDeploymentFacts';
 import { t } from '../../i18n';
+import { brandCase } from '../../lib/brandCase';
+import { cx } from '../../lib/cx';
 import { formatDateTime } from '../../lib/format';
-import { PageFrame } from '../PageFrame';
+import { PageCount, PageFrame, PageToolbar } from '../PageFrame';
 
 /** `active` is the server's default: every agent that is not archived. */
 type StatusFilter = 'active' | AgentStatus;
 
 const FILTERS: readonly StatusFilter[] = ['active', 'enabled', 'disabled', 'archived'];
+
+/**
+ * The columns of the list: head and rows share them. Six columns need room, so the list is a
+ * table from the container width of 64rem on (the `…Wide` recipes) and stacks below that. The
+ * name and the role share what the fixed columns leave: a role is a phrase, not a key, and cut
+ * to a fixed width it would lose its end on the very screens that have room for it.
+ */
+const COLUMNS = '@5xl:grid-cols-[minmax(0,1.6fr)_minmax(12rem,1fr)_5rem_7rem_8.5rem_2rem]';
+
+/** A cell that spans the two lines (name, description) a row has as a table. */
+const BOTH_LINES = '@5xl:row-start-1 @5xl:row-end-3';
 
 /** The agent's most recent run, read from its own run list. */
 function LastRun({ agentId }: { agentId: string }) {
@@ -164,85 +184,118 @@ function AgentRow({
     );
   }
 
+  const extras = (mayWrite && mode !== null) || failure !== null;
+
   return (
     <li
-      className="flex flex-col gap-3 border-b border-line-subtle px-4 py-3.5 last:border-b-0"
+      className={cx(listRowWide, 'grid-cols-[minmax(0,1fr)_2rem] @5xl:gap-y-0.5', COLUMNS)}
       data-testid={`agent-row-${agent.id}`}
       data-status={agent.status}
       data-source={agent.source}
     >
-      <div className="flex items-start gap-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <Link
-              to="/agents/$agentId"
-              params={{ agentId: agent.id }}
-              className="rounded-xs text-sm font-semibold text-fg underline-offset-2 hover:underline"
-              data-testid="agent-link"
-            >
-              {agent.name}
-            </Link>
-            <span className="font-mono text-xs text-fg-muted">{agent.id}</span>
-            {builtin ? <Badge>{t('agents.builtin')}</Badge> : null}
-            {isDefault ? (
-              <span data-testid="agent-default">
-                <Badge tone="ai">{t('agents.list.default')}</Badge>
-              </span>
-            ) : null}
-            {agent.valid ? null : (
-              <Badge tone="failure">{t('agents.list.invalid', { count: agent.errorCount })}</Badge>
-            )}
-          </div>
-          <p className="text-sm text-fg-body">{agent.role}</p>
-          <p className="line-clamp-2 text-sm text-pretty text-fg-secondary">{agent.description}</p>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-4 gap-y-1.5">
-            <AgentStatusLabel status={agent.status} />
-            <span className="text-xs text-fg-secondary" data-testid="agent-skill-count">
-              {t('agents.list.skillCount', { count: agent.skills.length })}
+      {/* One stacked cell on a card; in the table its three parts are cells of the row itself:
+          the name above the description, the role and the id in the column beside them. The
+          name and the description hold on to each other (`self-end`, `self-start`) when a role
+          of two lines makes the row taller. */}
+      <div className="flex min-w-0 flex-col gap-0.5 @5xl:contents">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 @5xl:col-start-1 @5xl:row-start-1 @5xl:self-end">
+          <Link
+            to="/agents/$agentId"
+            params={{ agentId: agent.id }}
+            className={listTitleWide}
+            data-testid="agent-link"
+          >
+            {agent.name}
+          </Link>
+          {builtin ? <Badge>{t('agents.builtin')}</Badge> : null}
+          {isDefault ? (
+            <span className="flex" data-testid="agent-default">
+              <Badge tone="ai">{t('agents.list.default')}</Badge>
             </span>
-            <span className="flex flex-wrap items-center gap-1.5 text-xs text-fg-secondary">
-              {t('agents.list.lastRun')}
-              <LastRun agentId={agent.id} />
-            </span>
-          </div>
+          ) : null}
+          {agent.valid ? null : (
+            <Badge tone="failure">{t('agents.list.invalid', { count: agent.errorCount })}</Badge>
+          )}
         </div>
+        <div
+          className={cx(
+            'flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5',
+            '@5xl:col-start-2 @5xl:flex-col @5xl:flex-nowrap @5xl:items-stretch',
+            BOTH_LINES,
+          )}
+        >
+          <p className="line-clamp-2 min-w-0 text-sm text-pretty text-fg-body">{agent.role}</p>
+          <span className={listMono}>{agent.id}</span>
+        </div>
+        <p className="line-clamp-2 text-sm text-pretty text-fg-secondary @5xl:col-start-1 @5xl:row-start-2 @5xl:line-clamp-1 @5xl:self-start">
+          {agent.description}
+        </p>
+      </div>
+      {/* Placed by line, not by `order`: the confirmation below the row must not push it down. */}
+      <div className={cx('col-start-2 row-start-1 flex justify-end @5xl:col-start-6', BOTH_LINES)}>
         <Menu
           items={items}
           trigger={
             <IconButton
               label={t('agents.actions.menu', { name: agent.name })}
-              variant="outline"
               loading={busy}
               data-testid="agent-actions"
             >
-              <Ellipsis className="size-4" aria-hidden="true" />
+              <Ellipsis aria-hidden="true" />
             </IconButton>
           }
         />
       </div>
-      {mayWrite && mode === 'duplicate' ? (
-        <DuplicateAgentForm
-          sourceId={agent.id}
-          sourceName={agent.name}
-          onCancel={() => setMode(null)}
-          onDuplicated={(detail) =>
-            void navigate({ to: '/agents/$agentId', params: { agentId: detail.agent.id } })
-          }
-        />
+      <div className="col-span-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 @5xl:contents">
+        <span className={cx('flex min-w-0 @5xl:col-start-3', BOTH_LINES)}>
+          <AgentStatusLabel status={agent.status} />
+        </span>
+        <span
+          className={cx(listText, '@5xl:col-start-4', BOTH_LINES)}
+          data-testid="agent-skill-count"
+        >
+          {t('agents.list.skillCount', { count: agent.skills.length })}
+        </span>
+        <span
+          className={cx(
+            'flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-fg-secondary',
+            '@5xl:col-start-5',
+            BOTH_LINES,
+          )}
+        >
+          {/* In the table the head names the column; it is not read out (`aria-hidden`), so the
+              name stays for a screen reader (K-469). */}
+          <span className="@5xl:sr-only">{t('agents.list.lastRun')}</span>
+          <LastRun agentId={agent.id} />
+        </span>
+      </div>
+      {extras ? (
+        <div className="col-span-full flex max-w-(--layout-page-w) min-w-0 flex-col gap-3 pt-1.5 pb-1">
+          {mayWrite && mode === 'duplicate' ? (
+            <DuplicateAgentForm
+              sourceId={agent.id}
+              sourceName={agent.name}
+              onCancel={() => setMode(null)}
+              onDuplicated={(detail) =>
+                void navigate({ to: '/agents/$agentId', params: { agentId: detail.agent.id } })
+              }
+            />
+          ) : null}
+          {mayWrite && mode === 'delete' ? (
+            <InlineConfirm
+              testId="agent-delete-confirm"
+              danger
+              busy={busy}
+              title={t('agents.delete.title', { name: agent.name })}
+              body={t('agents.delete.body')}
+              confirmLabel={t('agents.actions.delete')}
+              onConfirm={() => void remove()}
+              onCancel={() => setMode(null)}
+            />
+          ) : null}
+          {failure ? <FailureNotice failure={failure} testId="agent-row-error" /> : null}
+        </div>
       ) : null}
-      {mayWrite && mode === 'delete' ? (
-        <InlineConfirm
-          testId="agent-delete-confirm"
-          danger
-          busy={busy}
-          title={t('agents.delete.title', { name: agent.name })}
-          body={t('agents.delete.body')}
-          confirmLabel={t('agents.actions.delete')}
-          onConfirm={() => void remove()}
-          onCancel={() => setMode(null)}
-        />
-      ) : null}
-      {failure ? <FailureNotice failure={failure} testId="agent-row-error" /> : null}
     </li>
   );
 }
@@ -267,43 +320,55 @@ export default function AgentsPage() {
     <PageFrame
       title={t('agents.title')}
       description={t(mayWrite ? 'agents.list.description' : 'roles.agentsDescription')}
+      // The rows on the screen: the server applies the status filter, so this is the number
+      // of agents in the chosen status. Nothing is counted while no list is drawn.
+      count={
+        online && !agents.isPending && !agents.isError && agents.data.items.length > 0 ? (
+          <PageCount role="status" data-testid="agents-count">
+            {t('agents.list.count', { count: agents.data.items.length })}
+          </PageCount>
+        ) : null
+      }
+      actions={
+        mayWrite ? (
+          <Button
+            variant="primary"
+            icon={<Plus className="size-3.5" aria-hidden="true" />}
+            disabled={creating}
+            onClick={() => setCreating(true)}
+            data-testid="agent-create-open"
+          >
+            {t('agents.create.open')}
+          </Button>
+        ) : (
+          <SharedReadOnlyNote />
+        )
+      }
     >
       <div className="flex flex-col gap-4" data-testid="agents-page">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <span id="agents-filter-label" className="text-sm text-fg-secondary">
-              {t('agents.filter.label')}
-            </span>
-            <Select
-              value={filter}
-              onValueChange={(value) => setFilter(value)}
-              options={options}
-              aria-labelledby="agents-filter-label"
-              data-testid="agents-filter"
-            />
-          </div>
-          {mayWrite ? (
-            <Button
-              variant="primary"
-              icon={<Plus className="size-4" aria-hidden="true" />}
-              disabled={creating}
-              onClick={() => setCreating(true)}
-              data-testid="agent-create-open"
-            >
-              {t('agents.create.open')}
-            </Button>
-          ) : (
-            <SharedReadOnlyNote />
-          )}
-        </div>
+        <PageToolbar>
+          <Select
+            aria-label={t('agents.filter.label')}
+            prefix={t('agents.filter.label')}
+            data-testid="agents-filter"
+            className="h-9 pointer-coarse:h-10"
+            value={filter}
+            onValueChange={(value) => setFilter(value)}
+            options={options}
+          />
+        </PageToolbar>
 
         {creating ? (
-          <CreateAgentForm
-            onCancel={() => setCreating(false)}
-            onCreated={(detail) =>
-              void navigate({ to: '/agents/$agentId', params: { agentId: detail.agent.id } })
-            }
-          />
+          // A form of short fields: at the width of a line of text, as on the agent's own page,
+          // not across the whole window.
+          <div className="max-w-(--layout-content-w)">
+            <CreateAgentForm
+              onCancel={() => setCreating(false)}
+              onCreated={(detail) =>
+                void navigate({ to: '/agents/$agentId', params: { agentId: detail.agent.id } })
+              }
+            />
+          </div>
         ) : null}
 
         {!online ? (
@@ -311,13 +376,7 @@ export default function AgentsPage() {
             {t('agents.offline')}
           </Notice>
         ) : agents.isPending ? (
-          <Panel flush aria-busy="true" data-testid="agents-loading">
-            <div className="flex flex-col gap-3 p-4">
-              <Skeleton className="h-4 w-48" />
-              <Skeleton className="h-3 w-80 max-w-full" />
-              <Skeleton className="h-3 w-64 max-w-full" />
-            </div>
-          </Panel>
+          <ListSkeleton label={t('common.loading')} data-testid="agents-loading" />
         ) : agents.isError ? (
           <Panel>
             <ErrorState
@@ -345,7 +404,16 @@ export default function AgentsPage() {
             />
           </div>
         ) : (
-          <Panel flush>
+          <div className={listCard}>
+            <div aria-hidden="true" className={cx(listHeadWide, COLUMNS)}>
+              <span>{t('agents.list.column.agent')}</span>
+              <span>{t('agents.list.column.role')}</span>
+              <span>{t('agents.list.column.status')}</span>
+              {/* "Skill" is a product word: upper-cased as English, not as Turkish ("SKİLL"). */}
+              <span>{brandCase(t('agents.list.column.skills'))}</span>
+              <span>{t('agents.list.column.lastRun')}</span>
+              <span />
+            </div>
             <ul data-testid="agent-list" aria-label={t('agents.title')}>
               {agents.data.items.map((agent) => (
                 <AgentRow
@@ -356,7 +424,7 @@ export default function AgentsPage() {
                 />
               ))}
             </ul>
-          </Panel>
+          </div>
         )}
       </div>
     </PageFrame>

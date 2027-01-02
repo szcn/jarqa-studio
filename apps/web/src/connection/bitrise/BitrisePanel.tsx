@@ -4,7 +4,7 @@ import {
   type AppBuildAccessResponse,
   type AppBuildsOverview,
 } from '@studio/contracts';
-import { KeyRound, PlugZap, Trash2 } from 'lucide-react';
+import { KeyRound, PlugZap, Smartphone, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { appBuildsApi } from '../../api/appBuilds';
 import { applyTokenStatus, refreshAppBuilds, useAppBuilds } from '../../api/appBuildsQueries';
@@ -12,7 +12,20 @@ import { readFailureText } from '../../api/readFailure';
 import { SetupNote } from '../../deploy/SetupNote';
 import { Badge, Button, ErrorState, Panel, Skeleton, StatusIndicator } from '../../ds';
 import { t } from '../../i18n';
+import { cx } from '../../lib/cx';
 import { formatDateTime } from '../../lib/format';
+import {
+  cardBlocks,
+  cardHead,
+  cardHeadRow,
+  cardIcon,
+  cardState,
+  cardStatePill,
+  cardStateText,
+  fact,
+  factLabel,
+  facts,
+} from '../card';
 import {
   FailureNote,
   InlineConfirm,
@@ -113,7 +126,7 @@ function AppRow({
 }) {
   return (
     <li
-      className="flex flex-col gap-2 border-t border-line-subtle px-4 py-3"
+      className="flex flex-col gap-3 border-t border-line-subtle px-4 py-4 @2xl:pl-16"
       data-testid={`bitrise-app-${app.slug}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
@@ -125,18 +138,18 @@ function AppRow({
           </Badge>
         </span>
       </div>
-      <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm @2xl:grid-cols-2">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <dt className="kicker">{t('appBuilds.connection.apps.packages')}</dt>
+      <dl className={facts}>
+        <div className={fact}>
+          <dt className={factLabel}>{t('appBuilds.connection.apps.packages')}</dt>
           {app.packages.map((name) => (
-            <dd key={name} className="font-mono text-xs break-all text-fg-body">
+            <dd key={name} className="font-mono text-xs leading-5 break-all text-fg">
               {name}
             </dd>
           ))}
         </div>
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <dt className="kicker">{t('appBuilds.connection.apps.slug')}</dt>
-          <dd className="font-mono text-xs break-all text-fg-body">{app.slug}</dd>
+        <div className={fact}>
+          <dt className={factLabel}>{t('appBuilds.connection.apps.slug')}</dt>
+          <dd className="font-mono text-xs leading-5 break-all text-fg">{app.slug}</dd>
         </div>
       </dl>
       {app.platform === 'ios' ? (
@@ -295,16 +308,20 @@ function Overview({ data }: { data: AppBuildsOverview }) {
       ) : null}
 
       {enabled || tokenStored ? (
-        <div className="flex flex-col gap-3 px-4 py-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            <div className="flex min-w-0 flex-1 basis-64 flex-col items-start gap-1.5">
+        <div className={cx('flex flex-col gap-4 px-4 py-5', cardBlocks)}>
+          <div className={cardHead}>
+            <div className={cardIcon}>
+              <Smartphone aria-hidden="true" />
+            </div>
+            <div className={cardState}>
               <StatusIndicator
                 variant="pill"
                 tone={tokenStored ? 'neutral' : 'warning'}
                 label={t(`appBuilds.connection.token.${tokenStored ? 'stored' : 'missing'}`)}
+                className={cardStatePill}
                 data-testid="bitrise-token-status"
               />
-              <p className="text-sm text-pretty text-fg-secondary" data-testid="bitrise-token-body">
+              <p className={cardStateText} data-testid="bitrise-token-body">
                 {t(
                   !tokenStored
                     ? 'appBuilds.connection.token.missingBody'
@@ -314,7 +331,7 @@ function Overview({ data }: { data: AppBuildsOverview }) {
                 )}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className={cardHeadRow}>
               {enabled ? (
                 <Button
                   ref={testRef}
@@ -410,7 +427,7 @@ function Overview({ data }: { data: AppBuildsOverview }) {
 
       {enabled ? (
         <section className="border-t border-line-subtle" data-testid="bitrise-apps">
-          <div className="flex flex-col gap-0.5 px-4 py-3">
+          <div className="flex flex-col gap-0.5 px-4 py-3 @2xl:pl-16">
             <h3 className="text-sm font-medium text-fg">{t('appBuilds.connection.apps.title')}</h3>
             <p className="text-sm text-pretty text-fg-muted">
               {t('appBuilds.connection.apps.body')}

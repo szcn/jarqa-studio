@@ -121,6 +121,50 @@ describe('AdminKeySettings (K-375)', () => {
     expect(post).toHaveBeenCalledWith({ scope: 'runs:read', days: 7 });
   });
 
+  it('K-436: a key for another system says whom it can act for; its trail names the people', async () => {
+    const system = key({
+      scope: 'tests:run',
+      recent: [{ at: '2026-12-31T09:30:00.000Z', action: 'act', name: 'ayse@example.test' }],
+    });
+    vi.spyOn(deploymentApi, 'adminKeys').mockResolvedValue({ available: true, items: [system] });
+    const post = vi
+      .spyOn(deploymentApi, 'issueAdminKey')
+      .mockResolvedValue({ ...system, id: 'f6e5d4c3b2a1', key: KEY });
+    const user = mount();
+    expect((await screen.findByTestId('admin-key-recent')).textContent).toContain(
+      'ayse@example.test adına çalıştı',
+    );
+    await user.click(screen.getByTestId('admin-key-scope-tests-run'));
+    expect(screen.getByTestId('admin-key-scope-note').textContent).toBe(
+      t('settings.adminKey.scopeNote.tests:run'),
+    );
+    await user.click(screen.getByTestId('admin-key-issue'));
+    expect(post).toHaveBeenCalledWith({ scope: 'tests:run', days: 90 });
+    expect((await screen.findByTestId('admin-key-once')).textContent).toBe(
+      t('settings.adminKey.onceSystem'),
+    );
+  });
+
+  it("K-456: the development agent's key is one of its own, and is kept like another system's", async () => {
+    vi.spyOn(deploymentApi, 'adminKeys').mockResolvedValue({ available: true, items: [] });
+    const post = vi
+      .spyOn(deploymentApi, 'issueAdminKey')
+      .mockResolvedValue({ ...key({ scope: 'fixes:write' }), key: KEY });
+    const user = mount();
+    await user.click(await screen.findByTestId('admin-key-scope-fixes-write'));
+    expect(screen.getByTestId('admin-key-scope-note').textContent).toBe(
+      t('settings.adminKey.scopeNote.fixes:write'),
+    );
+    await user.click(screen.getByTestId('admin-key-issue'));
+    expect(post).toHaveBeenCalledWith({ scope: 'fixes:write', days: 90 });
+    expect((await screen.findByTestId('admin-key-once')).textContent).toBe(
+      t('settings.adminKey.onceSystem'),
+    );
+    expect(screen.getByTestId('admin-key-row').textContent).toContain(
+      t('settings.adminKey.scope.fixes:write'),
+    );
+  });
+
   it('says why when the server refuses (the fourth key)', async () => {
     vi.spyOn(deploymentApi, 'adminKeys').mockResolvedValue({ available: true, items: [] });
     vi.spyOn(deploymentApi, 'issueAdminKey').mockRejectedValue(new Error('x'));

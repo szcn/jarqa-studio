@@ -363,6 +363,56 @@ describe('reduceViewModel: REST snapshots', () => {
 });
 
 describe('selectFocus', () => {
+  it('K-451: of the questions answered in the chat only a released one is a candidate (no card came for it)', () => {
+    const ask = (sequence: number, questionId: string) =>
+      viewEvent(sequence, {
+        type: 'question.asked',
+        ...C1,
+        runId: `agent-run-${questionId}`,
+        agentId: 'ornek-ui-ajani',
+        payload: { questionId, conversationId: 'c1', messageId: 'a1', testRunId: null },
+      });
+    const state = replay([ask(1, 'q1'), ask(2, 'q2')]);
+    const inChat = { ...scope(), questionsInChat: true };
+    expect(selectFocus(state, inChat)).toBeNull();
+    // q1 was asked first and comes first in the table, but it is pinned: q2 is the candidate.
+    expect(selectFocus(state, { ...inChat, releasedQuestions: ['q2'] })).toMatchObject({
+      kind: 'question',
+      priority: 100,
+      target: { questionId: 'q2' },
+    });
+    expect(
+      selectFocus(state, { ...inChat, releasedQuestions: ['q1', 'q2'] })?.target,
+    ).toMatchObject({ questionId: 'q1' });
+    // Outside the chat the list means nothing: every open question is a candidate.
+    expect(selectFocus(state, { ...scope(), releasedQuestions: [] })?.target).toMatchObject({
+      questionId: 'q1',
+    });
+  });
+
+  it('K-451: a question answered in the chat is not a candidate; everything else keeps its place in the table', () => {
+    const kindsOf = (questionsInChat: boolean) => {
+      const kinds: string[] = [];
+      let state: ViewModelState = initialViewModelState;
+      for (const event of story()) {
+        state = reduceViewModel(state, { type: 'event', event });
+        const kind = selectFocus(state, { ...scope(), questionsInChat })?.kind ?? 'none';
+        if (kinds.at(-1) !== kind) kinds.push(kind);
+      }
+      return kinds;
+    };
+    const withPanel = kindsOf(false);
+    const inChat = kindsOf(true);
+    expect(withPanel).toContain('question');
+    expect(inChat).not.toContain('question');
+    // The same story without its question: what stood before it (the failure) simply stays.
+    const expected: string[] = [];
+    for (const kind of withPanel) {
+      if (kind !== 'question' && expected.at(-1) !== kind) expected.push(kind);
+    }
+    expect(inChat).toEqual(expected);
+  });
+
   it('follows the priority table as a conversation goes on', () => {
     const kinds: string[] = [];
     let state: ViewModelState = initialViewModelState;

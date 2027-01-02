@@ -9,6 +9,7 @@ import {
   chooseView,
   deterministicView,
   graphViewCandidate,
+  questionsPinnedInChat,
   suggestionDeadline,
   suggestionFocus,
   VIEW_PRIORITY,
@@ -28,6 +29,18 @@ const focus = (overrides: Partial<FocusSuggestion>): FocusSuggestion => ({
   at: AT,
   sourceSequence: 5,
   ...overrides,
+});
+
+describe('questionsPinnedInChat (K-451)', () => {
+  it('is true only for the conversation whose questions stand above its composer', () => {
+    // The chat page shows c1 with a composer: its questions are answered there.
+    expect(questionsPinnedInChat('c1', 'c1')).toBe(true);
+    // No composer (somebody else's conversation) or another page: nothing is pinned.
+    expect(questionsPinnedInChat(null, 'c1')).toBe(false);
+    // The workspace follows another conversation than the one whose questions are pinned.
+    expect(questionsPinnedInChat('c2', 'c1')).toBe(false);
+    expect(questionsPinnedInChat(null, null)).toBe(false);
+  });
 });
 
 const parallel = (overrides: Partial<GraphActivity> = {}): GraphActivity => ({

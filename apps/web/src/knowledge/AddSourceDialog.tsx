@@ -18,7 +18,13 @@ import { readFailureLine } from '../api/readFailure';
 import { Button, Dialog, Input } from '../ds';
 import { SetupNote } from '../deploy/SetupNote';
 import { t, type MessageKey } from '../i18n';
-import { DUMP_FILE, radioLabel, SOURCE_KIND, type KnowledgeCodeDocs } from './labels';
+import {
+  DUMP_FILE,
+  radioLabelNoted,
+  radioLabelTall,
+  SOURCE_KIND,
+  type KnowledgeCodeDocs,
+} from './labels';
 import { AreaField, CodeDocsField, FieldError, MaskField, PolicyField } from './SourceFields';
 
 type PathLocation = 'directory' | 'dump';
@@ -293,7 +299,10 @@ export function AddSourceDialog({
       <form
         id={formId}
         noValidate
-        className="-mx-1 flex max-h-[calc(100dvh-13rem)] flex-col gap-4 overflow-y-auto px-1"
+        // K-467: the fields scroll between two hairlines that run to the dialog's edges, so a
+        // field cut by the scroll reads as "more below" and the buttons stand apart. A container,
+        // so the option chips can line up in columns when the dialog is at its full width.
+        className="@container -mx-5 flex max-h-[calc(100dvh-13rem)] flex-col gap-4 overflow-y-auto border-y border-line-subtle px-5 py-4"
         onSubmit={(event) => void save(event)}
         data-testid="knowledge-add-form"
       >
@@ -301,11 +310,11 @@ export function AddSourceDialog({
           <legend className="mb-1.5 text-xs font-medium text-fg-secondary">
             {t('knowledge.add.kind')}
           </legend>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="grid grid-cols-1 gap-1.5 @sm:grid-cols-2">
             {list.adapters.map((adapter) => {
               const kind = kindState(list, adapter.kind);
               return (
-                <label key={adapter.kind} className={radioLabel}>
+                <label key={adapter.kind} className={radioLabelNoted}>
                   <input
                     type="radio"
                     name={kindName}
@@ -320,7 +329,9 @@ export function AddSourceDialog({
                   />
                   {t(SOURCE_KIND[adapter.kind].labelKey)}
                   {kind.usable ? null : (
-                    <span className="text-xs text-fg-muted">{t(UNUSABLE[kind.reason])}</span>
+                    <span className="col-start-2 text-xs text-fg-muted">
+                      {t(UNUSABLE[kind.reason])}
+                    </span>
                   )}
                 </label>
               );
@@ -345,7 +356,7 @@ export function AddSourceDialog({
             </legend>
             <div className="flex flex-col gap-1.5">
               {roots.map((root) => (
-                <label key={root} className={`${radioLabel} h-auto min-h-8 py-1`}>
+                <label key={root} className={radioLabelTall}>
                   <input
                     type="radio"
                     name={rootName}
@@ -355,7 +366,7 @@ export function AddSourceDialog({
                     className="size-3.5 shrink-0 accent-brand"
                     data-testid="knowledge-add-root"
                   />
-                  <span className="min-w-0 font-mono text-xs break-all">{root}</span>
+                  <span className="min-w-0 font-mono text-xs wrap-anywhere">{root}</span>
                 </label>
               ))}
             </div>
@@ -398,12 +409,12 @@ export function AddSourceDialog({
           <FieldError text={errors.path} testId="knowledge-add-path-error" />
         )}
         {dumpFile && draft.root !== null ? (
-          <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex min-w-0 flex-col gap-1.5">
             <span className="text-xs font-medium text-fg-secondary">
               {t('knowledge.add.dumpFile')}
             </span>
             <output
-              className="font-mono text-xs break-all text-fg"
+              className="font-mono text-xs wrap-anywhere text-fg"
               data-testid="knowledge-add-dump-file"
             >
               {`${draftPath(draft)}/${dumpFile}`}

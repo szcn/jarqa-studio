@@ -23,6 +23,9 @@ import {
   reportTestTypes,
   screenshotCaption,
   TestType,
+  runSourceLines,
+  runSourceNoteLines,
+  runSourceSummary,
 } from '@studio/contracts';
 import type {
   ReportCase,
@@ -31,6 +34,8 @@ import type {
   ReportEvidence,
   ReportPlatformGroup,
   RunReport,
+  RunSource,
+  RunSourceNote,
 } from '@studio/contracts';
 import { esc } from './html-escape.ts';
 import { imageSize } from './image-size.ts';
@@ -177,6 +182,11 @@ h2{font-size:20px;font-weight:900;letter-spacing:-.01em;margin:38px 0 14px}
 .alt{display:flex;flex-wrap:wrap;gap:4px 18px;padding:0 22px 22px;font-size:13px;color:var(--mut)}
 .etk{display:inline-block;margin-left:6px;padding:0 8px;border:1px solid var(--line);border-radius:7px;font-size:12px;font-weight:700;color:var(--mut);background:var(--card)}
 .bos{display:none;padding:26px 22px;color:var(--mut)}
+.kay{padding:18px 22px}.kay p{margin:0 0 10px;font-size:14px}.kay .kaynot{font-weight:700;color:var(--amb)}.kay .kaynot:last-child{margin-bottom:0}
+.kay ul{display:grid;gap:0;margin:0;padding:0;list-style:none}
+.kay li{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;padding:9px 0;border-top:1px solid var(--line);font-size:15px}
+.kay li strong{overflow-wrap:anywhere}.kay li span{font-size:13px}
+.kay .oku{margin-left:auto;font-weight:700;color:var(--ok)}.kay .okunmadi{margin-left:auto;font-weight:700;color:var(--amb)}.kay .atlandi{margin-left:auto;color:var(--mut)}
 .dip{margin-top:28px;font-size:14px;color:var(--mut)}
 @supports selector(::details-content){.hepsi{display:inline-flex}}
 .hepsi .kapat{display:none}
@@ -472,6 +482,32 @@ export interface ReportView {
   main: string;
 }
 
+/**
+ * K-445: the sources the test looked at: name, kind and origin, read or why not. Above them, what
+ * is to be said about an issue's sources as a whole (`notes`): the reading failed, was left
+ * incomplete or was never asked for. With neither there is no section.
+ */
+function sourcesHtml(sources: readonly RunSource[], notes: readonly RunSourceNote[]): string {
+  if (sources.length === 0 && notes.length === 0) return '';
+  const noteLines = runSourceNoteLines(notes, sources)
+    .map((note) => `<p class="kaynot" data-source-note="${note.state}">${esc(note.text)}</p>`)
+    .join('');
+  if (sources.length === 0)
+    return `<h2 id="kaynaklar">${esc(T.sources)}</h2>
+<div class="kart kay">${noteLines}</div>
+`;
+  return `<h2 id="kaynaklar">${esc(T.sources)}</h2>
+<div class="kart kay">${noteLines}<p class="muted">${esc(T.sourcesNote)} · ${esc(runSourceSummary(sources))}</p><ul>${runSourceLines(
+    sources,
+  )
+    .map(
+      (line) =>
+        `<li data-source="${line.read ? 'read' : line.leftOut ? 'left_out' : 'unreadable'}"><strong>${esc(line.name)}</strong><span class="muted">${esc(line.detail)}</span><span class="${line.read ? 'oku' : line.leftOut ? 'atlandi' : 'okunmadi'}">${esc(line.status)}</span></li>`,
+    )
+    .join('')}</ul></div>
+`;
+}
+
 export function renderReportView(report: RunReport, images: EmbeddedImages): ReportView {
   const { run, snapshot, cases } = report;
   const live = !report.technical.final;
@@ -575,11 +611,11 @@ ${
         })
         .join('\n')}<p class="bos">${esc(T.noMatch)}</p></div>`
 }
-${
-  looseShots.length === 0
-    ? ''
-    : `<h2>${esc(T.looseShots)}</h2><div class="kart" style="padding-top:22px">${filmHtml(looseShots, images, false, T.looseShotsNote)}</div>`
-}`;
+${sourcesHtml(run.sources ?? [], run.sourceNotes ?? [])}${
+    looseShots.length === 0
+      ? ''
+      : `<h2>${esc(T.looseShots)}</h2><div class="kart" style="padding-top:22px">${filmHtml(looseShots, images, false, T.looseShotsNote)}</div>`
+  }`;
 
   return {
     css: `${VIEW_CSS}${filterCss(filters, cases, single, single && onlyAffected(groups[0]!))}\n`,

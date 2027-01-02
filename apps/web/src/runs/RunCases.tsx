@@ -93,7 +93,7 @@ export function RunCases({
                     ) : null}
                   </div>
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
                   <Button
                     size="sm"
                     variant="ghost"

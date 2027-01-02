@@ -433,8 +433,9 @@ test.describe('Jira', () => {
         const accepted = await start(studio.url, 'Jira kaydına bakacağım', 'qa-orchestrator');
         const id = accepted.conversation.id;
         await readIssue(studio.url, ISSUE, { conversationId: id });
+        // A possible conflict is listed too, but waits for nobody (K-428).
         const rule = (await context(studio.url, id)).questions.filter(
-          (question) => question.origin === 'server',
+          (question) => question.origin === 'server' && question.kind !== 'conflict',
         );
         expect(rule.length, `${ISSUE} has a question the rule found`).toBeGreaterThan(0);
         const question = rule[0]!;

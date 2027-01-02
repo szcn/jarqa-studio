@@ -3,10 +3,10 @@ import type {
   KnowledgeSourceListResponse,
   KnowledgeSyncRun,
 } from '@studio/contracts';
-import { useId } from 'react';
 import { Panel, Select } from '../ds';
 import { t } from '../i18n';
 import { formatDateTime, formatNumber } from '../lib/format';
+import { PageToolbar } from '../pages/PageFrame';
 import { errorCodeText, SYNC_STATE } from './labels';
 import { SyncErrorList, type SourceNameOf } from './SyncProgressPanel';
 
@@ -35,7 +35,7 @@ function Roots({ label, roots, testId }: { label: string; roots: string[]; testI
 export function KnowledgeInstallPanel({ list }: { list: KnowledgeSourceListResponse }) {
   return (
     <Panel title={t('knowledge.settings.installTitle')} data-testid="knowledge-settings-install">
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-4">
         <dl className="grid grid-cols-1 gap-x-6 gap-y-3 @2xl:grid-cols-2">
           <div className="flex min-w-0 flex-col gap-0.5">
             <dt className="text-xs text-fg-muted">{t('knowledge.settings.bankPrefix')}</dt>
@@ -135,19 +135,19 @@ export function DocumentSourcePicker({
   value: string;
   onChange(sourceId: string): void;
 }) {
-  const label = useId();
+  // K-467: the row above the list, as on every list page: what is chosen is said inside the
+  // select ("Kaynak  …"), and the same word stays its accessible name.
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span id={label} className="text-sm text-fg-secondary">
-        {t('knowledge.documents.sourcePicker')}
-      </span>
+    <PageToolbar>
       <Select
         value={value}
         onValueChange={onChange}
         options={sources.map((source) => ({ value: source.id, label: source.name }))}
-        aria-labelledby={label}
+        aria-label={t('knowledge.documents.sourcePicker')}
+        prefix={t('knowledge.documents.sourcePicker')}
+        className="h-9 max-w-full pointer-coarse:h-10"
         data-testid="knowledge-documents-source"
       />
-    </div>
+    </PageToolbar>
   );
 }

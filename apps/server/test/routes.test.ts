@@ -58,7 +58,7 @@ describe('system routes', () => {
     const body = ReadinessResponse.parse(res.json());
     expect(body).toEqual({
       status: 'ready',
-      checks: { database: { ok: true, schemaVersion: 33 } },
+      checks: { database: { ok: true, schemaVersion: 37 } },
     });
   });
 
@@ -94,7 +94,7 @@ describe('system routes', () => {
       (await app.inject({ method: 'GET', url: '/api/meta' })).json(),
     );
     expect(first).toEqual(second);
-    expect(first.schemaVersion).toBe(33);
+    expect(first.schemaVersion).toBe(37);
     expect(first.installId).toMatch(/^[0-9a-f-]{36}$/);
   });
 });

@@ -71,7 +71,7 @@ export function GatewayOverviewSection() {
         rechecking={status.isFetching || states.isFetching}
       />
       {reachable && attached > 0 ? (
-        <AttachedBanksPanel count={attached} states={bankStates} />
+        <AttachedBanksPanel count={attached} states={bankStates} className="col-span-full" />
       ) : null}
     </>
   );

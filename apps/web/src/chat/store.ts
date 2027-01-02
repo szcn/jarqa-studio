@@ -9,6 +9,7 @@ import {
   type ExecutionEvent,
   type Message,
   type ProviderKind,
+  type RunQueueState,
   type SendAccepted,
   type UpdateConversationRequest,
 } from '@studio/contracts';
@@ -271,6 +272,11 @@ export interface ChatState {
    * only: the next piece of the reply (text, a tool call, its end) removes the entry.
    */
   retries: Record<string, MessageRetry>;
+  /**
+   * K-466: what the test of a conversation waits for (its turn on the person's own device, a run
+   * slot, memory), by conversation id. It lives no longer than the reply in progress.
+   */
+  queues: Record<string, RunQueueState>;
 }
 
 /** #653: which attempt the provider is waiting for, of how many. */
@@ -302,8 +308,6 @@ export interface SendInput {
 export interface ChatActions {
   /** Loads the first page of the list. `silent` keeps the current rows visible meanwhile. */
   loadConversations(options?: { silent?: boolean }): Promise<void>;
-  loadMoreConversations(): Promise<void>;
-  setListFilter(filter: ListFilter): Promise<void>;
   /** Opens a conversation and reads it; null shows the new-conversation screen. */
   openConversation(conversationId: string | null): Promise<void>;
   loadOlderMessages(): Promise<void>;
@@ -390,6 +394,7 @@ const initialState: ChatState = {
   handoffs: {},
   selections: {},
   retries: {},
+  queues: {},
 };
 
 /* ---- Pure helpers ---- */
@@ -575,6 +580,7 @@ export function createChatStore(options: ChatStoreOptions = {}) {
         requesting: without(state.requesting, [conversationId]),
         handoffs: without(state.handoffs, [conversationId]),
         selections: without(state.selections, [conversationId]),
+        queues: without(state.queues, [conversationId]),
       };
       if (state.activeId === conversationId) {
         next.detail = { status: 'not_found', hasMore: false, loadingOlder: false, error: null };
@@ -740,6 +746,22 @@ export function createChatStore(options: ChatStoreOptions = {}) {
       }
     }
 
+    /** K-466: how many times a conversation's place in line was told (`run.queue`). */
+    const queueTold = new Map<string, number>();
+
+    function withQueue(
+      state: ChatState,
+      conversationId: string,
+      queue: RunQueueState | null,
+    ): Pick<ChatState, 'queues'> {
+      return {
+        queues:
+          queue === null
+            ? without(state.queues, [conversationId])
+            : { ...state.queues, [conversationId]: queue },
+      };
+    }
+
     function mergeDetail(state: ChatState, data: ConversationDetail): Partial<ChatState> {
       const window = data.messages.filter((message) => message.supersededAt === null);
       const inWindow = new Set(window.map((message) => message.id));
@@ -774,6 +796,7 @@ export function createChatStore(options: ChatStoreOptions = {}) {
     async function loadDetail(conversationId: string, silent: boolean): Promise<void> {
       const token = ++detailToken;
       const current = () => token === detailToken && get().activeId === conversationId;
+      const told = queueTold.get(conversationId);
       if (!silent) {
         set({ detail: { status: 'loading', hasMore: false, loadingOlder: false, error: null } });
       }
@@ -781,7 +804,13 @@ export function createChatStore(options: ChatStoreOptions = {}) {
         const { data } = await api.getConversation(conversationId, { limit: messagePageSize });
         touch(conversationId);
         if (!current()) return;
-        set((state) => mergeDetail(state, data));
+        set((state) => ({
+          ...mergeDetail(state, data),
+          // What was told while the answer was on its way is newer than the answer.
+          ...(queueTold.get(conversationId) === told
+            ? withQueue(state, conversationId, data.queue ?? null)
+            : {}),
+        }));
         for (const messageId of [...gapBuffers.keys()]) replayBuffered(messageId);
       } catch (error) {
         if (!current()) return;
@@ -993,7 +1022,7 @@ export function createChatStore(options: ChatStoreOptions = {}) {
             [messageId]: { ...message, completedAt: event.timestamp, ...change },
           };
         }
-        return next;
+        return { ...next, ...withQueue(state, conversationId, null) };
       });
       const state = get();
       if (state.activeId === conversationId && state.detail.status === 'ready') {
@@ -1060,51 +1089,6 @@ export function createChatStore(options: ChatStoreOptions = {}) {
         } finally {
           if (touchedDuringList === touched) touchedDuringList = null;
         }
-      },
-
-      async loadMoreConversations() {
-        const { list } = get();
-        if (list.status !== 'ready' || list.nextCursor === null || list.loadingMore) return;
-        const token = listToken;
-        set((state) => ({ list: { ...state.list, loadingMore: true } }));
-        try {
-          const { data } = await api.listConversations({
-            archived: list.filter === 'archived',
-            limit: conversationPageSize,
-            cursor: list.nextCursor,
-          });
-          if (token !== listToken) return;
-          set((state) => {
-            const conversations = { ...state.conversations };
-            // A row that changed since it was listed is already cached in its newer form.
-            for (const conversation of data.items) conversations[conversation.id] ??= conversation;
-            return withConversations(state, conversations, {
-              ...state.list,
-              nextCursor: data.nextCursor,
-              floor:
-                data.nextCursor === null
-                  ? null
-                  : (data.items.at(-1)?.updatedAt ?? state.list.floor),
-              loadingMore: false,
-              error: null,
-            });
-          });
-        } catch (error) {
-          if (token !== listToken) return;
-          set((state) => ({
-            list: { ...state.list, loadingMore: false, error: toChatError(error) },
-          }));
-        }
-      },
-
-      async setListFilter(filter) {
-        if (get().list.filter === filter) return;
-        listToken += 1;
-        set((state) => ({
-          list: { ...initialState.list, filter, status: 'loading', ids: state.list.ids },
-        }));
-        set((state) => withConversations(state, state.conversations));
-        await get().loadConversations();
       },
 
       async openConversation(conversationId) {
@@ -1468,6 +1452,12 @@ export function createChatStore(options: ChatStoreOptions = {}) {
             set({ retries: { ...state.retries, [messageId]: { attempt, maxAttempts } } });
             return;
           }
+          case 'run.queue': {
+            const { conversationId, queue } = event.payload;
+            queueTold.set(conversationId, (queueTold.get(conversationId) ?? 0) + 1);
+            set((state) => withQueue(state, conversationId, queue));
+            return;
+          }
           case 'message.cancelled':
             // `shutdown`: the server stopped while the reply was running; it stores the reply as
             // interrupted and announces it when it starts again.
@@ -1543,6 +1533,8 @@ export function createChatStore(options: ChatStoreOptions = {}) {
 
       async handleBootChanged() {
         // The process that was streaming is gone: the server marks those replies interrupted.
+        // K-466: its line went with it, and nobody is left to say so.
+        set({ queues: {} });
         const state = get();
         const reads: Promise<void>[] = [];
         const { activeId } = state;
@@ -1598,6 +1590,9 @@ export const selectContextRebuilt = (messageId: string) => (state: ChatState) =>
 /** #653: the attempt the reply's provider is waiting for; undefined when it is not waiting. */
 export const selectMessageRetry = (messageId: string) => (state: ChatState) =>
   state.retries[messageId];
+/** K-466: what the conversation's test waits for; undefined when it waits for nothing. */
+export const selectRunQueue = (conversationId: string) => (state: ChatState) =>
+  state.queues[conversationId];
 /** The reply in progress of a conversation, or null. */
 export const selectActiveMessageId = (conversationId: string | null) => (state: ChatState) =>
   conversationId === null ? null : (state.conversations[conversationId]?.activeMessageId ?? null);

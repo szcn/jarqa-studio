@@ -7,6 +7,8 @@ import path from 'node:path';
 import BetterSqlite3 from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { BitriseToken } from '../src/app-builds/bitrise.ts';
+import { DesignTokens } from '../src/sources/service.ts';
+import { SlackSecrets } from '../src/slack/client.ts';
 import { KeychainJiraSecrets } from '../src/jira/credentials.ts';
 import type { RawKeychainEntry } from '../src/jira/credentials.ts';
 import { EncryptedFileBackend, secretStoreFile } from '../src/secrets/backend.ts';
@@ -178,6 +180,50 @@ describe('K-342: pod export', () => {
         token,
       });
     expect(await pack(null)).toEqual({ secrets: { carried: [], missing: [] }, token: null });
+  });
+
+  it('carries the Figma and Zeplin tokens (K-444); none is not missing', async () => {
+    const dataDir = tempDir('design-src-');
+    const { app } = await startApp({ dataDir });
+    await app.close();
+    const source = memoryBackend();
+    const tokens = new DesignTokens(new KeychainJiraSecrets((account) => source.entry(account)));
+    await tokens.save('figma', 'figd_uydurma-belirtec');
+    await tokens.save('zeplin', LONG);
+    const outDir = path.join(tempDir('design-out-'), 'paket');
+    const { secrets } = await exportForPod({ dataDir, outDir, source, key: KEY });
+    expect(secrets).toEqual({ carried: ['figma-api-token', 'zeplin-api-token'], missing: [] });
+    const backend = new EncryptedFileBackend({ file: secretStoreFile(outDir), key: KEY });
+    const carried = new DesignTokens(new KeychainJiraSecrets((name) => backend.entry(name)));
+    expect(await carried.read('figma')).toBe('figd_uydurma-belirtec');
+    expect(await carried.read('zeplin')).toBe(LONG);
+  });
+
+  it('K-438: carries the two Slack tokens, says that one Slack app serves one installation, and leaves the local list', async () => {
+    const dataDir = tempDir('slack-src-');
+    const { app } = await startApp({ dataDir });
+    await app.close();
+    const source = memoryBackend();
+    const keyed = new KeychainJiraSecrets((account) => source.entry(account));
+    const slack = new SlackSecrets(keyed);
+    await slack.save({
+      bot: 'xoxb-uydurma-bot-0123456789',
+      app: 'xapp-uydurma-uygulama-0123456789',
+    });
+    await slack.saveAllowed(['ayse@example.test']);
+    const outDir = path.join(tempDir('slack-out-'), 'paket');
+    const report = await exportForPod({ dataDir, outDir, source, key: KEY });
+    expect(report.secrets).toEqual({
+      carried: ['slack-app-token', 'slack-bot-token'],
+      missing: [],
+    });
+    expect(report.review.join('\n')).toContain('Slack bağlantısı taşındı');
+    const backend = new EncryptedFileBackend({ file: secretStoreFile(outDir), key: KEY });
+    const carried = new SlackSecrets(new KeychainJiraSecrets((name) => backend.entry(name)));
+    expect(await carried.read('bot')).toBe('xoxb-uydurma-bot-0123456789');
+    expect(await carried.read('app')).toBe('xapp-uydurma-uygulama-0123456789');
+    // The pod knows people by their sign-in: the local "who may use" list is not carried.
+    expect(await carried.allowed()).toEqual([]);
   });
 
   /** A source with two people: one with a Claude token (and an identity), one without. */

@@ -119,7 +119,7 @@ test('F7-C1 Cloud API token: added from the page, checked on the site itself, an
   // Check again, use the app, reload: still nowhere.
   await row.getByTestId(`jira-connection-${id}-check`).click();
   await expect(row).toHaveAttribute('data-state', 'connected');
-  await page.getByTestId('nav-skill-mode').click();
+  await page.getByTestId('new-chat').click();
   await exchange(page, 'belirteç kayıtlıyken bir ileti', 1);
   await page.reload();
   await page.getByTestId('nav-connections').click();

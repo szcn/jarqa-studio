@@ -174,7 +174,8 @@ export function EditSourceDialog({
       <form
         id={formId}
         noValidate
-        className="-mx-1 flex max-h-[calc(100dvh-13rem)] flex-col gap-4 overflow-y-auto px-1"
+        // K-467: as in the add dialog (hairlines to the dialog's edges, a container for the chips).
+        className="@container -mx-5 flex max-h-[calc(100dvh-13rem)] flex-col gap-4 overflow-y-auto border-y border-line-subtle px-5 py-4"
         onSubmit={(event) => void save(event)}
         data-testid="knowledge-edit-form"
         data-source-id={source.id}
@@ -183,7 +184,7 @@ export function EditSourceDialog({
           <Badge>{t(SOURCE_KIND[source.kind].labelKey)}</Badge>
           {source.location.type === 'jira_connection' ? null : (
             <span
-              className="min-w-0 font-mono text-xs break-all text-fg-secondary"
+              className="min-w-0 font-mono text-xs wrap-anywhere text-fg-secondary"
               data-testid="knowledge-edit-location"
             >
               {source.location.path}

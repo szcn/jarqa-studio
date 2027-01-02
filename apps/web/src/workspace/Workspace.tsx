@@ -31,10 +31,12 @@ import {
   Tabs,
   type Tone,
 } from '../ds';
+import { focusQuestionCard, questionCardIn } from '../chat/questionDockContext';
 import { t } from '../i18n';
 import { cx } from '../lib/cx';
 import { useEscapeKey } from '../lib/hooks';
 import { ErrorBoundary } from '../shell/ErrorBoundary';
+import { openQuestionPanel } from './draftsStore';
 import { pillSuggestion, suggestionKey, waitingQuestion, type FollowMode } from './follow';
 import { FOLLOW_SHORTCUTS, modShift, WORKSPACE_BODY_ATTRIBUTE } from './followController';
 import type { UnknownPanel } from './panelSpec';
@@ -85,25 +87,25 @@ const MODE_TONE: Record<FollowMode, Tone> = {
   pinned: 'warning',
 };
 
-/** Brings the card of an open question in the conversation into view and focuses its first control. */
-function goToQuestion(questionId: string | undefined) {
+/**
+ * Brings the card of an open question into view and puts the keyboard into it: that question's
+ * card, never another's and never the line left in the conversation (G1). A question with no
+ * card on the page (asked with no reply being written, K-451) has its form in its panel only:
+ * the person pressed the button, so the panel is opened, over a pinned one as well.
+ */
+function goToQuestion(store: WorkspaceStoreApi, questionId: string | undefined) {
+  if (questionId !== undefined && questionCardIn(document, questionId) === null) {
+    openQuestionPanel(questionId, { store });
+    return;
+  }
   revealConversation();
   if (questionId === undefined) return;
   // A frame later: on a narrow screen the conversation has to become reachable first.
   requestAnimationFrame(() => {
-    const card = document.querySelector<HTMLElement>(
-      `[data-question-id="${CSS.escape(questionId)}"]`,
-    );
+    const card = questionCardIn(document, questionId);
     if (!card) return;
     card.scrollIntoView?.({ block: 'center' });
-    const control = card.querySelector<HTMLElement>(
-      'button:not(:disabled), input:not(:disabled), textarea:not(:disabled)',
-    );
-    if (control) control.focus({ preventScroll: true });
-    else {
-      card.tabIndex = -1;
-      card.focus({ preventScroll: true });
-    }
+    focusQuestionCard(card);
   });
 }
 
@@ -214,7 +216,7 @@ function FollowBar({ store }: { store: WorkspaceStoreApi }) {
           <span className="min-w-0 flex-1">{t('follow.question')}</span>
           <Button
             size="sm"
-            onClick={() => goToQuestion(question.target.questionId)}
+            onClick={() => goToQuestion(store, question.target.questionId)}
             data-testid="follow-question-go"
             className="pointer-coarse:h-10"
           >

@@ -80,16 +80,19 @@ describe('insertTemplate', () => {
 });
 
 describe('quick actions', () => {
-  it('defines exactly the six actions the test hooks expect', () => {
+  // K-452: three described starts first (two of them new), then the five that were here before.
+  it('defines exactly the eight actions the test hooks expect', () => {
     expect(quickActions.map((action) => action.id)).toEqual([
       'jira',
+      'scenario',
+      'knowledge',
       'app',
       'api',
       'skill',
       'agent',
       'run-skill',
     ]);
-    expect(QUICK_ACTION_IDS).toHaveLength(6);
+    expect(QUICK_ACTION_IDS).toHaveLength(8);
   });
 
   it('gives every action a Turkish label and a template with exactly one angle-bracket token', () => {

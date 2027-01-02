@@ -31,7 +31,7 @@ export function MarkdownImportPanel({ plan }: MarkdownImportPanelProps) {
           ) : (
             <ul className="flex flex-col gap-0.5">
               {plan.roots.map((root) => (
-                <li key={root} className="font-mono text-xs break-all text-fg-secondary">
+                <li key={root} className="font-mono text-xs wrap-anywhere text-fg-secondary">
                   {root}
                 </li>
               ))}
@@ -61,7 +61,9 @@ export function MarkdownImportPanel({ plan }: MarkdownImportPanelProps) {
                   data-valid={file.errors.length === 0 ? 'true' : 'false'}
                 >
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="min-w-0 font-mono text-xs break-all text-fg">{file.path}</span>
+                    <span className="min-w-0 font-mono text-xs wrap-anywhere text-fg">
+                      {file.path}
+                    </span>
                     <Badge tone={file.errors.length === 0 ? 'success' : 'failure'}>
                       {file.errors.length === 0
                         ? t('knowledge.markdown.valid')
@@ -117,7 +119,7 @@ export function MarkdownImportPanel({ plan }: MarkdownImportPanelProps) {
                   className="flex flex-wrap items-center gap-2 text-xs"
                   data-reason={entry.reason}
                 >
-                  <span className="min-w-0 font-mono break-all text-fg-secondary">
+                  <span className="min-w-0 font-mono wrap-anywhere text-fg-secondary">
                     {entry.path}
                   </span>
                   <Badge tone="warning">{t(EXCLUDED_REASON[entry.reason].labelKey)}</Badge>

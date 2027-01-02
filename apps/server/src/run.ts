@@ -49,7 +49,14 @@ export function probePort(host: string, port: number): Promise<unknown> {
  */
 export type RunOverrides = Pick<
   BuildAppOptions,
-  'providers' | 'credentials' | 'engineTimeouts' | 'jira' | 'knowledge' | 'environmentSecrets'
+  | 'providers'
+  | 'credentials'
+  | 'engineTimeouts'
+  | 'jira'
+  | 'knowledge'
+  | 'environmentSecrets'
+  // K-448: the E2E entry shortens the wait between two looks at a retest.
+  | 'fixTickMs'
 >;
 
 /**

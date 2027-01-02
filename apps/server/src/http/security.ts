@@ -17,6 +17,7 @@ import {
   ADMIN_READ_PREFIX,
   adminKeyRefusal,
   adminReadUrl,
+  FIXES_PREFIX,
   routeRefusal,
   SERVICE_ACTOR_ID,
 } from '../identity/ownership.ts';
@@ -35,6 +36,16 @@ const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 function isApiPath(url: string): boolean {
   const pathname = url.split('?', 1)[0] ?? '';
   return pathname === API_PREFIX || pathname.startsWith(`${API_PREFIX}/`);
+}
+
+/**
+ * K-469: is the answer an API route's? Asked of the ROUTE that will answer
+ * (its pattern) as well as of the raw address: Fastify decodes the path before it picks a route,
+ * so `/%61pi/health` is answered by `/api/health` although its spelling does not say so. The raw
+ * address still counts for what matches no route (a 404 under `/api`).
+ */
+function answersAsApi(request: FastifyRequest): boolean {
+  return isApiPath(request.url) || isApiPath(request.routeOptions.url ?? '');
 }
 
 /** Liveness and readiness: asked by the cluster itself, by address and without a person. */
@@ -94,8 +105,13 @@ export function inlineStyleHashes(html: string): string[] {
  * inline `<style>` blocks are allowed only when they are part of the built index.html (by
  * hash, e.g. first-paint styles). Inline style ATTRIBUTES stay allowed because layout
  * libraries set them; they cannot add rules or selectors.
+ *
+ * `embedOrigins` (K-437): the applications that may show the page in a frame; none by default.
  */
-export function contentSecurityPolicy(styleHashes: string[] = []): string {
+export function contentSecurityPolicy(
+  styleHashes: string[] = [],
+  embedOrigins: readonly string[] = [],
+): string {
   return [
     "default-src 'self'",
     "script-src 'self'",
@@ -108,7 +124,7 @@ export function contentSecurityPolicy(styleHashes: string[] = []): string {
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
-    "frame-ancestors 'none'",
+    `frame-ancestors ${embedOrigins.length > 0 ? embedOrigins.join(' ') : "'none'"}`,
   ].join('; ');
 }
 
@@ -137,6 +153,8 @@ function builtIndexHtml(webDist: string): string {
  */
 /** K-375: the narrow door of an administrator's key. */
 export const ADMIN_VAULT_PREFIX = `${API_PREFIX}/admin/vault`;
+/** What only a key opens: a vault's, the reading key's, an external system's (K-446). */
+const KEY_DOORS = [ADMIN_VAULT_PREFIX, ADMIN_READ_PREFIX, FIXES_PREFIX];
 export const adminKeysFile = (dataDir: string): string => path.join(dataDir, 'admin-keys.json');
 const WRONG_KEYS_MAX = 5;
 const WRONG_KEY_WINDOW_MS = 15 * 60_000;
@@ -150,7 +168,14 @@ export function registerSecurity(
   const pod = config.deployment === 'pod';
   app.decorateRequest('actor', null);
   // Computed once: after rebuilding the web app, restart the server.
-  const csp = contentSecurityPolicy(inlineStyleHashes(builtIndexHtml(config.webDist)));
+  const styleHashes = inlineStyleHashes(builtIndexHtml(config.webDist));
+  const csp = contentSecurityPolicy(styleHashes);
+  // K-437: the page and its files may be framed by the applications named in the settings; an
+  // answer of the API never.
+  const embedCsp =
+    (config.embedOrigins ?? []).length > 0
+      ? contentSecurityPolicy(styleHashes, config.embedOrigins)
+      : null;
   const remote = remoteHosts(config);
 
   // The real port is only known once listening (STUDIO_PORT=0 picks a free one).
@@ -166,12 +191,17 @@ export function registerSecurity(
     reply.header('x-request-id', request.id);
     reply.header('x-content-type-options', 'nosniff');
     reply.header('referrer-policy', 'no-referrer');
-    reply.header('x-frame-options', 'DENY');
-    reply.header('content-security-policy', csp);
+    const api = answersAsApi(request);
+    if (embedCsp !== null && !api) {
+      reply.header('content-security-policy', embedCsp);
+    } else {
+      reply.header('x-frame-options', 'DENY');
+      reply.header('content-security-policy', csp);
+    }
     reply.header('cross-origin-opener-policy', 'same-origin');
     reply.header('cross-origin-resource-policy', 'same-origin');
 
-    if (isApiPath(request.url)) {
+    if (api) {
       reply.header('cache-control', 'no-store');
       reply.header('x-studio-boot-id', ctx.bootId);
       reply.header('x-studio-sequence', ctx.bus.lastSequence);
@@ -278,7 +308,11 @@ export function registerSecurity(
       wrongKeys.set(address, [...recent, now]);
       if (wrongKeys.size > 1000) wrongKeys.delete(wrongKeys.keys().next().value as string);
     }
-    return new IdentityRequiredError('Geçerli bir yönetici anahtarı gerekiyor');
+    return new IdentityRequiredError(
+      (request.routeOptions.url ?? '').startsWith(FIXES_PREFIX)
+        ? 'Dış sistem anahtarı geçersiz, süresi dolmuş ya da iptal edilmiş.'
+        : 'Geçerli bir yönetici anahtarı gerekiyor',
+    );
   };
 
   /** K-398: evidence that may show what could not be masked (the report leaves it out of an export
@@ -327,7 +361,7 @@ export function registerSecurity(
       // K-379: the device bridge's door: a person's computer, or the proxy of a run. Each of its
       // routes proves itself (personal MCP key, bridge session, run token); nobody is named.
       if (isDeviceBridgeDoor(route)) return done();
-      if (route.startsWith(`${ADMIN_VAULT_PREFIX}/`) || route.startsWith(`${ADMIN_READ_PREFIX}/`)) {
+      if (KEY_DOORS.some((door) => route === door || route.startsWith(`${door}/`))) {
         const actor = adminKeyActor(request);
         if (actor instanceof Error) return done(actor);
         request.actor = actor;
@@ -368,7 +402,7 @@ export function registerSecurity(
       )
         return done(new IdentityRequiredError());
       const header = request.headers[config.identityHeader ?? 'x-forwarded-email'];
-      const actor = typeof header === 'string' && identity ? identity.resolve(header) : null;
+      const actor = typeof header === 'string' && identity ? identity.signIn(header) : null;
       if (actor === null) return done(new IdentityRequiredError());
       const person = orAdmin(actor);
       request.actor = person;
@@ -491,6 +525,8 @@ const SERVICE_ROUTES = new Set([
   'GET /api/conversations/:id/workspace',
   'GET /api/questions/:id',
   'POST /api/questions/:id/answer',
+  // K-436: whose key an external system holds, and whether the person it names exists.
+  'GET /api/external/person',
 ]);
 
 /** The stand-in for the MCP server itself. `restricted`: an answer it carries is not kept (K-369). */

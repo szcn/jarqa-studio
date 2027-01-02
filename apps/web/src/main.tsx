@@ -9,6 +9,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { startConversationDrafts } from './chat/drafts';
 import { startChat } from './chat/store';
+import { startChatsSync } from './chats/queries';
 import { connectionMonitor, useConnection } from './connection/monitor';
 import { toast } from './ds';
 import { t } from './i18n';
@@ -37,6 +38,9 @@ startSync(connectionMonitor, ({ pushedLocalChanges }) => {
 // be stale. Nothing is ever sent from here; a message goes out only on a user action.
 startChat(connectionMonitor);
 startConversationDrafts(connectionMonitor);
+// K-450: the sidebar's last conversations and the /chats table are server lists; a change of the
+// chat store, a run or a question reads them again.
+startChatsSync(connectionMonitor);
 // Skills, agents, runs, drafts and questions are query-cached; their events invalidate what
 // they made stale. Loaded apart from the entry chunk: the query library is not needed for the
 // shell, and nothing can be stale before a first query exists.

@@ -470,6 +470,8 @@ test('F4 list and summary: the list shows exactly the runs the server reports, t
 
   // The filters narrow the real list and say how many are shown.
   // (FAZ 6: the server filters; the result filter is a set of checkboxes.)
+  // K-467: the result choices are behind the filter button until a filter of theirs is set.
+  await page.getByTestId('runs-filters-toggle').click();
   await page.getByTestId('runs-filter-result').locator('input[data-value="failed"]').check();
   await expect(rows).toHaveCount(1);
   await expect(page.getByTestId(`run-row-${api.id}`)).toBeVisible();
@@ -780,6 +782,13 @@ test.describe('390x844', () => {
     await page.getByTestId('run-rerun-start').scrollIntoViewIfNeeded();
     await expect(page.getByTestId('run-rerun-start')).toBeVisible();
     await expectNoSidewaysScroll(page);
+    // A failed test has three buttons: they wrap, none of them ends outside the screen.
+    const buttons = page.getByTestId(/^run-case-(open|rerun|retract)$/);
+    await expect(page.getByTestId('run-case-retract')).toHaveCount(1);
+    for (const button of await buttons.all()) {
+      const box = (await button.boundingBox())!;
+      expect(box.x + box.width, await button.innerText()).toBeLessThanOrEqual(390);
+    }
     expect(blocking(await scan(page, 'run-390'))).toEqual([]);
 
     // A panel is a layer on a phone: asking for one shows it.

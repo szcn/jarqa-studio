@@ -857,6 +857,8 @@ test('F6 runs list: search and filters are the server’s, live in the address, 
   );
 
   // Result filter: only passed runs. The address carries it.
+  // K-467: the result choices are behind the filter button until a filter of theirs is set.
+  await page.getByTestId('runs-filters-toggle').click();
   await page.getByTestId('runs-filter-result').locator('input[data-value="passed"]').check();
   await expect(page).toHaveURL(/[?&]result=passed/);
   const passed = await serverList(studio.url, '?result=passed&limit=100');

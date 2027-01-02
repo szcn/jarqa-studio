@@ -358,6 +358,39 @@ function caseLine(testCase: TestCase): string {
   return `- #${testCase.index + 1} "${clip(testCase.title, 120)}" [${testCase.id}] → ${resultText(testCase.result)}${testCase.resultReason ? ` — ${clip(testCase.resultReason, 200)}` : ''}${verification}`;
 }
 
+/** Most tests, and the longest sentence per field, of a run record handed to the manager. */
+const RECORD_CASES_MAX = 30;
+const RECORD_FIELD_MAX = 700;
+
+/**
+ * K-435: what Studio recorded while a delegated agent worked, for the agent that gave the job: it
+ * writes the summary, and until now it saw the expert's sentence only. A test that did not pass
+ * carries what was seen, why, and the question to the product; a passed one its title.
+ */
+export function delegatedRecord(records: { run: TestRun; cases: TestCase[] }[]): string {
+  if (records.length === 0) return '';
+  const lines = [
+    '',
+    '[Studio kaydı] Özetini bununla yaz; yukarıdaki yanıt bir testte bununla çelişiyorsa kayıt geçerlidir.',
+  ];
+  for (const { run, cases } of records) {
+    lines.push(`Koşu "${clip(run.title, 120)}" [${run.id}]: ${countsLine(run.counts)}`);
+    for (const c of cases.slice(0, RECORD_CASES_MAX)) {
+      lines.push(`- "${clip(c.title, 160)}" → ${resultText(c.result)}`);
+      if (c.result === 'passed') continue;
+      for (const [label, text] of [
+        ['Görülen', c.actual],
+        ['Neden', c.resultReason],
+        ['Ürüne sorulacak', c.productQuestion],
+      ] as const)
+        if (text) lines.push(`  ${label}: ${clip(text, RECORD_FIELD_MAX)}`);
+    }
+    if (cases.length > RECORD_CASES_MAX)
+      lines.push(`- … ${cases.length - RECORD_CASES_MAX} test daha (raporda)`);
+  }
+  return lines.join('\n');
+}
+
 function runHeader(run: TestRun): string[] {
   return [
     `Ortam: ${run.environment.name} (${run.environment.baseUrl}) · tür ${run.environment.kind} · yazma izni ${run.environment.allowWrites ? 'VAR' : 'YOK (yalnız okuma)'}`,
@@ -703,6 +736,12 @@ const SKILL_MODE_SHAPES = {
           .optional()
           .describe(
             'Hangi ölçüm: evaluate = son browser_evaluate, network = son browser_network_requests, screen = mobil testte son mobile_list_elements_on_screen (yalnız contains / notContains). Verilmezse bu testteki en son ölçüm.',
+          ),
+        browser: z
+          .enum(['desktop', 'mobile'])
+          .optional()
+          .describe(
+            'Ölçümü alan tarayıcı: desktop = `playwright`, mobile = `playwright-mobil`. Bu testte iki tarayıcıyla da ölçtüysen ver.',
           ),
         equals: z
           .union([z.boolean(), z.number(), z.string(), z.null()])
@@ -1257,6 +1296,7 @@ export function buildRunTools(
               {
                 description: check.description,
                 ...(check.source !== undefined ? { source: check.source } : {}),
+                ...(check.browser !== undefined ? { browser: check.browser } : {}),
                 expect,
               },
               caller,
@@ -1270,7 +1310,7 @@ export function buildRunTools(
             return ok(
               [
                 `Ölçülen doğrulama kaydedildi: ${verdictLine} · "${clip(assertion.description, 200)}"`,
-                `Bağlanan ölçüm (${measured.tool}): ${clip(measured.title, 300)}`,
+                `Bağlanan ölçüm (${measured.tool}${measured.browser === null ? '' : measured.browser === 'mobile' ? ', mobil tarayıcı' : ', masaüstü tarayıcısı'}): ${clip(measured.title, 300)}`,
                 `Beklenen: ${clip(JSON.stringify(assertion.expected), 300)} · Ölçülen: ${clip(JSON.stringify(assertion.actual), 300)}`,
                 ...(assertion.failureReason
                   ? [`Neden: ${clip(assertion.failureReason, 400)}`]

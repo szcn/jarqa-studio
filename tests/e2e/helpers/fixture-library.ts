@@ -277,6 +277,23 @@ export const MOBILE_AGENT = agent({
   body: "Testten önce app.acquire ile işin build'ini kur; hangi build olduğu belirsizse kullanıcıya sor.",
 });
 
+/**
+ * K-466 (`bridgeAgent`, STUDIO_E2E_BRIDGE_AGENT=1): the agent whose run gets a device of the
+ * person's own computer through the device bridge.
+ */
+export const BRIDGE_AGENT_ID = 'mobile-test-expert';
+const BRIDGE_AGENT = agent({
+  id: BRIDGE_AGENT_ID,
+  title: 'Mobile Test Expert',
+  description: 'Mobil uygulamayı kişinin kendi cihazında test eder.',
+  role: 'Mobil uygulama yürütücüsü',
+  tools: ['run.start', 'run.case', 'run.finish'],
+  capabilities: ['mobile_testing'],
+  tasks: ['ui_test'],
+  skills: [],
+  body: 'İstenen testi kişinin cihazında koş.',
+});
+
 /** FAZ 8 §12 (paket F): the independent reviewer (`DEFAULT_REVIEWER_ID`), only with `faz8`. */
 export const REVIEWER_ID = 'qa-reviewer';
 export const REVIEWER_AGENT = agent({
@@ -314,6 +331,7 @@ export function writeFixtureLibrary(
     faz8?: boolean;
     accountAgent?: boolean;
     mobileAgent?: boolean;
+    bridgeAgent?: boolean;
   } = {},
 ): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'studio-e2e-library-'));
@@ -322,6 +340,7 @@ export function writeFixtureLibrary(
     ...(options.knowledgeAgent ? { [KNOWLEDGE_AGENT_ID]: KNOWLEDGE_AGENT } : {}),
     ...(options.accountAgent ? { [ACCOUNT_AGENT_ID]: ACCOUNT_AGENT } : {}),
     ...(options.mobileAgent ? { [MOBILE_AGENT_ID]: MOBILE_AGENT } : {}),
+    ...(options.bridgeAgent ? { [BRIDGE_AGENT_ID]: BRIDGE_AGENT } : {}),
   };
   const agents = options.faz8 ? withFaz8(base) : base;
   for (const [id, markdown] of Object.entries(agents)) {

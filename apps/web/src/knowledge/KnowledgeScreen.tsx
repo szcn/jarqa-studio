@@ -14,7 +14,7 @@ import {
   Tabs,
 } from '../ds';
 import { t } from '../i18n';
-import { PageFrame } from '../pages/PageFrame';
+import { PageFrame, PageSections } from '../pages/PageFrame';
 import { HindsightBadge } from './HindsightBadge';
 import { SourceList, type SourceActions } from './SourceList';
 import { DEFAULT_KNOWLEDGE_TAB, KNOWLEDGE_TABS, knowledgeTabOf, type KnowledgeTab } from './tabs';
@@ -237,8 +237,12 @@ export function KnowledgeScreen({
               <TabPanel value="explorer" className={section} data-testid="knowledge-panel-explorer">
                 {explorer}
               </TabPanel>
-              <TabPanel value="settings" className={section} data-testid="knowledge-panel-settings">
-                {settings}
+              {/* K-467: a page of panels, as /settings: the reading column, and on a wide page
+                  the names of its sections beside it. */}
+              <TabPanel value="settings" data-testid="knowledge-panel-settings">
+                <PageSections label={t('knowledge.settings.sectionsLabel')}>
+                  {settings}
+                </PageSections>
               </TabPanel>
             </Tabs>
           </>

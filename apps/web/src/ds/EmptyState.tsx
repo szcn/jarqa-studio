@@ -36,7 +36,7 @@ export function EmptyState({
       )}
     >
       {icon ? (
-        <div className="flex size-9 items-center justify-center rounded-md border border-line bg-panel text-fg-secondary [&_svg]:size-4.5">
+        <div className="flex size-9 items-center justify-center rounded-sm border border-line bg-panel text-fg-secondary [&_svg]:size-4.5">
           {icon}
         </div>
       ) : null}

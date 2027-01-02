@@ -1127,7 +1127,8 @@ export class ClaudeCodeProvider implements AIProvider {
       const ext = externalMcpTool(external, name);
       return ext !== null && Object.hasOwn(launched, ext.server);
     };
-    const env = this.#turnEnv.get(input) ?? this.#env;
+    // K-464: the run's own variables (its mark) reach the Claude Code process and what it starts.
+    const env = { ...(this.#turnEnv.get(input) ?? this.#env), ...skillMode?.processEnv };
     // K-357: a turn that names no model gets Studio's default, when Claude Code knows it.
     const model =
       input.model ?? resolveDefaultModel(this.#options.defaultModel, this.#models?.items ?? null);

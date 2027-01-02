@@ -12,12 +12,13 @@ import type {
   DeviceBridgeNoticeCode,
   DeviceBridgePlatform,
   DeviceBridgeView,
+  RunQueueState,
 } from '@studio/contracts';
 import {
-  DEVICE_BRIDGE_IPHONE_NOTE,
   DEVICE_BRIDGE_REAL_IPHONE_MODEL_NOTE,
-  DEVICE_BRIDGE_REAL_IPHONE_NOTE,
   deviceBridgeText,
+  deviceBridgeNoReturnText,
+  deviceQueueText,
   newestPerPackage,
   pickApp,
   resolveAppRef,
@@ -118,6 +119,15 @@ export interface RunBridge {
   prompt: string;
   /** Why the run cannot go on (the sentence for the person); null while it can. */
   blocked(): string | null;
+  /** K-466: is the run in line for a device another test of the same person has? */
+  waiting(): boolean;
+  /**
+   * Before the provider is asked: the run's turn in that line, then its device (chosen and, when
+   * needed, started) and the test app on it. None of it is the provider's silence. Resolves when
+   * the run has its device, will not get one (`blocked`), or was stopped (`signal`; the run's
+   * end gives the device back). True: it stood in line.
+   */
+  prepare(signal: AbortSignal): Promise<boolean>;
   /** The version of the test app Studio put on the run's device of that platform; null: none. */
   appVersion(platform: DeviceBridgePlatform): string | null;
   /** The device the run drives now (it may change with device.use); null before one is chosen. */
@@ -140,6 +150,8 @@ export interface DeviceBridgeOptions {
   testApps?: () => TestAppsPort | null;
   /** K-413: can `app.acquire` find the build of a Jira issue here (definitions and a token)? */
   issueBuilds?: () => Promise<boolean>;
+  /** K-466: the title of a conversation, for the sentence of a test that waits for its device. */
+  titleOf?: (conversationId: string) => string | null;
 }
 
 /** 2. teslim: a test app as the run binding needs it (the store's record). */
@@ -183,6 +195,22 @@ interface AppNote {
   /** K-413: nothing yet, because the request names a Jira issue, whose own build comes first. */
   issue?: boolean;
 }
+
+/** What a move to the other platform came to (`DeviceBridge.use`). */
+type Moved =
+  /** `note` (K-431): what the model must know about the device it was given; null: nothing. */
+  | { ok: true; device: DeviceBridgeDevice; app: string | null; note: string | null }
+  | {
+      ok: false;
+      code: DeviceBridgeNoticeCode;
+      message: string;
+      unknownApp?: true;
+      /**
+       * K-469: the app could not be installed and the way back failed too: the run is not on the
+       * device it had, and is blocked with `message`.
+       */
+      stranded?: true;
+    };
 
 interface RunApps {
   /** The apps chosen for the run by hand (at most one per platform). */
@@ -240,7 +268,7 @@ const PROMPT = [
   '- mobile_batch_commands yok; adımları tek tek gönder.',
   '- mobile_take_screenshot ile aldığın her ekran görüntüsü rapora kendiliğinden girer; ayrıca kaydetmen gerekmez. Raporda "görüntü kaydedilmedi" ya da "belirsiz görünebilir" gibi bir not yazma.',
   "- Doğrulama: beklenen sonucu mobile_list_elements_on_screen ile ölç, sonucu gör, sonraki çağrıda run.case (action: 'check', source: 'screen', contains / notContains) ile bağla; testi outcome vermeden kapat. Böylece rapor kararı ölçümden çıkar.",
-  "- İki platform: iş öteki platformu da istiyorsa (istekte ya da Jira metninde) önce bir platformun testlerini bitir, sonra device.use aracıyla ({ platform: 'android' | 'ios' }) ötekine geç; ondan sonra mobil araçlar yeni cihazı sürer. Cihaz verilemezse araç bir cümle döndürür: o platformun testlerini o cümleyle engelli (blocked) yaz ve önceki cihazla sürdür. Kişiden Studio'da cihaz seçmesini isteme: öyle bir adım yok.",
+  "- İki platform: iş öteki platformu da istiyorsa (istekte ya da Jira metninde) önce bir platformun testlerini bitir, sonra device.use aracıyla ({ platform: 'android' | 'ios' }) ötekine geç; ondan sonra mobil araçlar yeni cihazı sürer. O platformda kişinin başka bir testi sürüyorsa araç sırası gelene kadar bekler (uzun sürebilir); yeniden çağırma. Cihaz verilemezse araç bir cümle döndürür: o platformun testlerini o cümleyle engelli (blocked) yaz ve önceki cihazla sürdür. Kişiden Studio'da cihaz seçmesini isteme: öyle bir adım yok.",
   '- Son iletide dosya yolu (out/... gibi) yazma: kişi o klasörü göremez, rapor zaten koşu kartında.',
   '- Parolayı mobile_type_keys aracına {{secret:AD}} biçiminde ver (AD kasadaki girdinin adı); değer cihaza giderken yerine konur. Başka araca kasa değeri verilmez.',
 ];
@@ -250,13 +278,24 @@ export class DeviceBridge {
   readonly keys: McpKeys;
   readonly #options: DeviceBridgeOptions;
   readonly #apps = new Map<string, RunApps>();
+  /** The last move of a run that is still on its way (`use`). */
+  readonly #moves = new Map<string, Promise<void>>();
   readonly #choices = new Map<string, DeviceChoice>();
+  readonly #lineListeners = new Set<() => void>();
   constructor(options: DeviceBridgeOptions) {
     this.#options = options;
     this.keys = options.keys;
     this.hub = new DeviceBridgeHub({
       keyAlive: (digest) => options.keys.holds(digest),
-      onEvent: (event) => options.logger.info({ deviceBridge: event }, 'device bridge'),
+      onEvent: (event) =>
+        // K-469: a part that was left held by a run that no longer exists should never happen.
+        options.logger[event.type === 'stale' ? 'warn' : 'info'](
+          { deviceBridge: event },
+          'device bridge',
+        ),
+      onLine: () => {
+        for (const listener of this.#lineListeners) listener();
+      },
       ...options.hub,
     });
   }
@@ -294,11 +333,12 @@ export class DeviceBridge {
     const guarded = this.guarded();
     if (guarded !== null) return guarded;
     const platform = platformOf(input.text);
-    const refused = this.hub.refusal(
-      input.userId,
-      input.deviceId ? 'any' : platform,
-      input.computerId,
-    );
+    const refused = this.hub.refusal(input.userId, {
+      platform: input.deviceId ? 'any' : platform,
+      kind: input.deviceId ? '' : deviceKindOf(input.text),
+      deviceId: input.deviceId ?? '',
+      machineId: input.computerId,
+    });
     return refused === null
       ? null
       : blockedError(refused.code, refused.message, {
@@ -309,11 +349,14 @@ export class DeviceBridge {
 
   /**
    * A mobile run of `userId`: one of that person's computers and the mobile server wired to it.
+   * K-466: while another test of theirs has the device, the run is in line (`waiting`, `turn`).
    * Throws (409, the sentence for the person) when none of their computers can take the run.
    */
   attach(input: {
     runId: string;
     userId: string;
+    /** K-466: the conversation the run works in, for the line. */
+    conversationId?: string | undefined;
     text: string;
     allowedOrigins: () => readonly string[];
     /** Masks the run's vault values in what the device shows back (screen list, logs). */
@@ -329,6 +372,7 @@ export class DeviceBridge {
       bound = this.hub.bind({
         runId: input.runId,
         userId: input.userId,
+        conversationId: input.conversationId,
         platform: platformOf(input.text),
         kind: deviceKindOf(input.text),
         allowedOrigins: input.allowedOrigins,
@@ -345,6 +389,8 @@ export class DeviceBridge {
       throw error;
     }
     const { token } = bound;
+    /** A computer's name as it may stand in a prompt. */
+    const shown = (name: string): string => name.replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 80);
     const hub = this.hub;
     const [command = 'mcp-server-mobile', ...args] = this.#options.mobileCommand ?? [];
     const origin = this.#options.origin;
@@ -355,22 +401,25 @@ export class DeviceBridge {
       asked: new Map(),
       done: new Map(),
     });
-    const ensureApp = (platform: DeviceBridgePlatform): Promise<AppNote> =>
-      this.#ensureApp(runId, platform);
     const apps = this.#apps;
+    /**
+     * The device, then the test app on it, once: before the provider is asked (`prepare`), and
+     * waited for by `launch` too. An app that cannot be installed ends the run: the mobile tools
+     * answer with the sentence for the person.
+     */
+    let given: Promise<void> | null = null;
+    const ready = (): Promise<void> =>
+      (given ??= (async () => {
+        await hub.prepare(runId);
+        const info = hub.runInfo(runId);
+        if (info === null || info.blocked !== null || info.device === null) return;
+        const note = await this.#ensureApp(runId, info.device.platform);
+        if (note.outcome?.status === 'failed') hub.block(runId, 'app_failed', note.outcome.message);
+      })());
     const profile: ExternalMcpProfile = {
       names: [BRIDGE_SERVER],
       async launch() {
-        // The bridge picks (and may start) the device now; a turn waits for it.
-        await hub.prepare(runId);
-        // 2. teslim: then the test app, before the model's first turn. An app that cannot be
-        // installed ends the run: the mobile tools answer with the sentence for the person.
-        const ready = hub.runInfo(runId);
-        if (ready !== null && ready.blocked === null && ready.device !== null) {
-          const note = await ensureApp(ready.device.platform);
-          if (note.outcome?.status === 'failed')
-            hub.block(runId, 'app_failed', note.outcome.message);
-        }
+        await ready();
         const server: ExternalMcpServer = {
           type: 'stdio',
           command,
@@ -392,16 +441,24 @@ export class DeviceBridge {
       mask: (text) => text.split(token).join(MASK),
       // Known only once the device is chosen and the app is on it: read after `launch`.
       promptAfterLaunch: () => {
-        // K-431: a real device was asked for and the run is on the iPhone simulator: the model
-        // is told, and told to say so first.
-        const real =
-          hub.runInfo(runId)?.realOnSimulator === true
-            ? ['', '## Cihaz notu (cihaz köprüsü)', '- ' + DEVICE_BRIDGE_REAL_IPHONE_MODEL_NOTE]
+        const info = hub.runInfo(runId);
+        const notes = [
+          // K-431: a real device was asked for and the run is on the iPhone simulator: the model
+          // is told, and told to say so first.
+          ...(info?.realOnSimulator === true ? [DEVICE_BRIDGE_REAL_IPHONE_MODEL_NOTE] : []),
+          // K-466: the run waited, and another of the person's computers came free first.
+          ...(info !== null && info.computer !== bound.computer
+            ? [`Test sırada bekledi ve başka bir bilgisayarda başladı: ${shown(info.computer)}.`]
+            : []),
+        ];
+        const device =
+          notes.length > 0
+            ? ['', '## Cihaz notu (cihaz köprüsü)', ...notes.map((note) => '- ' + note)]
             : [];
         const done = apps.get(runId)?.done;
-        if (done === undefined || done.size === 0) return real.join('\n');
+        if (done === undefined || done.size === 0) return device.join('\n');
         const lines = [
-          ...real,
+          ...device,
           '',
           '## Test uygulaması (cihaz köprüsü)',
           ...[...done].map(([platform, note]) => appLine(platform, note)),
@@ -421,12 +478,27 @@ export class DeviceBridge {
         '',
         '## Mobil cihaz (cihaz köprüsü)',
         '- Mobil araçlar (mcp__mobile__*) testi isteyen kişinin kendi bilgisayarındaki cihazı sürer (bilgisayar: ' +
-          bound.computer.replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 80) +
+          shown(bound.computer) +
           '). Etkin cihazı Studio verir: mobile_list_available_devices yalnız onu gösterir.',
         ...PROMPT,
       ].join('\n'),
       device: () => hub.runInfo(runId)?.device ?? null,
       blocked: () => hub.runInfo(runId)?.blocked?.message ?? null,
+      waiting: () => hub.waiting(runId),
+      prepare: async (signal) => {
+        try {
+          // Stopped: the run ends, and its end gives the device, or its place in line, back.
+          await unlessAborted(ready(), signal);
+        } catch (err) {
+          // Not stopped: `launch` meets the same error, and the provider goes on without a device.
+          if (!signal.aborted)
+            this.#options.logger.warn(
+              { runId, errorName: err instanceof Error ? err.name : typeof err },
+              'the device of a mobile run could not be prepared',
+            );
+        }
+        return hub.runInfo(runId)?.waited === true;
+      },
       appVersion: (platform) => {
         const note = apps.get(runId)?.done.get(platform);
         // Düzeltme 8: only once the run really opened that package; an app that was put on
@@ -443,6 +515,65 @@ export class DeviceBridge {
         apps.delete(runId);
         hub.release(runId);
       },
+    };
+  }
+
+  /** K-466: called when a place in the line may have changed; returns the remover. */
+  onLine(listener: () => void): () => void {
+    this.#lineListeners.add(listener);
+    return () => this.#lineListeners.delete(listener);
+  }
+
+  /** K-466: the conversations whose test waits for a device. */
+  waitingConversations(): string[] {
+    return this.hub.waitingConversations();
+  }
+
+  /** K-466: where this conversation's test stands in the line for a device; null: it does not. */
+  queueOf(conversationId: string): RunQueueState | null {
+    // K-469: nothing could take it as things stand (the computer or the device is away): that is
+    // said first, also while another test still runs there, because this wait has an end.
+    const away = this.hub.absenceOf(conversationId);
+    if (away !== null)
+      return {
+        ahead: away.ahead,
+        running: 1,
+        limit: 1,
+        since: away.since,
+        reason: 'device',
+        device: { platform: away.platform, computer: away.computer, holder: null },
+        message: deviceQueueText({
+          platform: away.platform,
+          ahead: away.ahead,
+          moving: away.moving,
+          away: { seconds: away.seconds },
+        }),
+      };
+    const line = this.hub.lineOf(conversationId);
+    if (line === null) return null;
+    const { ahead, since, computer, platform, stopped, afterUpdate, moving, silent } = line;
+    const holder = line.holder.conversationId;
+    const title = holder === null ? null : (this.#options.titleOf?.(holder) ?? null);
+    return {
+      ahead,
+      running: 1,
+      limit: 1,
+      since,
+      reason: 'device',
+      device: {
+        platform,
+        computer,
+        holder: holder === null ? null : { conversationId: holder, title: title ?? '' },
+      },
+      message: deviceQueueText({
+        platform: line.holder.platform ?? (stopped ? null : platform),
+        ahead,
+        stopped,
+        afterUpdate,
+        moving,
+        // K-469: no other test runs there, so the line's usual sentence would not be true.
+        ...(silent === true ? { silent } : {}),
+      }),
     };
   }
 
@@ -505,17 +636,31 @@ export class DeviceBridge {
     ].join('\n');
   }
 
-  /** Düzeltme 6: the run moves to a device of the other platform (the device.use tool). */
-  async use(
+  /**
+   * Düzeltme 6: the run moves to a device of the other platform (the device.use tool). K-466: one
+   * move of a run at a time, with its app and its way back: until it is over both parts of the
+   * computer are the run's, and a second one that ended the first would give one of them away.
+   */
+  use(
     runId: string,
     platform: DeviceBridgePlatform,
     /** Düzeltme 8: the test app to put on that device (name, package or id); empty: the rule. */
     appRef = '',
-  ): Promise<
-    /** `note` (K-431): what the model must know about the device it was given; null: nothing. */
-    | { ok: true; device: DeviceBridgeDevice; app: string | null; note: string | null }
-    | { ok: false; code: DeviceBridgeNoticeCode; message: string; unknownApp?: true }
-  > {
+  ): Promise<Moved> {
+    const before = this.#moves.get(runId) ?? Promise.resolve();
+    const move = before.then(() => this.#move(runId, platform, appRef));
+    const over = move.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#moves.set(runId, over);
+    void over.then(() => {
+      if (this.#moves.get(runId) === over) this.#moves.delete(runId);
+    });
+    return move;
+  }
+
+  async #move(runId: string, platform: DeviceBridgePlatform, appRef: string): Promise<Moved> {
     let asked: BridgeTestApp | null = null;
     if (appRef.trim() !== '') {
       // Known before anything moves: a word that names no app does not cost the run its device.
@@ -540,23 +685,38 @@ export class DeviceBridge {
       asked = found.apps[0] ?? null;
     }
     const before = this.hub.runInfo(runId)?.device ?? null;
-    const got = await this.hub.use(runId, platform);
-    if (!got.ok) return got;
-    // 2. teslim: that platform's test app by the same rule. When it cannot be installed the run
-    // goes back to the device it had: that platform's tests are blocked, the run is not.
-    const note = await this.#ensureApp(runId, platform, asked);
-    if (note.outcome?.status !== 'failed')
-      return {
-        ...got,
-        app: this.#apps.has(runId) ? appLine(platform, note) : null,
-        note:
-          this.hub.runInfo(runId)?.realOnSimulator === true
-            ? DEVICE_BRIDGE_REAL_IPHONE_MODEL_NOTE
-            : null,
-      };
-    if (before !== null && before.id !== got.device.id)
-      await this.hub.use(runId, before.platform, before.id);
-    return { ok: false, code: 'app_failed', message: note.outcome.message };
+    try {
+      const got = await this.hub.use(runId, platform);
+      if (!got.ok) return got;
+      // 2. teslim: that platform's test app by the same rule. When it cannot be installed the run
+      // goes back to the device it had: that platform's tests are blocked, the run is not.
+      const note = await this.#ensureApp(runId, platform, asked);
+      if (note.outcome?.status !== 'failed')
+        return {
+          ...got,
+          app: this.#apps.has(runId) ? appLine(platform, note) : null,
+          note:
+            this.hub.runInfo(runId)?.realOnSimulator === true
+              ? DEVICE_BRIDGE_REAL_IPHONE_MODEL_NOTE
+              : null,
+        };
+      if (before !== null && before.id !== got.device.id) {
+        const back = await this.hub.use(runId, before.platform, before.id);
+        // K-469: the way back failed too (the device it had is gone, or its part is away). The
+        // run is then not "on the device it had": it has one without the app, or none. Saying
+        // otherwise would let the model drive the wrong device, so the run is blocked with what
+        // happened. A run that was stopped meanwhile needs no sentence.
+        if (!back.ok && this.hub.bound(runId)) {
+          const message = deviceBridgeNoReturnText(note.outcome.message, back.message);
+          this.hub.block(runId, 'app_failed', message);
+          return { ok: false, code: 'app_failed', message, stranded: true };
+        }
+      }
+      return { ok: false, code: 'app_failed', message: note.outcome.message };
+    } finally {
+      // K-466: now it is known where the run stays; the other part may go to a run in line.
+      this.hub.settle(runId);
+    }
   }
 
   /**
@@ -688,16 +848,6 @@ export class DeviceBridge {
   /** One call of the proxy in the image. Null: the token is nobody's. */
   exec(token: string | null, args: readonly string[]): Promise<JobResult | null> {
     return this.hub.exec(token, args);
-  }
-
-  /** What to tell the person about a run's device once it is chosen (or why there is none). */
-  runNote(runId: string): string | null {
-    const info = this.hub.runInfo(runId);
-    if (info === null) return null;
-    if (info.blocked !== null) return info.blocked.message;
-    // K-431: "a real iPhone cannot be tested yet" says more than "the plugged one was skipped".
-    if (info.realOnSimulator) return DEVICE_BRIDGE_REAL_IPHONE_NOTE;
-    return info.iphoneNote ? DEVICE_BRIDGE_IPHONE_NOTE : null;
   }
 
   close(): void {

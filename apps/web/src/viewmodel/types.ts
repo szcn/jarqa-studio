@@ -84,6 +84,17 @@ export interface ViewScope {
   conversationId: string | null;
   runId?: string | null;
   agentId?: string | null;
+  /**
+   * K-451: the scope's open questions are answered in the chat (pinned above its composer), so
+   * none of them is a focus candidate; everything else keeps its place in the priority table.
+   * Only the focus reads it.
+   */
+  questionsInChat?: boolean;
+  /**
+   * With `questionsInChat`: the questions that are not in the chat after all (no card came for
+   * them in time, `workspace/questionGrace.ts`). They are candidates like anywhere else.
+   */
+  releasedQuestions?: readonly string[];
 }
 
 export interface ActiveAgent {

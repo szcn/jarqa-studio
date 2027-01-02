@@ -287,9 +287,9 @@ describe('K-386: raporun ortak görünüm kuralları', () => {
     };
     expect(reportDeviceText(pixel, 'Android')).toBe('Pixel 8, Android 15');
     expect(reportDeviceText({ ...iphone, osVersion: '18.2' }, 'iOS')).toBe(
-      'iPhone 16 Pro, iOS 18.2',
+      'iPhone 16 Pro (simülatör), iOS 18.2',
     );
-    expect(reportDeviceText(iphone, 'iOS')).toBe('iPhone 16 Pro');
+    expect(reportDeviceText(iphone, 'iOS')).toBe('iPhone 16 Pro (simülatör)');
 
     const versions = [
       { platform: 'ios' as const, version: '4.2.0 (318)', source: 'device' as const },
@@ -307,8 +307,71 @@ describe('K-386: raporun ortak görünüm kuralları', () => {
     expect(
       reportPlatformFacts({ appVersions: versions.slice(1), devices: [pixel, iphone] }, label),
     ).toEqual([
-      { platform: 'ios', label: 'iOS', text: 'iPhone 16 Pro' },
+      { platform: 'ios', label: 'iOS', text: 'iPhone 16 Pro (simülatör)' },
       { platform: 'android', label: 'Android', text: '4.2.1 (902) · Pixel 8, Android 15' },
+    ]);
+  });
+
+  it('K-433: simülatör ve emülatör adın yanında söylenir; gerçek cihaz ve adı zaten söyleyen değişmez', () => {
+    const device = (
+      kind: RunDevice['kind'],
+      name: string,
+      osVersion: string | null,
+    ): RunDevice => ({
+      platform: kind === 'simulator' ? 'ios' : 'android',
+      name,
+      osVersion,
+      kind,
+    });
+    // Üç tür, sürümle.
+    expect(reportDeviceText(device('simulator', 'iPhone 17', '26.1'), 'iOS')).toBe(
+      'iPhone 17 (simülatör), iOS 26.1',
+    );
+    expect(reportDeviceText(device('emulator', 'Pixel 8', '15'), 'Android')).toBe(
+      'Pixel 8 (emülatör), Android 15',
+    );
+    expect(reportDeviceText(device('phone', 'Galaxy S24', '15'), 'Android')).toBe(
+      'Galaxy S24, Android 15',
+    );
+    // Sürüm bilinmiyor: tür yine söylenir, sürüm yazılmaz.
+    expect(reportDeviceText(device('simulator', 'iPhone 17', null), 'iOS')).toBe(
+      'iPhone 17 (simülatör)',
+    );
+    expect(reportDeviceText(device('emulator', 'Pixel 8', null), 'Android')).toBe(
+      'Pixel 8 (emülatör)',
+    );
+    expect(reportDeviceText(device('phone', 'Galaxy S24', null), 'Android')).toBe('Galaxy S24');
+    // Ad zaten söylüyor (Türkçe ya da İngilizce, büyük-küçük harf ayırmadan): yinelenmez.
+    for (const name of [
+      'iPhone 17 Simülatör',
+      'iPhone 17 SİMÜLATÖR',
+      'iPhone 17 Simulator',
+      'IPHONE 17 SIMULATOR',
+      'Pixel 8 emülatörü',
+      'Android Emulator',
+      'emulator-5554',
+    ]) {
+      expect(reportDeviceText(device('simulator', name, '26.1'), 'iOS'), name).toBe(
+        `${name}, iOS 26.1`,
+      );
+      expect(reportDeviceText(device('emulator', name, null), 'Android'), name).toBe(name);
+    }
+    // Gerçek cihazın adına dokunulmaz, adı ne derse desin.
+    expect(reportDeviceText(device('phone', 'Simulator Test Phone', '15'), 'Android')).toBe(
+      'Simulator Test Phone, Android 15',
+    );
+    // Üst kutunun satırı aynı işlevden geçer.
+    expect(
+      reportPlatformFacts(
+        {
+          appVersions: [{ platform: 'ios', version: '4.2.0 (318)', source: 'device' }],
+          devices: [device('emulator', 'Pixel 8', '15'), device('simulator', 'iPhone 17', '26.1')],
+        },
+        (platform) => ({ ios: 'iOS', android: 'Android' })[platform as 'ios'],
+      ),
+    ).toEqual([
+      { platform: 'ios', label: 'iOS', text: '4.2.0 (318) · iPhone 17 (simülatör), iOS 26.1' },
+      { platform: 'android', label: 'Android', text: 'Pixel 8 (emülatör), Android 15' },
     ]);
   });
 

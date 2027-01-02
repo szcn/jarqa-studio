@@ -165,7 +165,7 @@ export function SourceCard({
           </span>
         </Field>
         <Field label={t('knowledge.sources.bank')}>
-          <span className="font-mono text-xs break-all" data-testid="knowledge-source-bank">
+          <span className="font-mono text-xs wrap-anywhere" data-testid="knowledge-source-bank">
             {source.bank}
           </span>
         </Field>
@@ -195,7 +195,7 @@ export function SourceCard({
         ) : null}
         {source.location.type === 'jira_connection' ? null : (
           <Field label={t('knowledge.sources.location')}>
-            <span className="font-mono text-xs break-all" data-testid="knowledge-source-path">
+            <span className="font-mono text-xs wrap-anywhere" data-testid="knowledge-source-path">
               {source.location.path}
             </span>
           </Field>

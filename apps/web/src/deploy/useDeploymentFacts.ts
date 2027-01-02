@@ -7,7 +7,7 @@ import { useConnection } from '../connection/monitor';
 
 /**
  * FAZ 10 (K-342): the deployment facts (`GET /api/me`) read against the shared query cache
- * directly, so it works anywhere — the app frame (`AppShell`, `TopBar`) and the pages — without a
+ * directly, so it works anywhere — the app frame (`AppShell`, its sidebar) and the pages — without a
  * `ServerFactsProvider` above it, and shares one cache with `useDeployment`. Keyed by `bootId` and
  * read only while online, like the other server facts, so a restarted server (possibly in a
  * different deployment mode) is read again.

@@ -6,6 +6,7 @@ import { useTestRun } from '../../api/runQueries';
 import { buttonClass, Skeleton } from '../../ds';
 import { t } from '../../i18n';
 import { ResultLabel, RunStateLabel, VerdictSourceLabel } from '../../runs/parts';
+import { RequestResult } from '../../runs/RequestResult';
 import { partCardClass } from './DraftRefPart';
 
 /**
@@ -13,7 +14,8 @@ import { partCardClass } from './DraftRefPart';
  * where it is and what was measured, read from the server and kept current by the run events,
  * and leads to the run screen, where it is watched and controlled. A run that has ended leads
  * to its report first ("Raporu aç"), and to the run screen second. Lifecycle and result stay
- * apart, as everywhere: a finished run without a result says "sonuç yok".
+ * apart, as everywhere: a finished run without a result says "sonuç yok". K-462: where the
+ * request it was opened for came to something else, that is said here too, as the chat list does.
  */
 export function TestRunPart({ part }: { part: Extract<MessagePart, { type: 'test_run' }> }) {
   const { data, isError, error } = useTestRun(part.testRunId);
@@ -25,7 +27,11 @@ export function TestRunPart({ part }: { part: Extract<MessagePart, { type: 'test
   return (
     <section
       className={partCardClass}
-      aria-label={t('chat.parts.testRun.title')}
+      aria-label={
+        run
+          ? t('chat.parts.testRun.titleNamed', { title: run.title })
+          : t('chat.parts.testRun.title')
+      }
       data-testid="test-run"
       data-run-id={part.testRunId}
       data-state={run?.state}
@@ -48,6 +54,7 @@ export function TestRunPart({ part }: { part: Extract<MessagePart, { type: 'test
                 <ResultLabel result={run.result} partialPass={runPartialPass(run)} />
                 <VerdictSourceLabel run={run} />
               </span>
+              <RequestResult request={data.request} className="mt-1 text-sm" />
             </>
           ) : isError ? (
             <span className="text-xs text-fg-secondary" role="status" data-testid="test-run-error">

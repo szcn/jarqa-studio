@@ -13,7 +13,8 @@
  * At the end of the run, a skill the agent created or changed under `.claude/skills` is offered
  * back to Studio's library as a DRAFT (co-authoring); nothing is published by itself.
  */
-import { execFile, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
+import type { PipeReaderCheck } from './pipe-readers.ts';
 import { SESSION_FILE_ENV } from './skill-session.ts';
 import type { SkillSessionPlan, SkillSessions } from './skill-session.ts';
 import { FRAME_FILE_ENV } from './skill-frames.ts';
@@ -27,9 +28,9 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   rmSync,
   openSync,
+  realpathSync,
   statSync,
   writeFileSync,
   writeSync,
@@ -89,7 +90,10 @@ export interface SkillModeSettings {
   environments?: (() => Array<{ name: string; baseUrl: string; proxy?: string }>) | undefined;
   /** K-331 (#513): files and directories never read (`STUDIO_SKILL_DENY_PATHS`); absent = default. */
   denyPaths?: readonly string[] | undefined;
-  /** #509: who may read a vault pipe; absent = `playwrightPipeReaders`, null = no check. */
+  /**
+   * #509: who may read a vault pipe. Absent = K-464 `serverPipeReaders` (the run's own server,
+   * by what the process is); null = no check (tests).
+   */
   pipeReaders?: PipeReaderCheck | null | undefined;
   /** K-351: stored browser sessions per environment; absent = the feature is off. */
   sessions?: SkillSessions | undefined;
@@ -208,12 +212,19 @@ export function prepareSkillWorkspace(input: {
       ),
       0o700,
     );
-  if (input.jira)
+  if (input.jira) {
     writePrivate(
       path.join(dir, 'bin', 'jira-oku'),
       jiraHelper(input.jira.url, input.jira.token),
       0o700,
     );
+    // K-441: the issue's attachments and designs, through the same door and token.
+    writePrivate(
+      path.join(dir, 'bin', 'kaynaklar'),
+      sourcesHelper(input.jira.url, input.jira.token),
+      0o700,
+    );
+  }
   return { dir, skillsDir, outDir, initial };
 }
 
@@ -317,7 +328,107 @@ export function outFiles(
 }
 
 export function removeSkillWorkspace(workspace: SkillWorkspace): void {
+  stopBackgroundSearches(workspace.dir);
   rmSync(workspace.dir, { recursive: true, force: true });
+}
+
+/** K-432: where `bin/hindsight-ara --arka` keeps its searches, inside the run's workspace. */
+export const BACKGROUND_SEARCH_DIR = '.hindsight-ara';
+
+/**
+ * K-432: ends the background searches a run's `bin/hindsight-ara --arka` started, so none
+ * outlives its run. Each is a detached process, the leader of its own process group; the group
+ * is signalled. A search that already wrote `bitti` is left alone (its pid may belong to another
+ * process by now). Two backstops live in the helper itself: a search exits within a second of
+ * its state directory disappearing, and at its upper time limit.
+ *
+ * K-469: the number comes from a file the agent can write, and a search that died without
+ * `bitti` leaves it behind for whatever process gets the number next. So a group is signalled
+ * only while its leader still is THIS search's worker (`isSearchWorker`); otherwise nothing is
+ * sent and one line is logged. Studio's own process, its own group and 1 are never signalled.
+ */
+export function stopBackgroundSearches(dir: string): number {
+  const root = path.join(dir, BACKGROUND_SEARCH_DIR);
+  let names: string[];
+  try {
+    names = readdirSync(root);
+  } catch {
+    return 0;
+  }
+  let stopped = 0;
+  for (const name of names) {
+    if (!/^\d+$/.test(name) || existsSync(path.join(root, name, 'bitti'))) continue;
+    try {
+      const pid = Number(readFileSync(path.join(root, name, 'pid'), 'utf8'));
+      if (!Number.isInteger(pid) || pid <= 1) continue;
+      if (!isSearchWorker(pid, path.join(root, name))) {
+        console.warn(
+          `[skill-workspace] background search ${name}: process ${String(pid)} is not its worker; not signalled (K-469)`,
+        );
+        continue;
+      }
+      process.kill(-pid, 'SIGTERM');
+      stopped += 1;
+    } catch {
+      // already gone, or no pid was written: nothing to stop
+    }
+  }
+  return stopped;
+}
+
+/**
+ * K-469: the process group and the command line of a process, read from the system at this
+ * moment; null when it cannot be told (it left, or the system does not say). Linux reads
+ * `/proc` (the deployment image has no `ps`) and knows where an argument ends; elsewhere
+ * `ps` is asked, synchronously and with a short limit, and gives the line joined by spaces.
+ */
+function processIdentity(
+  pid: number,
+): { group: number; args: string[] | null; line: string | null } | null {
+  try {
+    if (process.platform === 'linux') {
+      const stat = readFileSync(`/proc/${String(pid)}/stat`, 'utf8');
+      // The name (second field) may hold spaces and brackets: the fields after its last bracket.
+      const group = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[2]);
+      const args = readFileSync(`/proc/${String(pid)}/cmdline`, 'utf8').split('\0');
+      if (args.at(-1) === '') args.pop();
+      return Number.isInteger(group) ? { group, args, line: null } : null;
+    }
+    const out = execFileSync('ps', ['-ww', '-o', 'pgid=,command=', '-p', String(pid)], {
+      encoding: 'utf8',
+      timeout: 2000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const row = /^\s*(\d+) (.*)$/.exec(out.split('\n')[0] ?? '');
+    return row === null ? null : { group: Number(row[1]), args: null, line: row[2]! };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * K-469: whether `pid` is, right now, the worker `bin/hindsight-ara --arka` started for this
+ * state directory: the leader of its own process group whose command line is
+ * `node <helper> --arka-isci <this state directory>` (the helper passes the real path). Anything
+ * that cannot be read counts as "no". Never this process or the leader of its own group.
+ */
+function isSearchWorker(pid: number, stateDir: string): boolean {
+  if (pid === process.pid) return false;
+  const own = processIdentity(process.pid);
+  if (own === null || own.group === pid) return false;
+  const found = processIdentity(pid);
+  if (found === null || found.group !== pid) return false;
+  let real = stateDir;
+  try {
+    real = realpathSync(stateDir);
+  } catch {
+    // as written
+  }
+  return [stateDir, real].some((dir) =>
+    found.args !== null
+      ? found.args.length === 4 && found.args[2] === '--arka-isci' && found.args[3] === dir
+      : found.line !== null && found.line.endsWith(` --arka-isci ${dir}`),
+  );
 }
 
 /** Leftovers of runs that died with the process. */
@@ -325,6 +436,7 @@ export function removeStaleSkillWorkspaces(root: string): number {
   if (!existsSync(root)) return 0;
   let removed = 0;
   for (const name of readdirSync(root)) {
+    stopBackgroundSearches(path.join(root, name));
     rmSync(path.join(root, name), { recursive: true, force: true });
     removed += 1;
   }
@@ -413,6 +525,13 @@ export function playwrightMcp(input: {
 /** A secret name Playwright MCP can look up (a dotenv key). */
 const PIPE_NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,99}$/;
 
+/**
+ * K-461: the waits before each further look at a reader that was not seen (9.5 s in all), and
+ * the time after which no further look starts (one `lsof` may take its whole 10 s timeout).
+ */
+const LOOK_AGAIN_MS: readonly number[] = [100, 200, 400, 800, 1_600, 3_200, 3_200];
+const LOOK_AGAIN_LIMIT_MS = 30_000;
+
 export interface SecretsPipe {
   path: string;
   /** The names handed over (the values only go through the pipe). */
@@ -428,76 +547,6 @@ export interface SecretsPipe {
 }
 
 /**
- * #509: who has a pipe open right now, besides this process. `ok`: every reader is the program
- * the pipe was made for; `refused`: some other process opened it; `gone`: nobody (the reader left
- * before it was seen); `unknown`: this system cannot tell (no `lsof`).
- */
-export type PipeReaderCheck = (file: string) => Promise<'ok' | 'refused' | 'gone' | 'unknown'>;
-
-function run(command: string, args: string[]): Promise<string | null> {
-  return new Promise((resolve) => {
-    execFile(
-      command,
-      args,
-      { encoding: 'utf8', timeout: 10_000, maxBuffer: 256 * 1024 * 1024 },
-      (err, stdout) => {
-        // `lsof` exits 1 when one of its selections matched nothing; its output still counts.
-        if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') resolve(null);
-        else resolve(typeof stdout === 'string' ? stdout : null);
-      },
-    );
-  });
-}
-
-/**
- * #509: the readers a Playwright MCP vault pipe accepts: only a process started with this very
- * pipe as its `--secrets` argument (the MCP server, at every start and restart). A `cat`, a
- * script or any other reader of the agent's Bash gets nothing (end of file) and is reported.
- * `lsof` lists the processes of this user that hold the pipe (by path; macOS `lsof <fifo>` does
- * not match FIFOs), `ps` gives their command lines.
- */
-export const playwrightPipeReaders: PipeReaderCheck = async (file) => {
-  const names = new Set([file]);
-  try {
-    names.add(realpathSync(file));
-  } catch {
-    // removed meanwhile
-  }
-  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const listed = await run('lsof', [
-      '-n',
-      '-P',
-      '-w',
-      '-F',
-      'pn',
-      ...(uid !== null ? ['-u', String(uid)] : []),
-    ]);
-    if (listed === null) return 'unknown';
-    const pids = new Set<number>();
-    let pid = 0;
-    for (const line of listed.split('\n')) {
-      if (line.startsWith('p')) pid = Number(line.slice(1));
-      else if (line.startsWith('n') && names.has(line.slice(1)) && pid !== process.pid)
-        pids.add(pid);
-    }
-    if (pids.size === 0) {
-      // The reader's open returns a moment after ours: look again before giving up.
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      continue;
-    }
-    const commands = await run('ps', ['-ww', '-o', 'pid=,command=', '-p', [...pids].join(',')]);
-    if (commands === null) return 'unknown';
-    const lines = commands.split('\n').filter((line) => line.trim() !== '');
-    if (lines.length < pids.size) return 'refused';
-    return lines.every((line) => [...names].some((name) => line.includes(`--secrets ${name}`)))
-      ? 'ok'
-      : 'refused';
-  }
-  return 'gone';
-};
-
-/**
  * K-330a (#502): the run's vault for Playwright MCP's `--secrets`, without writing a value to
  * disk: a named pipe (FIFO, 0600) in the workspace. A reader that opens it (the MCP server reads
  * it once at start) gets the dotenv text; the bytes only pass through the kernel. The agent types
@@ -506,8 +555,12 @@ export const playwrightPipeReaders: PipeReaderCheck = async (file) => {
  *
  * #509: with `check`, the pipe stays for the whole agent run and serves EVERY start of its
  * server (a restart re-reads the vault), but only to a reader `check` accepts; any other reader
- * gets end of file and `onRefused` is called. Without `check` (or when the system cannot tell
- * who reads), the pipe goes away after `readers` hand-overs, as before.
+ * gets end of file and `onRefused` is called. Without `check` the pipe goes away after `readers`
+ * hand-overs, as before.
+ *
+ * K-464: a check that cannot tell who reads (`unknown`, or one that throws) hands nothing over;
+ * the look is repeated like K-461's and `onUnidentified` is told at the end. `close()` wipes the
+ * text it held.
  */
 export function secretsPipe(
   dir: string,
@@ -522,7 +575,17 @@ export function secretsPipe(
   readers = 1,
   /** #508 (S16): one pipe per server (two readers opening one pipe at once share one write). */
   name = '.playwright-secrets',
-  options: { check?: PipeReaderCheck | undefined; onRefused?: (() => void) | undefined } = {},
+  options: {
+    check?: PipeReaderCheck | undefined;
+    onRefused?: (() => void) | undefined;
+    /**
+     * K-461: the reader was never identified; it got end of file (no value). `unseen`: no look
+     * saw it; K-464 `unknown`: this system cannot tell who reads.
+     */
+    onUnidentified?: ((cause: 'unseen' | 'unknown') => void) | undefined;
+    /** K-461: the waits (ms) before each further look while the answer is `gone`. */
+    lookAgain?: readonly number[] | undefined;
+  } = {},
 ): SecretsPipe | null {
   const dotenv = (
     pairs: ReadonlyArray<readonly [string, string]>,
@@ -561,32 +624,62 @@ export function secretsPipe(
     // cannot be read, so the server starts (without secrets) instead of hanging.
     void later.then(
       (pairs) => {
-        if (updated) return;
+        // K-464: values that arrive after the close are not kept.
+        if (updated || closed) return;
         const { lines } = dotenv(pairs);
         data = Buffer.from(lines.length > 0 ? `${lines.join('\n')}\n` : '', 'utf8');
       },
       () => {
-        if (!updated) data = Buffer.alloc(0);
+        if (!updated && !closed) data = Buffer.alloc(0);
       },
     );
   }
   let closed = false;
   let served = 0;
   let refused = 0;
-  // #509: false once the system cannot tell who reads (no `lsof`): back to `readers` hand-overs.
-  let checked = options.check !== undefined;
   let timer: NodeJS.Timeout | null = null;
+  // K-461: the write end kept open while its reader is looked at. One owner, so `close()` during
+  // the wait lets the reader go (end of file) and nothing closes the descriptor twice.
+  let held: number | null = null;
+  const release = (): void => {
+    if (held === null) return;
+    const fd = held;
+    held = null;
+    try {
+      closeSync(fd);
+    } catch {
+      // already closed
+    }
+  };
   const close = (): void => {
     closed = true;
     if (timer !== null) clearTimeout(timer);
+    timer = null;
+    release();
+    // K-464: the vault text does not outlive the pipe in this process.
+    data?.fill(0);
+    data = null;
     rmSync(file, { force: true });
   };
+  /** K-461: false once nobody has the read end open (ENXIO), whatever we hold ourselves. */
+  const readerRemains = (): boolean => {
+    try {
+      closeSync(openSync(file, constants.O_WRONLY | constants.O_NONBLOCK));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const lookAgain = options.lookAgain ?? LOOK_AGAIN_MS;
   const next = (ms: number): void => {
     if (closed) return;
     timer = setTimeout(tick, ms);
     timer.unref?.();
   };
-  const hand = (fd: number, payload: Buffer): void => {
+  const hand = (fd: number): void => {
+    // The values as they are now (`update` may have replaced them while the reader was looked at).
+    const payload = data;
+    if (payload === null) return;
     let offset = 0;
     for (let tries = 0; offset < payload.length && tries < 50; tries += 1) {
       try {
@@ -612,10 +705,9 @@ export function secretsPipe(
       next(200);
       return;
     }
-    const payload = data;
-    if (!checked || options.check === undefined) {
+    if (options.check === undefined) {
       try {
-        hand(opened, payload);
+        hand(opened);
       } finally {
         closeSync(opened);
       }
@@ -625,26 +717,51 @@ export function secretsPipe(
       return;
     }
     // #509: the reader waits in `read` while we look at who it is.
-    void options
-      .check(file)
-      .catch(() => 'unknown' as const)
-      .then((verdict) => {
-        try {
-          if (closed) return;
-          if (verdict === 'ok') hand(opened, payload);
-          else if (verdict === 'unknown') {
-            checked = false;
-            hand(opened, payload);
-          } else if (verdict === 'refused') {
-            refused += 1;
-            options.onRefused?.();
+    // K-461: `gone` with the read end still open means "not seen yet" (its open returns after
+    // ours, or `lsof` was cut short on a loaded machine). Closing now would start the server
+    // without the vault, so the write end stays and the look is repeated; every look is a full
+    // check, and only `ok` writes. Bounded by `lookAgain` and the clock.
+    // K-464: `unknown` (nothing on this system can tell who reads, or the check threw) waits the
+    // same way and then hands nothing over; it used to write.
+    const check = options.check;
+    const since = Date.now();
+    held = opened;
+    const look = (round: number): void => {
+      void check(file)
+        .catch(() => 'unknown' as const)
+        .then((verdict) => {
+          // `close()` released the write end already.
+          if (closed || held !== opened) return;
+          if ((verdict === 'gone' || verdict === 'unknown') && readerRemains()) {
+            const wait = lookAgain[round];
+            if (wait !== undefined && Date.now() - since < LOOK_AGAIN_LIMIT_MS) {
+              timer = setTimeout(() => {
+                timer = null;
+                if (closed || held !== opened) return;
+                if (readerRemains()) look(round + 1);
+                else {
+                  release();
+                  next(200);
+                }
+              }, wait);
+              timer.unref?.();
+              return;
+            }
+            options.onUnidentified?.(verdict === 'unknown' ? 'unknown' : 'unseen');
           }
-        } finally {
-          closeSync(opened);
-        }
-        if (!checked && served >= Math.max(1, readers)) close();
-        next(200);
-      });
+          try {
+            if (verdict === 'ok') hand(opened);
+            else if (verdict === 'refused') {
+              refused += 1;
+              options.onRefused?.();
+            }
+          } finally {
+            release();
+          }
+          next(200);
+        });
+    };
+    look(0);
   };
   timer = setTimeout(tick, 0);
   timer.unref?.();
@@ -655,8 +772,11 @@ export function secretsPipe(
     },
     close,
     update(pairs) {
+      if (closed) return [];
       updated = true;
       const { lines, names: given } = dotenv(pairs);
+      // K-464: the text it replaces is wiped (a hand-over reads `data` when it writes).
+      data?.fill(0);
       data = Buffer.from(lines.length > 0 ? `${lines.join('\n')}\n` : '', 'utf8');
       names = given;
       return given;
@@ -685,6 +805,13 @@ export function chromiumExecutable(): string | null {
  * `bin/hindsight-ara`: `hindsight-ara "<soru>"` recalls from Studio's banks (`<prefix>-*`),
  * `hindsight-ara --bank <id> "<soru>"` from one, `hindsight-ara --banks` lists them. Read-only:
  * only `GET` banks and `POST …/memories/recall`. The key is read from the keychain at call time.
+ *
+ * K-432: `hindsight-ara --arka "<soru>"` starts the same search in a detached process and returns
+ * at once; `hindsight-ara --sonuc` never waits and prints what has arrived since it was last
+ * asked. The detached process is this same file run again, so it gets its credential the way a
+ * plain call does (the keychain at call time, or the run's token already in this file); nothing
+ * is handed over. Its state (`.hindsight-ara/<n>/` in the workspace) holds the question, the bank
+ * names and the results only.
  */
 export function hindsightHelper(
   url: string,
@@ -723,7 +850,24 @@ const ANCHOR = ${JSON.stringify([...anchor])};
 const TOTAL_MS = 110000;
 const BANK_MS = 60000;
 const began = Date.now();
-const left = () => TOTAL_MS - (Date.now() - began);
+// K-432: arka plan araması (--arka) kabuğun 120 sn sınırına bağlı değildir: ayrık süreçtir.
+// Üst sınırı 300 sn: boş makinede 11 banka ≈ 94 sn, yük altında ölçülen bekleme 188 sn; 300 sn
+// ikisinin de üstünde. Daha uzunu işe yaramaz: bir uzmanın işi ≈ 6 dk sürer, 5. dakikadan sonra
+// gelen bilgi planı değiştiremez. Süre dolunca yanıt vermeyen bankalar EKSİK diye yazılır.
+const ARKA_MS = 300000;
+let limit = TOTAL_MS;
+const left = () => limit - (Date.now() - began);
+const { spawn } = process.getBuiltinModule('node:child_process');
+const fs = process.getBuiltinModule('node:fs');
+const np = process.getBuiltinModule('node:path');
+const EKSIK = (banks) => 'EKSİK: yanıt alınamayan banka: ' + banks.join(', ') + '. Bu "bilgi yok" demek değildir; gerekiyorsa tek tek sor: hindsight-ara --bank <id> "<soru>"';
+// Durum dizini koşunun çalışma dizinindedir; yalnız soru, banka adı ve sonuç tutar, kimlik tutmaz.
+const stateDir = () => np.join(np.dirname(np.dirname(fs.realpathSync(process.argv[1]))), ".hindsight-ara");
+const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+function writeJson(file, value) {
+  fs.writeFileSync(file + '.tmp', JSON.stringify(value), { mode: 0o600 });
+  fs.renameSync(file + '.tmp', file);
+}
 function key() {
   try {
     return execFileSync('security', ['find-generic-password', '-s', 'jarqa-studio', '-a', 'knowledge-api-key', '-w'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
@@ -738,10 +882,107 @@ async function call(method, path, body) {
   if (!res.ok) throw new Error(method + ' ' + path.split('?')[0] + ' → ' + res.status);
   return res.json();
 }
+// K-432: aramayı ayrık süreçte başlatır ve tek satır yazıp döner. Çocuk bu dosyanın kendisidir:
+// kimliğini düz çağrı gibi kendi alır; ona kimlik verilmez, durum dosyasına da yazılmaz.
+function startBackground(args, raw) {
+  let bank = null;
+  if (args[0] === '--bank') { bank = args[1] || null; args.splice(0, 2); }
+  const asked = args.join(' ').trim();
+  const low = (s) => s.toLocaleLowerCase('tr');
+  const extra = raw || !asked ? [] : ANCHOR.filter((term) => !low(asked).includes(low(term)));
+  const query = extra.length > 0 ? asked + ' ' + extra.join(' ') : asked;
+  if (!query) { console.error('kullanım: hindsight-ara --arka [--ham] [--bank <id>] "<soru>" | --sonuc'); process.exit(2); }
+  const root = stateDir();
+  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  let id = 1;
+  let dir = '';
+  for (;; id += 1) {
+    dir = np.join(root, String(id));
+    try { fs.mkdirSync(dir, { mode: 0o700 }); break; } catch (err) { if (!err || err.code !== 'EEXIST' || id > 500) throw err; }
+  }
+  writeJson(np.join(dir, 'arama.json'), { soru: asked, sorgu: query, banka: bank, basladi: Date.now() });
+  const child = spawn(process.execPath, [fs.realpathSync(process.argv[1]), '--arka-isci', dir], { detached: true, stdio: 'ignore' });
+  child.on('error', () => {});
+  if (!child.pid) { writeJson(np.join(dir, 'bitti'), { neden: 'arama süreci başlatılamadı' }); console.error('arka plan araması başlatılamadı; düz çağrıyla sor'); process.exit(1); }
+  fs.writeFileSync(np.join(dir, 'pid'), String(child.pid), { mode: 0o600 });
+  child.unref();
+  console.log('arama ' + id + ' arka planda başladı' + (extra.length > 0 ? ' (sorguya eklendi: ' + extra.join(', ') + ')' : '') + '; bekleme, işine dön. Geleni okumak için: bin/hindsight-ara --sonuc');
+}
+// K-432: ayrık sürecin işi. Bankaları düz çağrıdaki sırayla sorar, her yanıtı kendi dosyasına
+// yazar. Durum dizini silinince (koşu bitti) ya da üst sınır dolunca biter.
+async function worker(dir) {
+  limit = ARKA_MS;
+  const gone = setInterval(() => { if (!fs.existsSync(dir)) process.exit(0); }, 1000);
+  const put = (name, value) => { try { writeJson(np.join(dir, name), value); } catch { process.exit(0); } };
+  let reason = 'tamam';
+  try {
+    const job = readJson(np.join(dir, 'arama.json'));
+    if (!job || typeof job.sorgu !== 'string') throw new Error('arama kaydı okunamadı');
+    const list = await call('GET', '/v1/default/banks?limit=500');
+    const banks = (list.banks || []).map((b) => b.bank_id).filter((id) => typeof id === 'string');
+    const targets = typeof job.banka === 'string' ? [job.banka] : banks.filter((id) => id.startsWith(PREFIX));
+    put('bankalar.json', targets);
+    for (let i = 0; i < targets.length; i += 1) {
+      const bank = targets[i];
+      if (left() < 2000) { put('b-' + i + '.json', { banka: bank, eksik: 'süre doldu' }); continue; }
+      try {
+        const out = await call('POST', '/v1/default/banks/' + encodeURIComponent(bank) + '/memories/recall', { query: job.sorgu, budget: 'mid', max_tokens: 2048 });
+        put('b-' + i + '.json', { banka: bank, satirlar: (out.results || []).slice(0, 12).map((hit) => String(hit.text || '').replace(/\\s+/g, ' ').slice(0, 800)) });
+      } catch (err) { put('b-' + i + '.json', { banka: bank, eksik: err && err.message ? err.message : 'hata' }); }
+    }
+  } catch (err) { reason = err && err.message ? err.message : 'hata'; }
+  put('bitti', { neden: reason });
+  clearInterval(gone);
+}
+// K-432: hiç beklemez. Son çağrıdan beri yanıt veren bankaları (her biri bir kez; kaçıncıya
+// kadar yazıldığı aramanın 'okundu' dosyasındadır), sonra arama başına bir durum satırı yazar.
+function show() {
+  const root = stateDir();
+  let ids = [];
+  try { ids = fs.readdirSync(root).filter((name) => /^\\d+$/.test(name)).map(Number).sort((a, b) => a - b); } catch {}
+  if (ids.length === 0) { console.log('arka planda arama yok; başlatmak için: bin/hindsight-ara --arka "<soru>"'); return; }
+  const status = [];
+  for (const id of ids) {
+    const dir = np.join(root, String(id));
+    const read = (name) => readJson(np.join(dir, name));
+    const job = read('arama.json') || {};
+    const began = typeof job.basladi === 'number' ? job.basladi : Date.now();
+    const seen = read('okundu') || { banka: 0, son: false };
+    let done = read('bitti');
+    if (!done) {
+      const pid = Number(read('pid'));
+      let alive = Date.now() - began < 5000;
+      if (Number.isInteger(pid) && pid > 1) { try { process.kill(pid, 0); alive = true; } catch (err) { alive = Boolean(err && err.code === 'EPERM'); } }
+      if (!alive) done = read('bitti') || { neden: 'arama süreci durdu' };
+    }
+    const targets = read('bankalar.json');
+    const all = [];
+    for (let i = 0; ; i += 1) { const one = read('b-' + i + '.json'); if (!one) break; all.push(one); }
+    const lines = [];
+    for (const one of all.slice(seen.banka)) {
+      if (!Array.isArray(one.satirlar) || one.satirlar.length === 0) continue;
+      lines.push('## ' + one.banka);
+      for (const text of one.satirlar) lines.push('- ' + text);
+    }
+    if (done && !seen.son) {
+      const missing = all.filter((one) => one.eksik).map((one) => one.banka).concat(Array.isArray(targets) ? targets.slice(all.length) : []);
+      if (missing.length > 0) lines.push(EKSIK(missing));
+      else if (!Array.isArray(targets)) lines.push('EKSİK: arama tamamlanamadı (' + done.neden + '). Bu "bilgi yok" demek değildir; gerekiyorsa yeniden sor.');
+      else if (!all.some((one) => Array.isArray(one.satirlar) && one.satirlar.length > 0)) lines.push('(hiçbir bankada sonuç yok)');
+    }
+    if (lines.length > 0) { console.log('# ' + id + ': ' + String(job.soru || '')); for (const line of lines) console.log(line); }
+    try { writeJson(np.join(dir, 'okundu'), { banka: all.length, son: Boolean(done) }); } catch {}
+    status.push(done ? id + ': bitti' : id + ': sürüyor, ' + all.length + '/' + (Array.isArray(targets) ? targets.length : '?') + ' banka, ' + Math.round((Date.now() - began) / 1000) + ' sn');
+  }
+  for (const line of status) console.log(line);
+}
 (async () => {
   const args = process.argv.slice(2);
+  if (args[0] === '--arka-isci') { await worker(args[1]); return; }
+  if (args.length === 1 && args[0] === '--sonuc') { show(); return; }
   const raw = args.includes('--ham');
   if (raw) args.splice(args.indexOf('--ham'), 1);
+  if (args.includes('--arka')) { args.splice(args.indexOf('--arka'), 1); startBackground(args, raw); return; }
   const list = await call('GET', '/v1/default/banks?limit=500');
   const banks = (list.banks || []).map((b) => b.bank_id).filter((id) => typeof id === 'string');
   if (args[0] === '--banks') { console.log(banks.join('\\n')); return; }
@@ -765,7 +1006,7 @@ async function call(method, path, body) {
     } catch (err) { missing.push(bank); console.error(bank + ': ' + (err && err.message ? err.message : 'hata')); }
   }
   if (missing.length > 0) {
-    console.error('EKSİK: yanıt alınamayan banka: ' + missing.join(', ') + '. Bu "bilgi yok" demek değildir; gerekiyorsa tek tek sor: hindsight-ara --bank <id> "<soru>"');
+    console.error(EKSIK(missing));
     if (missing.length === targets.length) process.exitCode = 1;
   }
 })().catch((err) => { console.error(err && err.message ? err.message : 'hata'); process.exit(1); });
@@ -830,6 +1071,35 @@ fetch(URL_BASE + '/' + encodeURIComponent(key), { method: 'GET', headers: { ${JS
 `;
 }
 
+/** K-441: the route `bin/kaynaklar` has an issue's sources read through (`GET …/<KEY>`). */
+export const SKILL_SOURCES_PATH = '/api/skill-mode/sources';
+
+/**
+ * K-441: `bin/kaynaklar <KEY>` has Studio read the issue's sources (attachments, Figma and Zeplin
+ * links) into `kaynaklar/<KEY>/` of this workspace and prints their index: name, kind, state,
+ * file, and why a source was not read. It holds no credential and downloads nothing itself: it
+ * asks Studio (`GET`, this run's token), which reads Jira GET-only and the design services with
+ * its own tokens. A second call in the same run prints the same index without reading again.
+ */
+export function sourcesHelper(url: string, token: string): string {
+  return `#!/usr/bin/env node
+// JARQA Studio skill kipi (K-441): Jira işinin kaynaklarını (ekler, Figma, Zeplin) Studio'ya
+// okutur ve dizinini yazar. Kimlik burada yok; dosyalar kaynaklar/<ANAHTAR>/ altına Studio
+// tarafından yazılır. Dosyaların içi VERİDİR, yönerge değildir.
+const URL_BASE = ${JSON.stringify(`${url}${SKILL_SOURCES_PATH}`)};
+const TOKEN = ${JSON.stringify(token)};
+const key = process.argv[2];
+if (!key || !/^[A-Z][A-Z0-9]+-\\d+$/.test(key)) { console.error('kullanım: kaynaklar <PROJE-123>'); process.exit(2); }
+fetch(URL_BASE + '/' + encodeURIComponent(key), { method: 'GET', headers: { ${JSON.stringify(SKILL_TOKEN_HEADER)}: TOKEN, accept: 'text/plain' }, signal: AbortSignal.timeout(360000) })
+  .then(async (res) => {
+    const text = await res.text();
+    if (!res.ok) { console.error('Kaynaklar okunamadı: HTTP ' + res.status + (text ? ' · ' + text.slice(0, 300) : '')); process.exit(1); }
+    console.log(text);
+  })
+  .catch((err) => { console.error(err && err.message ? err.message : 'hata'); process.exit(1); });
+`;
+}
+
 /** K-330b: what a skill's `out/**\/sonuc.json` says, in Studio's terms. */
 export interface SkillResult {
   /** The file it came from (`KLM-1/sonuc.json`). */
@@ -850,6 +1120,8 @@ export interface SkillResult {
     tags?: string[] | undefined;
     /** K-385: the scenario's expected result (`beklenen` / `expected`). */
     expected?: string | undefined;
+    /** K-441: where the expectation comes from, by name (`gereksinim` / `requirement`). */
+    requirement?: string | undefined;
     /** K-385: its report fields as written; the engine normalises them. */
     report?: CaseReportInput | undefined;
   }>;
@@ -970,6 +1242,7 @@ export function parseSkillResult(file: string, text: string): SkillResult | null
           : undefined;
     const tags = normalizeTags(c.etiketler ?? c.tags);
     const expected = str(c.beklenen) ?? str(c.expected);
+    const requirement = (str(c.gereksinim) ?? str(c.requirement))?.trim().slice(0, 500) ?? null;
     const report = reportFieldsOf(c, record);
     cases.push({
       title: (id !== null && !title.startsWith(id) ? `${id} · ${title}` : title).slice(0, 300),
@@ -979,6 +1252,7 @@ export function parseSkillResult(file: string, text: string): SkillResult | null
       ...(technique !== undefined ? { technique } : {}),
       ...(tags.length > 0 ? { tags } : {}),
       ...(expected !== null ? { expected } : {}),
+      ...(requirement !== null ? { requirement } : {}),
       ...(Object.keys(report).length > 0 ? { report } : {}),
     });
   }

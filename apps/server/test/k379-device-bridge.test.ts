@@ -29,8 +29,8 @@ import {
   narrowDevices,
 } from '../src/device-bridge/allowlist.ts';
 import { SkillFrames, type SkillFramesOptions } from '../src/agents/skill-frames.ts';
-import { maskOutput } from '../src/device-bridge/hub.ts';
-import { judgeMeasurement, measureSourceOf } from '../src/execution/measured.ts';
+import { maskOutput, type DeviceBridgeHub } from '../src/device-bridge/hub.ts';
+import { judgeMeasurement, measureToolOf } from '../src/execution/measured.ts';
 import { unsoundPass } from '../src/reports/outcome.ts';
 import { CASE, rig } from './execution-fakes.ts';
 import { deviceKindOf, PROXY_PATH, platformOf } from '../src/device-bridge/index.ts';
@@ -38,47 +38,27 @@ import { isClassifiedRoute } from '../src/identity/ownership.ts';
 import { McpKeys } from '../src/identity/mcp-keys.ts';
 import { serverConfig } from '../src/mcp/launch.ts';
 import { isDeviceBridgeDoor } from '../src/routes/device-bridge.ts';
-import type { RuntimeEvent, TurnInput } from '../src/providers/types.ts';
-import { agentChat, agentMd, FIXTURE_SKILLS, writeLibrary } from './agent-helpers.ts';
+import { AYSE, bearer, BORA, BRIDGE, dev, DEVICE, hello, READY, web, world } from './bridge-rig.ts';
 import { idle } from './chat-helpers.ts';
-import type { Logger } from '../src/logger.ts';
 import { captureLogger, listen, startApp, tempDir } from './helpers.ts';
 
-const AYSE = 'ayse@example.test';
-const BORA = 'bora@example.test';
-const DEVICE = 'emulator-5554';
 const ctx = { deviceId: DEVICE, allowedOrigins: ['https://test.example.test'] };
-const dev = (...args: string[]) => [...args, '--device', DEVICE];
-const web = (who: string) => ({ 'x-forwarded-email': who });
-const bearer = (token: string) => ({ authorization: 'Bearer ' + token });
-const BRIDGE = '/api/device-bridge';
+/**
+ * K-433: what the hub's record of a run says about its device (why there is none, or which iPhone
+ * note applies). `DeviceBridge.runNote` read the same record and had no caller; it is gone, and
+ * the tests that went through it read the record itself.
+ */
+const noteOf = (info: ReturnType<DeviceBridgeHub['runInfo']>): string | null =>
+  info === null
+    ? null
+    : info.blocked !== null
+      ? info.blocked.message
+      : info.realOnSimulator
+        ? DEVICE_BRIDGE_REAL_IPHONE_NOTE
+        : info.iphoneNote
+          ? DEVICE_BRIDGE_IPHONE_NOTE
+          : null;
 const STUDIO_URL = 'https://studio.example.test';
-const hello = (computerId = 'aaaaaaaa-0001', computer = 'Ayse MacBook') => ({
-  protocol: 1,
-  bridge: 'mac/2',
-  computerId,
-  computer,
-  os: 'macos',
-  osVersion: '27.0',
-  mobilecli: '1.0.32',
-});
-const READY = {
-  android: 'ready',
-  ios: 'no_xcode',
-  starting: null,
-  iphonePlugged: false,
-  devices: [
-    {
-      id: DEVICE,
-      platform: 'android',
-      kind: 'emulator',
-      name: 'Pixel 8',
-      osVersion: '15',
-      online: true,
-    },
-  ],
-};
-
 /** What the pinned mobile tool really calls: let through at Studio's door AND by the bridge. */
 const PINNED_CALLS: string[][] = [
   ['--version'],
@@ -208,6 +188,82 @@ describe('K-379: the allow-list', () => {
     },
   );
 
+  // K-466 (mac/4): on a Mac with memory for two devices the bridge runs as two halves, one per
+  // platform, each with a session of its own. Studio's queue counts on what a half answers for.
+  it.skipIf(!existsSync('/bin/zsh'))(
+    'K-466: a half of the bridge (jarqa-kopru.zsh) answers for its own platform only',
+    () => {
+      const script = path.resolve(
+        import.meta.dirname,
+        '../src/device-bridge/install/jarqa-kopru.zsh',
+      );
+      const home = tempDir();
+      // Loaded for its functions only; the computer's own tools are replaced by what the case says.
+      const run = (code: string, env: Record<string, string> = {}) => {
+        const done = spawnSync(
+          '/bin/zsh',
+          ['-f', '-c', `source "$1" yalniz-tanimlar; ${code}`, 'zsh', script],
+          {
+            env: { HOME: home, JARQA_DIR: path.join(home, 'jarqa'), PATH: '/usr/bin:/bin', ...env },
+            encoding: 'utf8',
+          },
+        );
+        return { status: done.status, out: done.stdout.trim() };
+      };
+      expect(run('print -r -- $VERSION').out).toBe('mac/4');
+
+      // Two sessions only where an emulator and a simulator fit in memory together.
+      expect(run('sysctl() { print 8589934592 }; parallel').status).toBe(1);
+      expect(run('sysctl() { print 17179869184 }; parallel').status).toBe(0);
+      expect(run('sysctl() { print 8589934592 }; parallel', { JARQA_PARALEL: '1' }).status).toBe(0);
+      expect(run('sysctl() { print 17179869184 }; parallel', { JARQA_PARALEL: '0' }).status).toBe(
+        1,
+      );
+
+      // The Android half keeps the computer's id, the iPhone half has one of its own.
+      const ids = run(
+        'ioreg() { print \'"IOPlatformUUID" = "ABC"\' }; computer_id; computer_id ios',
+      ).out.split('\n');
+      expect(ids[0]).toMatch(/^[a-f0-9]{32}$/);
+      expect(ids[1]).toMatch(/^[a-f0-9]{32}$/);
+      expect(ids[1]).not.toBe(ids[0]);
+
+      // "any" is the half's own platform, and the other platform is always "nothing here".
+      const devices =
+        'IDS=(Pixel_8 SIM-1) PLATFORMS=(android ios) KINDS=(emulator simulator) NAMES=(a b); ';
+      const picked = (part: string, want: string) =>
+        run(`${devices}PART=${part}; choose ${want}; print -r -- $IDS[PICK]`).out;
+      expect(picked('', 'any')).toBe('Pixel_8');
+      expect(picked('android', 'any')).toBe('Pixel_8');
+      expect(picked('ios', 'any')).toBe('SIM-1');
+      const seen = (part: string) =>
+        run(
+          'find_tools() { ADB=/usr/bin/true DEVELOPER_DIR=/x }; glance() { }; ' +
+            'running() { print "Pixel_8\\tandroid\\temulator\\tPixel 8\\t15\\nSIM-1\\tios\\tsimulator\\tiPhone 17\\t27.0" }; ' +
+            'simulators() { print "SIM-1\\tiPhone 17" }; ' +
+            `T=$JARQA_DIR PART=${part}; find_tools; scan; print -r -- $ANDROID $IOS $IDS`,
+        ).out;
+      expect(seen('')).toBe('ready ready Pixel_8 SIM-1');
+      expect(seen('android')).toBe('ready no_simulator Pixel_8');
+      expect(seen('ios')).toBe('no_device ready SIM-1');
+
+      // A half ends when its parent is no longer its starter, also when the starter's number is
+      // alive in another process (here: this shell's own).
+      expect(run('PART=android MAIN=$$; orphan').status).toBe(0);
+      expect(run('PART=android MAIN=$sysparams[ppid]; orphan').status).toBe(1);
+      expect(run('PART= MAIN=1; orphan').status).toBe(1);
+
+      // The halves never write into the same temporary file: while one is between writing and
+      // moving, the other has opened its own and not written yet; the file is never empty.
+      expect(
+        run(
+          'mkdir -p $DIR; mv() { ( PART=ios; print() { : }; mv() { : }; put kopru.durum b ); command mv "$@" }; ' +
+            'PART=android; put kopru.durum a; print -r -- "[$(<$DIR/kopru.durum)]"',
+        ).out,
+      ).toBe('[a]');
+    },
+  );
+
   it('refuses everything else', () => {
     const refused: [string[], string][] = [
       [[], 'empty'],
@@ -326,192 +382,6 @@ describe('K-379: the allow-list', () => {
     expect(platformOf('telefonumda aç')).toBe('any');
   });
 });
-
-const MOBILE_AGENTS = {
-  'mobile-test-expert': agentMd('mobile-test-expert', {
-    tools: ['skill.read', 'run.start', 'run.case', 'run.finish'],
-    capabilities: ['mobile_testing'],
-    skills: ['test-design'],
-  }),
-  'ui-test-expert': agentMd('ui-test-expert', { tools: ['skill.read'], skills: ['test-design'] }),
-  // Düzeltme 8: the agent people talk to by default; it hands the work out and drives no device.
-  'qa-orchestrator': agentMd('qa-orchestrator', { tools: ['agent.run'] }),
-};
-
-async function world(
-  options: {
-    keysFile?: boolean;
-    guards?: 'on' | 'off';
-    logger?: Logger;
-    onEvent?: (event: { type: string; detail?: string }) => void;
-    now?: () => number;
-    /** K-391: the hub's own time limits (ms), on top of the short ones below. */
-    timeouts?: Record<string, number>;
-    /** K-391: what the uploaded file "is" (the real reader has its own test). */
-    inspect?: (filePath: string, fileName: string) => Promise<InspectResult>;
-  } = {},
-) {
-  const dataDir = tempDir();
-  const keysFile = path.join(dataDir, 'mcp-keys.json');
-  const { app, provider } = await agentChat({
-    dataDir,
-    libraryDir: writeLibrary(MOBILE_AGENTS, FIXTURE_SKILLS),
-    skillModePlaywright: () => null,
-    ...(options.logger !== undefined ? { logger: options.logger } : {}),
-    config: {
-      deployment: 'pod',
-      identityHeader: 'x-forwarded-email',
-      delegateSecret: 'kume-mcp-ortak-sirri-0123456789',
-      mcpPublicUrl: 'https://studio.example.test/mcp',
-      guards: options.guards ?? 'off',
-      ...(options.keysFile === false ? {} : { mcpKeysFile: keysFile }),
-    },
-    deviceBridgeHub: {
-      pollMs: 150,
-      timeouts: { cli: 700, screenshot: 700, prepare: 700, release: 200, ...options.timeouts },
-      ...(options.onEvent !== undefined ? { onEvent: options.onEvent } : {}),
-      ...(options.now !== undefined ? { now: options.now } : {}),
-    },
-    ...(options.inspect !== undefined ? { testApps: { inspect: options.inspect } } : {}),
-  });
-  const call = (
-    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
-    url: string,
-    headers: Record<string, string> = {},
-    payload?: unknown,
-    remoteAddress = '10.42.0.17',
-  ) =>
-    app.inject({
-      method,
-      url,
-      headers,
-      remoteAddress,
-      ...(payload !== undefined ? { payload: payload as object } : {}),
-    });
-  const key = async (who: string): Promise<string> => {
-    const issued = await call('POST', '/api/me/mcp-key', web(who));
-    expect(issued.statusCode, issued.body).toBe(201);
-    return issued.json().key as string;
-  };
-  const connect = async (who: string, body = hello(), state: object | null = READY) => {
-    const opened = await call('POST', BRIDGE + '/sessions', bearer(await key(who)), body);
-    expect(opened.statusCode, opened.body).toBe(201);
-    const session = opened.json().session as string;
-    if (state !== null)
-      expect((await call('PUT', BRIDGE + '/state', bearer(session), state)).statusCode).toBe(204);
-    return session;
-  };
-  const userId = async (who: string): Promise<string> =>
-    (await call('GET', '/api/me', web(who))).json().identity.user.id as string;
-  /** One poll; answers the job with `answer` (or leaves it unanswered). */
-  const serve = async (
-    session: string,
-    answer: (
-      kind: string,
-      args: string[],
-    ) => { exit?: number; body?: string | Buffer; stderr?: string } | null,
-    lane = 'action',
-  ) => {
-    const next = await call('GET', BRIDGE + '/next?lane=' + lane, bearer(session));
-    if (next.statusCode !== 200)
-      return { status: next.statusCode, kind: null, args: [] as string[] };
-    const [id = '', kind = '', ...rest] = next.body.split(' ');
-    const args = rest.map((word) => Buffer.from(word.slice(1), 'base64').toString('utf8'));
-    const reply = answer(kind, args);
-    if (reply !== null) {
-      const posted = await app.inject({
-        method: 'POST',
-        url: BRIDGE + '/results/' + id,
-        headers: {
-          ...bearer(session),
-          'content-type': 'application/octet-stream',
-          'x-exit': String(reply.exit ?? 0),
-          'x-stderr': Buffer.from(reply.stderr ?? '').toString('base64'),
-        },
-        payload:
-          typeof reply.body === 'string'
-            ? Buffer.from(reply.body)
-            : (reply.body ?? Buffer.alloc(0)),
-      });
-      expect(posted.statusCode, posted.body).toBe(204);
-    }
-    return { status: 200, kind, args, id };
-  };
-  const prepared = JSON.stringify({
-    status: 'ready',
-    device: READY.devices[0],
-    android: 'ready',
-    ios: 'no_xcode',
-  });
-  /** A bridge that answers until told to stop: prepare, then every command with `run`. */
-  const bridgeLoop = (
-    session: string,
-    run: (args: string[]) => { exit?: number; body?: string | Buffer; stderr?: string },
-    /** What `prepare` answers (platform, kind, device id); default: the Android emulator. */
-    prepare?: (args: string[]) => string,
-  ) => {
-    const seen: { kind: string; args: string[] }[] = [];
-    let stop = false;
-    const done = (async () => {
-      while (!stop) {
-        const got = await serve(session, (kind, args) => {
-          seen.push({ kind, args });
-          if (kind === 'prepare') return { body: prepare?.(args) ?? prepared };
-          if (kind === 'release' || kind === 'close') return kind === 'close' ? null : {};
-          return run(args);
-        });
-        if (got.status === 401) break;
-      }
-    })();
-    return {
-      seen,
-      stop: async () => {
-        stop = true;
-        await done;
-      },
-    };
-  };
-  /** One message of `who` to an agent; what the provider was given (null: it was never called). */
-  const ask = async (
-    who: string,
-    agentId: string,
-    text: string,
-    during?: (input: TurnInput) => Promise<void>,
-    /** K-391: more fields of the request (the choice made by hand). */
-    extra: object = {},
-  ) => {
-    let seen: TurnInput | null = null;
-    provider.script = async function* (input): AsyncGenerator<RuntimeEvent> {
-      seen = input;
-      yield { type: 'session', sessionId: null, mode: 'new' };
-      if (during !== undefined) await during(input);
-      yield { type: 'text', text: 'tamam' };
-      yield { type: 'done', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
-    };
-    const sent = await call('POST', '/api/conversations', web(who), {
-      text,
-      clientRequestId: randomUUID(),
-      agentId,
-      ...extra,
-    });
-    if (sent.statusCode === 202) await idle(app, sent.json().conversation.id as string);
-    return { sent, seen: seen as TurnInput | null };
-  };
-  return {
-    app,
-    dataDir,
-    keysFile,
-    call,
-    key,
-    connect,
-    userId,
-    serve,
-    bridgeLoop,
-    prepared,
-    ask,
-    bridge: app.studio.deviceBridge!,
-  };
-}
 
 describe('K-379: the door', () => {
   it('exists only where people have personal MCP keys', async () => {
@@ -792,14 +662,15 @@ describe("K-379: a run and its owner's computer", () => {
     expect(await w.bridge.exec('dbr_' + 'y'.repeat(43), ['devices'])).toBeNull();
     // The computer is busy while the run holds it; free again afterwards.
     expect((await w.call('GET', BRIDGE, web(AYSE))).json().computers[0].busy).toBe(true);
-    expect(() =>
-      w.bridge.hub.bind({
-        runId: 'run-2',
-        userId: ayse,
-        platform: 'any',
-        allowedOrigins: () => [],
-      }),
-    ).toThrow(/başka bir test sürüyor/);
+    // K-466: a second test waits; one that is stopped while it waits leaves the computer alone.
+    w.bridge.hub.bind({
+      runId: 'run-2',
+      userId: ayse,
+      platform: 'any',
+      allowedOrigins: () => [],
+    });
+    expect(w.bridge.hub.waiting('run-2')).toBe(true);
+    w.bridge.hub.release('run-2');
     w.bridge.hub.release('run-1');
     expect(await w.bridge.exec(bound.token, ['devices'])).toBeNull();
     await loop.stop();
@@ -922,7 +793,7 @@ describe("K-379: a run and its owner's computer", () => {
     const result = await pending;
     expect(result!.exit).toBe(1);
     expect(result!.stderr).toContain('açılamadı');
-    expect(w.bridge.runNote('r1')).toContain('açılamadı');
+    expect(noteOf(w.bridge.hub.runInfo('r1'))).toContain('açılamadı');
   });
 
   it('counts the computer as connected while it prepares a device, however long that takes', async () => {
@@ -982,7 +853,7 @@ describe("K-379: a run and its owner's computer", () => {
       const result = await pending;
       expect(result!.exit).toBe(1);
       expect(result!.stderr).toMatch(sentence);
-      expect(w.bridge.runNote(runId)).toMatch(sentence);
+      expect(noteOf(w.bridge.hub.runInfo(runId))).toMatch(sentence);
       w.bridge.hub.release(runId);
       await w.serve(session, () => ({}));
     }
@@ -1824,8 +1695,8 @@ describe('K-379: the screen list is a measurement the server judges', () => {
   });
 
   it('judges contains / notContains, and nothing else', () => {
-    expect(measureSourceOf(TOOL)).toBe('screen');
-    expect(measureSourceOf('mobile:mobile_take_screenshot')).toBeNull();
+    expect(measureToolOf(TOOL)?.source).toBe('screen');
+    expect(measureToolOf('mobile:mobile_take_screenshot')).toBeNull();
     const seen = { succeeded: true, output: LIST };
     expect(judgeMeasurement('screen', seen, { contains: '128 ilan bulundu' })).toMatchObject({
       type: 'mcp.screen.contains',
@@ -2827,14 +2698,14 @@ describe('K-391: the test app on the run’s device', () => {
     expect(again.statusCode, again.body).toBe(202);
     await idle(w.app, again.json().conversation.id as string);
     await loop.stop();
-    // The run had the computer (its model never called a mobile tool, so no device was asked for).
-    expect(loop.seen.map((job) => job.kind)).toEqual(['release']);
+    // The run had the computer, and its device before the model was asked (K-466).
+    expect(loop.seen.map((job) => job.kind)).toEqual(['prepare', 'release']);
     expect((await w.call('GET', '/api/conversations', web(AYSE))).json().items).toHaveLength(1);
   });
 
   it('K-391: a choice by hand is checked before anything is stored, too', async () => {
     const w = await world();
-    await w.connect(AYSE);
+    const loop = w.bridgeLoop(await w.connect(AYSE), () => ({ body: '{}' }));
     const refused = await w.call('POST', '/api/conversations', web(AYSE), {
       text: 'Android uygulamasında ilan ara',
       agentId: 'mobile-test-expert',
@@ -2846,6 +2717,7 @@ describe('K-391: the test app on the run’s device', () => {
     // A request that is not a mobile test is not asked anything about devices.
     const plain = await w.ask(AYSE, 'mobile-test-expert', 'Merhaba, ne yapabilirsin?');
     expect([202, 409]).toContain(plain.sent.statusCode);
+    await loop.stop();
   });
 
   it('K-391: a request for an emulator never runs on a phone, whatever the bridge answers', async () => {
@@ -3134,7 +3006,7 @@ describe('K-431: a real iPhone was asked for', () => {
       ).toEqual(row.asked);
       expect(info.device?.id ?? null, row.name).toBe(row.device);
       expect(info.blocked === null, row.name).toBe(row.device !== null);
-      const note = w.bridge.runNote(runId);
+      const note = noteOf(w.bridge.hub.runInfo(runId));
       if (row.note === null || typeof row.note === 'string') expect(note, row.name).toBe(row.note);
       else expect(note, row.name).toMatch(row.note);
       expect(info.realOnSimulator, row.name).toBe(note === DEVICE_BRIDGE_REAL_IPHONE_NOTE);
@@ -3214,7 +3086,7 @@ describe('K-431: a real iPhone was asked for', () => {
     const { sent } = await w.ask(AYSE, 'mobile-test-expert', TEXT, async (input) => {
       await input.profile!.externalMcp!.launch();
       after = input.profile!.externalMcp!.promptAfterLaunch?.() ?? '';
-      note = w.bridge.runNote(runId());
+      note = noteOf(w.bridge.hub.runInfo(runId()));
     });
     expect(sent.statusCode, sent.body).toBe(202);
     expect(note).toBe(DEVICE_BRIDGE_REAL_IPHONE_NOTE);
@@ -3265,11 +3137,11 @@ describe('K-431: a real iPhone was asked for', () => {
       const tool = input.profile!.tools.find((spec) => spec.id === 'device.use')!;
       const use = (platform: string) =>
         tool.run({ platform }) as Promise<{ text: string; isError?: boolean }>;
-      notes.push(w.bridge.runNote(runId()));
+      notes.push(noteOf(w.bridge.hub.runInfo(runId())));
       said.push(await use('ios'));
-      notes.push(w.bridge.runNote(runId()));
+      notes.push(noteOf(w.bridge.hub.runInfo(runId())));
       said.push(await use('android'));
-      notes.push(w.bridge.runNote(runId()));
+      notes.push(noteOf(w.bridge.hub.runInfo(runId())));
     });
     expect(sent.statusCode, sent.body).toBe(202);
     // On the Android phone nothing is said.

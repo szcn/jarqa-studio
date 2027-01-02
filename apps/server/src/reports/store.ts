@@ -461,7 +461,7 @@ export class ReportStore {
    */
   reportFingerprint(runId: string): string | null {
     const row = this.#get(
-      `SELECT r.state, r.result, r.finished_at, r.state_reason, r.jira_key, r.app_versions_json,
+      `SELECT r.state, r.result, r.finished_at, r.state_reason, r.jira_key, r.app_versions_json, r.sources_json,
           (SELECT group_concat(c.id || ':' || c.state || ':' || coalesce(c.result, '') || ':' ||
              coalesce(c.result_reason, '') || ':' || coalesce(c.verification_json, '') || ':' ||
              coalesce(c.defect_json, ''), '|') FROM test_cases c WHERE c.run_id = r.id) AS cases,

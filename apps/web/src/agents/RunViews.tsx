@@ -9,6 +9,7 @@ import { queryClient } from '../api/queries';
 import {
   Badge,
   Button,
+  listCard,
   Select,
   Skeleton,
   StatusIndicator,
@@ -413,7 +414,7 @@ export function TrialTab({ detail, unsaved }: { detail: AgentDetail; unsaved: bo
         ) : null}
       </Section>
       {runId === null ? null : (
-        <Section title={t('agents.trial.result')}>
+        <Section measure="column" title={t('agents.trial.result')}>
           <RunView runId={runId} />
         </Section>
       )}
@@ -443,11 +444,11 @@ export function RunsTab({ agentId }: { agentId: string }) {
   const items = [...runs.data.items].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   return (
     <div className="flex flex-col gap-4" data-testid="agent-tab-runs">
-      <Section title={t('agents.runs.title')} description={t('agents.runs.body')}>
+      <Section measure="column" title={t('agents.runs.title')} description={t('agents.runs.body')}>
         {items.length === 0 ? (
           <Notice testId="agent-runs-empty">{t('agents.runs.empty')}</Notice>
         ) : (
-          <ul className="rounded-sm border border-line" data-testid="agent-runs">
+          <ul className={listCard} data-testid="agent-runs">
             {items.map((run) => {
               const open = openId === run.id;
               const duration = runDurationMs(run);
@@ -455,7 +456,7 @@ export function RunsTab({ agentId }: { agentId: string }) {
               return (
                 <li
                   key={run.id}
-                  className="flex flex-col gap-3 border-b border-line-subtle px-3 py-2.5 last:border-b-0"
+                  className="flex flex-col gap-1.5 border-b border-line-subtle px-4 py-2.5 last:border-b-0"
                   data-testid="agent-run-row"
                   data-run={run.id}
                   data-status={run.status}
@@ -487,8 +488,14 @@ export function RunsTab({ agentId }: { agentId: string }) {
                       {t(open ? 'agents.runs.hide' : 'agents.runs.show')}
                     </Button>
                   </div>
-                  <p className="line-clamp-2 text-sm break-words text-fg-body">{run.input}</p>
-                  {open ? <RunView runId={run.id} /> : null}
+                  <p className="line-clamp-2 text-sm break-words text-fg-body @3xl:line-clamp-1">
+                    {run.input}
+                  </p>
+                  {open ? (
+                    <div className="pt-1.5 pb-1">
+                      <RunView runId={run.id} />
+                    </div>
+                  ) : null}
                 </li>
               );
             })}

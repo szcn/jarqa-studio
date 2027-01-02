@@ -108,9 +108,11 @@ describe('K-390: the devices of a run', () => {
       { platform: 'android', version: '4.2.1 (902)', source: 'agent' },
     ]);
     const html = await htmlOf(w, runId);
-    expect(html).toContain('<div><dt>iOS</dt><dd>iPhone 16 Pro</dd></div>');
+    expect(html).toContain('<div><dt>iOS</dt><dd>iPhone 16 Pro (simülatör)</dd></div>');
     expect(html).toContain('<div><dt>Android</dt><dd>4.2.1 (902) · Pixel 8, Android 15</dd></div>');
-    expect(heroOf(html)).toContain('iOS iPhone 16 Pro Android 4.2.1 (902) · Pixel 8, Android 15');
+    expect(heroOf(html)).toContain(
+      'iOS iPhone 16 Pro (simülatör) Android 4.2.1 (902) · Pixel 8, Android 15',
+    );
   });
 
   it('is in the failure summary, one line per platform: the developer sees where it ran', async () => {
@@ -124,7 +126,9 @@ describe('K-390: the devices of a run', () => {
       '4.2.1 (902)',
     );
     const text = failureSummaryText(await jsonOf(w, runId), null);
-    expect(text).toContain('\niOS: iPhone 16 Pro\nAndroid: 4.2.1 (902) · Pixel 8, Android 15\n');
+    expect(text).toContain(
+      '\niOS: iPhone 16 Pro (simülatör)\nAndroid: 4.2.1 (902) · Pixel 8, Android 15\n',
+    );
     expect(text).not.toContain('Uygulama sürümü');
   });
 

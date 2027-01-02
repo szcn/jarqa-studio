@@ -16,6 +16,7 @@ import { selectSendBlock, useChat } from '../store';
 import { EnvironmentAddress, EnvironmentChoice } from './EnvironmentApprovalCard';
 import { answersDirectly, isGraphQuestion } from './graph';
 import { GraphQuestionNote } from './GraphQuestionNote';
+import { QuestionActions, QuestionBody } from './layout';
 import {
   applyQuestion,
   questionFailureText,
@@ -522,7 +523,7 @@ export function SecretQuestionCard({ question }: QuestionCardProps) {
     mayWrite && expected.some((item) => item.oneTime !== true && item.vault !== undefined);
   return (
     <form
-      className="flex min-w-0 flex-col gap-3"
+      className="flex min-h-0 min-w-0 flex-col gap-3"
       autoComplete="off"
       data-testid="secret-question"
       data-graph-question={graph ? 'true' : undefined}
@@ -531,125 +532,129 @@ export function SecretQuestionCard({ question }: QuestionCardProps) {
         void send();
       }}
     >
-      {graph ? <GraphQuestionNote question={question} /> : null}
-      {question.questions.map((item) =>
-        item.kind === 'secret' ? (
-          <SecretField
-            key={item.id}
-            item={item}
-            testRunId={question.testRunId}
-            graph={graph}
-            filled={filled[item.id] ?? false}
-            declined={declined[item.id] ?? false}
-            disabled={locked}
-            register={register}
-            onFilled={(next) => edit(setFilled, item.id, next)}
-            onDeclined={(next) => decline(item.id, next)}
-          />
-        ) : item.kind === 'environment' ? (
-          <EnvironmentChoice
-            key={item.id}
-            item={item}
-            value={decisions[item.id] ?? null}
-            disabled={locked}
-            onChange={(next) => edit(setDecisions, item.id, next)}
-          />
-        ) : item.options.length > 0 ? (
-          <ChoiceField
-            key={item.id}
-            item={item}
-            value={chosen[item.id] ?? []}
-            disabled={locked}
-            onChange={(next) => edit(setChosen, item.id, next)}
-          />
-        ) : (
-          <Textarea
-            key={item.id}
-            label={item.text}
-            value={texts[item.id] ?? ''}
-            placeholder={t('questions.freePlaceholder')}
-            maxHeight={200}
-            rows={2}
-            maxLength={4000}
-            disabled={locked}
-            onChange={(event) => edit(setTexts, item.id, event.target.value)}
-            data-testid="question-free"
-          />
-        ),
-      )}
-      {expected.length > 0 ? (
-        <p className="text-xs text-fg-muted" data-testid="secret-hint">
-          {savesToVault ? (
-            t('questions.secret.hintVault')
-          ) : graph ? (
-            t('questions.secret.graphHint')
+      <QuestionBody>
+        {graph ? <GraphQuestionNote question={question} /> : null}
+        {question.questions.map((item) =>
+          item.kind === 'secret' ? (
+            <SecretField
+              key={item.id}
+              item={item}
+              testRunId={question.testRunId}
+              graph={graph}
+              filled={filled[item.id] ?? false}
+              declined={declined[item.id] ?? false}
+              disabled={locked}
+              register={register}
+              onFilled={(next) => edit(setFilled, item.id, next)}
+              onDeclined={(next) => decline(item.id, next)}
+            />
+          ) : item.kind === 'environment' ? (
+            <EnvironmentChoice
+              key={item.id}
+              item={item}
+              value={decisions[item.id] ?? null}
+              disabled={locked}
+              onChange={(next) => edit(setDecisions, item.id, next)}
+            />
+          ) : item.options.length > 0 ? (
+            <ChoiceField
+              key={item.id}
+              item={item}
+              value={chosen[item.id] ?? []}
+              disabled={locked}
+              onChange={(next) => edit(setChosen, item.id, next)}
+            />
           ) : (
-            <>
-              {t('questions.secret.hint')}{' '}
-              {question.testRunId === null ? t('questions.secret.pendingNote') : null}
-            </>
-          )}
-        </p>
-      ) : null}
-      {error ? (
-        <p className="text-xs text-failure" role="alert" data-testid="question-error">
-          {error}
-        </p>
-      ) : waits ? (
-        <p className="text-xs text-fg-muted" role="status" data-testid="question-busy">
-          {t('questions.busy')}
-        </p>
-      ) : needsSecret ? (
-        <p id={neededId} className="text-xs text-fg-muted" data-testid="secret-needed">
-          {t('questions.secret.needed')}
-        </p>
-      ) : null}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          type="submit"
-          size="sm"
-          variant="primary"
-          loading={busy === 'send'}
-          disabled={blocked !== null || busy === 'dismiss' || needsSecret}
-          aria-describedby={needsSecret && error === null && !waits ? neededId : undefined}
-          data-testid="question-answer"
-          className="pointer-coarse:h-10"
-        >
-          {t('questions.secret.send')}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          loading={busy === 'dismiss' && !confirming}
-          disabled={busy === 'send' || confirming}
-          onClick={() => {
-            // Closing the question of a waiting run ends that run: asked first.
-            if (question.testRunId !== null) setConfirming(true);
-            else void dismiss();
-          }}
-          data-testid="question-dismiss"
-          className="pointer-coarse:h-10"
-        >
-          {t('questions.dismiss')}
-        </Button>
-      </div>
-      {confirming ? (
-        <InlineConfirm
-          testId="question-dismiss-confirm"
-          danger
-          busy={busy === 'dismiss'}
-          title={t('questions.dismissConfirm.title')}
-          body={t('questions.dismissConfirm.body')}
-          confirmLabel={t('questions.dismissConfirm.accept')}
-          onConfirm={() => void dismiss()}
-          onCancel={() => setConfirming(false)}
-        />
-      ) : null}
-      {question.testRunId !== null ? (
-        <p className="text-xs text-fg-muted" data-testid="question-dismiss-note">
-          {t('questions.secret.dismissClosesRun')}
-        </p>
-      ) : null}
+            <Textarea
+              key={item.id}
+              label={item.text}
+              value={texts[item.id] ?? ''}
+              placeholder={t('questions.freePlaceholder')}
+              maxHeight={200}
+              rows={2}
+              maxLength={4000}
+              disabled={locked}
+              onChange={(event) => edit(setTexts, item.id, event.target.value)}
+              data-testid="question-free"
+            />
+          ),
+        )}
+        {expected.length > 0 ? (
+          <p className="text-xs text-fg-muted" data-testid="secret-hint">
+            {savesToVault ? (
+              t('questions.secret.hintVault')
+            ) : graph ? (
+              t('questions.secret.graphHint')
+            ) : (
+              <>
+                {t('questions.secret.hint')}{' '}
+                {question.testRunId === null ? t('questions.secret.pendingNote') : null}
+              </>
+            )}
+          </p>
+        ) : null}
+      </QuestionBody>
+      <QuestionActions>
+        {error ? (
+          <p className="text-xs text-failure" role="alert" data-testid="question-error">
+            {error}
+          </p>
+        ) : waits ? (
+          <p className="text-xs text-fg-muted" role="status" data-testid="question-busy">
+            {t('questions.busy')}
+          </p>
+        ) : needsSecret ? (
+          <p id={neededId} className="text-xs text-fg-muted" data-testid="secret-needed">
+            {t('questions.secret.needed')}
+          </p>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="submit"
+            size="sm"
+            variant="primary"
+            loading={busy === 'send'}
+            disabled={blocked !== null || busy === 'dismiss' || needsSecret}
+            aria-describedby={needsSecret && error === null && !waits ? neededId : undefined}
+            data-testid="question-answer"
+            className="pointer-coarse:h-10"
+          >
+            {t('questions.secret.send')}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            loading={busy === 'dismiss' && !confirming}
+            disabled={busy === 'send' || confirming}
+            onClick={() => {
+              // Closing the question of a waiting run ends that run: asked first.
+              if (question.testRunId !== null) setConfirming(true);
+              else void dismiss();
+            }}
+            data-testid="question-dismiss"
+            className="pointer-coarse:h-10"
+          >
+            {t('questions.dismiss')}
+          </Button>
+        </div>
+        {confirming ? (
+          <InlineConfirm
+            testId="question-dismiss-confirm"
+            danger
+            busy={busy === 'dismiss'}
+            title={t('questions.dismissConfirm.title')}
+            body={t('questions.dismissConfirm.body')}
+            confirmLabel={t('questions.dismissConfirm.accept')}
+            onConfirm={() => void dismiss()}
+            onCancel={() => setConfirming(false)}
+          />
+        ) : null}
+        {question.testRunId !== null ? (
+          <p className="text-xs text-fg-muted" data-testid="question-dismiss-note">
+            {t('questions.secret.dismissClosesRun')}
+          </p>
+        ) : null}
+      </QuestionActions>
     </form>
   );
 }

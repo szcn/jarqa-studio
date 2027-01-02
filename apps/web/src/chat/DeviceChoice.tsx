@@ -255,7 +255,14 @@ function Field({
 }
 
 /** "Cihaz seçimi": collapsed until asked for; not drawn where there is nothing to pick. */
-export function DeviceChoiceControl({ state }: { state: DeviceChoiceState }) {
+export function DeviceChoiceControl({
+  state,
+  className = 'mb-2',
+}: {
+  state: DeviceChoiceState;
+  /** Where it stands: above the composer by default; K-452 puts it in the composer's card. */
+  className?: string;
+}) {
   const { lists, pick, setPick, open, setOpen, choice } = state;
   const panelId = useId();
   const helperId = useId();
@@ -263,7 +270,10 @@ export function DeviceChoiceControl({ state }: { state: DeviceChoiceState }) {
   const model = deviceChoiceModel(lists, pick);
   if (!model.real) return null;
   return (
-    <div className="mb-2 flex min-w-0 flex-col gap-1.5" data-testid="device-choice">
+    <div
+      className={cx('flex min-w-0 flex-col gap-1.5', open && 'basis-full', className)}
+      data-testid="device-choice"
+    >
       <button
         type="button"
         aria-expanded={open}

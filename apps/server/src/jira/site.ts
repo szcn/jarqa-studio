@@ -79,6 +79,9 @@ const URL_IN_TEXT = /\bhttps?:\/\/[^\s<>"'`)\]]+/gi;
 // Bounded like `JiraIssueKey` (at most 40 characters): a longer token is not a key.
 const KEY_IN_TEXT = /(?<![A-Za-z0-9_-])[A-Z][A-Z0-9_]{1,28}-[1-9]\d{0,9}(?![A-Za-z0-9_-])/g;
 
+/** The issue keys written in a text (in an address too), in the order they are written. */
+export const issueKeysIn = (text: string): string[] => text.match(KEY_IN_TEXT) ?? [];
+
 /** The issue key a Jira URL names: `/browse/KEY` or `?selectedIssue=KEY`. */
 export function issueKeyOfUrl(url: URL, basePath: string): string | null {
   const rest = url.pathname.slice(basePath.length);

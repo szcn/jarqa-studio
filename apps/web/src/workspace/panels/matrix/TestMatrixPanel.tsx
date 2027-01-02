@@ -399,7 +399,7 @@ function Matrix({
 
   return (
     <div className="@container flex min-w-0 flex-col gap-5 p-4" data-testid="test-matrix">
-      <div className="overflow-x-auto rounded-sm border border-line">
+      <div className="overflow-x-auto rounded-md border border-line">
         <table className="w-full border-collapse text-left text-sm" aria-label={t('matrix.label')}>
           <thead>
             <tr className="border-b border-line bg-panel">
@@ -431,7 +431,7 @@ function Matrix({
                   data-state={testCase.state}
                   data-result={testCase.result ?? 'none'}
                   className={cx(
-                    'border-b border-line-subtle align-top last:border-b-0',
+                    'border-b border-line-subtle align-top transition-colors motion-fast last:border-b-0 hover:bg-hover',
                     selected && 'bg-hover',
                   )}
                 >

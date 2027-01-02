@@ -228,6 +228,20 @@ export const head = 'kicker px-2.5 py-2 font-normal whitespace-nowrap';
 export const radioLabel =
   'flex h-8 cursor-pointer items-center gap-2 rounded-sm border border-line px-2.5 text-sm text-fg-body transition-colors motion-fast hover:border-line-strong hover:bg-hover has-checked:border-line-strong has-checked:bg-raised has-checked:text-fg has-disabled:cursor-not-allowed has-disabled:text-fg-muted pointer-coarse:h-10';
 
+/**
+ * The same chip where it fills a column and its text may take two lines (a source type with the
+ * reason it cannot be used, a root path): a least height instead of a fixed one, so the text
+ * never leaves the chip.
+ */
+const tallChip =
+  'min-h-8 cursor-pointer items-center gap-x-2 rounded-sm border border-line px-2.5 py-1 text-sm text-fg-body transition-colors motion-fast hover:border-line-strong hover:bg-hover has-checked:border-line-strong has-checked:bg-raised has-checked:text-fg has-disabled:cursor-not-allowed has-disabled:text-fg-muted pointer-coarse:min-h-10';
+export const radioLabelTall = `flex ${tallChip}`;
+/**
+ * The tall chip with a note under its text (why the option cannot be picked): the note is given
+ * `col-start-2`, so it starts where the text does and not under the radio.
+ */
+export const radioLabelNoted = `grid grid-cols-[auto_1fr] ${tallChip}`;
+
 /* ------------------------------------------------------------ FAZ 7.4 geçit */
 
 /** The three privacy modes, in the order the settings offer them (strictest first). */

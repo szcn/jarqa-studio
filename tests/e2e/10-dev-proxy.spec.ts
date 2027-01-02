@@ -197,7 +197,7 @@ test('dev: /dev/design-system and /dev/workspace render in development', async (
     `${BACKEND_URL}/api/preferences/workspace`,
   );
   expect(stored.body.values.layout).toBeUndefined();
-  await page.getByTestId('nav-skill-mode').click();
+  await page.getByTestId('new-chat').click();
   await expect(page.getByTestId('composer-input')).toBeVisible();
   await expect(page.getByTestId('workspace')).toHaveCount(0);
 

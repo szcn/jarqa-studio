@@ -310,7 +310,14 @@ test('F2-11c the answer to a send is lost on the way back: sending again does no
   await expect(reply).toContainText('yanıt: F2-11c yanıtı kaybolan ileti');
   await expect(pending).toHaveCount(0);
   await expect(userMessages(page)).toHaveCount(1);
+  // One conversation, not two: in the sidebar's last ones, in its count and in the table.
+  await expect(page.getByTestId('recent-chat')).toHaveCount(1);
+  await expect(page.getByTestId('chats-total')).toHaveText('1');
+  await page.getByTestId('nav-chats').click();
   await expect(page.getByTestId('conversation-row')).toHaveCount(1);
+  await page.getByTestId('conversation-link').click();
+  await expect(page).toHaveURL(new RegExp(`/c/${id}$`));
+  await expect(userMessages(page)).toHaveCount(1);
 
   // Both attempts carried the same idempotency key, and the server kept one of everything.
   expect(bodies).toHaveLength(2);

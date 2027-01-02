@@ -709,6 +709,10 @@ export const RunReport = z.object({
     jiraKey: z.string().nullable(),
     /** Mobil Bitrise (eklemeli): koşuda kurulan build'ler (`TestRun.appBuilds`). */
     appBuilds: TestRun.shape.appBuilds,
+    /** K-441 (eklemeli): koşunun işi için okunan ve okunamayan kaynaklar (`TestRun.sources`). */
+    sources: TestRun.shape.sources,
+    /** K-441 (eklemeli): iş düzeyindeki kaynak notları (`TestRun.sourceNotes`). */
+    sourceNotes: TestRun.shape.sourceNotes,
     createdAt: Timestamp,
     startedAt: Timestamp.nullable(),
     finishedAt: Timestamp.nullable(),

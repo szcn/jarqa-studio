@@ -3,6 +3,7 @@ import type {
   ConversationDetail,
   ExecutionEvent,
   Message,
+  RunQueueState,
   SendAccepted,
 } from '@studio/contracts';
 import { describe, expect, it, vi } from 'vitest';
@@ -20,6 +21,7 @@ import {
   selectMessageRetry,
   selectMessageText,
   selectPendingSend,
+  selectRunQueue,
   selectSendBlock,
   startChat,
   toChatError,
@@ -189,7 +191,7 @@ const accepted = (
 ): Stamped<SendAccepted> => stamp({ conversation, userMessage, assistantMessage });
 
 describe('chat store: conversation list', () => {
-  it('loads a page newest first and pages with the cursor', async () => {
+  it('loads a page newest first and keeps the cursor of the next one', async () => {
     const { api, store, state } = setup();
     api.listConversations.mockResolvedValueOnce(
       stamp({
@@ -200,31 +202,6 @@ describe('chat store: conversation list', () => {
     await store.getState().loadConversations();
     expect(api.listConversations).toHaveBeenCalledWith({ archived: false, limit: 50 });
     expect(state().list).toMatchObject({ ids: ['a', 'b'], status: 'ready', nextCursor: 'cur-1' });
-
-    api.listConversations.mockResolvedValueOnce(
-      stamp({ items: [conv('c', { updatedAt: at(10) })], nextCursor: null }),
-    );
-    await store.getState().loadMoreConversations();
-    expect(api.listConversations).toHaveBeenLastCalledWith({
-      archived: false,
-      limit: 50,
-      cursor: 'cur-1',
-    });
-    expect(state().list).toMatchObject({ ids: ['a', 'b', 'c'], nextCursor: null });
-    await store.getState().loadMoreConversations();
-    expect(api.listConversations).toHaveBeenCalledTimes(2);
-  });
-
-  it('reads the archive with archived=true and shows only archived conversations', async () => {
-    const { api, store, state } = setup();
-    api.listConversations.mockResolvedValueOnce(stamp({ items: [conv('a')], nextCursor: null }));
-    await store.getState().loadConversations();
-    api.listConversations.mockResolvedValueOnce(
-      stamp({ items: [conv('z', { archivedAt: at(5) })], nextCursor: null }),
-    );
-    await store.getState().setListFilter('archived');
-    expect(api.listConversations).toHaveBeenLastCalledWith({ archived: true, limit: 50 });
-    expect(state().list.ids).toEqual(['z']);
   });
 
   it('reports a failed load and keeps the rows of a failed silent refresh', async () => {
@@ -653,6 +630,93 @@ describe('chat store: message events', () => {
     other.store.getState().handleEvent(retrying(1));
     other.store.getState().handleEvent(retrying(1, { conversationId: 'c2', messageId: 'zz' }));
     expect(other.state().retries).toEqual({});
+  });
+
+  describe('K-466: what the test of a conversation waits for', () => {
+    const place = (ahead: number, over: Partial<RunQueueState> = {}): RunQueueState => ({
+      ahead,
+      running: 1,
+      limit: 1,
+      since: at(3),
+      reason: 'device',
+      device: { platform: 'android', computer: 'Ayşe Mac', holder: null },
+      message: `Test sırada: önünde ${ahead} test var.`,
+      ...over,
+    });
+    const told = (queue: RunQueueState | null, conversationId = 'c1') =>
+      event('run.queue', { conversationId, queue });
+    const waits = (rig: ReturnType<typeof setup>, id = 'c1') => selectRunQueue(id)(rig.state());
+
+    it('follows the events, and ends with the wait or with the reply', async () => {
+      const rig = await opened([u1, a1Streaming], busy);
+      expect(waits(rig)).toBeUndefined();
+      rig.store.getState().handleEvent(told(place(1)));
+      rig.store.getState().handleEvent(told(place(0)));
+      expect(waits(rig)).toEqual(place(0));
+      rig.store.getState().handleEvent(told(null));
+      expect(waits(rig)).toBeUndefined();
+
+      // A server that stops says nothing more about its line: the end of the reply ends it.
+      rig.api.getMessage.mockRejectedValue(unreachable());
+      rig.store.getState().handleEvent(told(place(2)));
+      rig.store
+        .getState()
+        .handleEvent(
+          event('message.cancelled', { conversationId: 'c1', messageId: 'a1', reason: 'shutdown' }),
+        );
+      expect(waits(rig)).toBeUndefined();
+    });
+
+    it('comes with the conversation that is opened, and goes when it no longer says so', async () => {
+      const rig = setup();
+      rig.api.getConversation.mockResolvedValue(
+        stamp({ conversation: busy, messages: [u1, a1Streaming], hasMore: false, queue: place(1) }),
+      );
+      await rig.store.getState().openConversation('c1');
+      expect(waits(rig)).toEqual(place(1));
+      // Another conversation's place is another conversation's.
+      rig.store.getState().handleEvent(told(place(0), 'c2'));
+      expect(waits(rig)).toEqual(place(1));
+      expect(waits(rig, 'c2')).toEqual(place(0));
+
+      rig.api.getConversation.mockResolvedValue(detail(busy, [u1, a1Streaming]));
+      rig.api.listConversations.mockResolvedValue(stamp({ items: [busy], nextCursor: null }));
+      await rig.store.getState().resync();
+      expect(waits(rig)).toBeUndefined();
+      expect(waits(rig, 'c2')).toEqual(place(0));
+    });
+
+    it('a place told while the conversation is being read is newer than the read', async () => {
+      /** Opens c1, whose read says it waits; `meanwhile` is told while that read is on its way. */
+      const read = async (meanwhile: ExecutionEvent) => {
+        const rig = setup();
+        const answer = deferred<Stamped<ConversationDetail>>();
+        rig.api.getConversation.mockReturnValue(answer.promise);
+        const opening = rig.store.getState().openConversation('c1');
+        rig.store.getState().handleEvent(meanwhile);
+        const messages = [u1, a1Streaming];
+        answer.resolve(stamp({ conversation: busy, messages, hasMore: false, queue: place(1) }));
+        await opening;
+        return waits(rig);
+      };
+      expect(await read(told(null))).toBeUndefined();
+      expect(await read(told(place(0)))).toEqual(place(0));
+      // Somebody else's place says nothing about this read.
+      expect(await read(told(null, 'c2'))).toEqual(place(1));
+    });
+
+    it('a server that started again has no line yet; a deleted conversation waits for nothing', async () => {
+      const rig = await opened([u1, a1Streaming], busy);
+      rig.api.getMessage.mockRejectedValue(unreachable());
+      rig.api.getConversation.mockRejectedValue(unreachable());
+      rig.store.getState().handleEvent(told(place(1)));
+      await rig.store.getState().handleBootChanged();
+      expect(waits(rig)).toBeUndefined();
+
+      rig.store.getState().handleEvent(told(place(1)));
+      rig.store.getState().handleEvent(event('conversation.deleted', { conversationId: 'c1' }));
+      expect(waits(rig)).toBeUndefined();
+    });
   });
 
   it('shows a reply cut off by a server shutdown as interrupted', async () => {

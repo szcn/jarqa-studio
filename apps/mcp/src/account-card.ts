@@ -70,6 +70,15 @@ export function accountView(
   };
 }
 
+/** Karşı uygulamanın gördüğü (K-454): bağlı mı, değilse neden. Bitiş tarihi kişinin kendisinindir. */
+export const outsideView = ({
+  state,
+  statusText,
+}: AccountView): Pick<AccountView, 'state' | 'statusText'> => ({
+  state,
+  statusText: state === 'connected' ? 'bağlı' : statusText,
+});
+
 /** Studio'nun jeton reddi (details[0].message) → kullanıcıya gösterilen cümle. */
 export const REFUSAL_TEXT: Record<string, string> = {
   api_key:

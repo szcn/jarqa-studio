@@ -20,7 +20,17 @@ beforeAll(async () => {
     };
     if (url.pathname === '/api/test-runs/r1') return json({ id: 'r1', conversationId: 'c1' });
     if (url.pathname === '/api/test-runs' && url.searchParams.get('conversationId') === 'c1')
-      return json({ items: [{ id: 'r1', state: 'cancelled', result: null }] });
+      return json({
+        items: [
+          {
+            id: 'r1',
+            state: 'cancelled',
+            result: 'passed',
+            verdict: 'cancelled',
+            verdictLabel: 'İptal edildi',
+          },
+        ],
+      });
     if (url.pathname === '/api/conversations/c1/cancel' && req.method === 'POST') {
       cancelled.push('c1');
       return json({ conversation: { id: 'c1' }, cancelled: true });
@@ -76,8 +86,11 @@ describe('stop_run', () => {
       conversationId: 'c1',
       stopped: true,
       responseWasActive: true,
-      runs: [{ runId: 'r1', state: 'cancelled', result: null }],
     });
+    // K-453: ajanın beyanı (`result`) değil, raporun kararı.
+    expect(body.runs).toEqual([
+      { runId: 'r1', state: 'cancelled', verdict: 'cancelled', verdictLabel: 'İptal edildi' },
+    ]);
     expect(cancelled).toEqual(['c1']);
   });
 

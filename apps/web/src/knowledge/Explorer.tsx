@@ -29,6 +29,7 @@ import {
 } from '../ds';
 import { t } from '../i18n';
 import { JiraText } from '../jira/JiraText';
+import { cx } from '../lib/cx';
 import { formatDateTime, formatDuration, formatNumber } from '../lib/format';
 import {
   STAGE_STATUS,
@@ -125,15 +126,19 @@ function Field({
   label,
   children,
   testId,
+  wide = false,
 }: {
   label: string;
   children: ReactNode;
   testId?: string;
+  /** Takes two of the three columns (a document id is far longer than a version). */
+  wide?: boolean;
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5">
+    <div className={cx('flex min-w-0 flex-col gap-0.5', wide && '@2xl:col-span-2')}>
       <dt className="text-xs text-fg-muted">{label}</dt>
-      <dd className="min-w-0 text-xs break-all text-fg-secondary" data-testid={testId}>
+      {/* Breaks where the text allows first (a hyphen), inside a word only when it must. */}
+      <dd className="min-w-0 text-xs wrap-anywhere text-fg-secondary" data-testid={testId}>
         {children}
       </dd>
     </div>
@@ -423,7 +428,11 @@ function CitedDocument({
         ) : null}
       </div>
       <dl className="grid grid-cols-1 gap-x-6 gap-y-2 @2xl:grid-cols-3">
-        <Field label={t('knowledge.explorer.documentId')} testId="knowledge-explorer-document-id">
+        <Field
+          label={t('knowledge.explorer.documentId')}
+          testId="knowledge-explorer-document-id"
+          wide
+        >
           <span className="font-mono">{document.documentId}</span>
           <span className="block font-mono text-fg-muted">{document.bank}</span>
         </Field>
@@ -881,7 +890,9 @@ function Synthesis({
                       text={document.title ?? t('knowledge.explorer.untitled')}
                       className="text-fg"
                     />
-                    <span className="font-mono break-all text-fg-muted">{document.documentId}</span>
+                    <span className="font-mono wrap-anywhere text-fg-muted">
+                      {document.documentId}
+                    </span>
                     {onOpenDocument ? (
                       <Button
                         size="sm"
@@ -1071,221 +1082,246 @@ export function KnowledgeExplorer({
           {t('knowledge.explorer.statusUnread')}
         </Notice>
       ) : null}
-      <Panel title={t('knowledge.explorer.title')} data-testid="knowledge-explorer-form-panel">
-        <form
-          className="flex flex-col gap-4"
-          onSubmit={submit}
-          data-testid="knowledge-explorer-form"
+      {/* K-467: on a wide page the question stays at the left (and in view while the answer is
+          read) and the answer takes the rest; on a narrow one they stack as before. */}
+      <div className="grid grid-cols-1 items-start gap-4 @5xl:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
+        <Panel
+          title={t('knowledge.explorer.title')}
+          className="@5xl:sticky @5xl:top-5"
+          data-testid="knowledge-explorer-form-panel"
         >
-          <p className="text-sm text-pretty text-fg-secondary">{t('knowledge.explorer.intro')}</p>
-          <Textarea
-            label={t('knowledge.explorer.question')}
-            hint={t('knowledge.explorer.questionHint')}
-            placeholder={t('knowledge.explorer.questionPlaceholder')}
-            value={question}
-            maxLength={QUESTION_MAX}
-            rows={2}
-            onChange={(event) => setQuestion(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                event.currentTarget.form?.requestSubmit();
-              }
-            }}
-            disabled={disabled}
-            data-testid="knowledge-explorer-question"
-          />
-          <details className="group" data-testid="knowledge-explorer-filters">
-            <summary className="cursor-pointer text-sm text-fg-secondary">
-              {t('knowledge.explorer.filters')}
-            </summary>
-            <div className="mt-3 flex flex-col gap-3">
-              <p className="text-xs text-fg-muted">{t('knowledge.explorer.allHint')}</p>
-              <ChipChecks
-                legend={t('knowledge.explorer.areas')}
-                options={AREAS.map((area) => ({ value: area, label: t(`knowledge.area.${area}`) }))}
-                value={areas}
-                onChange={setAreas}
-                testId="knowledge-explorer-areas"
-                disabled={disabled}
-              />
-              <ChipChecks
-                legend={t('knowledge.explorer.sources')}
-                options={enabledSources.map((source) => ({ value: source.id, label: source.name }))}
-                value={sourceIds}
-                onChange={setSourceIds}
-                testId="knowledge-explorer-sources"
-                disabled={disabled}
-                empty={t('knowledge.settings.noSources')}
-              />
-              {banks === null ? (
-                <p className="text-xs text-fg-muted" data-testid="knowledge-explorer-banks-unread">
-                  {t('knowledge.explorer.banksUnread')}
-                </p>
-              ) : banks === undefined ? (
-                <Skeleton className="h-3 w-64 max-w-full" />
-              ) : (
-                <ChipChecks
-                  legend={t('knowledge.explorer.banks')}
-                  options={activeBanks.map((bank) => ({
-                    value: bank.bank,
-                    label: bank.bank,
-                    mono: true,
-                  }))}
-                  value={bankIds}
-                  onChange={setBankIds}
-                  testId="knowledge-explorer-banks"
-                  disabled={disabled}
-                  empty={t('knowledge.explorer.noBanks')}
-                />
-              )}
-            </div>
-          </details>
-          <div>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={!valid || disabled}
-              loading={searching}
-              data-testid="knowledge-explorer-search"
-            >
-              {t('knowledge.explorer.search')}
-            </Button>
-          </div>
-        </form>
-      </Panel>
-
-      {searching ? (
-        <>
-          <Panel
-            title={t('knowledge.explorer.resultTitle')}
-            aria-busy="true"
-            data-testid="knowledge-explorer-loading"
+          <form
+            className="flex flex-col gap-4"
+            onSubmit={submit}
+            data-testid="knowledge-explorer-form"
           >
-            {searchStartedAt === null || searchStartedAt === undefined ? (
-              <div
-                className="flex flex-col gap-3"
-                role="status"
-                aria-label={t('knowledge.explorer.loading')}
-              >
-                <Skeleton className="h-3 w-80 max-w-full" />
-                <Skeleton className="h-3 w-64 max-w-full" />
-              </div>
-            ) : (
-              <AskProgress
-                startedAt={searchStartedAt}
-                limitMs={recallLimitMs}
-                label={t('knowledge.explorer.loading')}
-                onCancel={onCancelSearch}
-                stages={searchStages}
-                testId="knowledge-explorer-progress"
-              />
-            )}
-          </Panel>
-          {/* K-423: what the banks that answered found, while the others are still searched. */}
-          {result !== null ? (
-            <RecallResult
-              recall={result}
-              soFar
-              attachedBanks={attachedBanks}
-              onOpenDocument={onOpenDocument}
-              disabled={disabled}
-            />
-          ) : null}
-        </>
-      ) : searchError && knowledgeSlowness(searchError) !== null ? (
-        <>
-          <SlowNotice
-            kind={knowledgeSlowness(searchError)!}
-            search
-            onRetry={onRetrySearch}
-            disabled={disabled}
-            testId="knowledge-explorer-slow"
-          />
-          {kept(undefined)}
-        </>
-      ) : searchError ? (
-        <>
-          <Panel data-testid="knowledge-explorer-error">
-            <FailureText
-              title={t('knowledge.explorer.error')}
-              error={searchError}
-              testId="knowledge-explorer-error-text"
-            />
-          </Panel>
-          {kept(onRetrySearch)}
-        </>
-      ) : searchCancelled ? (
-        // The user's own stop (K-240): the server gives up too, so this is no "unavailable". The
-        // stages the server still tells (skipped: cancelled) are shown under it.
-        <>
-          <div
-            className="flex flex-col items-center gap-3 rounded-md border border-line bg-panel px-4 py-8"
-            role="status"
-            data-testid="knowledge-explorer-cancelled"
-          >
-            <EmptyState
-              icon={<Compass aria-hidden="true" />}
-              title={t('knowledge.explorer.cancelled')}
-            />
-            <QueryStages stages={searchStages ?? []} testId="knowledge-explorer-cancelled-stages" />
-          </div>
-          {kept(onRetrySearch)}
-        </>
-      ) : result === null ? (
-        <div
-          className="flex justify-center rounded-md border border-line bg-panel px-4 py-8"
-          data-testid="knowledge-explorer-idle"
-        >
-          <EmptyState icon={<Compass aria-hidden="true" />} title={t('knowledge.explorer.idle')} />
-        </div>
-      ) : (
-        <>
-          <RecallResult
-            recall={result}
-            attachedBanks={attachedBanks}
-            onOpenDocument={onOpenDocument}
-            onRetry={onRetrySearch}
-            disabled={disabled}
-          />
-          {canReflect && reflectBank !== null ? (
-            <Synthesis
-              key={result.queryId}
-              banks={result.applied.banks.length > 0 ? result.applied.banks : [reflectBank]}
-              initialBank={reflectBank}
-              onReflect={onReflect}
-              reflecting={reflecting}
-              reflectStartedAt={reflectStartedAt}
-              reflectLimitMs={reflectLimitMs}
-              codeExternal={status?.codePolicy?.external === true}
-              onCancelReflect={onCancelReflect}
-              reflectCancelled={reflectCancelled}
-              reflection={reflection}
-              error={reflectError}
-              onOpenDocument={onOpenDocument}
-              disabled={disabled}
-            />
-          ) : null}
-        </>
-      )}
-
-      {openDocument !== null ? (
-        <DocumentPreview
-          documentId={openDocument.documentId}
-          content={
-            document === null
-              ? null
-              : {
-                  documentId: document.document.documentId,
-                  bank: document.document.bank,
-                  text: document.text,
-                  truncated: document.truncated,
+            <p className="text-sm text-pretty text-fg-secondary">{t('knowledge.explorer.intro')}</p>
+            <Textarea
+              label={t('knowledge.explorer.question')}
+              hint={t('knowledge.explorer.questionHint')}
+              placeholder={t('knowledge.explorer.questionPlaceholder')}
+              value={question}
+              maxLength={QUESTION_MAX}
+              rows={2}
+              onChange={(event) => setQuestion(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
                 }
-          }
-          error={document === null ? documentError : null}
-          onClose={onCloseDocument}
-        />
-      ) : null}
+              }}
+              disabled={disabled}
+              data-testid="knowledge-explorer-question"
+            />
+            <details className="group" data-testid="knowledge-explorer-filters">
+              <summary className="cursor-pointer text-sm text-fg-secondary">
+                {t('knowledge.explorer.filters')}
+              </summary>
+              <div className="mt-3 flex flex-col gap-3">
+                <p className="text-xs text-fg-muted">{t('knowledge.explorer.allHint')}</p>
+                <ChipChecks
+                  legend={t('knowledge.explorer.areas')}
+                  options={AREAS.map((area) => ({
+                    value: area,
+                    label: t(`knowledge.area.${area}`),
+                  }))}
+                  value={areas}
+                  onChange={setAreas}
+                  testId="knowledge-explorer-areas"
+                  disabled={disabled}
+                />
+                <ChipChecks
+                  legend={t('knowledge.explorer.sources')}
+                  options={enabledSources.map((source) => ({
+                    value: source.id,
+                    label: source.name,
+                  }))}
+                  value={sourceIds}
+                  onChange={setSourceIds}
+                  testId="knowledge-explorer-sources"
+                  disabled={disabled}
+                  empty={t('knowledge.settings.noSources')}
+                />
+                {banks === null ? (
+                  <p
+                    className="text-xs text-fg-muted"
+                    data-testid="knowledge-explorer-banks-unread"
+                  >
+                    {t('knowledge.explorer.banksUnread')}
+                  </p>
+                ) : banks === undefined ? (
+                  <Skeleton className="h-3 w-64 max-w-full" />
+                ) : (
+                  <ChipChecks
+                    legend={t('knowledge.explorer.banks')}
+                    options={activeBanks.map((bank) => ({
+                      value: bank.bank,
+                      label: bank.bank,
+                      mono: true,
+                    }))}
+                    value={bankIds}
+                    onChange={setBankIds}
+                    testId="knowledge-explorer-banks"
+                    disabled={disabled}
+                    empty={t('knowledge.explorer.noBanks')}
+                  />
+                )}
+              </div>
+            </details>
+            <div>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={!valid || disabled}
+                loading={searching}
+                data-testid="knowledge-explorer-search"
+              >
+                {t('knowledge.explorer.search')}
+              </Button>
+            </div>
+          </form>
+        </Panel>
+
+        <div className="flex min-w-0 flex-col gap-4">
+          {searching ? (
+            <>
+              <Panel
+                title={t('knowledge.explorer.resultTitle')}
+                aria-busy="true"
+                data-testid="knowledge-explorer-loading"
+              >
+                {searchStartedAt === null || searchStartedAt === undefined ? (
+                  <div
+                    className="flex flex-col gap-3"
+                    role="status"
+                    aria-label={t('knowledge.explorer.loading')}
+                  >
+                    <Skeleton className="h-3 w-80 max-w-full" />
+                    <Skeleton className="h-3 w-64 max-w-full" />
+                  </div>
+                ) : (
+                  <AskProgress
+                    startedAt={searchStartedAt}
+                    limitMs={recallLimitMs}
+                    label={t('knowledge.explorer.loading')}
+                    onCancel={onCancelSearch}
+                    stages={searchStages}
+                    testId="knowledge-explorer-progress"
+                  />
+                )}
+              </Panel>
+              {/* K-423: what the banks that answered found, while the others are still searched. */}
+              {result !== null ? (
+                <RecallResult
+                  recall={result}
+                  soFar
+                  attachedBanks={attachedBanks}
+                  onOpenDocument={onOpenDocument}
+                  disabled={disabled}
+                />
+              ) : null}
+            </>
+          ) : searchError && knowledgeSlowness(searchError) !== null ? (
+            <>
+              <SlowNotice
+                kind={knowledgeSlowness(searchError)!}
+                search
+                onRetry={onRetrySearch}
+                disabled={disabled}
+                testId="knowledge-explorer-slow"
+              />
+              {kept(undefined)}
+            </>
+          ) : searchError ? (
+            <>
+              <Panel data-testid="knowledge-explorer-error">
+                <FailureText
+                  title={t('knowledge.explorer.error')}
+                  error={searchError}
+                  testId="knowledge-explorer-error-text"
+                />
+              </Panel>
+              {kept(onRetrySearch)}
+            </>
+          ) : searchCancelled ? (
+            // The user's own stop (K-240): the server gives up too, so this is no "unavailable". The
+            // stages the server still tells (skipped: cancelled) are shown under it.
+            <>
+              <div
+                className="flex flex-col items-center gap-3 rounded-md border border-line bg-panel px-4 py-8"
+                role="status"
+                data-testid="knowledge-explorer-cancelled"
+              >
+                <EmptyState
+                  icon={<Compass aria-hidden="true" />}
+                  title={t('knowledge.explorer.cancelled')}
+                />
+                <QueryStages
+                  stages={searchStages ?? []}
+                  testId="knowledge-explorer-cancelled-stages"
+                />
+              </div>
+              {kept(onRetrySearch)}
+            </>
+          ) : result === null ? (
+            <div
+              className="flex justify-center rounded-md border border-line bg-panel px-4 py-10 @5xl:py-20"
+              data-testid="knowledge-explorer-idle"
+            >
+              <EmptyState
+                icon={<Compass aria-hidden="true" />}
+                title={t('knowledge.explorer.idle')}
+              />
+            </div>
+          ) : (
+            <>
+              <RecallResult
+                recall={result}
+                attachedBanks={attachedBanks}
+                onOpenDocument={onOpenDocument}
+                onRetry={onRetrySearch}
+                disabled={disabled}
+              />
+              {canReflect && reflectBank !== null ? (
+                <Synthesis
+                  key={result.queryId}
+                  banks={result.applied.banks.length > 0 ? result.applied.banks : [reflectBank]}
+                  initialBank={reflectBank}
+                  onReflect={onReflect}
+                  reflecting={reflecting}
+                  reflectStartedAt={reflectStartedAt}
+                  reflectLimitMs={reflectLimitMs}
+                  codeExternal={status?.codePolicy?.external === true}
+                  onCancelReflect={onCancelReflect}
+                  reflectCancelled={reflectCancelled}
+                  reflection={reflection}
+                  error={reflectError}
+                  onOpenDocument={onOpenDocument}
+                  disabled={disabled}
+                />
+              ) : null}
+            </>
+          )}
+
+          {openDocument !== null ? (
+            <DocumentPreview
+              documentId={openDocument.documentId}
+              content={
+                document === null
+                  ? null
+                  : {
+                      documentId: document.document.documentId,
+                      bank: document.document.bank,
+                      text: document.text,
+                      truncated: document.truncated,
+                    }
+              }
+              error={document === null ? documentError : null}
+              onClose={onCloseDocument}
+            />
+          ) : null}
+        </div>
+      </div>
     </div>
   );
 }

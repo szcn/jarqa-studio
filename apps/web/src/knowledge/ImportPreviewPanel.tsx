@@ -4,16 +4,19 @@ import { Notice } from '../agents/parts';
 import { Badge, Button, Panel } from '../ds';
 import { t } from '../i18n';
 import { formatDuration, formatNumber } from '../lib/format';
+import { cx } from '../lib/cx';
 import {
   blockedByText,
-  cell,
   CONTENT_POLICY,
-  head,
   PLAN_COUNTS,
   SKIP_REASONS,
   skipReasonText,
   SOURCE_KIND,
 } from './labels';
+import { stackAt5xl as stack } from './table';
+
+/** A count: under its name in the stacked card, right aligned under its column in the table. */
+const count = cx(stack.cell, stack.label, 'font-mono text-xs leading-5 text-fg @5xl:text-right');
 
 const minutes = (value: number) => formatDuration(Math.round(value * 60_000));
 
@@ -92,60 +95,67 @@ export function ImportPreviewPanel({
       data-source-id={plan.sourceId}
       data-blocked={plan.blockedBy ?? 'no'}
     >
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[46rem] border-collapse text-left text-sm">
-          <caption className="sr-only">{t('knowledge.preview.tableLabel')}</caption>
-          <thead>
-            <tr className="border-b border-line bg-panel">
-              <th scope="col" className={head}>
-                {t('knowledge.preview.source')}
+      {/* K-467: the one row of numbers in the page's table language; below 64rem it stacks as a
+          card (every number under its own name) instead of scrolling sideways. */}
+      <table className={stack.table}>
+        <caption className="sr-only">{t('knowledge.preview.tableLabel')}</caption>
+        <thead className={stack.head}>
+          <tr className={stack.headRow}>
+            <th scope="col" className={stack.headCell}>
+              {t('knowledge.preview.source')}
+            </th>
+            <th scope="col" className={stack.headCell}>
+              {t('knowledge.preview.bank')}
+            </th>
+            {PLAN_COUNTS.map((column) => (
+              <th key={column.id} scope="col" className={cx(stack.headCell, 'text-right')}>
+                {t(column.labelKey)}
               </th>
-              <th scope="col" className={head}>
-                {t('knowledge.preview.bank')}
-              </th>
-              {PLAN_COUNTS.map((column) => (
-                <th key={column.id} scope="col" className={`${head} text-right`}>
-                  {t(column.labelKey)}
-                </th>
-              ))}
-              <th scope="col" className={`${head} text-right`}>
-                {t('knowledge.preview.counts.skipped')}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr data-testid={`knowledge-preview-source-${plan.sourceId}`}>
-              <th scope="row" className={`${cell} font-normal`}>
-                <span className="flex flex-wrap items-center gap-1.5">
-                  <Badge>{t(SOURCE_KIND[plan.kind].labelKey)}</Badge>
-                  <span className="min-w-0 break-words text-fg">{sourceName}</span>
-                </span>
-              </th>
+            ))}
+            <th scope="col" className={cx(stack.headCell, 'text-right')}>
+              {t('knowledge.preview.counts.skipped')}
+            </th>
+          </tr>
+        </thead>
+        <tbody className={stack.body}>
+          <tr className={stack.row} data-testid={`knowledge-preview-source-${plan.sourceId}`}>
+            <th scope="row" className={cx(stack.cell, stack.full, 'font-normal')}>
+              <span className="flex flex-wrap items-center gap-1.5">
+                <Badge>{t(SOURCE_KIND[plan.kind].labelKey)}</Badge>
+                <span className="min-w-0 break-words text-fg">{sourceName}</span>
+              </span>
+            </th>
+            <td
+              className={cx(
+                stack.cell,
+                stack.label,
+                'col-span-2 font-mono text-xs leading-5 wrap-anywhere text-fg-secondary',
+              )}
+              data-label={t('knowledge.preview.bank')}
+              data-testid="knowledge-preview-bank"
+            >
+              {plan.bank}
+            </td>
+            {PLAN_COUNTS.map((column) => (
               <td
-                className={`${cell} font-mono text-xs break-all text-fg-secondary`}
-                data-testid="knowledge-preview-bank"
+                key={column.id}
+                className={count}
+                data-label={t(column.labelKey)}
+                data-testid={`knowledge-preview-${column.id}`}
               >
-                {plan.bank}
+                {formatNumber(counts[column.id])}
               </td>
-              {PLAN_COUNTS.map((column) => (
-                <td
-                  key={column.id}
-                  className={`${cell} text-right font-mono text-xs text-fg`}
-                  data-testid={`knowledge-preview-${column.id}`}
-                >
-                  {formatNumber(counts[column.id])}
-                </td>
-              ))}
-              <td
-                className={`${cell} text-right font-mono text-xs text-fg`}
-                data-testid="knowledge-preview-skipped"
-              >
-                {formatNumber(totals.skipped)}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+            ))}
+            <td
+              className={count}
+              data-label={t('knowledge.preview.counts.skipped')}
+              data-testid="knowledge-preview-skipped"
+            >
+              {formatNumber(totals.skipped)}
+            </td>
+          </tr>
+        </tbody>
+      </table>
       <div className="flex flex-col gap-3 border-t border-line-subtle p-4">
         <p className="text-sm text-fg-body" data-testid="knowledge-preview-totals">
           {t('knowledge.preview.totals', {
@@ -266,22 +276,29 @@ export function ImportPreviewPanel({
             <span className="whitespace-pre-line">{startError.text}</span>
           </Notice>
         ) : null}
-        <p className="text-sm text-fg-secondary" data-testid="knowledge-preview-note">
-          {nothing ? t('knowledge.preview.nothing') : t('knowledge.preview.note')}
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="primary"
-            onClick={() => onConfirm({ allowMassDelete })}
-            loading={busy}
-            disabled={disabled || nothing || blocked}
-            data-testid="knowledge-preview-confirm"
+        {/* K-467: the closing row of a confirmation, as in a dialog: what pressing does at the
+            left, the buttons at the right with the one primary last. */}
+        <div className="mt-1 flex flex-wrap items-center justify-end gap-x-4 gap-y-3 border-t border-line-subtle pt-3">
+          <p
+            className="min-w-0 flex-1 basis-64 text-sm text-pretty text-fg-secondary"
+            data-testid="knowledge-preview-note"
           >
-            {t('knowledge.preview.confirm')}
-          </Button>
-          <Button onClick={onCancel} disabled={busy} data-testid="knowledge-preview-cancel">
-            {t('common.cancel')}
-          </Button>
+            {nothing ? t('knowledge.preview.nothing') : t('knowledge.preview.note')}
+          </p>
+          <div className="flex items-center gap-2">
+            <Button onClick={onCancel} disabled={busy} data-testid="knowledge-preview-cancel">
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => onConfirm({ allowMassDelete })}
+              loading={busy}
+              disabled={disabled || nothing || blocked}
+              data-testid="knowledge-preview-confirm"
+            >
+              {t('knowledge.preview.confirm')}
+            </Button>
+          </div>
         </div>
       </div>
     </Panel>

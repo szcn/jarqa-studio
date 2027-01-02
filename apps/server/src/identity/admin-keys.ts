@@ -1,8 +1,11 @@
 /**
  * K-375: an administrator's key for the narrow doors outside the sign-in (`/api/admin/vault`
- * writes a vault; K-398 `/api/admin/read` reads test runs). A person of `STUDIO_ADMINS` issues it on the web; it is returned once, at issue, and exists
- * nowhere else: this file keeps its DIGEST, whose it is, what it may do (one scope), until when,
- * and the last things done with it (names only, never a value). A key always has an end.
+ * writes a vault; K-398 `/api/admin/read` reads test runs) and, K-436, for an external system that
+ * starts tests for people through the MCP server (K-456: the development agent's key also reads and
+ * answers fix requests). A person of `STUDIO_ADMINS` issues it on the web; it is returned once, at
+ * issue, and exists nowhere else: this file keeps its DIGEST, whose it is, what it may do (one
+ * scope), until when, and the last things done with it (names only, never a value). A key always
+ * has an end.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -181,6 +184,18 @@ export class AdminKeys {
     return { id: found.id, identity: found.user, scope: found.scope };
   }
 
+  /**
+   * K-456: does the key of this id still open a door that takes the keys of `admins`? While the
+   * keys cannot be read it is taken to: what a key holds is not given to another by mistake.
+   */
+  works(id: string, admins: ReadonlySet<string>): boolean {
+    const entries = this.#read();
+    return (
+      entries === null ||
+      entries.some((entry) => entry.id === id && this.#live(entry) && admins.has(entry.user))
+    );
+  }
+
   /** Notes a use of the key; `action`: what it changed (a name, never a value). */
   record(id: string, action?: Omit<AdminKeyVaultAction, 'at'>): void {
     const entries = this.#read();
@@ -189,6 +204,25 @@ export class AdminKeys {
     const at = this.#now().toISOString();
     entry.lastUsedAt = at;
     if (action) entry.recent = [{ at, ...action }, ...entry.recent].slice(0, RECENT_MAX);
+    this.#write(entries);
+  }
+
+  /** K-436: notes for whom an external system acted: one line per person, with the last time. */
+  recordPerson(id: string, name: string): void {
+    const entries = this.#read();
+    const entry = entries?.find((candidate) => candidate.id === id && this.#live(candidate));
+    if (!entries || !entry) return;
+    const now = this.#now();
+    const ofPerson = (action: AdminKeyAction): boolean =>
+      action.action === 'act' && action.name === name;
+    const noted = entry.recent.find(ofPerson)?.at ?? null;
+    if (noted !== null && now.getTime() - Date.parse(noted) < READ_NOTE_MS) return;
+    const at = now.toISOString();
+    entry.lastUsedAt = at;
+    entry.recent = [
+      { at, action: 'act' as const, name },
+      ...entry.recent.filter((action) => !ofPerson(action)),
+    ].slice(0, RECENT_MAX);
     this.#write(entries);
   }
 

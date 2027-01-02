@@ -137,6 +137,33 @@ describe('araçlar', () => {
     expect(posted[0]!.body.text).toContain('{{secret:panel_kullanici}}');
   });
 
+  it('ortam verilmediyse sorulmaz ve metne eklenmez: Studio işe göre seçer', async () => {
+    const sent = async (name: string, args: object) => {
+      posted.length = 0;
+      data(await call(name, args));
+      return posted.find((request) => request.path === '/api/conversations')!.body.text;
+    };
+    expect(await sent('run_jira_test', { jira_key: 'abc-12' })).toBe(
+      'ABC-12 işini oku ve test et.',
+    );
+    expect(
+      await sent('run_jira_test', { jira_key: 'ABC-12', environment: ' ', role: 'admin' }),
+    ).toBe('ABC-12 işini oku ve test et. admin hesabıyla.');
+    expect(await sent('run_jira_test', { jira_key: 'ABC-12', environment: 'deneme' })).toBe(
+      'ABC-12 işini oku ve deneme ortamında test et.',
+    );
+    expect(await sent('run_test', { criterion: 'Giriş açılır' })).toBe('Giriş açılır');
+    expect(await sent('run_test', { criterion: 'Giriş açılır', role: 'bayi' })).toBe(
+      'Giriş açılır — bayi hesabıyla koş.',
+    );
+    expect(
+      await sent('run_test_template', {
+        template: 'panel-modul',
+        params: { modul: 'coupon', rotalar: '/coupon' },
+      }),
+    ).toBe(BODY.replaceAll('{{modul}}', 'coupon').replace('{{rotalar}}', '/coupon'));
+  });
+
   it('run_test_template: olmayan şablon ve eksik değer araç hatasıdır, Studio’ya istek gitmez', async () => {
     posted.length = 0;
     const none = await call('run_test_template', { template: 'yok', environment: 'e' });

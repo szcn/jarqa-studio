@@ -1,13 +1,15 @@
 /**
  * K-415 (#647): koşu boş yer beklerken `get_run_status` bunu söyler (`queued`, sıradaki yer),
  * `waitSeconds` ile durum değişene kadar bekler; koşu açmadan biten yanıtın metni görünür;
- * yönerge Claude'un testi kendisi yapmasını yasaklar. Sahte Studio.
+ * yönerge Claude'un testi kendisi yapmasını yasaklar. K-466: cihaz bekleyen test de sıradadır;
+ * cümlesini Studio yazar. Sahte Studio.
  */
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BASE_INSTRUCTIONS, createApp, queueSentence, runQueueOf } from '../src/app.js';
 import type { Json } from '../src/findings.js';
+import { outcome } from './outcome.js';
 
 const TOKEN = 'test-ana-belirtec-0123456789abcdef';
 
@@ -18,7 +20,9 @@ const world = {
   runs: [] as Json[],
   queue: null as Json | null | undefined,
   messages: [] as Json[],
-  listCalls: 0,
+  reads: 0,
+  /** K-466: köprünün o anki kodu; null: bu kurulumda köprü yok. */
+  bridge: null as string | null,
 };
 
 beforeAll(async () => {
@@ -28,12 +32,23 @@ beforeAll(async () => {
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(body));
     };
-    if (url.pathname === '/api/test-runs') {
-      world.listCalls += 1;
+    if (req.method === 'POST' && url.pathname === '/api/conversations')
+      return json({ conversation: { id: 'conv-1' } }, 202);
+    if (url.pathname === '/api/device-bridge' && world.bridge !== null)
+      return json({
+        available: true,
+        code: world.bridge,
+        message: 'köprü: ' + world.bridge,
+        computers: [{ id: 'mac-1' }],
+      });
+    if (url.pathname === '/api/test-runs')
       return json({
         items: world.runs,
         ...(world.queue === undefined ? {} : { queue: world.queue }),
       });
+    if (url.pathname === '/api/conversations/conv-1/outcome') {
+      world.reads += 1;
+      return json(outcome(world.runs, { queue: world.queue ?? null }));
     }
     if (url.pathname === '/api/conversations/conv-1')
       return json({
@@ -92,7 +107,8 @@ const reset = (): void => {
   world.runs = [];
   world.queue = null;
   world.messages = [];
-  world.listCalls = 0;
+  world.reads = 0;
+  world.bridge = null;
 };
 
 describe('K-415: sıra ve bekleme', () => {
@@ -273,7 +289,7 @@ describe('K-415: sıra ve bekleme', () => {
     expect(moved.status).toBe('queued');
     expect(moved.queue.ahead).toBe(0);
     expect(moved.waited.changed).toBe(true);
-    expect(world.listCalls).toBeGreaterThan(2);
+    expect(world.reads).toBeGreaterThan(2);
 
     setTimeout(() => {
       world.queue = null;
@@ -294,10 +310,10 @@ describe('K-415: sıra ve bekleme', () => {
     expect(same.status).toBe('queued');
     expect(same.waited).toEqual({ seconds: 1, changed: false });
 
-    world.listCalls = 0;
+    world.reads = 0;
     await call('get_run_status', { conversationId: 'conv-1', waitSeconds: 0 });
     await call('get_run_status', { conversationId: 'conv-1' });
-    expect(world.listCalls).toBe(2);
+    expect(world.reads).toBe(2);
     const over = await call('get_run_status', { conversationId: 'conv-1', waitSeconds: 121 });
     expect(over.isError).toBe(true);
   });
@@ -363,6 +379,26 @@ describe('K-415: sıra ve bekleme', () => {
     expect(ended).toContain('Ortam kayıtlı değil, &lt;b&gt;koşu&lt;/b&gt; açamadım.');
     expect(ended).not.toContain('<b>koşu</b>');
 
+    // Yanıtı ajan bitirmedi: "koşu açmadan bitirdi" denmez, yarım metin yanıtı sayılmaz.
+    for (const [cut, said] of [
+      ['interrupted', 'Studio yeniden başladığı için yanıt yarıda kaldı'],
+      ['cancelled', 'Yanıt durduruldu.'],
+    ] as const) {
+      world.messages = [
+        { role: 'assistant', status: cut, createdAt, parts: [{ type: 'text', text: 'Ortamı' }] },
+      ];
+      const broken = await page();
+      expect(broken).toContain('data-wait="ended"');
+      expect(broken).toContain(said);
+      for (const wrong of ['koşu açmadan', 'Ortamı']) expect(broken).not.toContain(wrong);
+      const d = data(await call('get_run_status', { conversationId: 'conv-1' }));
+      expect(d.status).toBe('not_started');
+      expect(d.preparation.cut).toBe(cut);
+      expect(d.note).toContain(`Test başlamadı. ${said}`);
+      expect(d.note).toContain('kullanıcı isterse testi yeniden iste');
+      expect(d.note).not.toContain('send_message');
+    }
+
     // Konuşma okunamazsa sayfa eskisi gibi yalnız bekler.
     world.messages = [];
     const plain = await page();
@@ -370,10 +406,155 @@ describe('K-415: sıra ve bekleme', () => {
     expect(plain).toContain('Test hazırlanıyor');
   });
 
+  const SENTENCE =
+    "Test sırada: bilgisayarında Android'de başka bir testin sürüyor. O bitince kendiliğinden başlar.";
+  const device = (ahead: number, more: Json = {}): Json => ({
+    ahead,
+    running: 1,
+    limit: 1,
+    since: '2027-01-01T05:00:00.000Z',
+    reason: 'device',
+    device: {
+      platform: 'android',
+      computer: 'Ayse MacBook',
+      holder: { conversationId: 'conv-0', title: 'Sepet' },
+    },
+    message: SENTENCE,
+    ...more,
+  });
+
+  it('K-466: cihaz bekleyen testin cümlesini Studio yazar; eski Studio’da burada kurulur', () => {
+    expect(runQueueOf(device(0))).toEqual({
+      ahead: 0,
+      running: 1,
+      limit: 1,
+      since: '2027-01-01T05:00:00.000Z',
+      reason: 'device',
+      device: { computer: 'Ayse MacBook', platform: 'android', test: 'Sepet' },
+      message: SENTENCE,
+    });
+    expect(queueSentence(runQueueOf(device(0))!)).toBe(SENTENCE);
+    expect(
+      runQueueOf(device(0, { device: { computer: 'PC', platform: null }, message: ' ' })),
+    ).toEqual({
+      ahead: 0,
+      running: 1,
+      limit: 1,
+      since: '2027-01-01T05:00:00.000Z',
+      reason: 'device',
+      device: { computer: 'PC', platform: null, test: null },
+    });
+    for (const bad of [null, 'x', { platform: 'ios' }])
+      expect(runQueueOf(device(0, { device: bad }))).not.toHaveProperty('device');
+    // Studio'nun cümlesi her nedende geçerlidir.
+    expect(
+      queueSentence({
+        ahead: 0,
+        running: 3,
+        limit: 3,
+        since: null,
+        reason: 'slots',
+        message: 'Studio dedi.',
+      }),
+    ).toBe('Studio dedi.');
+  });
+
+  it('K-466: test hemen sıraya girdiyse başlatan araç da söyler; girmediyse eskisi gibidir', async () => {
+    reset();
+    world.queue = device(0);
+    const began = Date.now();
+    const waiting = data(await call('run_test', { criterion: 'Android emülatöründe sepeti dene' }));
+    // Sıra belli olunca koşu kaydı beklenmez.
+    expect(Date.now() - began).toBeLessThan(1500);
+    expect(waiting).toMatchObject({
+      conversationId: 'conv-1',
+      runId: null,
+      status: 'queued',
+      queue: { ahead: 0, reason: 'device', message: SENTENCE },
+    });
+    // Kendi Claude'unda soran kişiye hangi testinin, nerede sürdüğü de söylenir.
+    expect(waiting.note).toContain(
+      `${SENTENCE} Süren test: "Sepet" (Ayse MacBook). Bunu kullanıcıya söyle.`,
+    );
+    expect(waiting.note).toContain('Testi yeniden başlatma');
+    expect(waiting.reportUrl).toContain('/c/conv-1');
+
+    world.queue = null;
+    world.runs = [{ id: 'run-1', conversationId: 'conv-1', createdAt: 'x' }];
+    const started = data(await call('run_test', { criterion: 'Sepeti dene' }));
+    expect(started.runId).toBe('run-1');
+    for (const key of ['status', 'queue', 'note']) expect(started).not.toHaveProperty(key);
+  });
+
+  it('K-466: durum aracı ve sayfa aynı cümleyi verir; sayfada sunucunun sayıları yoktur', async () => {
+    reset();
+    world.queue = device(1, { message: SENTENCE.replace('O bitince', 'Önünde 1 test daha var;') });
+    const d = data(await call('get_run_status', { conversationId: 'conv-1' }));
+    expect(d.status).toBe('queued');
+    expect(d.note).toContain('Önünde 1 test daha var;');
+    expect(d.queue.device).toEqual({
+      computer: 'Ayse MacBook',
+      platform: 'android',
+      test: 'Sepet',
+    });
+    const link = Object.values(d).find(
+      (v): v is string => typeof v === 'string' && v.startsWith('https://rapor.ornek.invalid/c/'),
+    )!;
+    const res = await fetch(link.replace('https://rapor.ornek.invalid', base));
+    const page = await res.text();
+    expect(page).toContain('data-wait="queued"');
+    expect(page).toContain('Bilgisayarında Android&#39;de başka bir testin sürüyor');
+    // Bağlantıyı alan herkesin gördüğü sayfada bilgisayarın ve öteki testin adı yoktur.
+    for (const name of ['Ayse MacBook', 'Sepet']) expect(page).not.toContain(name);
+    expect(page).not.toContain('Süren koşu');
+    expect(page).not.toContain('Aynı anda en çok');
+  });
+
+  it('K-466: koşu açıkken öteki platform bekleniyorsa o da söylenir; koşunun durumu değişmez', async () => {
+    reset();
+    world.runs = [{ id: 'run-1', conversationId: 'conv-1', createdAt: 'x', state: 'running' }];
+    const message =
+      "Testin iPhone bölümü sırada: bilgisayarında iPhone'da başka bir testin sürüyor. O bitince kendiliğinden sürer.";
+    world.queue = device(0, { message });
+    const d = data(await call('get_run_status', { conversationId: 'conv-1' }));
+    expect(d).toMatchObject({ runId: 'run-1', status: 'running', final: false });
+    expect(d.queue.message).toBe(message);
+    expect(d.note).toContain(message);
+    world.queue = null;
+    const after = data(await call('get_run_status', { conversationId: 'conv-1' }));
+    expect(after).not.toHaveProperty('queue');
+  });
+
+  it('K-466: beklenen şey ya da köprünün durumu değişince bekleyen çağrı döner', async () => {
+    reset();
+    world.queue = device(0);
+    setTimeout(() => {
+      world.queue = { ahead: 0, running: 3, limit: 3, since: 'x', reason: 'memory' };
+    }, 120);
+    const moved = data(await call('get_run_status', { conversationId: 'conv-1', waitSeconds: 5 }));
+    expect(moved.queue.reason).toBe('memory');
+    expect(moved.waited.changed).toBe(true);
+
+    world.queue = device(0);
+    world.bridge = 'ready';
+    setTimeout(() => {
+      world.bridge = 'disconnected';
+    }, 120);
+    const lost = data(await call('get_run_status', { conversationId: 'conv-1', waitSeconds: 5 }));
+    expect(lost.deviceBridge).toMatchObject({
+      code: 'disconnected',
+      message: 'köprü: disconnected',
+    });
+    expect(lost.waited.changed).toBe(true);
+  });
+
   it('yönerge: Claude testi kendisi yapmaz, durum aracıyla bekler, sıradaki yeri söyler', () => {
     expect(BASE_INSTRUCTIONS).toContain('kendi tarayıcınızda AÇMAYIN');
     expect(BASE_INSTRUCTIONS).toContain('waitSeconds');
     expect(BASE_INSTRUCTIONS).toContain('queue.ahead');
     expect(BASE_INSTRUCTIONS).toContain('süre tahmini uydurmayın');
+    // K-466: iki platform aynı anda: iki test.
+    expect(BASE_INSTRUCTIONS).toContain('her platform için ayrı bir test başlatın');
+    expect(BASE_INSTRUCTIONS).toContain('reddedilmez, sıraya girer');
   });
 });

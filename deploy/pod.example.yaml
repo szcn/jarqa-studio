@@ -60,6 +60,9 @@ spec:
             # - name: STUDIO_PROXY_SECRET
             #   valueFrom:
             #     secretKeyRef: { name: jarqa-studio, key: proxy-secret }
+            # K-437: Studio'yu kendi içinde açabilen uygulamalar (tam adres)
+            # - name: STUDIO_EMBED_ORIGINS
+            #   value: https://portal.example.com
             # K-371: Studio'nun MCP sunucusu (aşağıdaki ikinci kap) ile ortak ayarlar. Üçü birlikte
             # verilir; verilmezse Ayarlar'da "MCP anahtarım" görünmez.
             # - name: STUDIO_MCP_IDENTITY_SECRET

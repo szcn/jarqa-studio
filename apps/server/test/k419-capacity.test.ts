@@ -154,6 +154,30 @@ describe('K-419: does one more fit', () => {
     expect(capacity.fits('run')).toBe(true);
   });
 
+  it('asked for again for the same start, the time begins again and nothing is counted twice', () => {
+    let now = 1_000_000;
+    const capacity = new Capacity({
+      ...options,
+      cgroupRoot: cgroup(8192, 4500),
+      rampMs: 60_000,
+      now: () => now,
+    });
+    const aside = (): number => capacity.snapshot().reservedBytes / MB;
+    const seat = {};
+    capacity.reserve('agent', seat);
+    capacity.reserve('agent');
+    now += 50_000;
+    capacity.reserve('agent', seat);
+    expect(aside()).toBe(700);
+    now += 50_000;
+    expect(aside()).toBe(350);
+    now += 10_001;
+    expect(aside()).toBe(0);
+    // Its time was over already: the same.
+    capacity.reserve('agent', seat);
+    expect(aside()).toBe(350);
+  });
+
   it('without a limit, or switched off, everything fits and nothing is set aside', () => {
     const open = new Capacity({ ...options, cgroupRoot: cgroup('max', 99_999) });
     expect(open.limited()).toBe(false);

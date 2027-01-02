@@ -656,6 +656,10 @@ describe('Göç 0010', () => {
       'run_devices',
       'test_apps',
       'app_builds',
+      'slack',
+      'run_sources',
+      'fix_requests',
+      'external_door',
     ]);
     expect(
       after.sqlite
@@ -798,6 +802,10 @@ describe('Göç 0011', () => {
       'run_devices',
       'test_apps',
       'app_builds',
+      'slack',
+      'run_sources',
+      'fix_requests',
+      'external_door',
     ]);
     const store = new JiraStore(after.sqlite);
     const row = store.getConnection('j1')!;

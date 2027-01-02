@@ -101,6 +101,19 @@ const headingOrder = (summary: Awaited<ReturnType<typeof scan>>, within: string)
 /** Text of Jira content that still carries a Markdown escape (`\[`, `\<`, `\*`…). */
 const ESCAPE_LEFT = /\\[[\]<>*_`|~&#.-]/;
 
+/**
+ * Opens a select and takes an option. A list stays in the page while it closes (and hidden after
+ * that): opened right after another one, the option was looked up in the list on its way out, and
+ * the click waited for it for ever. So: no list before, no list after.
+ */
+async function choose(page: Page, select: Locator, name: RegExp): Promise<void> {
+  const list = page.getByRole('listbox');
+  await expect(list).toHaveCount(0);
+  await select.click();
+  await list.getByRole('option', { name }).click();
+  await expect(list).toHaveCount(0);
+}
+
 test.describe('with a run', () => {
   let target: TargetApp | undefined;
   test.beforeAll(async () => {
@@ -634,8 +647,7 @@ test('F7-W3 connections: the content policy is chosen, said in the same words on
   await expect(part('extra-none')).toBeVisible();
   await expect(part('extra-policy')).toContainText('"Yalnız yerel"');
   await part('extra-load').click();
-  await part('extra-select').click();
-  await page.getByRole('option', { name: new RegExp(IMPACT_FIELD) }).click();
+  await choose(page, part('extra-select'), new RegExp(IMPACT_FIELD));
   await part('extra-add').click();
   await expect(part('extra-item')).toHaveCount(1);
   await expect(part('extra-item')).toHaveAttribute('data-field', IMPACT_FIELD);
@@ -644,8 +656,7 @@ test('F7-W3 connections: the content policy is chosen, said in the same words on
 
   /* A criteria field that is not text: warned when picked, and marked once it is mapped. */
   await expect(part('fields-type-warning')).toHaveCount(0);
-  await part('fields-select').click();
-  await page.getByRole('option', { name: /Sprint/ }).click();
+  await choose(page, part('fields-select'), /Sprint/);
   await expect(part('fields-type-warning')).toContainText('Sprint');
   await part('fields-add').click();
   const mapped = part('fields-item').filter({ hasText: 'Sprint' });
@@ -654,8 +665,7 @@ test('F7-W3 connections: the content policy is chosen, said in the same words on
     'Sprint',
   );
   // A text field is added without a warning.
-  await part('fields-select').click();
-  await page.getByRole('option', { name: /Acceptance Criteria/ }).click();
+  await choose(page, part('fields-select'), /Acceptance Criteria/);
   await expect(part('fields-type-warning')).toHaveCount(0);
 
   const summary = await scan(page, 'faz7-connection-wave2');

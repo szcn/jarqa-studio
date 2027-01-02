@@ -317,11 +317,12 @@ describe('reconnect safety: reading never runs anything', () => {
     );
     expect(fingerprint(app, provider, browser, http)).toEqual(before);
     // The test's collector + the snapshot recorder + the Jira run linker + the review watcher
-    // + the graph scheduler's task run watcher (K-265) + the Workspace Agent (FAZ 8 E, K-256).
+    // + the graph scheduler's task run watcher (K-265) + the Workspace Agent (FAZ 8 E, K-256)
+    // + Slack's thread follower (K-438).
     // The server lets go of a socket a moment after the client sees it closed: a loaded machine
-    // shows that moment, a real leak never comes down to six.
-    await waitFor(() => app.studio.bus.subscriberCount === 6);
-    expect(app.studio.bus.subscriberCount).toBe(6);
+    // shows that moment, a real leak never comes down to seven.
+    await waitFor(() => app.studio.bus.subscriberCount === 7);
+    expect(app.studio.bus.subscriberCount).toBe(7);
   });
 
   it('reconnecting while an answer streams does not start a second one', async () => {

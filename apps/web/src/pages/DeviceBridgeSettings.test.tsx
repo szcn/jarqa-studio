@@ -1,5 +1,6 @@
 import {
   DEVICE_BRIDGE_IPHONE_NOTE,
+  DEVICE_BRIDGE_PARALLEL_NOTE,
   DEVICE_BRIDGE_SCREEN_NOTE,
   deviceBridgeText,
   type DeviceBridgeComputer,
@@ -130,6 +131,30 @@ describe('DeviceBridgeSettings (K-379)', () => {
     const row = await screen.findByTestId('device-bridge-computer-' + ID);
     expect(row.textContent).toContain(t('settings.deviceBridge.busy'));
     expect(text('device-bridge-iphone-' + ID)).toBe(DEVICE_BRIDGE_IPHONE_NOTE);
+  });
+
+  it('K-466: each platform with a test is named; an old bridge says what to do about it', async () => {
+    const get = vi.spyOn(deviceBridgeApi, 'deviceBridge').mockResolvedValue(
+      view({
+        computers: [computer({ busy: true, busyPlatforms: ['android', 'ios'], parallel: true })],
+      }),
+    );
+    mount();
+    const row = await screen.findByTestId('device-bridge-computer-' + ID);
+    expect(row.textContent).toContain(t('settings.deviceBridge.busyOn.android'));
+    expect(row.textContent).toContain(t('settings.deviceBridge.busyOn.ios'));
+    expect(within(row).queryByText(t('settings.deviceBridge.busy'))).toBeNull();
+    expect(screen.queryByTestId('device-bridge-parallel-' + ID)).toBeNull();
+
+    // Before the run has its device the platform is not known.
+    get.mockResolvedValue(
+      view({
+        computers: [computer({ busy: true, busyPlatforms: [], parallelAfterUpdate: true })],
+      }),
+    );
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await waitFor(() => expect(row.textContent).toContain(t('settings.deviceBridge.busy')));
+    expect(text('device-bridge-parallel-' + ID)).toBe(DEVICE_BRIDGE_PARALLEL_NOTE);
   });
 
   it('a computer that is not connected: the badge says so and there is nothing to cut', async () => {

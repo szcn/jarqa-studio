@@ -1,6 +1,6 @@
 import type { HTMLAttributes, Ref } from 'react';
 import { cx } from '../lib/cx';
-import type { Tone } from './Badge';
+import { pillClass, pillTones, type Tone } from './Badge';
 
 const dot: Record<Tone, string> = {
   neutral: 'bg-neutral',
@@ -18,8 +18,10 @@ export interface StatusIndicatorProps extends HTMLAttributes<HTMLSpanElement> {
   label: string;
   /** Pulses the dot for in-progress states. */
   pulse?: boolean;
-  /** Pill adds a bordered container; plain is dot + text. */
+  /** Pill is the Badge pill with a (pulsing) dot (K-449); plain is dot + text. */
   variant?: 'plain' | 'pill';
+  /** The label is read out but not drawn (a collapsed rail): the dot alone takes the room. */
+  labelHidden?: boolean;
   ref?: Ref<HTMLSpanElement>;
 }
 
@@ -28,14 +30,16 @@ export function StatusIndicator({
   label,
   pulse,
   variant = 'plain',
+  labelHidden = false,
   className,
   ...rest
 }: StatusIndicatorProps) {
   return (
     <span
       className={cx(
-        'inline-flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-secondary',
-        variant === 'pill' && 'h-6 rounded-full border border-line bg-panel pr-2.5 pl-2',
+        'inline-flex shrink-0 items-center text-xs whitespace-nowrap',
+        labelHidden ? 'gap-0' : 'gap-1.5',
+        variant === 'pill' ? cx(pillClass, pillTones[tone], 'px-2') : 'text-fg-secondary',
         className,
       )}
       {...rest}
@@ -48,7 +52,7 @@ export function StatusIndicator({
           pulse && 'animate-[ds-pulse_1.4s_ease-in-out_infinite]',
         )}
       />
-      {label}
+      {labelHidden ? <span className="sr-only">{label}</span> : label}
     </span>
   );
 }

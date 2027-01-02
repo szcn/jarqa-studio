@@ -14,8 +14,17 @@ export interface ClaudeAccountRow {
   rejected_at: string | null;
 }
 
-/** How often a returning user's `last_seen_at` is written. */
+/** How often a returning user's `last_seen_at` and `signed_in_at` are written. */
 const SEEN_WRITE_MS = 5 * 60_000;
+
+/**
+ * K-457: for how long after a person's own last sign-in another application may name them. Studio
+ * is not told when somebody leaves the company; they can no longer sign in, and after this nobody
+ * works in their name either. As long as the longest personal key lives.
+ */
+const NAMED_FOR_MS = 90 * 86_400_000;
+export const PERSON_UNKNOWN_TEXT =
+  "Bu kişi Studio'ya hiç girmemiş ya da 90 gündür kendisi girmemiş; önce kendi hesabıyla giriş yapmalı.";
 
 /** What the proxy may send as an identity: printable, no spaces, at most 254 characters. */
 export const IDENTITY_PATTERN = /^[\x21-\x7e\u00a1-\uffff]{1,254}$/;
@@ -29,6 +38,8 @@ export function displayNameOf(identity: string): string {
 export class IdentityStore {
   readonly #sqlite: BetterSqlite3.Database;
   readonly #known = new Map<string, { actor: Actor; seenAt: number }>();
+  /** By user id: when `signed_in_at` was last written. */
+  readonly #signedIn = new Map<string, number>();
   readonly #now: () => Date;
 
   readonly #claimUnowned: boolean;
@@ -41,6 +52,33 @@ export class IdentityStore {
     this.#claimUnowned = options.claimUnowned ?? true;
     this.#sqlite = sqlite;
     this.#now = now;
+  }
+
+  /**
+   * K-436, K-457: the person another application, Slack included (K-438), may act for: one who
+   * signed in themselves, and not too long ago. Null for anybody else; nobody is created by it.
+   */
+  named(rawIdentity: string): Actor | null {
+    const person = this.find(rawIdentity);
+    if (person === null) return null;
+    const at = this.#sqlite
+      .prepare('SELECT signed_in_at FROM users WHERE id = ?')
+      .pluck()
+      .get(person.id) as string | null;
+    return at !== null && this.#now().getTime() - Date.parse(at) < NAMED_FOR_MS ? person : null;
+  }
+
+  /**
+   * The user of an identity Studio knows; null, and nobody is created, else. `last_seen_at` is not
+   * touched. Not enough to work in their name: see `named`.
+   */
+  find(rawIdentity: string): Actor | null {
+    const identity = rawIdentity.trim().toLowerCase();
+    if (!IDENTITY_PATTERN.test(identity)) return null;
+    const row = this.#sqlite
+      .prepare('SELECT id, display_name FROM users WHERE identity = ?')
+      .get(identity) as { id: string; display_name: string } | undefined;
+    return row === undefined ? null : { id: row.id, name: row.display_name };
   }
 
   /** The user of an identity, created on first sight. Null for a value no proxy would send. */
@@ -64,6 +102,23 @@ export class IdentityStore {
     };
     const actor: Actor = { id: row.id, name: row.display_name };
     this.#known.set(identity, { actor, seenAt: now.getTime() });
+    return actor;
+  }
+
+  /**
+   * `resolve`, for a person who is here themselves: the sign-in in front of Studio named them. Not for a
+   * request in which something else (an MCP client, a device) works in their name.
+   */
+  signIn(rawIdentity: string): Actor | null {
+    const actor = this.resolve(rawIdentity);
+    if (actor === null) return null;
+    const now = this.#now();
+    if (now.getTime() - (this.#signedIn.get(actor.id) ?? 0) >= SEEN_WRITE_MS) {
+      this.#sqlite
+        .prepare('UPDATE users SET signed_in_at = ? WHERE id = ?')
+        .run(now.toISOString(), actor.id);
+      this.#signedIn.set(actor.id, now.getTime());
+    }
     return actor;
   }
 

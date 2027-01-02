@@ -12,6 +12,7 @@ import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { openDraftPanel } from '../../workspace/draftsStore';
 import { selectSendBlock, useChat } from '../store';
+import { QuestionActions, QuestionBody } from './layout';
 import {
   applyQuestion,
   questionFailureText,
@@ -262,91 +263,97 @@ export function SaveApprovalCard({ question }: QuestionCardProps) {
 
   return (
     <div
-      className="flex min-w-0 flex-col gap-3"
+      className="flex min-h-0 min-w-0 flex-col gap-3"
       data-testid="save-approval"
       data-kind={approval.kind}
       data-draft-id={approval.draftId}
       data-stale={stale ? 'true' : 'false'}
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-        <Icon className="size-4 shrink-0 text-ai" aria-hidden="true" />
-        <p className="min-w-0 flex-1 basis-48 font-medium text-fg">
-          {t(`questions.saveApproval.title.${approval.kind}`)}
-        </p>
-        <Badge tone="warning">{t('questions.saveApproval.badge')}</Badge>
-      </div>
-      <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
-        <dt className="text-fg-muted">{t('questions.saveApproval.name')}</dt>
-        <dd className="min-w-0 font-mono break-all text-fg" data-testid="save-approval-name">
-          {approval.name}
-        </dd>
-        <dt className="text-fg-muted">{t('questions.saveApproval.type')}</dt>
-        <dd className="min-w-0 text-fg-body" data-testid="save-approval-kind">
-          {t(`questions.saveApproval.kind.${approval.kind}`)}
-        </dd>
-        <dt className="text-fg-muted">{t('questions.saveApproval.version')}</dt>
-        <dd className="min-w-0 break-words text-fg-body" data-testid="save-approval-version">
-          {versionText(approval, draft)}
-        </dd>
-        {approval.tools === undefined ? null : (
-          <>
-            <dt className="text-fg-muted">{t('questions.saveApproval.tools')}</dt>
-            <dd className="min-w-0 text-fg-body">
-              <Names names={approval.tools} testId="save-approval-tool-list" />
-            </dd>
-          </>
-        )}
-        {approval.skills === undefined ||
-        (approval.kind === 'skill' && approval.skills.length === 0) ? null : (
-          <>
-            <dt className="text-fg-muted">{t('questions.saveApproval.skills')}</dt>
-            <dd className="min-w-0 text-fg-body">
-              <Names names={approval.skills} testId="save-approval-skill-list" />
-            </dd>
-          </>
-        )}
-      </dl>
-      {gone ? (
-        <p className="text-xs text-warning" role="status" data-testid="save-approval-draft-missing">
-          {t('questions.saveApproval.draftMissing')}
-        </p>
-      ) : draftQuery.isError ? (
-        <p className="text-xs text-fg-muted" role="status">
-          {t('questions.saveApproval.draftLoadError')}
-        </p>
-      ) : null}
-      <div className="flex min-w-0 flex-col gap-0.5 border-l-2 border-line pl-2.5">
-        <span className="text-xs text-fg-muted">{t('questions.saveApproval.agentText')}</span>
-        <p className="text-sm break-words text-fg-secondary" data-testid="save-approval-text">
-          {item.text}
-        </p>
-        {open ? (
-          <p className="text-xs text-fg-muted">{t('questions.saveApproval.agentWarning')}</p>
-        ) : null}
-      </div>
-      {open && approval.kind === 'agent' ? (
-        <p className="text-xs text-pretty text-fg-secondary" data-testid="save-approval-tools">
-          {t(
-            approval.tools === undefined
-              ? 'questions.saveApproval.agentTools'
-              : 'questions.saveApproval.agentToolsListed',
+      <QuestionBody>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+          <Icon className="size-4 shrink-0 text-ai" aria-hidden="true" />
+          <p className="min-w-0 flex-1 basis-48 font-medium text-fg">
+            {t(`questions.saveApproval.title.${approval.kind}`)}
+          </p>
+          <Badge tone="warning">{t('questions.saveApproval.badge')}</Badge>
+        </div>
+        <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
+          <dt className="text-fg-muted">{t('questions.saveApproval.name')}</dt>
+          <dd className="min-w-0 font-mono break-all text-fg" data-testid="save-approval-name">
+            {approval.name}
+          </dd>
+          <dt className="text-fg-muted">{t('questions.saveApproval.type')}</dt>
+          <dd className="min-w-0 text-fg-body" data-testid="save-approval-kind">
+            {t(`questions.saveApproval.kind.${approval.kind}`)}
+          </dd>
+          <dt className="text-fg-muted">{t('questions.saveApproval.version')}</dt>
+          <dd className="min-w-0 break-words text-fg-body" data-testid="save-approval-version">
+            {versionText(approval, draft)}
+          </dd>
+          {approval.tools === undefined ? null : (
+            <>
+              <dt className="text-fg-muted">{t('questions.saveApproval.tools')}</dt>
+              <dd className="min-w-0 text-fg-body">
+                <Names names={approval.tools} testId="save-approval-tool-list" />
+              </dd>
+            </>
           )}
-        </p>
-      ) : null}
-      {stale ? (
-        <p
-          className="text-xs text-pretty text-warning"
-          role="status"
-          data-testid="save-approval-stale"
-        >
-          {t('questions.saveApproval.stale', {
-            asked: approval.iteration,
-            current: draft.iteration,
-          })}
-        </p>
-      ) : null}
+          {approval.skills === undefined ||
+          (approval.kind === 'skill' && approval.skills.length === 0) ? null : (
+            <>
+              <dt className="text-fg-muted">{t('questions.saveApproval.skills')}</dt>
+              <dd className="min-w-0 text-fg-body">
+                <Names names={approval.skills} testId="save-approval-skill-list" />
+              </dd>
+            </>
+          )}
+        </dl>
+        {gone ? (
+          <p
+            className="text-xs text-warning"
+            role="status"
+            data-testid="save-approval-draft-missing"
+          >
+            {t('questions.saveApproval.draftMissing')}
+          </p>
+        ) : draftQuery.isError ? (
+          <p className="text-xs text-fg-muted" role="status">
+            {t('questions.saveApproval.draftLoadError')}
+          </p>
+        ) : null}
+        <div className="flex min-w-0 flex-col gap-0.5 border-l-2 border-line pl-2.5">
+          <span className="text-xs text-fg-muted">{t('questions.saveApproval.agentText')}</span>
+          <p className="text-sm break-words text-fg-secondary" data-testid="save-approval-text">
+            {item.text}
+          </p>
+          {open ? (
+            <p className="text-xs text-fg-muted">{t('questions.saveApproval.agentWarning')}</p>
+          ) : null}
+        </div>
+        {open && approval.kind === 'agent' ? (
+          <p className="text-xs text-pretty text-fg-secondary" data-testid="save-approval-tools">
+            {t(
+              approval.tools === undefined
+                ? 'questions.saveApproval.agentTools'
+                : 'questions.saveApproval.agentToolsListed',
+            )}
+          </p>
+        ) : null}
+        {stale ? (
+          <p
+            className="text-xs text-pretty text-warning"
+            role="status"
+            data-testid="save-approval-stale"
+          >
+            {t('questions.saveApproval.stale', {
+              asked: approval.iteration,
+              current: draft.iteration,
+            })}
+          </p>
+        ) : null}
+      </QuestionBody>
       {open ? (
-        <>
+        <QuestionActions>
           {error ? (
             <p className="text-xs text-failure" role="alert" data-testid="question-error">
               {error}
@@ -422,7 +429,7 @@ export function SaveApprovalCard({ question }: QuestionCardProps) {
               {t('chat.parts.panelLimit')}
             </p>
           ) : null}
-        </>
+        </QuestionActions>
       ) : (
         <Outcome question={question} approval={approval} draft={draft} />
       )}

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mockAgentReads, mountAgents } from '../../agents/testing';
 import { t } from '../../i18n';
 import { agentDetail } from '../../test/definitions';
-import { asRole, resetRole, WRITER_KINDS } from '../../test/roles';
+import { asRole, resetRole, ROLE_KINDS, WRITER_KINDS } from '../../test/roles';
 
 const builtin = agentDetail('yerlesik-ajan', {
   definition: { name: 'Yerleşik ajan', role: 'Yönlendirici', skills: ['form-kurallari'] },
@@ -39,6 +39,12 @@ describe('K-429: /agents by role', () => {
     expect(screen.getByText(t('roles.agentsDescription'))).toBeTruthy();
     expect(screen.queryByText(t('agents.list.description'))).toBeNull();
     expect(t('roles.agentsDescription')).not.toContain('çoğalt');
+    // K-433: the sentence itself, word for word. K-451: who makes the change is said once on the
+    // page, by the note under it, not a second time at the end of this sentence.
+    expect(t('roles.agentsDescription')).toBe(
+      "Ajanlar görevleri kendi yönergesi, atanmış skill'leri ve izinli araçlarıyla yürütür.",
+    );
+    expect(document.body.textContent?.split(t('roles.sharedNote'))).toHaveLength(2);
   });
 
   it.each(WRITER_KINDS)('%s: the page sentence is the one of before', async (kind) => {
@@ -146,4 +152,25 @@ describe('K-429: /agents/$agentId by role', () => {
       expect(screen.queryByTestId('shared-read-only')).toBeNull();
     },
   );
+});
+
+describe('K-433: the hint under an agent’s id by role', () => {
+  const hint = () => {
+    const field = screen.getByTestId('agent-field-id');
+    return document.getElementById(field.getAttribute('aria-describedby') ?? '')?.textContent;
+  };
+
+  it.each(ROLE_KINDS)('%s: only a writer is told to duplicate the agent', async (kind) => {
+    asRole(kind);
+    mockAgentReads({ details: [mine] });
+    await mountAgents('/agents/benim-ajan');
+    await screen.findByTestId('agent-editor');
+    if (kind === 'tester') {
+      expect(hint()).toBe('Kimlik değişmez.');
+      expect(hint()).toBe(t('roles.agentIdFixed'));
+    } else {
+      expect(hint()).toBe('Kimlik değişmez. Başka kimlik için ajanı çoğalt.');
+      expect(hint()).toBe(t('agents.editor.idFixed'));
+    }
+  });
 });

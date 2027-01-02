@@ -24,8 +24,9 @@ import {
   type ReactNode,
 } from 'react';
 import { useConnection } from '../connection/monitor';
-import { Button, IconButton, Spinner, Textarea } from '../ds';
+import { Button, IconButton, Textarea } from '../ds';
 import { t, type MessageKey } from '../i18n';
+import { brandCase } from '../lib/brandCase';
 import { cx } from '../lib/cx';
 import { useAgentNames } from './agentNames';
 import { chatErrorText as errorText } from './errorText';
@@ -38,7 +39,14 @@ import { AppAcquireOutcome } from './parts/AppAcquireOutcome';
 import { TestRunPart } from './parts/TestRunPart';
 import { DraftRefPart } from './parts/DraftRefPart';
 import { QuestionPart } from './parts/QuestionPart';
-import { selectContextRebuilt, selectMessageRetry, selectSendBlock, useChat } from './store';
+import { QueuedTest } from './QueuedTest';
+import {
+  selectContextRebuilt,
+  selectMessageRetry,
+  selectRunQueue,
+  selectSendBlock,
+  useChat,
+} from './store';
 import { usageLimitText } from './usageLimit';
 import { useThrottledMessage } from './useThrottledMessage';
 
@@ -77,6 +85,14 @@ const TOOL_STATUS: Record<Extract<MessagePart, { type: 'tool_activity' }>['statu
   succeeded: 'chat.tool.succeeded',
   failed: 'chat.tool.failed',
   denied: 'chat.tool.denied',
+};
+
+/** The pill's dot: the state in colour, beside the word that says it. */
+const TOOL_DOT: Record<Extract<MessagePart, { type: 'tool_activity' }>['status'], string> = {
+  running: 'bg-running',
+  succeeded: 'bg-success',
+  failed: 'bg-failure',
+  denied: 'bg-warning',
 };
 
 /**
@@ -118,33 +134,55 @@ function ToolActivity({
   const account = part.tool === 'account.acquire' && finished;
   // A mobile test build: what was installed, or why not, and the candidates of a question.
   const appBuild = part.tool === 'app.acquire' && finished;
+  const failed = part.status === 'failed';
+  // K-451 (design 11): a call is a dotted pill, name and state; nothing the data does not carry
+  // (no duration). It still opens to what the tool was asked. A failed call keeps the full line:
+  // its reason is a sentence.
   const details = (
     <details
       className={cx(
-        'group/tool rounded-md border bg-panel text-xs',
-        denied ? 'border-line' : 'border-line-subtle',
+        'group/tool min-w-0 text-xs open:basis-full',
+        failed
+          ? 'basis-full rounded-md border border-line-subtle bg-panel'
+          : 'max-w-full open:rounded-md open:border open:border-line-subtle open:bg-panel',
       )}
       data-testid="tool-activity"
       data-status={part.status}
     >
-      <summary className="flex min-h-8 cursor-pointer list-none flex-wrap items-center gap-x-2 rounded-md px-2.5 py-1 text-fg-secondary hover:text-fg [&::-webkit-details-marker]:hidden">
-        <ChevronRight
-          className="size-3 shrink-0 transition-transform motion-fast group-open/tool:rotate-90"
+      <summary
+        className={cx(
+          'flex min-h-7 max-w-full cursor-pointer list-none items-center gap-x-2 text-fg-secondary hover:text-fg pointer-coarse:min-h-10 [&::-webkit-details-marker]:hidden',
+          failed
+            ? 'flex-wrap rounded-md px-2.5 py-1'
+            : 'w-fit rounded-full bg-raised px-2.5 group-open/tool:w-full group-open/tool:rounded-md group-open/tool:bg-transparent',
+        )}
+      >
+        <span
           aria-hidden="true"
+          className={cx(
+            'size-1.5 shrink-0 rounded-full',
+            TOOL_DOT[part.status],
+            part.status === 'running' && 'animate-[ds-pulse_1.4s_ease-in-out_infinite]',
+          )}
         />
-        <span className="min-w-0 flex-1 truncate font-mono text-fg">{part.tool}</span>
+        <span className={cx('min-w-0 truncate font-mono text-fg', failed && 'flex-1')}>
+          {part.tool}
+        </span>
         <span
           className={cx(
-            'ml-auto flex items-center gap-1.5',
+            'flex items-center gap-1.5',
             // A reason can be a sentence: it wraps beside the tool's name, never out of the line.
-            part.status === 'failed' ? 'shrink-[9999] text-failure' : 'shrink-0',
-            part.status === 'failed' ? '' : denied ? 'text-warning' : 'text-fg-muted',
+            failed ? 'ml-auto shrink-[9999] text-failure' : 'shrink-0',
+            failed ? '' : denied ? 'text-warning' : 'text-fg-secondary',
           )}
         >
-          {part.status === 'running' ? <Spinner className="size-3" /> : null}
           {denied ? <ShieldOff className="size-3.5" aria-hidden="true" /> : null}
           {t(TOOL_STATUS[part.status])}
         </span>
+        <ChevronRight
+          className="size-3 shrink-0 text-fg-muted transition-transform motion-fast group-open/tool:rotate-90"
+          aria-hidden="true"
+        />
         {/* The reason has a line of its own under the name: a long sentence wraps, the name stays. */}
         {part.status === 'failed' ? (
           <ToolFailureReason runId={runId} toolUseId={part.toolUseId} />
@@ -167,21 +205,21 @@ function ToolActivity({
   );
   if (account)
     return (
-      <div className="flex min-w-0 flex-col gap-1.5">
+      <div className="flex min-w-0 basis-full flex-col items-start gap-1.5">
         {details}
         <AccountAcquireOutcome runId={runId} toolUseId={part.toolUseId} />
       </div>
     );
   if (appBuild)
     return (
-      <div className="flex min-w-0 flex-col gap-1.5">
+      <div className="flex min-w-0 basis-full flex-col items-start gap-1.5">
         {details}
         <AppAcquireOutcome runId={runId} toolUseId={part.toolUseId} />
       </div>
     );
   if (!graph) return details;
   return (
-    <div className="flex min-w-0 flex-col items-start gap-1.5">
+    <div className="flex min-w-0 basis-full flex-col items-start gap-1.5">
       {details}
       <Button size="sm" onClick={() => openGraphPanel(conversationId)} data-testid="open-graph">
         <Network className="size-3.5" aria-hidden="true" />
@@ -189,6 +227,20 @@ function ToolActivity({
       </Button>
     </div>
   );
+}
+
+type ToolPart = Extract<MessagePart, { type: 'tool_activity' }>;
+
+/** The parts in their order, with each run of consecutive tool calls as one group. */
+export function groupParts(parts: readonly MessagePart[]): (MessagePart | ToolPart[])[] {
+  const out: (MessagePart | ToolPart[])[] = [];
+  for (const part of parts) {
+    const last = out.at(-1);
+    if (part.type !== 'tool_activity') out.push(part);
+    else if (Array.isArray(last)) last.push(part);
+    else out.push([part]);
+  }
+  return out;
 }
 
 type CopyState = 'idle' | 'copied' | 'failed';
@@ -254,7 +306,16 @@ function Actions({ align, children }: { align: 'start' | 'end'; children: ReactN
   );
 }
 
-function UserMessage({ message, blocked }: { message: Message; blocked: boolean }) {
+function UserMessage({
+  message,
+  blocked,
+  label,
+}: {
+  message: Message;
+  blocked: boolean;
+  /** Who wrote it ("Sen"): the bubble's kicker, and what a reader hears before the text. */
+  label: string;
+}) {
   const text = messageText(message);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(text);
@@ -304,6 +365,7 @@ function UserMessage({ message, blocked }: { message: Message; blocked: boolean 
   if (editing) {
     return (
       <div className="flex flex-col gap-2" data-testid="message-editor">
+        <span className="sr-only">{label}: </span>
         <Textarea
           ref={editor}
           aria-label={t('chat.actions.editLabel')}
@@ -339,8 +401,18 @@ function UserMessage({ message, blocked }: { message: Message; blocked: boolean 
 
   return (
     <>
-      <div className="ml-auto max-w-[85%] rounded-lg border border-line-subtle bg-raised px-3.5 py-2 text-base break-words whitespace-pre-wrap text-fg">
-        {text}
+      {/* K-451 (design 11): a bubble on the right with a small kicker that says whose it is. */}
+      <div className="ml-auto flex max-w-[86%] flex-col rounded-lg border border-line bg-raised px-3.5 py-2">
+        <span className="kicker" data-testid="message-kicker">
+          {label}
+          <span className="sr-only">: </span>
+        </span>
+        <span
+          className="text-base break-words whitespace-pre-wrap text-fg"
+          data-testid="message-text"
+        >
+          {text}
+        </span>
       </div>
       <Actions align="end">
         <CopyButton text={text} />
@@ -364,13 +436,14 @@ function UserMessage({ message, blocked }: { message: Message; blocked: boolean 
 function AgentLabel({ agentId }: { agentId: string }) {
   const names = useAgentNames();
   return (
+    // K-451 (design 11): the agent's name as a kicker in the AI colour (6.9:1 on the page).
     <p
-      className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-fg-secondary"
+      className="kicker flex min-w-0 items-center gap-1.5 text-ai!"
       data-testid="message-agent"
       data-agent-id={agentId}
     >
-      <Bot className="size-3.5 shrink-0 text-ai" aria-hidden="true" />
-      <span className="truncate">{names.name(agentId)}</span>
+      <Bot className="size-3.5 shrink-0" aria-hidden="true" />
+      <span className="truncate">{brandCase(names.name(agentId))}</span>
     </p>
   );
 }
@@ -457,6 +530,7 @@ function AssistantMessage({
 }) {
   const rebuilt = useChat(selectContextRebuilt(message.id));
   const waitingRetry = useChat(selectMessageRetry(message.id));
+  const queue = useChat(selectRunQueue(message.conversationId));
   // A dropped channel, not one that is still opening on page load.
   const disconnected = useConnection(
     (state) => state.health === 'failed' || state.socket === 'closed',
@@ -490,20 +564,29 @@ function AssistantMessage({
       ) : null}
       {message.agentId ? <AgentLabel agentId={message.agentId} /> : null}
       <div className={cx('flex min-w-0 flex-col gap-3', streaming && 'chat-streaming')}>
-        {message.parts.map((part, index) =>
-          part.type === 'text' ? (
+        {groupParts(message.parts).map((part, index) =>
+          Array.isArray(part) ? (
+            // K-451: calls that follow each other stand side by side as pills.
+            <div
+              key={part[0]!.toolUseId}
+              className="flex min-w-0 flex-wrap items-start gap-1.5"
+              data-testid="tool-activities"
+            >
+              {part.map((call) => (
+                <ToolActivity
+                  key={call.toolUseId}
+                  part={call}
+                  runId={message.agentRunId}
+                  conversationId={message.conversationId}
+                />
+              ))}
+            </div>
+          ) : part.type === 'text' ? (
             part.text === '' ? null : (
               <Suspense key={index} fallback={<PlainText text={part.text} />}>
                 <Markdown text={part.text} />
               </Suspense>
             )
-          ) : part.type === 'tool_activity' ? (
-            <ToolActivity
-              key={part.toolUseId}
-              part={part}
-              runId={message.agentRunId}
-              conversationId={message.conversationId}
-            />
           ) : part.type === 'draft_ref' ? (
             <DraftRefPart key={`draft:${part.draftId}`} part={part} />
           ) : part.type === 'question' ? (
@@ -524,6 +607,8 @@ function AssistantMessage({
             <span className="chat-cursor" aria-hidden="true" />
             {t('chat.status.retrying', { k: waitingRetry.attempt, n: waitingRetry.maxAttempts })}
           </p>
+        ) : streaming && queue?.message !== undefined ? (
+          <QueuedTest message={queue.message} device={queue.device} />
         ) : streaming && !hasContent ? (
           <p
             className="flex items-center gap-2 text-sm text-fg-muted"
@@ -645,11 +730,22 @@ export const MessageItem = memo(function MessageItem({ messageId, isLast }: Mess
       data-message-id={message.id}
       className="group/message flex min-w-0 flex-col gap-1.5"
     >
-      <span className="sr-only">{t(ROLE_LABEL[message.role]!)}: </span>
       {message.role === 'user' ? (
-        <UserMessage message={message} blocked={blocked} />
+        <UserMessage message={message} blocked={blocked} label={t(ROLE_LABEL.user!)} />
       ) : (
-        <AssistantMessage message={message} isLast={isLast} blocked={blocked} />
+        <>
+          {message.agentId ? (
+            // The agent's own name is the visible kicker (below); the role is read out.
+            <span className="sr-only">{t(ROLE_LABEL.assistant!)}: </span>
+          ) : (
+            // K-451: a reply without an agent carries the "agent" kicker itself.
+            <span className="kicker text-ai!" data-testid="message-kicker">
+              {t(ROLE_LABEL.assistant!)}
+              <span className="sr-only">: </span>
+            </span>
+          )}
+          <AssistantMessage message={message} isLast={isLast} blocked={blocked} />
+        </>
       )}
     </li>
   );

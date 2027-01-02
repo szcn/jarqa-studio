@@ -106,6 +106,46 @@ test('K-386 the screen: bars per platform, filters, an open test, a larger pictu
   );
 });
 
+test('K-386 the pictures of an old report, their files gone, do not make the page wider', async ({
+  page,
+  studio,
+}) => {
+  await createEnvironment(studio.url);
+  const run = await finishedRun(studio.url, 'run-reader');
+  const report = await serverReport(studio.url, run.id);
+  const failed = report.cases[0]!;
+  const picture = report.evidence.find(
+    (item) => item.caseId === failed.id && item.type === 'screenshot',
+  )!;
+  // Six of them: more than the page is wide. The server says `missing` once retention took them.
+  await page.route(`**/api/test-runs/${run.id}/report`, (route) =>
+    route.fulfill({
+      json: {
+        ...report,
+        evidence: Array.from({ length: 6 }, (_, index) => ({
+          ...picture,
+          id: `${picture.id}-${index}`,
+          missing: true,
+        })),
+      },
+    }),
+  );
+  await gotoConnected(page, `/runs/${run.id}/report`);
+  await page.getByTestId('report-open-all').click();
+  const row = page.getByTestId(`report-row-${failed.id}`);
+  await row.getByTestId('report-row-line').click();
+  const strip = row.getByTestId('report-shots');
+  await expect(strip.locator('[data-missing="true"]')).toHaveCount(6);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(
+      await strip.evaluate((box) => box.scrollWidth - box.clientWidth),
+      `the strip scrolls at ${width}`,
+    ).toBeGreaterThan(0);
+    await expectNoSidewaysScroll(page);
+  }
+});
+
 test('K-386 the file: filters, "Hepsini aç" and a larger picture work with no script and no network', async ({
   page,
   studio,

@@ -11,6 +11,7 @@ import {
   type InteractionTracker,
 } from './follow';
 import type { WorkspaceStoreApi } from './store';
+import { useQuestionGrace } from './questionGrace';
 import { useWorkspaceView } from './viewSuggestion';
 
 /** The part of the workspace a suggestion would replace: typing, scrolling and focus in it hold. */
@@ -160,7 +161,14 @@ export function useFollowController(store: WorkspaceStoreApi, enabled: boolean):
   const conversationId = enabled ? scope : null;
   // Narrowed to the agent the user follows ("bu ajanı izle"), when there is one. FAZ 8 §10: with
   // the view it belongs to, or the Workspace Agent's fresh suggestion (`viewSuggestion.ts`).
-  const suggestion = useWorkspaceView(store, conversationId, useWatchedFocus(conversationId)).focus;
+  // K-451: a question pinned above the composer is answered there; it is not suggested here.
+  // Unless no card comes for it in time: then it is suggested as before (`questionGrace.ts`).
+  const { inChat, released } = useQuestionGrace(conversationId);
+  const suggestion = useWorkspaceView(
+    store,
+    conversationId,
+    useWatchedFocus(conversationId, inChat, released),
+  ).focus;
   const tracker = useRef<InteractionTracker | null>(null);
   // Focus is asked of the page each time: an answered question's button leaves with the focus
   // and no `focusout`, and must not keep holding the panel.

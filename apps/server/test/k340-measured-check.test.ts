@@ -4,7 +4,7 @@
  * tool output it recorded, not what the agent says. Synthetic values only.
  */
 import { describe, expect, it } from 'vitest';
-import { judgeMeasurement, mcpSection, measureSourceOf } from '../src/execution/measured.ts';
+import { judgeMeasurement, mcpSection, measureToolOf } from '../src/execution/measured.ts';
 import { unsoundPass } from '../src/reports/outcome.ts';
 import type { RuntimeEvent } from '../src/providers/types.ts';
 import { agentChat, agentMd, FIXTURE_SKILLS, writeLibrary } from './agent-helpers.ts';
@@ -47,10 +47,10 @@ describe('K-340: judging a measurement (pure)', () => {
   it('reads one section of a Playwright MCP result', () => {
     expect(mcpSection(evaluated('true'), 'Result')).toBe('true');
     expect(mcpSection(evaluated('true'), 'Error')).toBeNull();
-    expect(measureSourceOf('playwright:browser_evaluate')).toBe('evaluate');
-    expect(measureSourceOf('playwright:browser_network_requests')).toBe('network');
-    expect(measureSourceOf('playwright:browser_click')).toBeNull();
-    expect(measureSourceOf('Bash')).toBeNull();
+    expect(measureToolOf('playwright:browser_evaluate')?.source).toBe('evaluate');
+    expect(measureToolOf('playwright:browser_network_requests')?.source).toBe('network');
+    expect(measureToolOf('playwright:browser_click')).toBeNull();
+    expect(measureToolOf('Bash')).toBeNull();
   });
 
   it('equals: a single measured value decides passed or failed', () => {
@@ -402,8 +402,8 @@ describe('K-340: a skill-mode run, from the tool call to the report', () => {
     expect(results[1]!.result).toMatchObject({ isError: true });
     expect(results[0]!.result!.isError).not.toBe(true);
     expect(results[2]!.result!.text).toContain('Ölçülen doğrulama kaydedildi: GEÇTİ');
-    expect(results[2]!.result!.text).toContain('Bağlanan ölçüm (evaluate)');
-    expect(results[3]!.result!.text).toContain('Bağlanan ölçüm (network)');
+    expect(results[2]!.result!.text).toContain('Bağlanan ölçüm (evaluate, masaüstü tarayıcısı)');
+    expect(results[3]!.result!.text).toContain('Bağlanan ölçüm (network, masaüstü tarayıcısı)');
     expect(results[4]!.result!.text).toContain('SUNUCUNUN TÜRETTİĞİ SONUÇ: passed');
     for (const entry of results) expect(entry.result!.text).not.toContain(SECRET);
 

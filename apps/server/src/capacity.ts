@@ -51,8 +51,11 @@ export interface CapacitySnapshot {
 
 export interface CapacityGate {
   fits(kind: CapacityKind): boolean;
-  /** Sets the estimate aside for a start that has just been let in. */
-  reserve(kind: CapacityKind): void;
+  /**
+   * Sets the estimate aside for a start that has just been let in. Asked again for the same
+   * `seat` its time begins again: a process may start later than it was let in.
+   */
+  reserve(kind: CapacityKind, seat?: object): void;
   /** Whether a memory limit is known (false: `fits` is always true). */
   limited(): boolean;
 }
@@ -148,7 +151,7 @@ export class Capacity implements CapacityGate {
   readonly #cgroupRoot: string;
   readonly #procRoot: string;
   readonly #now: () => number;
-  #reservations: { bytes: number; until: number }[] = [];
+  #reservations: { seat: object; bytes: number; until: number }[] = [];
   #read: { at: number; memory: MemoryReading | null } | null = null;
 
   constructor(options: CapacityOptions) {
@@ -187,9 +190,11 @@ export class Capacity implements CapacityGate {
     return memory.inUseBytes + this.#reserved() + this.#estimate(kind) <= budget;
   }
 
-  reserve(kind: CapacityKind): void {
+  reserve(kind: CapacityKind, seat: object = {}): void {
     if (!this.limited()) return;
+    this.#reservations = this.#reservations.filter((r) => r.seat !== seat);
     this.#reservations.push({
+      seat,
       bytes: this.#estimate(kind),
       until: this.#now() + (this.#o.rampMs ?? DEFAULT_RAMP_MS),
     });

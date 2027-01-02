@@ -9,11 +9,12 @@ import {
 } from '@studio/contracts';
 import { useId, useState, type ReactNode } from 'react';
 import { useTools } from '../api/definitionQueries';
-import { Badge, CodeBlock, Input, Select, Skeleton, Spinner, Textarea } from '../ds';
+import { Badge, CodeBlock, Input, listCard, Select, Skeleton, Spinner, Textarea } from '../ds';
 import type { SelectOption } from '../ds';
 import { t } from '../i18n';
 import { cx } from '../lib/cx';
 import { SetupNote } from '../deploy/SetupNote';
+import { useMayWriteShared } from '../deploy/useDeploymentFacts';
 import { parseLines, toggleIn, type DefinitionField } from './model';
 import { IssueList, Notice, Section } from './parts';
 
@@ -25,6 +26,35 @@ export interface DefinitionTabProps {
   problems: Partial<Record<DefinitionField, string>>;
 }
 
+/**
+ * The card around a list of `CheckRow`s. Every row draws the hairline under it and the last
+ * ones fall under the card's own edge (`-mb-px` inside the clipping card), so the same rows can
+ * stand in two columns without a rule for "the last row of each column".
+ */
+export function CheckList({
+  columns = false,
+  testId,
+  children,
+}: {
+  /** Short rows (a name and its key): two columns from the container width of 48rem on. */
+  columns?: boolean;
+  testId?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={listCard} data-testid={testId}>
+      <div
+        className={cx(
+          '-mb-px grid grid-cols-1',
+          columns && '@3xl:grid-cols-2 @3xl:[&>*:nth-child(odd)]:border-r',
+        )}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
 /** A labelled checkbox row with an optional description and trailing badges. */
 export function CheckRow({
   checked,
@@ -32,6 +62,7 @@ export function CheckRow({
   disabled,
   label,
   description,
+  clampDescription = false,
   trailing,
   mono,
   testId,
@@ -41,13 +72,18 @@ export function CheckRow({
   disabled?: boolean;
   label: string;
   description?: ReactNode;
+  /**
+   * The description is a paragraph that has a page of its own (a skill's): the row shows its
+   * first line, two on a narrow page. It stays whole for a screen reader (`aria-describedby`).
+   */
+  clampDescription?: boolean;
   trailing?: ReactNode;
   mono?: boolean;
   testId?: string;
 }) {
   const id = useId();
   return (
-    <div className="flex items-start gap-2.5 border-b border-line-subtle px-3 py-2.5 last:border-b-0">
+    <div className="flex min-w-0 items-start gap-2.5 border-b border-line-subtle px-4 py-2.5">
       <input
         id={id}
         type="checkbox"
@@ -66,7 +102,13 @@ export function CheckRow({
           {label}
         </label>
         {description ? (
-          <p id={`${id}-description`} className="text-sm text-pretty text-fg-secondary">
+          <p
+            id={`${id}-description`}
+            className={cx(
+              'text-sm text-pretty text-fg-secondary',
+              clampDescription && 'line-clamp-2 @3xl:line-clamp-1',
+            )}
+          >
             {description}
           </p>
         ) : null}
@@ -133,8 +175,10 @@ export function GeneralTab({ draft, onChange, readOnly, problems }: DefinitionTa
     { value: 'anthropic-api', label: t('connections.anthropicApiTitle') },
   ];
   const providerLabelId = useId();
+  // K-433: "duplicate the agent" is not a Test mühendisi's to do; they read the fact alone.
+  const mayWrite = useMayWriteShared();
   return (
-    <div className="flex flex-col gap-8" data-testid="agent-tab-general">
+    <div className="flex flex-col gap-6" data-testid="agent-tab-general">
       <Section title={t('agents.editor.identity')}>
         <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
           <Input
@@ -148,7 +192,7 @@ export function GeneralTab({ draft, onChange, readOnly, problems }: DefinitionTa
           />
           <Input
             label={t('agents.form.id')}
-            hint={t('agents.editor.idFixed')}
+            hint={t(mayWrite ? 'agents.editor.idFixed' : 'roles.agentIdFixed')}
             value={draft.id}
             readOnly
             disabled
@@ -187,7 +231,9 @@ export function GeneralTab({ draft, onChange, readOnly, problems }: DefinitionTa
         />
       </Section>
 
+      {/* The one long, monospaced editor of the form: it keeps the whole column. */}
       <Section
+        measure="column"
         title={t('agents.editor.instructions')}
         description={t('agents.editor.instructionsBody')}
       >
@@ -327,10 +373,11 @@ export function CapabilitiesTab({ draft, onChange, readOnly }: DefinitionTabProp
   return (
     <div className="flex flex-col gap-3" data-testid="agent-tab-capabilities">
       <Section
+        measure="column"
         title={t('agents.capabilities.title')}
         description={t('agents.capabilities.body', { count: draft.capabilities.length })}
       >
-        <div className="rounded-sm border border-line">
+        <CheckList columns>
           {AgentCapability.options.map((capability) => (
             <CheckRow
               key={capability}
@@ -344,17 +391,18 @@ export function CapabilitiesTab({ draft, onChange, readOnly }: DefinitionTabProp
               testId={`agent-capability-${capability}`}
             />
           ))}
-        </div>
+        </CheckList>
+        {/* FAZ 10 (K-342, paket #6): on a pod, say which of this agent's declared capabilities the
+            deployment cannot run locally. Each note shows only when the agent declares that work
+            AND the pod lacks the local resource it needs; nothing shows in the local install.
+            Inside the section, so the notes stand under the list and not under its title. */}
+        {draft.capabilities.includes('mobile_testing') ? (
+          <SetupNote capability="localMobile" messageKey="deployment.mobileNote" />
+        ) : null}
+        {draft.capabilities.includes('ui_testing') ? (
+          <SetupNote capability="visibleBrowser" messageKey="deployment.visibleBrowserNote" />
+        ) : null}
       </Section>
-      {/* FAZ 10 (K-342, paket #6): on a pod, say which of this agent's declared capabilities the
-          deployment cannot run locally. Each note shows only when the agent declares that work AND
-          the pod lacks the local resource it needs; nothing shows in the local install. */}
-      {draft.capabilities.includes('mobile_testing') ? (
-        <SetupNote capability="localMobile" messageKey="deployment.mobileNote" />
-      ) : null}
-      {draft.capabilities.includes('ui_testing') ? (
-        <SetupNote capability="visibleBrowser" messageKey="deployment.visibleBrowserNote" />
-      ) : null}
     </div>
   );
 }
@@ -364,10 +412,11 @@ export function TasksTab({ draft, onChange, readOnly }: DefinitionTabProps) {
   return (
     <div className="flex flex-col gap-3" data-testid="agent-tab-tasks">
       <Section
+        measure="column"
         title={t('agents.tasks.title')}
         description={t('agents.tasks.body', { count: draft.supportedTasks.length })}
       >
-        <div className="rounded-sm border border-line">
+        <CheckList columns>
           {TaskType.options.map((task) => (
             <CheckRow
               key={task}
@@ -381,7 +430,7 @@ export function TasksTab({ draft, onChange, readOnly }: DefinitionTabProps) {
               testId={`agent-task-${task}`}
             />
           ))}
-        </div>
+        </CheckList>
       </Section>
     </div>
   );
@@ -446,7 +495,11 @@ export function ToolsTab({ draft, onChange, readOnly }: DefinitionTabProps) {
   const allowed = new Set<StudioTool>(draft.allowedTools);
   return (
     <div className="flex flex-col gap-4" data-testid="agent-tab-tools">
-      <Section title={t('agents.tools.title')} description={t('agents.tools.body')}>
+      <Section
+        measure="column"
+        title={t('agents.tools.title')}
+        description={t('agents.tools.body')}
+      >
         {tools.isPending ? (
           <div className="flex flex-col gap-2" aria-busy="true">
             <Skeleton className="h-4 w-56" />
@@ -469,7 +522,7 @@ export function ToolsTab({ draft, onChange, readOnly }: DefinitionTabProps) {
                 {t('agents.tools.unavailableNote')}
               </Notice>
             ) : null}
-            <div className="rounded-sm border border-line">
+            <CheckList>
               {tools.data.items.map((tool) => (
                 <ToolRow
                   key={tool.id}
@@ -481,7 +534,7 @@ export function ToolsTab({ draft, onChange, readOnly }: DefinitionTabProps) {
                   }
                 />
               ))}
-            </div>
+            </CheckList>
           </>
         )}
       </Section>

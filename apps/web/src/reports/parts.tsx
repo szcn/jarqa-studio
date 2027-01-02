@@ -16,6 +16,7 @@ import { ReportEvidenceLink } from './evidence/ReportEvidenceLink';
 import { PARTIAL_PASS } from '../runs/status';
 import { CASE_CATEGORY, VERDICT } from './labels';
 import { useReportLookup } from './lookup';
+import { brandCase } from '../lib/brandCase';
 
 export const reportLink = 'rounded-xs text-brand-text underline underline-offset-2';
 
@@ -305,7 +306,7 @@ export function Fact({
       }
       data-testid={testId}
     >
-      <dt className="kicker">{label}</dt>
+      <dt className="kicker">{brandCase(label)}</dt>
       <dd className="min-w-0 text-sm break-words text-fg-body">{children}</dd>
     </div>
   );

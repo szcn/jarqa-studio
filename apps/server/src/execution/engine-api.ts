@@ -214,6 +214,12 @@ export interface RunTools {
   activeFor(lookup: RunLookup): TestRun | null;
 
   /**
+   * K-435: bu ajan çalıştırmasının koşularında `since`'ten beri biten testler (koşu kapanmış olsa
+   * da). Geri çekilen test yoktur. İşi veren ajan, uzmanın sözünün yanında kaydı da görür.
+   */
+  recordSince?(agentRunId: string, since: string): { run: TestRun; cases: TestCase[] }[];
+
+  /**
    * K-348: koşunun testlerinin bağlandığı gereksinim / kriter kimlikleri (`requirementIds`);
    * ajanın geri çektiği test sayılmaz.
    */
@@ -251,6 +257,7 @@ export interface RunTools {
    * K-340 (skill kipi): açık testin son Playwright MCP ölçümünü (`browser_evaluate`,
    * `browser_network_requests`) beklenenle karşılaştırır ve deterministik doğrulama olarak
    * kaydeder. Karşılaştırılan değer Studio'nun sağlayıcı akışından kaydettiği araç çıktısıdır.
+   * K-434: masaüstü ve mobil tarayıcının ölçümleri ayrı durur; `browser` hangisi olduğunu söyler.
    * İsteğe bağlı: sahte motorlar uygulamak zorunda değil.
    */
   checkMeasured?(
@@ -258,6 +265,7 @@ export interface RunTools {
     input: {
       description: string;
       source?: 'evaluate' | 'network' | 'screen' | undefined;
+      browser?: 'desktop' | 'mobile' | undefined;
       expect:
         | { equals: string | number | boolean | null }
         | { contains: string }
@@ -266,7 +274,11 @@ export interface RunTools {
     caller: RunCaller,
   ): Promise<{
     assertion: Assertion;
-    measured: { tool: 'evaluate' | 'network' | 'screen'; title: string };
+    measured: {
+      tool: 'evaluate' | 'network' | 'screen';
+      browser: 'desktop' | 'mobile' | null;
+      title: string;
+    };
   }>;
 
   /** Açık testi kapatır; sonucu motor türetir. */
@@ -557,6 +569,8 @@ export interface RunTools {
         tags?: string[] | undefined;
         /** K-385: the scenario's expected result. */
         expected?: string | undefined;
+        /** K-441: where the expectation comes from, by name. */
+        requirement?: string | undefined;
         /** K-385: the scenario's report fields. */
         report?: CaseReportInput | undefined;
       }>;

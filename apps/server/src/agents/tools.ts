@@ -32,7 +32,7 @@ import { HANDOFF_CONTINUE_MAX } from './ports.ts';
 import type { KnowledgePlanPort, SkillPort, ToolRunContext, TurnRequest } from './ports.ts';
 import { APPROVE_OPTION, DECLINE_OPTION, saveApproval } from './save-approval.ts';
 import { ExecutionRefusal } from '../execution/engine-api.ts';
-import { buildRunTools, EXECUTION_TOOL_IDS, refusalText } from './run-tools.ts';
+import { buildRunTools, delegatedRecord, EXECUTION_TOOL_IDS, refusalText } from './run-tools.ts';
 import { buildJiraTools, JIRA_TOOL_IDS } from '../jira/tools.ts';
 import type { JiraToolPort } from '../jira/tools.ts';
 import { answeredText } from './ask-wait.ts';
@@ -739,12 +739,28 @@ export function buildTools(
                   ? `[koşuya özel skill bu ajana VERİLMEDİ: ${withheld.join(', ')} (ajanın yürütme aracı yok ya da skill geçersiz, arşivde ya da çok büyük); bu ajanın onu kullandığını söyleme]`
                   : '',
               ].filter(Boolean);
+              // K-435: a long answer must not push the record out: it is added after the cut.
+              // K-469: only what THIS expert finished. The moment is the one it really started
+              // at (an executor waits in line behind the expert before it, so the moment of the
+              // tool call would take that expert's tests in), and an agent that was offered no
+              // execution tool finished no test: whatever ended beside it is another agent's.
+              const executed = run.tools.some((tool) =>
+                (EXECUTION_TOOL_IDS as readonly string[]).includes(tool),
+              );
+              const record = delegatedRecord(
+                executed
+                  ? (deps.execution?.recordSince?.(
+                      context.graphTask?.taskAgentRunId ?? context.rootRunId,
+                      run.startedAt,
+                    ) ?? [])
+                  : [],
+              );
               return ok(
                 cap(
                   [`[${agentId} yanıtı · çalıştırma ${run.id}]`, ...notes, run.output ?? ''].join(
                     '\n',
                   ),
-                ),
+                ) + record,
               );
             }),
           },

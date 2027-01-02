@@ -126,6 +126,12 @@ export interface Config {
    * and open the event stream. In development this is the Vite dev server's origin.
    */
   allowedOrigins: string[];
+  /**
+   * K-437 (`STUDIO_EMBED_ORIGINS`, comma-separated exact origins): the applications that may show
+   * Studio's pages in a frame. Unset = nobody (as before). Who the person is still comes from the
+   * sign-in proxy in front of Studio; whether its session reaches a frame is that proxy's matter.
+   */
+  embedOrigins?: string[];
   /** FAZ 4 execution settings. Optional so hand-built configs (tests) get the defaults. */
   execution?: ExecutionConfig;
   /**
@@ -279,7 +285,62 @@ export interface Config {
    * so hand-built configs (tests) need not name it; read it through `appBuildsOf`.
    */
   appBuilds?: AppBuildsConfig;
+  /** K-438: where Slack is reached. Optional so hand-built configs (tests) need not name it. */
+  slack?: SlackConfig;
+  /**
+   * K-443: where the design readers (Figma, Zeplin) send their requests. Optional so hand-built
+   * configs (tests) need not name it; read it through `sourcesOf`.
+   */
+  sources?: SourcesConfig;
 }
+
+/** Read at startup only. The tokens are not configuration (Bağlantılar → Figma, Zeplin). */
+export interface SourcesConfig {
+  /**
+   * `STUDIO_SOURCES_TEST_MODE=1`: the three addresses below, and the picture addresses the mocks
+   * answer with, may be `http://127.0.0.1:<port>` (local mock). Off by default.
+   */
+  testMode: boolean;
+  /** `STUDIO_FIGMA_API_BASE`: `https://api.figma.com`, or the mock in test mode. */
+  figmaApiBase: string;
+  /** `STUDIO_ZEPLIN_API_BASE`: `https://api.zeplin.dev`, or the mock in test mode. */
+  zeplinApiBase: string;
+  /** `STUDIO_ZEPLIN_SHORT_BASE`: `https://zpl.io`, or the mock in test mode. */
+  zeplinShortBase: string;
+}
+
+const FIGMA_API_BASE = 'https://api.figma.com';
+const ZEPLIN_API_BASE = 'https://api.zeplin.dev';
+const ZEPLIN_SHORT_BASE = 'https://zpl.io';
+
+/** The design reader settings of a config; the real services when it names none. */
+export function sourcesOf(config: Pick<Config, 'sources'>): SourcesConfig {
+  return (
+    config.sources ?? {
+      testMode: false,
+      figmaApiBase: FIGMA_API_BASE,
+      zeplinApiBase: ZEPLIN_API_BASE,
+      zeplinShortBase: ZEPLIN_SHORT_BASE,
+    }
+  );
+}
+
+/** Read at startup only. The two tokens are not configuration: they live in the secret store. */
+export interface SlackConfig {
+  /**
+   * `STUDIO_SLACK_TEST_MODE=1`: the Web API and the socket may be on `127.0.0.1` (local mock).
+   * Off by default.
+   */
+  testMode: boolean;
+  /** `STUDIO_SLACK_API_BASE`: `https://slack.com/api`, or the mock in test mode. */
+  apiBase: string;
+}
+
+export const SLACK_API_BASE = 'https://slack.com/api';
+
+/** The Slack settings of a config; the real address when none is given. */
+export const slackOf = (config: Pick<Config, 'slack'>): SlackConfig =>
+  config.slack ?? { testMode: false, apiBase: SLACK_API_BASE };
 
 /** Read at startup only; the UI and the API cannot set any of it. The token is not configuration. */
 export interface AppBuildsConfig {
@@ -614,6 +675,7 @@ const EnvSchema = z.object({
   STUDIO_WEB_PORT: z.coerce.number().int().min(1).max(65535).default(8900),
   /** Comma-separated exact origins, e.g. `http://127.0.0.1:8900,http://localhost:8900`. */
   STUDIO_ALLOWED_ORIGINS: z.string().optional(),
+  STUDIO_EMBED_ORIGINS: z.string().trim().max(4000).optional(),
   STUDIO_ALLOWED_HOSTS: z.string().optional(),
   // K-420: the upper bounds of the four counts only catch a typing mistake; what the machine
   // takes is decided by the memory gate below (K-419), not by these.
@@ -699,6 +761,14 @@ const EnvSchema = z.object({
   STUDIO_MOBILE_BUILDS_FILE: z.string().trim().min(1).max(1000).optional(),
   STUDIO_BITRISE_TEST_MODE: flag,
   STUDIO_BITRISE_API_BASE: z.string().trim().max(100).default(BITRISE_API_BASE),
+  /* Sources of a test: design readers (Figma, Zeplin) */
+  STUDIO_SOURCES_TEST_MODE: flag,
+  STUDIO_FIGMA_API_BASE: z.string().trim().max(100).default(FIGMA_API_BASE),
+  STUDIO_ZEPLIN_API_BASE: z.string().trim().max(100).default(ZEPLIN_API_BASE),
+  STUDIO_ZEPLIN_SHORT_BASE: z.string().trim().max(100).default(ZEPLIN_SHORT_BASE),
+  /* K-438: Slack */
+  STUDIO_SLACK_TEST_MODE: flag,
+  STUDIO_SLACK_API_BASE: z.string().trim().max(100).default(SLACK_API_BASE),
   // At least 200 MB: one test APK is about 106 MB.
   STUDIO_APP_BUILDS_MAX_BYTES: z.coerce
     .number()
@@ -1027,6 +1097,20 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       );
     }
   }
+  // K-437: whoever frames the page can draw over it, so each one is named exactly; plain http
+  // only on this computer (a trial).
+  const embedOrigins =
+    e.STUDIO_EMBED_ORIGINS !== undefined && e.STUDIO_EMBED_ORIGINS !== ''
+      ? [...new Set(parseOrigins(e.STUDIO_EMBED_ORIGINS, 'STUDIO_EMBED_ORIGINS'))]
+      : undefined;
+  for (const origin of embedOrigins ?? []) {
+    const { protocol, hostname } = new URL(origin);
+    // A `*` survives URL parsing and would mean every name under it in the page's policy.
+    if (hostname.includes('*') || (protocol !== 'https:' && !isLoopbackHost(hostname)))
+      throw new ConfigError(
+        `STUDIO_EMBED_ORIGINS: "${origin}" tek bir https adresi olmalı (http yalnız bu bilgisayar için; * yok)`,
+      );
+  }
   // K-374: a typo must not quietly make nobody (or somebody else) an administrator.
   const admins =
     e.STUDIO_ADMINS !== undefined && e.STUDIO_ADMINS !== ''
@@ -1083,6 +1167,31 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       `Invalid STUDIO_JIRA_GATEWAY_BASE "${gateway}": expected https://api.atlassian.com, or ` +
         `http://127.0.0.1:<port> together with STUDIO_JIRA_TEST_MODE=1 (local mock only).`,
     );
+  }
+
+  const slackBase = e.STUDIO_SLACK_API_BASE;
+  if (
+    slackBase !== SLACK_API_BASE &&
+    !(/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(slackBase) && e.STUDIO_SLACK_TEST_MODE)
+  )
+    throw new ConfigError(
+      `Invalid STUDIO_SLACK_API_BASE "${slackBase}": expected ${SLACK_API_BASE}, or ` +
+        `http://127.0.0.1:<port> together with STUDIO_SLACK_TEST_MODE=1 (local mock only).`,
+    );
+
+  // K-443: the design services' addresses are fixed; a mock is loopback only, in test mode only.
+  for (const [name, real] of [
+    ['STUDIO_FIGMA_API_BASE', FIGMA_API_BASE],
+    ['STUDIO_ZEPLIN_API_BASE', ZEPLIN_API_BASE],
+    ['STUDIO_ZEPLIN_SHORT_BASE', ZEPLIN_SHORT_BASE],
+  ] as const) {
+    const value = e[name];
+    const loopback = /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(value);
+    if (value !== real && !(loopback && e.STUDIO_SOURCES_TEST_MODE))
+      throw new ConfigError(
+        `Invalid ${name} "${value}": expected ${real}, or ` +
+          `http://127.0.0.1:<port> together with STUDIO_SOURCES_TEST_MODE=1 (local mock only).`,
+      );
   }
 
   const bitriseBase = e.STUDIO_BITRISE_API_BASE;
@@ -1243,6 +1352,13 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       cacheMaxBytes: e.STUDIO_APP_BUILDS_MAX_BYTES,
       cacheMaxAgeMs: e.STUDIO_APP_BUILDS_MAX_AGE_DAYS * DAY_MS,
     },
+    slack: { testMode: e.STUDIO_SLACK_TEST_MODE, apiBase: slackBase },
+    sources: {
+      testMode: e.STUDIO_SOURCES_TEST_MODE,
+      figmaApiBase: e.STUDIO_FIGMA_API_BASE,
+      zeplinApiBase: e.STUDIO_ZEPLIN_API_BASE,
+      zeplinShortBase: e.STUDIO_ZEPLIN_SHORT_BASE,
+    },
     knowledge: {
       enabled: e.STUDIO_KNOWLEDGE_ENABLED,
       url: knowledgeUrl,
@@ -1303,6 +1419,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       e.STUDIO_ALLOWED_ORIGINS !== undefined
         ? parseOrigins(e.STUDIO_ALLOWED_ORIGINS)
         : [`http://127.0.0.1:${e.STUDIO_WEB_PORT}`, `http://localhost:${e.STUDIO_WEB_PORT}`],
+    ...(embedOrigins !== undefined ? { embedOrigins } : {}),
     execution: {
       webPort: e.STUDIO_WEB_PORT,
       maxTestRuns: e.STUDIO_MAX_TEST_RUNS,

@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import type { Json } from '../src/findings.js';
+import { outcome } from './outcome.js';
 
 const TOKEN = 'test-ana-belirtec-0123456789abcdef';
 const SENTENCE =
@@ -67,6 +68,7 @@ beforeAll(async () => {
         items:
           world.create === 'ok' ? [{ id: 'run-9', conversationId: 'conv-9', createdAt: 'x' }] : [],
       });
+    if (url.pathname === '/api/conversations/conv-9/outcome') return json(outcome([]));
     if (url.pathname === '/api/conversations/conv-9')
       return json({ conversation: { id: 'conv-9', messageCount: 1 }, messages: [] });
     json({ error: { message: 'yok' } }, 404);

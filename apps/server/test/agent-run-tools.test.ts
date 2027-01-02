@@ -1100,6 +1100,44 @@ describe('one live run per conversation, shared with delegated experts', () => {
     expect(message.parts.filter((part) => part.type === 'test_run')).toHaveLength(1);
   });
 
+  it('K-435: the expert’s answer comes with what Studio recorded meanwhile, however long it is', async () => {
+    const built = await setup();
+    const { app, provider, fake } = built;
+    const asked: string[] = [];
+    Object.assign(fake, {
+      recordSince: (agentRunId: string, since: string) => {
+        asked.push(agentRunId);
+        expect(Number.isNaN(Date.parse(since))).toBe(false);
+        const run = [...fake.runs.values()][0]!;
+        const found = {
+          title: 'Mobilde cümle',
+          result: 'inconclusive',
+          actual: 'Dokununca da açılmıyor.',
+          resultReason: null,
+        };
+        return [{ run, cases: [found] }];
+      },
+    });
+    provider.script = byAgent(provider, {
+      'qa-orchestrator': [
+        START,
+        { tool: 'agent.run', args: { agentId: 'ui-test-expert', task: 'Girişi yürüt' } },
+        { tool: 'run.finish', args: { summary: 'Bitti.' } },
+        { text: 'özet' },
+      ],
+      'ui-test-expert': [{ text: 'UZMAN '.repeat(20_000) }],
+    });
+    const accepted = await createDone(app, 'Uçtan uca sına');
+    const message = await getMessage(app, accepted.conversation.id, accepted.assistantMessage.id);
+    const answer = resultsOf(provider, 'agent.run')[0]!;
+    expect(answer.isError).toBeUndefined();
+    expect(answer.text).toContain('UZMAN UZMAN');
+    expect(answer.text).toContain('karakterde kesildi');
+    expect(answer.text).toContain('[Studio kaydı]');
+    expect(answer.text).toContain('Görülen: Dokununca da açılmıyor.');
+    expect(asked).toEqual([message.agentRunId]);
+  });
+
   it('the orchestrator opens the run, the expert works in it, the orchestrator closes it', async () => {
     const built = await setup();
     const { app, provider, fake } = built;

@@ -7,6 +7,7 @@ import { t } from '../i18n';
 import { formatDateTime } from '../lib/format';
 import { describeControlFailure } from '../runs/model';
 import { EvidenceLink } from './parts';
+import { brandCase } from '../lib/brandCase';
 
 function Statements({
   title,
@@ -20,7 +21,7 @@ function Statements({
   if (statements.length === 0) return null;
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid={testId}>
-      <h3 className="kicker">{title}</h3>
+      <h3 className="kicker">{brandCase(title)}</h3>
       <ul className="flex min-w-0 flex-col gap-3">
         {statements.map((statement, index) => (
           <li key={index} className="flex min-w-0 flex-col gap-1" data-testid="report-statement">

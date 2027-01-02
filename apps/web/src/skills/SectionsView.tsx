@@ -4,7 +4,7 @@ import { useId, useState, type FormEvent } from 'react';
 import type { SkillEditOpInput } from '../api/skills';
 import { Button, IconButton, Input, Textarea } from '../ds';
 import { t } from '../i18n';
-import { SectionMarkdown, ViewBlock } from './parts';
+import { sameLabel, SectionMarkdown, ViewBlock } from './parts';
 import {
   bulletItems,
   LIST_KINDS,
@@ -14,10 +14,6 @@ import {
   withoutBullet,
   type SectionView,
 } from './sections';
-
-/** The kind is named next to a heading only when the heading does not already say it. */
-const sameLabel = (a: string, b: string) =>
-  a.trim().toLocaleLowerCase('tr-TR') === b.toLocaleLowerCase('tr-TR');
 
 type Apply = (ops: SkillEditOpInput[]) => Promise<boolean>;
 
@@ -46,7 +42,10 @@ export function SectionsView({ view, definition, apply, pending }: SectionsViewP
     return [<MissingSection key={kind} kind={kind} apply={apply} pending={pending} />];
   });
   return (
-    <div className="flex flex-col gap-4" data-testid={`skill-view-${view}`}>
+    // A view always has two sections or more (a kind the file lacks is drawn as "missing"):
+    // from a workspace width of 56rem they stand two to a row, each at a reading measure, and
+    // the two of a row are as tall as each other.
+    <div className="grid grid-cols-1 gap-4 @4xl:grid-cols-2" data-testid={`skill-view-${view}`}>
       {blocks}
       {view === 'instructions' && apply ? <NewSection apply={apply} pending={pending} /> : null}
     </div>

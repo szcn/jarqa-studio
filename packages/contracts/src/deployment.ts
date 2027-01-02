@@ -93,9 +93,16 @@ export type McpKeyIssued = z.infer<typeof McpKeyIssued>;
  * `runs:read` (K-398): `/api/admin/read` altında test koşularını, raporlarını, kanıtlarını, ajan
  * adımlarını ve koşu olaylarını yalnız OKUR (yöneticinin web'de gördüğü koşular); sohbet, kasa,
  * ayar, bağlantı ve hassas işaretli kanıt kapalıdır.
+ * `tests:run` (K-436): bir dış sistem, MCP sunucusu üzerinden, adını verdiği kişinin adına test
+ * başlatır; kişi başına en çok Test mühendisinin yapabildiği. Tek başına hiçbir yolu açmaz.
+ * `fixes:write` (K-456): geliştirme ajanının anahtarı. `tests:run`'ın yaptığını yapar, ayrıca
+ * `/api/external/fixes` altında düzeltme isteklerini okur ve durumlarını yazar.
  */
-export const AdminKeyScope = z.enum(['vault:write', 'runs:read']);
+export const AdminKeyScope = z.enum(['vault:write', 'runs:read', 'tests:run', 'fixes:write']);
 export type AdminKeyScope = z.infer<typeof AdminKeyScope>;
+
+/** Bir kişinin adına test başlatabilen dış sistem anahtarları. */
+export const EXTERNAL_KEY_SCOPES: readonly AdminKeyScope[] = ['tests:run', 'fixes:write'];
 
 /** Anahtarla yapılan bir kasa işlemi: yalnız ad; değer ya da türevi yer almaz. */
 export const AdminKeyVaultAction = z.object({
@@ -117,9 +124,19 @@ export const AdminKeyReadAction = z.object({
 });
 export type AdminKeyReadAction = z.infer<typeof AdminKeyReadAction>;
 
+/** K-436: anahtarla adına iş yapılan kişi (kişi başına tek satır, son zamanıyla). */
+export const AdminKeyActAction = z.object({
+  at: Timestamp,
+  action: z.literal('act'),
+  /** Kişinin Studio'daki kimliği. */
+  name: z.string().max(254),
+});
+export type AdminKeyActAction = z.infer<typeof AdminKeyActAction>;
+
 export const AdminKeyAction = z.discriminatedUnion('action', [
   AdminKeyVaultAction,
   AdminKeyReadAction,
+  AdminKeyActAction,
 ]);
 export type AdminKeyAction = z.infer<typeof AdminKeyAction>;
 
@@ -154,6 +171,16 @@ export type CreateAdminKeyRequest = z.infer<typeof CreateAdminKeyRequest>;
 
 export const AdminKeyIssued = AdminKey.extend({ key: z.string().min(20).max(200) });
 export type AdminKeyIssued = z.infer<typeof AdminKeyIssued>;
+
+/**
+ * K-436: `GET /api/external/person`, yalnız Studio'nun kendi MCP sunucusuna açık. Dış sistemin
+ * anahtarı (`x-studio-external-key`) ve adını verdiği kişi (`x-studio-person`) geçerliyse kişi.
+ */
+export const ExternalPerson = z.object({
+  identity: z.string().min(1).max(254),
+  name: z.string().max(200),
+});
+export type ExternalPerson = z.infer<typeof ExternalPerson>;
 
 /** `GET /api/admin/vault/environments`: adres ve vekil DÖNMEZ. */
 export const AdminVaultEnvironmentsResponse = z.object({

@@ -44,6 +44,7 @@ export type RunMarkerName =
   | 'run-login-fail'
   | 'run-login-fail-verified'
   | 'run-public-fail'
+  | 'run-two'
   | 'run-mixed'
   | 'run-long'
   | 'run-planned'

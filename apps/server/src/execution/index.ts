@@ -1,7 +1,14 @@
 import { readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import type BetterSqlite3 from 'better-sqlite3';
-import type { Evidence, RunAppBuild, RunKnowledge, RunLimits } from '@studio/contracts';
+import type {
+  Evidence,
+  RunAppBuild,
+  RunKnowledge,
+  RunLimits,
+  RunSource,
+  RunSourceNote,
+} from '@studio/contracts';
 import { DEFAULT_EXECUTION_CONFIG, guardsOf } from '../config.ts';
 import type { Config } from '../config.ts';
 import type { Roles } from '../identity/roles.ts';
@@ -71,6 +78,11 @@ export interface ExecutionOptions {
   knowledgeOf?(conversationId: string): RunKnowledge | null;
   /** The mobile builds an agent run has installed so far; written on the test run it starts. */
   appBuildsOf?(agentRunId: string): RunAppBuild[];
+  /** K-441: the sources read for the caller before its test run existed. */
+  sourcesOf?(caller: { agentRunId: string | null; conversationId: string | null }): {
+    sources: RunSource[];
+    notes: RunSourceNote[];
+  };
   /** K-385: the version of an app installed on a device; null when it cannot be read. */
   appVersion?(target: { device: string; app: string }): Promise<string | null>;
   /** K-429: the installation's roles; absent = none. */
@@ -209,6 +221,7 @@ export function createExecution(options: ExecutionOptions): Execution {
     dataDir: options.dataDir,
     ...(options.knowledgeOf ? { knowledgeOf: options.knowledgeOf } : {}),
     ...(options.appBuildsOf ? { appBuildsOf: options.appBuildsOf } : {}),
+    ...(options.sourcesOf ? { sourcesOf: options.sourcesOf } : {}),
     ...(options.appVersion ? { appVersion: options.appVersion } : {}),
     probe: options.probe ?? httpProbe,
     cancelAgentRun: options.cancelAgentRun,

@@ -29,7 +29,7 @@ function RequirementRow({
     <tr
       data-testid={`report-trace-${requirement.id}`}
       data-status={requirement.status}
-      className="border-b border-line-subtle last:border-b-0"
+      className="border-b border-line-subtle transition-colors motion-fast last:border-b-0 hover:bg-hover"
     >
       <td className={cell}>
         <span className="font-mono text-xs text-fg-muted">{requirement.id} </span>
@@ -165,7 +165,7 @@ export function ReportTraceability({ report }: { report: RunReport }) {
         </p>
       ) : (
         <div
-          className="overflow-x-auto rounded-sm border border-line"
+          className="overflow-x-auto rounded-md border border-line"
           tabIndex={0}
           role="group"
           aria-label={t('report.trace.title')}

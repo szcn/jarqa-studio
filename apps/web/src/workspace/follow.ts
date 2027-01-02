@@ -13,6 +13,9 @@ import type { FocusSuggestion } from '../viewmodel';
  * "Yeni: …" pill instead; nothing moves under the user's hands. In `manual` and `pinned` every
  * suggestion waits the same way until the user asks for it or returns to `auto`.
  *
+ * K-451: a question pinned above the chat's composer is never a suggestion here (`view.ts`,
+ * `questionsPinnedInChat`): nothing below changes for it, it simply does not arrive.
+ *
  * A panel the user closed stays closed: in `auto` a later suggestion for the same subject (the
  * same draft, run or question in the same kind of panel) waits and is offered by the pill,
  * until the user asks for it or returns to `auto`. Another subject still takes the screen.
